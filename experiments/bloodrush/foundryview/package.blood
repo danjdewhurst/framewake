@@ -1,0 +1,5 @@
+Package {
+    name: "foundryview"
+    deps: [Dep { name: "bloodrush" }, Dep { name: "diorama" }, Dep { name: "scene3d" }, Dep { name: "camera3d" }]
+    caps: []
+}

@@ -1,0 +1,63 @@
+namespace freightview
+
+/// Attach a presentation to an existing course. The caller keeps the run.
+pub fn open(run: gantry.Run, session: u64) -> Option<diorama.Stage> {
+    let stage = diorama.Stage.new(session,diorama.LANDSCAPE+7*23-1,8.8)?
+    let state = [0i32;64]
+    let tiles = [0i32;207]
+    if !run.snapshot(mut state,mut tiles) || !freight(mut stage.scene,stage.world,tiles) { return .None }
+    .Some(move stage)
+}
+
+/// Project the live cursor. Call after recording a control or seeking.
+pub fn present(mut stage: diorama.Stage, run: gantry.Run, mut state: [i32]) -> bool {
+    let tiles = [0i32;207]
+    if !run.snapshot(mut state,mut tiles) { return false }
+    for i in [0u32,3,8] {
+        if !stage.place(diorama.LANDSCAPE+i*7,centre(tiles,i.to_u64()*9)) { return false }
+    }
+    for i in 0u32..5 {
+        let lamp = stage.scene.resolve(diorama.LANDSCAPE+(15+i)*7) ?? return false
+        if !stage.scene.display(lamp,(state[1] & (1i32 << i.to_i32())) == 0) { return false }
+    }
+    let feet = diorama.point(state,4).add(camera3d.vec(0.3,0.0,0.3))
+    stage.follow(state[0],feet,camera3d.vec(2.2,0.32,0.0),.None)
+}
+
+priv fn centre(tiles: [i32], j: u64) -> camera3d.Vec3 {
+    diorama.point(tiles,j+3).add(diorama.point(tiles,j+6)).mul(0.5)
+}
+
+priv fn freight(mut f: scene3d.Forest, w: scene3d.World, tiles: [i32]) -> bool {
+    for i in 0u64..23 {
+        let j = i*9
+        let start = scene3d.Placement { first: diorama.LANDSCAPE+i.to_u32()*7 }
+        let size = diorama.point(tiles,j+6).sub(diorama.point(tiles,j+3))
+        let origin = centre(tiles,j)
+        let root = scene3d.Part { local: diorama.pose(origin) }
+        let kind = tiles[j+1]
+        if kind == 2 {
+            let lamp = [
+                root, diorama.block(diorama.BRASS,camera3d.vec(0.0,0.0,0.0),camera3d.vec(0.66,0.83,0.66)),
+                diorama.block(diorama.CREAM,camera3d.vec(0.0,0.0,0.0),camera3d.vec(0.7,0.45,0.7)),
+                diorama.block(diorama.INK,camera3d.vec(0.0,-0.46,0.0),camera3d.vec(0.54,0.12,0.54))
+            ]
+            if f.instantiate(w,start,lamp) is .None { return false }
+        } else if kind <= 1 {
+            let trim = if kind == 1 { diorama.BRASS } else { diorama.SEA }
+            let deck = [
+                root, diorama.block(trim,camera3d.vec(0.0,0.0,0.0),size),
+                diorama.block(diorama.INK,camera3d.vec(0.0,-0.56,0.0),camera3d.vec(size.x-0.36,0.65,size.z-0.36)),
+                diorama.block(diorama.FLOOR,camera3d.vec(0.0,-4.0,0.0),camera3d.vec(size.x*0.57,6.28,size.z*0.48)),
+                diorama.block(diorama.CREAM,camera3d.vec(0.0,-0.45,size.z*0.5-0.15),camera3d.vec(size.x*0.62,0.12,0.1)),
+                diorama.block(diorama.INK,camera3d.vec(size.x*0.5-0.53,0.26,0.0),camera3d.vec(0.18,0.025,1.7)),
+                diorama.block(diorama.CREAM,camera3d.vec(size.x*0.5-0.76,0.26,0.0),camera3d.vec(0.13,0.025,1.7))
+            ]
+            if f.instantiate(w,start,deck) is .None { return false }
+        } else {
+            let model = if kind == 3 { diorama.FLAME } else { diorama.LAMP }
+            if f.instantiate(w,start,[scene3d.Part { mesh: .Some(model), local: diorama.affine(origin,size) }]) is .None { return false }
+        }
+    }
+    true
+}

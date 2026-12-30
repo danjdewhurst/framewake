@@ -39,13 +39,17 @@ workspace() {
     echo "Workspace { toolchain: \"0.0.25\", members: [$members] }" > workspace.blood
 }
 cd "$work"
-workspace "$here/../.." renderer3d experiments/lookout
+workspace "$here/../.." renderer3d experiments/lookout/diorama experiments/lookout \
+          experiments/gantry/freightview experiments/bloodrush/foundryview
 cp "$here/../gantry/blood-lint.json" .
 wasm() {
     run blood build "$1" --release --emit cdylib --target wasm32-unknown-unknown -o "$bin/$2.wasm"
 }
 compare=()
 if [[ $# == 2 ]]; then
+    # Both Wasm generations run through the same production JS bridges.
+    cmp "$reference/experiments/gantry/engine.mjs" "$here/../gantry/engine.mjs"
+    cmp "$reference/experiments/bloodrush/bridge.mjs" "$here/../bloodrush/bridge.mjs"
     mkdir reference
     (
         cd reference
@@ -56,7 +60,7 @@ if [[ $# == 2 ]]; then
     compare=("$work/reference")
 fi
 if [[ $1 == --check ]]; then
-    for package in lookout renderer3d; do
+    for package in diorama freightview foundryview lookout renderer3d; do
         run blood check "$package"
         run blood lint "$package"
         run blood test "$package" --engine native

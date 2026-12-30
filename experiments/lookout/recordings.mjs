@@ -1,5 +1,6 @@
 // Compare every selected observation with the original game in a different
 // Wasm instance. Repeat the checks after drawing and picking at each tick.
+import {checkScene} from "./landmarks.mjs"
 import assert from "node:assert/strict"
 import {readFileSync, writeFileSync} from "node:fs"
 import {join} from "node:path"
@@ -63,7 +64,12 @@ for (const source of [0,1,2]) {
         const aspect = t%3 ? 16/9 : 9/16
         const count = l.look_frame(id,aspect,t%2,.96,data,words)
         assert(source ? count>0 && count%3===0 : count===0)
-        if (t%30===0) assert(l.look_pick(id,aspect,t%2,.96,0,0)>=0)
+        if (game) {
+            const originalView = new Int32Array(game.memory.buffer,ptr,source === 1 ? 64+207 : fields)
+            const frame = new Float32Array(l.memory.buffer,data,32+10*count)
+            checkScene(source,originalView,frame,aspect,t%2,(x,y)=>l.look_pick(id,aspect,t%2,.96,x,y))
+            l.look_clear(id)
+        } else assert.equal(l.look_pick(id,aspect,t%2,.96,0,0),0)
         assert(l.look_state(id,state,64))
         assert.deepEqual(bytes(l,state,fields),expected,"after draw at "+t)
     }

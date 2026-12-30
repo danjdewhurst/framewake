@@ -1,0 +1,53 @@
+namespace foundryview
+
+pub fn open(session: u64) -> Option<diorama.Stage> {
+    let stage = diorama.Stage.new(session,BOT+9+6*10-1,10.5)?
+    if !foundry(mut stage.scene,stage.world) { return .None }
+    .Some(move stage)
+}
+
+/// A developer can inspect any recorded boundary without moving the live player.
+pub fn present(mut stage: diorama.Stage, run: bloodrush.Session, tick: u64, mut state: [i32]) -> bool {
+    if !run.snapshot(tick,mut state) { return false }
+    let drone = diorama.point(state,17)
+    let bot = stage.scene.resolve(BOT) ?? return false
+    let alive = state[16] > 0
+    if !stage.scene.display(bot,alive) || (alive && !stage.place(BOT,drone)) { return false }
+    let feet = diorama.point(state,11).add(camera3d.vec(0.3,0.0,0.3))
+    stage.follow(state[0],feet,camera3d.vec(5.5,0.5,0.0),if alive { .Some(drone) } else { .None })
+}
+
+priv const BOT: u32 = 22
+
+priv fn foundry(mut f: scene3d.Forest, w: scene3d.World) -> bool {
+    if f.instantiate(w,scene3d.Placement { first: diorama.LANDSCAPE },[
+        scene3d.Part {},
+        diorama.block(diorama.INK,camera3d.vec(0.0,-0.69,0.0),camera3d.vec(30.0,1.0,26.0)),
+        diorama.block(diorama.FLOOR,camera3d.vec(0.0,-0.1,0.0),camera3d.vec(30.0,0.2,26.0)),
+        diorama.block(diorama.BRASS,camera3d.vec(0.0,0.01,-3.0),camera3d.vec(30.0,0.025,0.13)),
+        diorama.block(diorama.BRASS,camera3d.vec(0.0,0.01,3.0),camera3d.vec(30.0,0.025,0.13))
+    ]) is .None { return false }
+    if f.instantiate(w,scene3d.Placement { first: BOT },[
+        scene3d.Part {},
+        diorama.block(diorama.CREAM,camera3d.vec(0.0,0.0,0.0),camera3d.vec(0.78,0.76,0.94)),
+        diorama.block(diorama.INK,camera3d.vec(-0.39,0.04,0.0),camera3d.vec(0.14,0.52,0.8)),
+        diorama.block(diorama.FLAME,camera3d.vec(-0.47,0.04,0.0),camera3d.vec(0.1,0.27,0.32)),
+        diorama.block(diorama.INK,camera3d.vec(0.0,0.0,0.0),camera3d.vec(0.21,0.23,1.78)),
+        diorama.block(diorama.FLAME,camera3d.vec(0.0,0.0,0.85),camera3d.vec(0.7,0.57,0.4)),
+        diorama.block(diorama.FLAME,camera3d.vec(0.0,0.0,-0.85),camera3d.vec(0.7,0.57,0.4)),
+        diorama.block(diorama.LAMP,camera3d.vec(0.0,-0.33,0.85),camera3d.vec(0.4,0.13,0.31)),
+        diorama.block(diorama.LAMP,camera3d.vec(0.0,-0.33,-0.85),camera3d.vec(0.4,0.13,0.31))
+    ]) is .None { return false }
+    for i in 0u32..10 {
+        let bay = [
+            scene3d.Part { local: diorama.pose(camera3d.vec(-13.5+i.to_f64()*3.0,0.0,-13.0)) },
+            diorama.block(diorama.INK,camera3d.vec(0.0,1.8,0.0),camera3d.vec(3.0,3.6,0.7)),
+            diorama.block(diorama.FLAME,camera3d.vec(0.0,1.9,0.36),camera3d.vec(2.66,2.8,0.2)),
+            diorama.block(diorama.BRASS,camera3d.vec(0.0,3.68,0.0),camera3d.vec(3.0,0.17,0.82)),
+            diorama.block(diorama.INK,camera3d.vec(0.0,1.9,0.57),camera3d.vec(2.0,1.6,0.28)),
+            diorama.block(diorama.LAMP,camera3d.vec(0.0,2.17,0.73),camera3d.vec(1.55,0.14,0.07))
+        ]
+        if f.instantiate(w,scene3d.Placement { first: BOT+9+6*i },bay) is .None { return false }
+    }
+    true
+}

@@ -1,0 +1,101 @@
+namespace diorama
+
+// Shared presentation for the two game packages. Device resets never
+// touch these CPU-side bindings or the games' independent recordings.
+pub struct Stage {
+    pub world: scene3d.World
+    pub scene: scene3d.Forest
+    priv assets: Assets
+    priv radius: f64
+    priv tick: i32 = 0
+    priv focus: camera3d.Vec3 = v(0.0,0.0,0.0)
+    priv feet: camera3d.Vec3 = v(0.0,0.0,0.0)
+    priv drone: Option<camera3d.Vec3> = .None
+    priv selected: Option<scene3d.Instance> = .None
+}
+
+pub fn Stage.new(session: u64, capacity: u32, radius: f64) -> Option<Stage> {
+    if session == 0 || !radius.is_finite() || radius <= 0.0 { return .None }
+    let bank = assets()?
+    let d = Stage {
+        world: scene3d.World.new(session,0), scene: scene3d.Forest.create(session,capacity)
+        radius, assets: move bank
+    }
+    if capacity > 0 && actor(mut d.scene,d.world) is .None { return .None }
+    d.scene.sync(d.world,false)
+    .Some(move d)
+}
+
+pub fn Stage.place(mut d: Stage, address: u32, pos: camera3d.Vec3) -> bool {
+    let node = d.scene.resolve(address) ?? return false
+    d.scene.transform(d.world,node,pose(pos))
+}
+
+pub fn Stage.follow(mut d: Stage, tick: i32, feet: camera3d.Vec3, offset: camera3d.Vec3,
+                    drone: Option<camera3d.Vec3>) -> bool {
+    if !d.place(1,feet) || !d.assets.meshes[1].update(d.assets.models[FLAG.to_u64()].key,2,[tip(tick)]) {
+        return false
+    }
+    d.feet = feet
+    d.focus = feet.add(offset)
+    d.drone = drone
+    d.tick = tick
+    d.scene.sync(d.world,false)
+    true
+}
+
+pub fn Stage.clear(mut d: Stage) { d.selected = .None }
+
+priv fn Stage.camera(d: Stage, aspect: f64, parallel: bool, yaw: f64) -> Option<camera3d.Camera> {
+    // On a narrow drawable crop the edges around the character. Backing
+    // away indefinitely would lose even the focal plane to fog and clipping.
+    let target = if aspect < 0.5 && d.scene.len() != 0 {
+        d.feet.add(v(0.0,0.78,0.0))
+    } else { d.focus }
+    let half = d.radius/std.num.min(1.4,std.num.max(0.5,aspect))
+    let orbit = camera3d.Orbit { yaw, pitch: 0.56, distance: half*2.22 }
+    if parallel {
+        return camera3d.orthographic(target,orbit,camera3d.Orthographic { aspect,half_height: half,near: 0.08,far: 160.0 })
+    }
+    camera3d.orbit(target,orbit,camera3d.Perspective { aspect,scale: 2.22,near: 0.08,far: 160.0 })
+}
+
+pub fn Stage.pick(mut d: Stage, aspect: f64, parallel: bool, yaw: f64, x: f64, y: f64) -> i32 {
+    let camera = d.camera(aspect,parallel,yaw) ?? return -1
+    let result = renderer3d.pick(d.scene,camera,d.assets.meshes,d.assets.models,x,y) ?? return -1
+    if result.hit is .Some(h) {
+        d.selected = .Some(h.instance)
+        return h.instance.address().to_i32()
+    }
+    d.selected = .None
+    0
+}
+
+pub fn Stage.frame(d: Stage, aspect: f64, parallel: bool, yaw: f64, mut out: [f32]) -> i32 {
+    let camera = d.camera(aspect,parallel,yaw) ?? return -1
+    let data = geometry3d.Uniforms { time: d.tick.to_f64()/60.0 }
+    if d.selected is .Some(h) {
+        if d.scene.shown(h) && d.scene.pose(h) is .Some(m) {
+            data.subject = v(m.t.x,m.t.y,m.t.z)
+            data.status = 1.0
+        }
+    }
+    let n = renderer3d.render(d.scene,camera,d.assets.meshes,d.assets.models,mut out,data) ?? return -1
+    // Lookout uses the spare camera direction lanes for contact shadows.
+    // These two origins are cosmetic. No light state enters the recording.
+    if d.scene.len() != 0 {
+        let player = d.scene.resolve(1) ?? return -1
+        let feet = d.scene.pose(player) ?? return -1
+        out[24] = feet.t.x.to_f32()
+        out[25] = feet.t.y.to_f32()
+        out[26] = feet.t.z.to_f32()
+        out[31] = 0.0
+        if d.drone is .Some(bot) {
+            out[28] = bot.x.to_f32()
+            out[29] = bot.y.to_f32()
+            out[30] = bot.z.to_f32()
+            out[31] = 1.0
+        }
+    }
+    n.to_i32()
+}

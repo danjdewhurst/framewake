@@ -1,0 +1,27 @@
+namespace foundryview
+
+test "the arena draws and picks from a live session while retaining both recorded branches" {
+    let .Some(run) = bloodrush.Session.new() else { assert false }
+    let .Some(stage) = open(8) else { assert false }
+    let state = [0i32;30]
+    let out = Vec.filled(32+10*8192,0.0f32)
+    assert run.append(bloodrush.Command {})
+    assert present(mut stage,run,1,mut state) && state[0] == 1
+    assert stage.frame(1.5,false,0.96,mut out) > 0
+    let first = out.clone()
+    assert !present(mut stage,run,2,mut state)
+    assert stage.frame(1.5,false,0.96,mut out) > 0 && out == first
+    assert run.branch(0) && run.append(bloodrush.Command { buttons: 32, weapon: 2 })
+    assert present(mut stage,run,1,mut state) && state[0] == 1
+    assert state[22] == 1 && state[23] == 1 && state[24] == 1
+    let .Some(bot) = stage.scene.resolve(BOT) else { assert false }
+    assert state[16] == 0 && !stage.scene.shown(bot)
+    assert stage.frame(1.5,false,0.96,mut out) > 0 && out[31] == 0.0
+    assert present(mut stage,run,0,mut state) && state[16] > 0 && stage.scene.shown(bot)
+    assert stage.frame(1.5,false,0.96,mut out) > 0 && out[31] == 1.0
+    for parallel in [false,true] {
+        let id = stage.pick(0.1,parallel,0.96,0.0,0.0)
+        assert id >= 2 && id <= 16
+        assert stage.frame(0.1,parallel,0.96,mut out) > 0 && out[23] == 1.0
+    }
+}

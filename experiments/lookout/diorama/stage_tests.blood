@@ -1,0 +1,10 @@
+namespace diorama
+
+test "a stage can start empty or refuse a partial marker" {
+    let .Some(d) = Stage.new(4,0,8.8) else { assert false }
+    let out = [0.0f32;32]
+    assert d.frame(1.0,false,0.96,mut out) == 0
+    assert d.pick(1.0,true,0.96,0.0,0.0) == 0
+    assert Stage.new(1,15,8.8) is .None
+    assert Stage.new(0,16,8.8) is .None
+}

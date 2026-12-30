@@ -1,8 +1,8 @@
 Package {
     name: "lookout"
     deps: [
-        Dep { name: "scene3d" }, Dep { name: "camera3d" }, Dep { name: "geometry3d" },
-        Dep { name: "renderer3d" }, Dep { name: "gantry" }, Dep { name: "bloodrush" }
+        Dep { name: "diorama" }, Dep { name: "freightview" }, Dep { name: "foundryview" },
+        Dep { name: "gantry" }, Dep { name: "bloodrush" }
     ]
     caps: []
     ffi: Ffi { symbols: ["look_*"] }

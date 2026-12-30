@@ -1,37 +1,37 @@
-namespace lookout
+namespace diorama
 
-const LANDSCAPE: u32 = 17
-const INK: u32 = 0
-const SEA: u32 = 1
-const BRASS: u32 = 2
-const CREAM: u32 = 3
-const FLAME: u32 = 4
-const LAMP: u32 = 5
-const FLOOR: u32 = 6
-const FLAG: u32 = 7
+pub const LANDSCAPE: u32 = 17
+pub const INK: u32 = 0
+pub const SEA: u32 = 1
+pub const BRASS: u32 = 2
+pub const CREAM: u32 = 3
+pub const FLAME: u32 = 4
+pub const LAMP: u32 = 5
+pub const FLOOR: u32 = 6
+priv const FLAG: u32 = 7
 
-fn v(x: f64, y: f64, z: f64) -> camera3d.Vec3 { camera3d.vec(x,y,z) }
+priv fn v(x: f64, y: f64, z: f64) -> camera3d.Vec3 { camera3d.vec(x,y,z) }
 
-fn affine(p: camera3d.Vec3, size: camera3d.Vec3) -> scene3d.Affine {
+pub fn affine(p: camera3d.Vec3, size: camera3d.Vec3) -> scene3d.Affine {
     scene3d.Affine {
         x: scene3d.Vector { x: size.x }, y: scene3d.Vector { y: size.y }, z: scene3d.Vector { z: size.z }
         t: scene3d.Vector { x: p.x, y: p.y, z: p.z }
     }
 }
 
-fn pose(p: camera3d.Vec3) -> scene3d.Affine { affine(p,v(1.0,1.0,1.0)) }
+pub fn pose(p: camera3d.Vec3) -> scene3d.Affine { affine(p,v(1.0,1.0,1.0)) }
 
-fn tip(tick: i32) -> geometry3d.Vertex {
+priv fn tip(tick: i32) -> geometry3d.Vertex {
     let wave = (tick.to_f64()*0.14).sin()
     geometry3d.Vertex { position: v(-0.85,2.0+0.13*wave,0.23*wave), normal: v(0.0,0.0,1.0) }
 }
 
-struct Assets {
+priv struct Assets {
     meshes: Vec<geometry3d.Mesh>
     models: Vec<renderer3d.Model>
 }
 
-fn assets() -> Option<Assets> {
+priv fn assets() -> Option<Assets> {
     // The eye inside the box keeps all six faces for an arbitrary later view.
     let out = [0.0f32;360]
     let zero = v(0.0,0.0,0.0)
@@ -63,13 +63,13 @@ fn assets() -> Option<Assets> {
     })
 }
 
-fn block(model: u32, centre: camera3d.Vec3, size: camera3d.Vec3) -> scene3d.Part {
+pub fn block(model: u32, centre: camera3d.Vec3, size: camera3d.Vec3) -> scene3d.Part {
     scene3d.Part { parent: 1, mesh: .Some(model), local: affine(centre,size) }
 }
 
 // The same marker follows either game's player. Keep its
 // presentation details out of the collision body and recording.
-fn actor(mut f: scene3d.Forest, w: scene3d.World) -> Option<scene3d.Instance> {
+priv fn actor(mut f: scene3d.Forest, w: scene3d.World) -> Option<scene3d.Instance> {
     f.instantiate(w,scene3d.Placement { first: 1 },[
         scene3d.Part {},
         block(INK,v(0.0,0.32,0.19),v(0.35,0.54,0.24)),
@@ -88,4 +88,8 @@ fn actor(mut f: scene3d.Forest, w: scene3d.World) -> Option<scene3d.Instance> {
         block(INK,v(-0.19,1.82,0.0),v(0.044,0.92,0.044)),
         scene3d.Part { parent: 1, mesh: .Some(FLAG) }
     ])
+}
+
+pub fn point(words: [i32], at: u64) -> camera3d.Vec3 {
+    v(words[at].to_f64(),words[at+1].to_f64(),words[at+2].to_f64()).mul(1.0/36000.0)
 }
