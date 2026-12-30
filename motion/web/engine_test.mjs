@@ -20,13 +20,21 @@ function load(name) {
 }
 
 function inspect(name, report) {
-    const {bytes, poses, ...metadata} = report
+    const {bytes, poses, timings, ...metadata} = report
     assert.equal(bytes.constructor, Uint8Array)
     assert.deepEqual(bytes, new Uint8Array(load(name)))
     assert.equal(poses.length, metadata.ticks + 1)
     for (const [i, pose] of poses.entries()) {
         assert.deepEqual({...metadata, ...pose}, JSON.parse(run("--inspect", name, i)))
     }
+    const misses = new Map()
+    for (const {boundary, next} of poses) {
+        if (!next?.input.jump) continue
+        const {result} = JSON.parse(run("--jump", name, boundary))
+        if (result === "expired" || result === "replaced")
+            misses.set(boundary, JSON.parse(run("--jump-options", name, boundary)))
+    }
+    assert.deepEqual(timings, misses)
     assert.deepEqual(structuredClone(report), report)
 }
 
@@ -128,6 +136,18 @@ try {
     assert.deepEqual(retry(full, "buffer", 0).bytes, new Uint8Array(full))
     assert.deepEqual(compare(full, full), JSON.parse(run("--compare", "full", "full")))
     assert.deepEqual(comparePair(full, full).decisions, JSON.parse(run("--compare-jumps", "full", "full")))
+    // All presses miss in zero gravity over empty space. Every slot is
+    // occupied and the choices for each miss must survive worker transfer.
+    const blocked = Buffer.from(full)
+    blocked.fill(0, 16, 52)
+    for (const at of [24, 28, 32, 40]) blocked.writeUInt32LE(1, at)
+    blocked.fill(0, 52 + 36)
+    blocked.fill(4, 52 + mapSize, 52 + mapSize + 36_000)
+    const misses = structuredClone(open(blocked).timings)
+    assert.equal(misses.size, 36_000)
+    for (const index of [0, 17_999, 35_999])
+        assert.deepEqual(misses.get(index), {earlier: null, later: null})
+    assert.equal(open(full).timings.size, 0)
     full[full.length - 25] ^= 1
     assert.throws(() => open(full), /boundary 36000 in position.x/)
     assert.deepEqual(original, saved)

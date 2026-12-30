@@ -15,6 +15,17 @@ priv fn jump_id(source: framewake.JumpSource) -> i32 {
 // Check capacity for the entire result before publishing even the header.
 @export("motion_check")
 pub fn check(bytes: [u8], mut out: [i32]) -> i32 {
+    read_run(bytes, mut out, false)
+}
+
+// Preserve the original five-word trace for motion_check callers. In the
+// extended view append one row per missed press using the same verified run.
+@export("motion_inspect")
+pub fn inspect(bytes: [u8], mut out: [i32]) -> i32 {
+    read_run(bytes, mut out, true)
+}
+
+priv fn read_run(bytes: [u8], mut out: [i32], timings: bool) -> i32 {
     if out.len < 2 { return -1 }
     match framewake.MovementRecording.verify(bytes) {
         .Invalid => -1
@@ -25,7 +36,8 @@ pub fn check(bytes: [u8], mut out: [i32]) -> i32 {
         }
         .Verified { recording } => {
             let traces = recording.run().traces()
-            if out.len < 2 + 5 * traces.len { return -1 }
+            let end = 2 + 5 * traces.len
+            if out.len < end || (timings && out.len < end + 4 * traces.len) { return -1 }
             out[0] = traces.len.to_i32()
             out[1] = 0
             for i in 0u64..traces.len {
@@ -38,6 +50,25 @@ pub fn check(bytes: [u8], mut out: [i32]) -> i32 {
                 out[at + 2] = trace.requested.x
                 out[at + 3] = trace.requested.y
                 out[at + 4] = if trace.walked_off { 1 } else { 0 }
+            }
+            if timings {
+                let count = 0u64
+                for i in 0u64..traces.len {
+                    let .Some(choices) = recording.jump_options(i) else { continue }
+                    // Earlier is direct. A later input can wait for its launch.
+                    let row = end + 4 * count
+                    out[row] = i.to_i32()
+                    out[row + 1] = -1
+                    out[row + 2] = -1
+                    out[row + 3] = -1
+                    if choices.earlier is .Some(left) { out[row + 1] = left.press_tick.to_i32() }
+                    if choices.later is .Some(right) {
+                        out[row + 2] = right.press_tick.to_i32()
+                        out[row + 3] = right.launch_tick.to_i32()
+                    }
+                    count += 1
+                }
+                out[1] = count.to_i32()
             }
             1
         }

@@ -91,7 +91,11 @@
             </div>
         </div>
         <form class="retry panel">
-            <div><h2>Retry original</h2><p id="hint"></p></div>
+            <div>
+                <h2>Retry original</h2>
+                <p id="hint" aria-live="polite"></p>
+                <div id="timings" role="group" aria-label="Suggested jump timings" hidden></div>
+            </div>
             <label>Change<select id="rule"><option value="grace">Grace</option><option value="buffer">Buffer</option><option value="retime">Move press</option></select></label>
             <label id="source" hidden>From tick<input id="from" type="text" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
             <label><span id="units">Ticks</span><input id="ticks" type="text" inputmode="numeric" value="1" autocomplete="off" spellcheck="false"></label>

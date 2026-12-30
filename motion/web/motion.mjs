@@ -204,42 +204,79 @@ function install(pairOfRuns, filenames, report, index, edit, start = 0) {
     cursor.disabled = !last
     get("play").disabled = !last
     get("rule").value = edit?.rule ?? "grace"
-    suggest()
-    if (edit) get("ticks").value = edit.ticks
-    if (edit?.rule === "retime") get("from").value = edit.from
+    suggest(edit)
     const moved = edit?.rule === "retime" ? Math.min(edit.from, edit.ticks) : null
     show(changes[0] ?? jumpChanges[0] ?? moved ?? (b ? n : start), true)
 }
 
-function suggest() {
+function highlightTiming() {
+    for (const button of get("timings").children)
+        button.setAttribute("aria-pressed", String(Number(button.value) === enteredTick("ticks")))
+}
+
+// Only the verified A trace supplies choices. Picking one fills the form.
+function showTimings() {
+    const group = get("timings")
+    group.replaceChildren()
+    group.hidden = true
+    if (get("from").disabled) return
+    const tick = enteredTick("from")
+    const choices = runs[0].timings.get(tick)
+    if (!choices) {
+        text("hint", "Move a press in A to a free tick from 0 to " + (runs[0].ticks - 1) + ".")
+        return
+    }
+    for (const option of [choices.earlier, choices.later]) {
+        if (!option) continue
+        const button = document.createElement("button")
+        button.type = "button"
+        button.value = option.press_tick
+        button.textContent = option.source === "press" ? "Jump at " + option.press_tick :
+            "Press at " + option.press_tick + " · Jump at " + option.launch_tick
+        button.onclick = () => {
+            get("ticks").value = option.press_tick
+            get("invalid").hidden = true
+            highlightTiming()
+            get("ticks").focus()
+        }
+        group.append(button)
+    }
+    highlightTiming()
+    group.hidden = !group.childElementCount
+    text("hint", group.hidden ? "No nearby launch for this miss in A." :
+        "A missed at tick " + tick + ". Choose a jump.")
+}
+
+function suggest(edit) {
     const rule = get("rule").value
     const moving = rule === "retime"
     document.querySelector(".retry").classList.toggle("moving", moving)
     get("source").hidden = !moving
+    get("timings").hidden = true
     text("units", moving ? "To tick" : "Ticks")
     get("invalid").hidden = true
     get("retry").disabled = get("ticks").disabled = false
     get("from").disabled = !moving
     if (moving) {
         // The trial always branches from A, even while inspecting B.
-        const {poses, ticks} = runs[0]
+        const {poses, timings} = runs[0]
         const pressed = p => p.next?.input.jump
-        const press = poses.find(p => p.boundary >= n && pressed(p)) ?? poses.find(pressed)
+        const press = edit ? poses[edit.from] : poses.find(p => p.boundary >= n && pressed(p)) ?? poses.find(pressed)
         let to = press ? press.boundary - 1 : -1
         while (to >= 0 && pressed(poses[to])) to--
         if (press && to < 0) to = poses.findIndex(p => p.next && !pressed(p))
         get("retry").disabled = get("from").disabled = get("ticks").disabled = to < 0
         get("from").value = press?.boundary ?? ""
-        get("ticks").value = to < 0 ? "" : to
-        text("hint", !press ? "A has no jump presses." :
-            to < 0 ? "Every tick in A has a jump press." :
-            "Move a press in A to a free tick from 0 to " + (ticks - 1) + ".")
+        const choices = timings.get(press?.boundary)
+        get("ticks").value = to < 0 ? "" : edit?.ticks ?? choices?.earlier?.press_tick ?? choices?.later?.press_tick ?? to
+        if (to < 0) text("hint", !press ? "A has no jump presses." : "Every tick in A has a jump press.")
+        else showTimings()
         return
     }
     const value = runs[0].rules[rule]
     text("hint", (rule === "grace" ? "Jump just after leaving the floor." : "Keep an early press until landing.") +
         " A uses " + count(value, "tick.", "ticks."))
-    get("ticks").value = value ? 0 : 1
+    get("ticks").value = edit?.ticks ?? (value ? 0 : 1)
 }
 
 function controls(keys) {
@@ -365,8 +402,9 @@ new ResizeObserver(() => {
     refreshMarks()
 }).observe(get("view"))
 
-get("rule").onchange = suggest
-get("ticks").oninput = get("from").oninput = () => { get("invalid").hidden = true }
+get("rule").onchange = () => suggest()
+get("ticks").oninput = () => { get("invalid").hidden = true; highlightTiming() }
+get("from").oninput = () => { get("invalid").hidden = true; showTimings() }
 function invalid(id, message) {
     text("invalid", message)
     get("invalid").hidden = false

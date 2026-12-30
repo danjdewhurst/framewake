@@ -111,10 +111,13 @@ p, footer { color: var(--muted); line-height: 1.5; font-size: .89rem }
 #jumpChange { color: var(--b) }
 .retry { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(76px, 122px) auto; align-items: end }
 .retry.moving { grid-template-columns: minmax(0, 1fr) auto repeat(2, minmax(68px, 90px)) auto }
-.retry > div { align-self: center }
+.retry:not(.moving) > div { align-self: center }
+#timings { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px }
+#timings button { padding-inline: 11px; font-size: .86rem; color: var(--b) }
 .retry label { font-size: .81rem; color: var(--muted) }
 select, .retry input { display: block; width: 100%; margin-top: 5px; padding-inline: 9px; color: white; background: var(--ink) }
 .retry input { min-width: 0; cursor: text; font-weight: 530; font-size: 1rem }
+#timings button[aria-pressed=true] { border-color: var(--b); background: #193a3e }
 #invalid { grid-column: 1 / -1; margin: 0 }
 .inspector { padding: 18px 21px }
 .inspector h2 { font-size: 1.15rem }
