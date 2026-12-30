@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/danjdewhurst/framewake.svg)](https://bloodpkg.org/pkg/danjdewhurst/framewake/)
+
 <h1 align="center"><img src="site/cube.svg" width="21" alt=""> Framewake</h1>
 
 <p align="center">A game engine in Blood. Rewind to a bug, try a fix and keep the original run.</p>
