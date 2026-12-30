@@ -1,0 +1,253 @@
+namespace controller3d
+
+priv fn disk() -> Turntable {
+    Turntable { id: 9, top: V3 {}, radius: 5000, depth: 500, degrees_per_tick: 6 }
+}
+
+priv fn rider(x: i32, y: i32, z: i32) -> State {
+    State { bounds: Bounds { lo: point(x-50, y, z-50), hi: point(x+50, y+200, z+50) } }
+}
+
+priv fn table_rules() -> Rules {
+    Rules { speed: 60000, acceleration: 60000, jump_speed: 12000, gravity: 1200 }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn spin(t: Turntable, map: CollisionMap, mut q: Query, state: State) {
+    let rules = table_rules()
+    let .Some(r) = t.start(map, mut q, state, rules.filter, 0) else { assert false; return }
+    let words = [0u32; 30]
+    for i in 1u64..601 {
+        let .Some(row) = r.advance(map, mut q, rules, Input {}) else { assert false; return }
+        let a = row.trace.next
+        assert row.trace.support.id == t.id && row.trace.motion.y.low == t.id
+        assert row.trace.support.delta == row.trace.motion.resolved && a.velocity == (V3 {})
+        assert row.next.boundary() == i && row.next.actor() == a
+        if i%60 == 0 { assert a == state }
+        assert row.next.save(mut words)
+        let .Some(again) = t.restore(map, mut q, words, rules.filter) else { assert false; return }
+        assert again == row.next
+        r = move again
+    }
+}
+
+test "both directions carry odd and even footprints with no accumulated drift" {
+    let .Some(map) = CollisionMap.build([]) else { assert false }
+    let q = map.query()
+    let odd = rider(1000, 0, 0)
+    odd.bounds.hi.x += 1
+    for rate in [6i32, -6] {
+        let t = Turntable { degrees_per_tick: rate, ..disk() }
+        spin(t, map, mut q, odd)
+        spin(t, map, mut q, rider(1000, 0, 0))
+        let .Some(r) = t.start(map, mut q, rider(1000, 0, 0), Filter {}, 0) else { assert false }
+        for _ in 0u64..15 {
+            let .Some(row) = r.advance(map, mut q, table_rules(), Input {}) else { assert false }
+            r = move row.next
+        }
+        assert r.actor() == rider(0, 0, if rate > 0 { -1000 } else { 1000 })
+        assert t.angle(r.boundary()) == if rate > 0 { 90 } else { 270 }
+    }
+}
+
+test "a wall clips rotating carry and the next tick starts from the actual position" {
+    let wall = block(3, point(900, 0, -101), point(1100, 200, -100))
+    let hit = Body { trigger: true, ..block(6, point(900, 0, -81), point(1100, 200, -80)) }
+    let miss = Body { trigger: true, ..block(7, point(900, 0, -120), point(1100, 200, -110)) }
+    let .Some(map) = CollisionMap.build([wall, hit, miss]) else { assert false }
+    let q = map.query()
+    let t = disk()
+    let rules = table_rules()
+    let .Some(r) = t.start(map, mut q, rider(1000, 0, 0), Filter {}, 0) else { assert false }
+    let .Some(row) = r.advance(map, mut q, rules, Input {}) else { assert false }
+    assert row.trace.support.delta == point(-5, 0, -105)
+    assert row.trace.motion.resolved == point(-5, 0, -50) && row.trace.motion.z.low == 3
+    assert row.trace.motion.triggers == [6u32, 0, 0, 0]
+    let .Some(fresh) = t.start(map, mut q, row.trace.next, Filter {}, 1) else { assert false }
+    assert fresh == row.next
+    let .Some(blocked) = row.next.advance(map, mut q, rules, Input {}) else { assert false }
+    assert blocked.trace.motion.resolved.z == 0 && blocked.trace.motion.z.low == 3
+    assert blocked.trace.requested.z == -104
+}
+
+test "launch inherits one turn and leaving the rim starts grace with no future carry" {
+    let .Some(map) = CollisionMap.build([]) else { assert false }
+    let q = map.query()
+    let rules = table_rules()
+    let .Some(r) = disk().start(map, mut q, rider(4500, 0, 0), Filter {}, 0) else { assert false }
+    let .Some(jump) = r.advance(map, mut q, rules, Input { jump: true }) else { assert false }
+    assert jump.trace.jump == .Press && jump.trace.support.delta.z < 0 && jump.trace.motion.resolved.y > 0
+    assert jump.trace.motion.resolved.z == jump.trace.support.delta.z
+    let .Some(fly) = jump.next.advance(map, mut q, rules, Input {}) else { assert false }
+    assert fly.trace.support.id == 0 && fly.trace.requested.x == 0 && fly.trace.requested.z == 0
+    let .Some(exit) = r.advance(map, mut q, rules, Input { x: 1 }) else { assert false }
+    assert exit.trace.walked_off && exit.trace.next.grace == rules.grace
+    let .Some(fall) = exit.next.advance(map, mut q, rules, Input {}) else { assert false }
+    assert fall.trace.support == (Support {}) && fall.trace.motion.resolved.z == 0
+}
+
+test "circular rim rejects tangent support, clips the side chord and blocks the underside" {
+    let .Some(map) = CollisionMap.build([]) else { assert false }
+    let q = map.query()
+    let t = disk()
+    let rules = table_rules()
+    for a in [rider(3050, 0, 4050), rider(4050, 0, 4050), rider(5050, 0, 0)] {
+        let .Some(r) = t.start(map, mut q, a, Filter {}, 0) else { assert false }
+        let .Some(row) = r.advance(map, mut q, rules, Input {}) else { assert false }
+        assert row.trace.support.id == 0 && row.trace.next.bounds.lo.y < 0
+    }
+    assert t.start(map, mut q, rider(3049, -100, 4050), Filter {}, 0) is .None
+    let .Some(side) = t.start(map, mut q, rider(3500, -100, 4050), Filter {}, 0) else { assert false }
+    let .Some(hit) = side.advance(map, mut q, rules, Input { x: -1 }) else { assert false }
+    assert hit.trace.motion.x.low == 9 && hit.trace.next.bounds.lo.x == 3000
+    let .Some(oblique) = t.start(map, mut q, rider(4051, -100, 3500), Filter {}, 0) else { assert false }
+    let .Some(z) = oblique.advance(map, mut q, rules, Input { z: -1 }) else { assert false }
+    assert z.trace.motion.z.low == 9 && z.trace.next.bounds.lo.z == 2999
+    let below = State { velocity: V3 { y: 12000 }, ..rider(0, -750, 0) }
+    let .Some(up) = t.start(map, mut q, below, Filter {}, 0) else { assert false }
+    let .Some(roof) = up.advance(map, mut q, rules, Input {}) else { assert false }
+    assert roof.trace.motion.y.high == 9 && roof.trace.motion.resolved.y == 50
+}
+
+test "an approaching foot lands once, and the lower support ID wins ties" {
+    let t = disk()
+    let .Some(empty) = CollisionMap.build([]) else { assert false }
+    let .Some(lower) = CollisionMap.build([Body { id: 1, ..floor() }]) else { assert false }
+    let .Some(higher) = CollisionMap.build([floor()]) else { assert false }
+    let q = higher.query()
+    let rules = table_rules()
+    let .Some(r) = t.start(empty, mut q, rider(1000, 8, 0), Filter {}, 0) else { assert false }
+    let .Some(land) = r.advance(empty, mut q, rules, Input {}) else { assert false }
+    assert land.trace.support.id == 0 && land.trace.motion.y.low == t.id
+    let .Some(turn) = land.next.advance(higher, mut q, rules, Input {}) else { assert false }
+    assert turn.trace.support.id == t.id && turn.trace.motion.resolved.z == -105
+    let .Some(stay) = land.next.advance(lower, mut q, rules, Input {}) else { assert false }
+    assert stay.trace.support.id == 1 && stay.trace.motion.resolved == (V3 {})
+    let .Some(fall) = land.next.advance(empty, mut q, Rules { filter: Filter { mask: 0 }, ..rules }, Input {}) else { assert false }
+    assert fall.trace.support.id == 0 && fall.trace.next.bounds.lo.y < 0
+}
+
+test "checkpoint rejects edited disk, incompatible poses and bad anchors before publication" {
+    let .Some(map) = CollisionMap.build([]) else { assert false }
+    let .Some(wall) = CollisionMap.build([Body { id: 7, bounds: rider(1000, 0, 0).bounds }]) else { assert false }
+    let q = wall.query()
+    let t = disk()
+    let rules = table_rules()
+    let .Some(r) = t.start(map, mut q, rider(1000, 0, 0), Filter {}, 4294967295) else { assert false }
+    let .Some(row) = r.advance(map, mut q, rules, Input {}) else { assert false }
+    let words = [77u32; 30]
+    assert !row.next.save(mut words[..29]) && words == [77u32; 30]
+    assert row.next.save(mut words)
+    assert t.restore(map, mut q, words[..14], Filter {}) is .None
+    let .Some(saved) = t.restore(map, mut q, words, Filter {}) else { assert false }
+    assert saved.boundary() == 4294967296 && saved == row.next
+    let .Some(step) = saved.advance(map, mut q, rules, Input {}) else { assert false }
+    assert row.next.advance(map, mut q, rules, Input {}) == .Some(move step)
+    let reversed = Turntable { degrees_per_tick: -6, ..t }
+    assert reversed.restore(map, mut q, words, Filter {}) is .None
+    let .Some(blocker) = CollisionMap.build([Body { id: 7, bounds: saved.actor().bounds }]) else { assert false }
+    assert t.restore(blocker, mut q, words, Filter {}) is .None
+    assert t.restore(wall, mut q, words, Filter {}) == .Some(saved.clone())
+    for index in [14u64, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 27, 28, 29] {
+        let bad = words
+        bad[index] ^= 1
+        assert t.restore(map, mut q, bad, Filter {}) is .None
+    }
+    assert t.restore(map, mut q, words, Filter {}) == .Some(move saved)
+}
+
+test "rejected geometry, capacity, aliases and exhausted time preserve the rider" {
+    let t = disk()
+    let .Some(map) = CollisionMap.build([]) else { assert false }
+    let .Some(alias) = CollisionMap.build([Body { id: 9, ..floor() }]) else { assert false }
+    let .Some(large) = CollisionMap.build([floor()]) else { assert false }
+    let q = map.query()
+    let full = alias.query()
+    let s = rider(1000, 0, 0)
+    for bad in [Turntable { id: 0, ..t }, Turntable { radius: 0, ..t }, Turntable { depth: 0, ..t },
+                Turntable { degrees_per_tick: -7, ..t }, Turntable { degrees_per_tick: 7, ..t },
+                Turntable { top: point(1800000000, 0, 0), ..t },
+                Turntable { top: point(0, -1800000000, 0), ..t }] {
+        assert bad.start(map, mut q, s, Filter {}, 0) is .None
+    }
+    let .Some(r) = t.start(map, mut q, s, Filter {}, 0) else { assert false }
+    assert r.advance(alias, mut full, table_rules(), Input {}) is .None
+    assert r.advance(large, mut q, table_rules(), Input {}) is .None
+    assert r.advance(map, mut q, table_rules(), Input { x: 2 }) is .None
+    assert r.actor() == s && r.boundary() == 0
+    let .Some(last) = t.start(map, mut q, s, Filter {}, std.u64.MAX) else { assert false }
+    assert last.advance(map, mut q, table_rules(), Input {}) is .None
+    assert last.actor() == s && last.boundary() == std.u64.MAX
+}
+
+test "a parked turntable matches a stationary box for a rider inside the rim" {
+    let t = Turntable { degrees_per_tick: 0, ..disk() }
+    let .Some(map) = CollisionMap.build([]) else { assert false }
+    let q = map.query()
+    let rules = table_rules()
+    let slab = block(9, point(-5000, -500, -5000), point(5000, 0, 5000))
+    let .Some(r) = t.start(map, mut q, rider(0, 0, 0), Filter {}, 0) else { assert false }
+    for i in 0u64..180 {
+        let input = Input { x: if i%4 < 2 { 1 } else { -1 }, jump: i%45 == 0 }
+        let .Some(row) = r.advance(map, mut q, rules, input) else { assert false }
+        assert tick(r.actor(), rules, input, [slab]) == .Some(row.trace.clone())
+        r = move row.next
+    }
+}
+
+test "rotation about an offset axis stays local at the world edge" {
+    let .Some(map) = CollisionMap.build([]) else { assert false }
+    let q = map.query()
+    let t = Turntable { top: point(1799995000, 2000, -1799995000), ..disk() }
+    let s = rider(1799996000, 2000, -1799995000)
+    spin(t, map, mut q, s)
+    // The actor overlaps the top but its box is wider than the remaining
+    // space. The first outward carry would take the high face out of range.
+    let edge = rider(1799999950, 2000, -1799994200)
+    let .Some(r) = t.start(map, mut q, edge, Filter {}, 0) else { assert false }
+    assert r.advance(map, mut q, table_rules(), Input {}) is .None
+    assert r.actor() == edge && r.boundary() == 0
+}
+
+test "full-radius chord and corner calculations fit signed intermediates" {
+    let .Some(map) = CollisionMap.build([]) else { assert false }
+    let q = map.query()
+    let t = Turntable { radius: 1800000000, ..disk() }
+    let outside = rider(1799999900, 0, 1799999900)
+    let .Some(r) = t.start(map, mut q, outside, Filter {}, 0) else { assert false }
+    let .Some(row) = r.advance(map, mut q, table_rules(), Input {}) else { assert false }
+    assert row.trace.support.id == 0
+    let side = rider(1080000100, -100, 1440000050)
+    let .Some(start) = t.start(map, mut q, side, Filter {}, 0) else { assert false }
+    let .Some(hit) = start.advance(map, mut q, table_rules(), Input { x: -1 }) else { assert false }
+    assert hit.trace.motion.x.low == t.id && hit.trace.next.bounds.lo.x == 1080000000
+}
+
+test "walking clipped to the exact carry resets the turntable anchor" {
+    let wall = block(3, point(900, 0, -40), point(945, 200, 40))
+    let .Some(map) = CollisionMap.build([wall]) else { assert false }
+    let q = map.query()
+    let t = disk()
+    let .Some(r) = t.start(map, mut q, rider(1000, 0, 0), Filter {}, 0) else { assert false }
+    let .Some(hit) = r.advance(map, mut q, table_rules(), Input { x: -1 }) else { assert false }
+    assert hit.trace.motion.x.low == 3 && hit.trace.motion.resolved == hit.trace.support.delta
+    let .Some(next) = hit.next.advance(map, mut q, table_rules(), Input {}) else { assert false }
+    assert next.next.actor().bounds.lo.x == 979-50
+}
+
+test "continuous carry rejects an impossible landing state but fresh starts allow it" {
+    let .Some(map) = CollisionMap.build([]) else { assert false }
+    let q = map.query()
+    let t = disk()
+    let .Some(r) = t.start(map, mut q, rider(1000, 0, 0), Filter {}, 0) else { assert false }
+    let .Some(row) = r.advance(map, mut q, table_rules(), Input {}) else { assert false }
+    for index in [13u64, 12, 7, 10] {
+        let words = [0u32;30]
+        assert r.save(mut words)
+        words[index] = 1
+        assert t.restore(map, mut q, words, Filter {}) is .Some(_)
+        assert row.next.save(mut words)
+        words[index] = 1
+        assert t.restore(map, mut q, words, Filter {}) is .None
+    }
+}
