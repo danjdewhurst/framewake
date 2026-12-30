@@ -43,7 +43,7 @@ priv fn deck_pack(path: str) -> str needs { std.sys.Fs } fails { Problem } {
     std.enc.base64_str(data, .Standard)
 }
 
-priv fn assets3d(here: str, work: str, input: str, compiler: str) needs { std.sys.Fs } fails { Problem } {
+priv fn asset_page(here: str, compiler: str, input: str) -> str needs { std.sys.Fs } fails { Problem } {
     let .Ok(text) = try bounded("$here/page.html", 64 * 1024)?.into_str()
         else { fail Problem { message: "invalid UTF-8 in page.html" } }
     let page = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -57,9 +57,8 @@ priv fn assets3d(here: str, work: str, input: str, compiler: str) needs { std.sy
     }
     let wasm = bounded("$input/view.wasm", 16 * 1024 * 1024)?
     if !wasm_sections(wasm) { fail Problem { message: "invalid view.wasm" } }
-    let html = page.replace("@ORIGINAL@", deck_pack("$input/original.pack")?)
+    page.replace("@ORIGINAL@", deck_pack("$input/original.pack")?)
         .replace("@VISUAL@", deck_pack("$input/visual.pack")?)
         .replace("@WASM@", std.enc.base64_str(wasm, .Standard))
         .replace("@LICENSE@", escape(notices(here, "", compiler)?))
-    write("$work/deck.html", html, 0o666)?
 }

@@ -161,7 +161,8 @@ priv fn pack(args: [str]) needs { std.sys.Fs } fails { Problem } {
         if args.len != 5 || !args[4].starts_with("/") {
             fail Problem { message: "expected absolute directory with view.wasm and both packs" }
         }
-        return assets3d(args[1], args[2], args[4], args[3])?
+        let page = asset_page(args[1], args[3], args[4])?
+        return write("${args[2]}/deck.html", page, 0o666)?
     }
     if app == "gantry" {
         if args.len > 5 { fail Problem { message: "unknown viewer option" } }

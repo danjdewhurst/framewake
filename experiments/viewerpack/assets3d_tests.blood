@@ -49,31 +49,32 @@ test "assets3d rejects missing or repeated markers and bad binaries before writi
         std.sys.Fs.write("/in/view.wasm", b"\x00asm\x01\x00\x00\x00")?
         std.sys.Fs.write("/in/original.pack", fixture_pack(1))?
         std.sys.Fs.write("/in/visual.pack", fixture_pack(2))?
+        let args = ["assets3d", "/a/view", "/out", "/compiler", "/in"]
         let page = "@WASM@|@ORIGINAL@|@VISUAL@|@LICENSE@"
         for marker in ["@WASM@", "@ORIGINAL@", "@VISUAL@", "@LICENSE@"] {
             std.sys.write_text("/a/view/page.html", page.replace(marker, ""))?
-            assert (try assets3d("/a/view", "/out", "/in", "/compiler")) is .Err(_)
+            assert (try pack(args)) is .Err(_)
             std.sys.write_text("/a/view/page.html", "$page$marker")?
-            assert (try assets3d("/a/view", "/out", "/in", "/compiler")) is .Err(_)
+            assert (try pack(args)) is .Err(_)
         }
         std.sys.write_text("/a/view/page.html", "@WASM@ORIGINAL@|@VISUAL@|@LICENSE@")?
-        assert (try assets3d("/a/view", "/out", "/in", "/compiler")) is .Err(_)
+        assert (try pack(args)) is .Err(_)
         std.sys.write_text("/a/view/page.html", page)?
         std.sys.Fs.write("/in/view.wasm", b"\x00asm\x02\x00\x00\x00")?
-        assert (try assets3d("/a/view", "/out", "/in", "/compiler")) is .Err(_)
+        assert (try pack(args)) is .Err(_)
         std.sys.Fs.write("/in/view.wasm", b"\x00asm\x01\x00\x00\x00")?
         let bad = fixture_pack(2)
         bad[0] = 0
         std.sys.Fs.write("/in/visual.pack", bad)?
-        assert (try assets3d("/a/view", "/out", "/in", "/compiler")) is .Err(_)
+        assert (try pack(args)) is .Err(_)
         bad[0] = 'F'
         bad[4] = 0
         std.sys.Fs.write("/in/visual.pack", bad)?
-        assert (try assets3d("/a/view", "/out", "/in", "/compiler")) is .Err(_)
+        assert (try pack(args)) is .Err(_)
         bad[4] = 11
         bad.push(0)
         std.sys.Fs.write("/in/visual.pack", bad)?
-        assert (try assets3d("/a/view", "/out", "/in", "/compiler")) is .Err(_)
+        assert (try pack(args)) is .Err(_)
         assert !std.sys.Fs.exists("/out/deck.html")?
     }
 }
