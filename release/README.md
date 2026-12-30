@@ -41,7 +41,9 @@ The [Blood exporter](../webexport/main.blood) compares each supplied Wasm
 module byte for byte with a release build from the same workspace. Keep
 the compiler, linker and build settings the same for both steps. This
 rejects stale or damaged modules, including valid modules built from
-other sources. It trusts the local toolchain and sources. It does not run
+other sources. The exporter rejects host imports and checks the names and
+kinds of required exports against the browser bridge. It trusts the local
+toolchain and sources. It does not run
 JavaScript or instantiate Wasm. Native Blood code validates the recordings,
 example runs and asset packs. Use the independent verifier and offline
 Chrome tests to check the browser ABI, rendering and classic workers.

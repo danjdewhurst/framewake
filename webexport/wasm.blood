@@ -1,0 +1,94 @@
+namespace webexport
+
+// A release build can still have an edited bridge. Check the host contract
+// in the import and export sections before writing a page. The compiler
+// supplies the module and the browser tests exercise the call signatures.
+priv fn number(data: [u8], mut at: u64) -> u64 fails { Problem } {
+    let value = 0u64
+    let scale = 1u64
+    while at < data.len {
+        let byte = data[at]
+        at += 1
+        if scale == 1 << 28 && byte > 15 { break }
+        value += scale * (byte & 127).to_u64()
+        if byte < 128 { return value }
+        scale *= 128
+    }
+    fail Problem { message: "Invalid Wasm section integer" }
+}
+
+priv fn bridge(data: [u8], required: str) fails { Problem } {
+    let functions = Set.new<str>()
+    let memory = false
+    let pos = 8u64
+    while pos < data.len {
+        let section = data[pos]
+        pos += 1
+        let size = number(data, mut pos)?
+        if size > data.len-pos { fail Problem { message: "Truncated Wasm section" } }
+        let body = data[pos..pos+size]
+        pos += size
+        if section != 2 && section != 7 { continue }
+        let at = 0u64
+        let count = number(body, mut at)?
+        if section == 2 && count > 0 { fail Problem { message: "Offline games cannot import host functions or memory" } }
+        for _ in 0..count {
+            let n = number(body, mut at)?
+            if n >= body.len-at { fail Problem { message: "Truncated Wasm export" } }
+            let .Ok(name) = try std.text.from_utf8_slice(body[at..at+n])
+                else { fail Problem { message: "Invalid Wasm export name" } }
+            at += n
+            let kind = body[at]
+            at += 1
+            let _ = number(body, mut at)?
+            if kind == 0 { functions.insert(name.clone()) }
+            if kind == 2 && name == "memory" { memory = true }
+        }
+        if at != body.len { fail Problem { message: "Invalid Wasm section length" } }
+    }
+    if !memory { fail Problem { message: "Missing Wasm memory" } }
+    for name in required.split(" ") {
+        if !functions.contains(name) { fail Problem { message: "Missing Wasm function: $name" } }
+    }
+}
+
+priv fn required_exports(game: str) -> str fails { Problem } {
+    let names = "__wasm_call_ctors blood_alloc"
+    match game {
+        "studio" => {
+            names.push(" fw_actor fw_archive fw_clock fw_compare fw_compare_all fw_consume fw_demo fw_edit fw_ended")
+            names.push(" fw_explain fw_finish fw_frame fw_history fw_name fw_normalize fw_png fw_prepare")
+            names.push(" fw_prepare_project fw_press fw_project fw_selection fw_simulate fw_sound fw_step")
+        }
+        "firefly" => {
+            names.push(" fly_clock fly_demo fly_filter fly_new fly_open fly_paint fly_replay fly_report fly_restart")
+            names.push(" fly_save fly_seek fly_sound fly_state fly_step fly_swap fly_watch")
+        }
+        "mote" => {
+            names.push(" mote_active_rules mote_advance mote_aim mote_can_take mote_close_pair mote_diff mote_event")
+            names.push(" mote_explain mote_finish_trial mote_height mote_in_trial mote_inspect mote_lamp_count")
+            names.push(" mote_lamp_evidence mote_max_bytes mote_new mote_open mote_open_lamp_trial mote_open_pair")
+            names.push(" mote_paint mote_pair_at mote_pair_gap mote_pair_paint mote_recording_paint mote_replace_input")
+            names.push(" mote_rules mote_save mote_state mote_take_control mote_width")
+        }
+        "windpost" => {
+            names.push(" post_assets post_atlas post_brushes post_clock post_effect post_explain post_finish post_jump")
+            names.push(" post_keys post_load_assets post_load_atlas post_load_effect post_load_map post_load_route")
+            names.push(" post_map post_new post_open post_open_route post_paint post_preset post_record post_redo")
+            names.push(" post_reduce_jump post_release post_retune post_revise post_route post_rules post_sample")
+            names.push(" post_seed post_session_sound post_state post_step post_stroke post_take post_undo")
+        }
+        "tidewatch" => {
+            names.push(" tw_atlas_png tw_defaults tw_effect_wav tw_explain tw_harbour tw_icons tw_load_pack tw_open")
+            names.push(" tw_paint tw_png tw_replace_atlas tw_replace_effect tw_replay tw_route tw_sound tw_title")
+        }
+        "motion" => {
+            names.push(" motion_compare motion_inspect motion_retime motion_retry motion_set motion_truncate")
+        }
+        "ledges" => {
+            names.push(" ledge_compare ledge_recording ledge_reopen ledge_retry ledge_terrain")
+        }
+        _ => fail Problem { message: "Unknown web game" }
+    }
+    move names
+}

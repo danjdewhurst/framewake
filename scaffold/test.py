@@ -567,12 +567,29 @@ printf '%s\\n' "$@"
             web = "windpost/web" if template == "windpost" else "web"
             package, name = {"windpost": ("postweb", "windpost"), "minimal": ("moteweb", "mote"),
                              "firefly": ("firefly_web", "firefly")}[template]
-            subprocess.run(["blood", "build", package, "--target", "wasm32-unknown-unknown",
-                            "--emit", "cdylib", "--release", "-o", f"target/{name}.wasm"],
-                           cwd=project, env=env, timeout=180, check=True)
-            subprocess.run(["blood", "run", "webexport.main", "--", name],
-                           cwd=project, env=env, timeout=180, check=True)
-            self.assertIn(b"Blood 0.0.25", (project / f"target/{name}.html").read_bytes())
+            build = ["blood", "build", package, "--target", "wasm32-unknown-unknown",
+                     "--emit", "cdylib", "--release", "-o", f"target/{name}.wasm"]
+            export = ["blood", "run", "webexport.main", "--", name]
+            options = dict(cwd=project, env=env, timeout=180)
+            subprocess.run(build, check=True, **options)
+            subprocess.run(export, check=True, **options)
+            page = project / f"target/{name}.html"
+            original = page.read_bytes()
+            self.assertIn(b"Blood 0.0.25", original)
+            if template == "firefly":
+                # A fresh build can agree with the source but break the browser bridge.
+                bridge = project / "web/bridge.blood"
+                source = bridge.read_bytes()
+                try:
+                    bridge.write_bytes(source.replace(b'@export("fly_watch")', b'@export("fly_other")'))
+                    subprocess.run(build, check=True, **options)
+                    failed = subprocess.run(export, stderr=subprocess.PIPE, **options)
+                    self.assertNotEqual(failed.returncode, 0)
+                    self.assertIn(b"Missing Wasm function: fly_watch", failed.stderr)
+                    self.assertEqual(page.read_bytes(), original)
+                finally:
+                    bridge.write_bytes(source)
+                    subprocess.run(build, check=True, **options)
             if not shutil.which("node"):
                 return
             commands = [["build_test.mjs"]]

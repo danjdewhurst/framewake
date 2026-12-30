@@ -304,6 +304,9 @@ output path omits the comment that identifies a generated page.
 
 ### Repeat the two edits
 
+These commands use the Node.js builders bundled with 0.42.0. For new
+projects from this checkout, use the Blood exporter in the generated guide.
+
 Use a new directory with the verified Linux archive and
 `far-lantern.mote` and `firefly-assist.json`. These commands change only
 the two new projects. They use Bash, GNU sed and the SDL dummy drivers. Run each block in
@@ -343,9 +346,9 @@ and 127 edited boundaries.
 
 For the browser check, pause the block after recording `original.mote`.
 Follow [Share a browser game](../minimal/README.md#share-a-browser-game)
-in `my-pond/README.md`. Build `target/mote.wasm`, run `blood run webexport.main -- mote`
+in `my-pond/README.md`. Build `target/mote.wasm`, run `node web/build.mjs`
 and run `node web/parity.mjs` with Node.js 24. Keep the first page with
-`blood run webexport.main -- mote first-pond.html`. After recording `edited.mote`, rebuild
+`node web/build.mjs first-pond.html`. After recording `edited.mote`, rebuild
 the Wasm and page. Run `node web/parity.mjs` again, then
 `node web/parity.mjs original.mote`.
 
@@ -430,7 +433,7 @@ In `my-game`, [build the browser page](../starter/README.md#share-a-browser-game
 from the edited Wasm that `compare_frames` just checked.
 
 ```sh
-blood run webexport.main -- firefly
+node web/build.mjs
 ```
 
 Open `target/firefly.html` offline in Chrome. Choose **Open** and load

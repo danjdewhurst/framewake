@@ -56,6 +56,7 @@ priv fn module(work: str, game: str, entry: str) -> str
     if result.status != (.Code { code: 0 }) || data.view_of() != std.sys.Fs.read_regular_bounded(fresh, data.len())?.view_of() {
         fail Problem { message: "Rebuild $path from the current sources in release mode" }
     }
+    bridge(data.view_of(), required_exports(game)?)?
     std.enc.base64_str(data, .Standard)
 }
 

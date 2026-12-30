@@ -64,6 +64,7 @@ windpost/web/test_pack.mjs windpost/web/test_pack.mjs
 windpost/web/workshop.css windpost/web/workshop.css
 webexport/main.blood vendor/webexport/main.blood
 webexport/output.blood vendor/webexport/output.blood
+webexport/wasm.blood vendor/webexport/wasm.blood
 webexport/windpost.blood vendor/webexport/windpost.blood
 scaffold/postexport.in vendor/webexport/package.blood
 scaffold/windpost_export.in vendor/webexport/project.blood
