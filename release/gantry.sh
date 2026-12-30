@@ -8,7 +8,9 @@ if [[ $# == 1 && ( $1 == -h || $1 == --help ) ]]; then echo "$usage"; exit 0; fi
 if [[ ${1-} == -- ]]; then shift
 elif [[ ${1-} == -* ]]; then error "$usage"; fi
 [[ $# == 1 && -n $1 ]] || error "$usage"
-here=$(pwd -P)
+unset CDPATH BLOOD_CPU
+cd -P -- .
+here=$PWD
 dest=$1
 [[ $dest == /* ]] || dest="$here/$dest"
 [[ ! -e "$dest" && ! -L "$dest" ]] || error "destination already exists: $dest"
@@ -17,22 +19,23 @@ dest=$1
 # Resolve relative searches from the caller, including the empty PATH
 # entry. Keep links and .. in their original lookup order.
 search="$PATH:"
-paths=()
+PATH=
 while [[ -n $search ]]; do
     part=${search%%:*}
     search=${search#*:}
     [[ $part == /* ]] || part="$here/$part"
-    paths+=("$part")
+    PATH+="${PATH:+:}$part"
 done
-PATH=$(IFS=:; printf %s "${paths[*]}")
-if [[ -n ${TMPDIR:-} ]]; then TMPDIR=$(realpath -e -- "$TMPDIR"); fi
-unset CDPATH BLOOD_CPU
+if [[ -n ${TMPDIR:-} ]]; then
+    IFS= read -r -d '' TMPDIR < <(realpath -ez -- "$TMPDIR") || error "invalid TMPDIR"
+fi
 export LC_ALL=C BLOOD_OFFLINE=1 GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
 for command in bash git tar blood clang strip readelf sha256sum; do
     type -P "$command" >/dev/null || error "missing tool: $command"
 done
-compiler=$(realpath -e -- "$(type -P blood)")
-[[ $(blood --version) == 'blood 0.0.25 '* ]] || error "use Blood 0.0.25"
+IFS= read -r -d '' compiler < <(realpath -ez -- "$(type -P blood)") || error "missing compiler"
+version=$(blood --version) || error "cannot read Blood version"
+[[ $version == 'blood 0.0.25 '* || $version == 'blood 0.0.25' ]] || error "use Blood 0.0.25"
 cd -P -- "$(dirname -- "$0")/.."
 changes=$(git status --porcelain --untracked-files=normal)
 [[ -z $changes ]] || error "commit or set aside local changes first"
