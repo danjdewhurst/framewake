@@ -1,6 +1,8 @@
 """Run python3 -E browser_test.py /absolute/path/to/bloodrush.html offline."""
 from pathlib import Path
+import struct
 import sys
+import zlib
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -18,6 +20,89 @@ window.advance = count => {
     }
 }
 """
+
+
+def save(page):
+    with page.expect_download() as download:
+        page.locator("#saveRun").tap()
+    assert download.value.suggested_filename.endswith(".fwru")
+    return download.value.path().read_bytes()
+
+
+def choose(page, button, data):
+    with page.expect_file_chooser() as opened:
+        page.locator("#" + button).tap()
+    opened.value.set_files({"name": "test.fwru", "mimeType": "application/octet-stream", "buffer": data})
+
+
+def files(page):
+    def tap(button):
+        page.locator("#" + button).tap()
+
+    def mode(expected):
+        expect(page.locator("body")).to_have_attribute("data-mode", expected)
+
+    # A host can save valid speeds in 1 cm/s increments.
+    command = (0, 0, 0, 1, 863, 31)
+    data = struct.pack("<4s6I6i", b"FWRU", 1, 1, 60, 0, 1, 0, *command)
+    tape = data + struct.pack("<I", zlib.crc32(data))
+    mode("title")
+    tap("audio")
+    choose(page, "openRun", tape[:-1])
+    expect(page.locator("#titleNotice")).to_contain_text("Cannot open")
+    mode("title")
+
+    # A read from the title must stay cancelled after a new run starts.
+    page.evaluate("""() => {
+        const read = File.prototype.arrayBuffer
+        File.prototype.arrayBuffer = function() {
+            File.prototype.arrayBuffer = read
+            return new Promise(resolve => { window.finishRead = async () => resolve(await read.call(this)) })
+        }
+    }""")
+    choose(page, "openRun", tape)
+    expect(page.locator("#titleNotice")).to_contain_text("Reading")
+    tap("start")
+    page.evaluate("advance(1)")
+    page.keyboard.press("3")
+    tap("pause")
+    page.locator("#damage").press("ArrowRight")
+    tap("recordings")
+    mode("files")
+    page.evaluate("finishRead()")
+    original = save(page)
+    assert len(original) == 32 + 6*24
+    choose(page, "chooseRun", b"x"*864033)
+    expect(page.locator("#fileNotice")).to_contain_text("too large")
+    choose(page, "chooseRun", tape)
+    expect(page.locator("#fileBack")).to_be_focused()
+    expect(page.locator("#fileBack")).to_have_text("Cancel")
+    assert save(page) == original
+    page.keyboard.press("Escape")
+    expect(page.locator("#chooseRun")).to_be_visible()
+    choose(page, "chooseRun", tape[:-1])
+    tap("replaceRun")
+    expect(page.locator("#fileNotice")).to_contain_text("Cannot open")
+    assert save(page) == original
+    tap("fileBack")
+    mode("pause")
+    expect(page.locator("#damage")).to_have_value("26")
+    expect(page.locator("#recordings")).to_be_focused()
+    tap("recordings")
+    choose(page, "chooseRun", tape)
+    tap("replaceRun")
+    mode("pause")
+    expect(page.locator("#context")).to_have_text("Original / tick 1 / 0 pts")
+    expect(page.locator("#speedText")).to_have_text("8.63 m/s")
+    expect(page.locator("#damage")).to_have_value("31")
+    tap("resume")
+    page.evaluate("advance(1)")
+    expect(page.locator("#gun")).to_have_text("Scatter")
+    tap("pause")
+    tap("recordings")
+    # Reopening reset the old queued Rail selection. The new commands retain
+    # the file’s exact tuning and weapon.
+    assert save(page)[28:-4] == struct.pack("<6i", *command)*7
 
 
 def play(page):
@@ -73,6 +158,12 @@ def play(page):
     advance(55)
     check("end", heading="Signal lost", context="Original / tick 409 / 0 pts")
 
+    tap("recordings")
+    check("files", originalLength="409 ticks")
+    assert page.locator("#retryLength").is_hidden()
+    ended = save(page)
+    tap("fileBack")
+    check("end", heading="Signal lost")
     tap("rewind")
     check("scrub", boundary="Tick 409 / 409 · 0 HP")
     assert page.locator("#take").is_disabled()
@@ -87,6 +178,18 @@ def play(page):
     retry = "Take 02 / tick 409 / 100 pts"
     check("pause", context=retry)
 
+    tap("recordings")
+    check("files", originalLength="409 ticks", retryLength="409 ticks")
+    pair = save(page)
+    page.reload()
+    expect(page.locator("#openRun")).to_be_visible()
+    tap("audio")
+    choose(page, "openRun", pair)
+    expect(page.locator("#resume")).to_be_visible()
+    check("pause", context=retry)
+    tap("recordings")
+    assert save(page) == pair
+    tap("fileBack")
     tap("watch")
     check("watch", lane="Original", boundary="Tick 0 / 409 · 100 HP")
     assert page.locator("#take").is_hidden()
@@ -98,6 +201,11 @@ def play(page):
     check("pause", context=retry)
     tap("resume")
     check("play", lane="Take 02", hp="50", score="000100")
+    tap("pause")
+    tap("recordings")
+    choose(page, "chooseRun", ended)
+    tap("replaceRun")
+    check("end", heading="Signal lost", context="Original / tick 409 / 0 pts")
 
 
 def recover(page):
@@ -154,6 +262,10 @@ def recover(page):
     expect(page.locator("#context")).to_have_text("Take 02 / tick 6 / 0 pts")
     # Neither entering replay nor resuming it should consume the time the
     # device was unavailable. Use the keyboard on a previously focused button.
+    try_while_lost("recordings")
+    page.locator("#recordings").click()
+    try_while_lost("chooseRun")
+    page.locator("#fileBack").click()
     try_while_lost("watch")
     expect(page.locator("body")).to_have_attribute("data-mode", "pause")
     page.locator("#watch").click()
@@ -171,8 +283,8 @@ if not __debug__:
 url = Path(sys.argv[1]).as_uri()
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
-    for check, width, height in ((play, 390, 844), (recover, 1280, 720)):
-        page = browser.new_page(offline=True, has_touch=check is play, reduced_motion="no-preference",
+    for check, width, height in ((files, 740, 360), (play, 390, 844), (recover, 1280, 720)):
+        page = browser.new_page(offline=True, has_touch=check is not recover, reduced_motion="no-preference",
                                 viewport={"width": width, "height": height})
         page.set_default_timeout(10000)
         errors, requests = [], []
@@ -187,7 +299,7 @@ with sync_playwright() as playwright:
             print(page.locator("body").inner_text(), errors, requests, file=sys.stderr)
             raise
         assert not errors, errors
-        assert requests == [url], requests
+        assert requests == ([url, url] if check is play else [url]), requests
         print("Chrome", browser.version, "offline", check.__name__, "passed")
         page.close()
     browser.close()

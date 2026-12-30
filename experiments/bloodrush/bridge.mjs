@@ -54,6 +54,20 @@ export async function loadArena(encoded) {
         if (!n) throw Error("Audio clip unavailable")
         return new Int16Array(a.memory.buffer,data,n).slice()
     }
+    const maxBytes = a.rush_max_bytes()
+    if (maxBytes <= 0 || maxBytes > capacity*4) throw Error("Recording buffer too small")
+    function save() {
+        const n = a.rush_save(id,data,maxBytes)
+        if (!n) throw Error("Recording unavailable")
+        return new Uint8Array(a.memory.buffer,data,n).slice()
+    }
+    function load(bytes) {
+        if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length>maxBytes) return false
+        new Uint8Array(a.memory.buffer,data,bytes.length).set(bytes)
+        if (!a.rush_load(id,data,bytes.length)) return false
+        read()
+        return true
+    }
     // The frame buffer is scratch space. Copy both maps before the first draw.
     function steel() {
         const bytes = a.rush_steel_bytes()
@@ -74,5 +88,5 @@ export async function loadArena(encoded) {
     function scrub(t) { return Number.isInteger(t) && t>=-1 && t<=info.end && a.rush_scrub(id,t) ? read() : null }
     function branch(t) { return Number.isInteger(t) && t>=0 && t<=info.end && a.rush_branch(id,t) ? read() : null }
     reset()
-    return {info, read, reset, draw, clip, steel, step, elapsed, audioTick, watch, scrub, branch}
+    return {info, read, reset, draw, clip, steel, step, elapsed, audioTick, watch, scrub, branch, maxBytes, save, load}
 }
