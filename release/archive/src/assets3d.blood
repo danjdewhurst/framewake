@@ -4,7 +4,6 @@ namespace releasepack
 // Git export attributes must not change the converter or its reference data.
 priv fn assets3d_kit(args: [std.bytes.Bytes])
     needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError, tar.Error } {
-    if args.len() != 3 { fail Problem { message: "Expected commit, epoch and destination." } }
     let fields = words(args[0..2])?
     let commit = fields[0]
     let directory = "framewake-assets3d-experimental"
@@ -23,5 +22,5 @@ priv fn assets3d_kit(args: [std.bytes.Bytes])
     write_new(std.path.OsPath.from_str("$directory/README.md"), "$guide\nBuilt from `$commit`.\n")?
     let bundle = "$directory.tar.gz"
     write_new(std.path.OsPath.from_str(bundle), pack([directory.clone(), fields[1].clone()])?)?
-    publish(std.path.OsPath.from_bytes(args[2]), [bundle])?
+    publish(std.path.OsPath.from_bytes(args[4]), [bundle])?
 }

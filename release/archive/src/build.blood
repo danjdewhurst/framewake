@@ -1,0 +1,39 @@
+namespace releasepack
+
+// Run from the clean snapshot's target/ directory. Keep native compiler
+// settings in a child so they cannot change Wasm or generated game builds.
+priv fn native_programs(profile: str)
+    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if profile == "gantry" {
+        std.sys.Fs.create_dir_mode(GANTRY, 0o755)?
+        gantry_tools()?
+    } else if profile == "glb" || profile == "glb-viewer" {
+        std.sys.Fs.create_dir_mode(GLB, 0o755)?
+        glb_tools()?
+    } else {
+        linux_programs(is_2d(profile)?)?
+    }
+}
+
+priv fn build(args: [std.bytes.Bytes])
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError, tar.Error } {
+    if args.len() != 5 { fail Problem { message: "Expected commit, epoch, notices, profile and destination." } }
+    let profile = args[3].to_str() ?? ""
+    if profile == "assets3d" { return assets3d_kit(args)? }
+    let terminal = profile == "gantry" || profile == "glb" || profile == "glb-viewer"
+    if !terminal { let _ = is_2d(profile)? }
+    let target = std.sys.Env.var("PWD") ?? ""
+    if !target.starts_with("/") { fail Problem { message: "Expected an absolute staging path." } }
+    if profile == "glb-viewer" {
+        run_build("..", "env", ["-u", "VIEWERPACK_DB", "XDG_CACHE_HOME=$target/viewer-cache",
+            "bash", "experiments/assets3d/viewer.sh", "$target/deck.html"])?
+    }
+    let cc = "$target/../release/cc"
+    run_build(".", "env", ["BLOOD_CPU=generic", "BLOOD_DIRECT_LD=0", "BLOOD_CC=$cc",
+        "BLOOD_RELEASE_CC=$cc", "./releasepack", "--native", "--", profile.clone()])?
+    if terminal { return terminal_kit(profile, args)? }
+    let sample = tool("bash", ["../release/assist/build.sh"])?
+    if sample.is_empty() { fail Problem { message: "Empty Firefly recording." } }
+    write_new(std.path.OsPath.from_str("firefly-assist.json"), std.bytes.of_str(sample))?
+    downloads(args)?
+}
