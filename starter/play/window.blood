@@ -59,6 +59,9 @@ fn window(mut p: Player, observe: bool) -> u8 needs { desktop.Host, desktop.Obse
             return 1
         }
         if observe && !trial.devices(pass, start, desktop.Observation.device()) { return 2 }
+        if trial.first_overflow is .Some(boundary) {
+            std.sys.Stdio.eprintln("First audio overflow flight=$pass boundary=$boundary batch_ticks=${trial.overflow_batch}")
+        }
         if pass == 0 && trial.overflows != 0 {
             std.sys.Stdio.eprintln("Warm-up audio_overflows=${trial.overflows}")
             status = 1
@@ -147,6 +150,12 @@ priv fn run(mut p: Player, enabled: bool, mut track: desktop.Track, mut pixels: 
             if benchmark { std.sys.Stdio.eprintln("Benchmark audio queue failed"); return 1 }
             audio = false
             std.sys.Stdio.eprintln("Audio queue failed. Continuing without sound.")
+        }
+        // A pump covers the whole batch. Record where the queue was
+        // discarded, then report it only after the measured flight.
+        if benchmark && trial.overflows != 0 && trial.first_overflow is .None {
+            trial.first_overflow = .Some(p.flight.current().ticks())
+            trial.overflow_batch = batch
         }
         if p.redraw {
             if !scene.paint(p.flight.current(), mut pixels, p.overlay()) ||

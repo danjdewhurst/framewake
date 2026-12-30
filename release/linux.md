@@ -178,6 +178,11 @@ cannot measure display scanout. The second command counts ticks per
 presentation with the normal scheduler. Use the return code to check
 the whole run.
 
+If a completed flight discards audio, standard error reports the first
+affected batch. Use `boundary` for the simulation state at that pump and
+`batch_ticks` for the number of ticks since the previous pump.
+A later passing flight does not cancel a failure.
+
 For the SDL setup, append `--device` after `climb.json` in either
 benchmark command. Read the JSON after `data=` for each flight,
 including warm-up (0). It records the active drivers, window, renderer
