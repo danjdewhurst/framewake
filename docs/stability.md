@@ -281,8 +281,8 @@ output path omits the comment that identifies a generated page.
 ### Repeat the two edits
 
 Use a new directory with the verified Linux archive and
-`far-lantern.mote`. These commands change only the two new projects.
-They use Bash, GNU sed and the SDL dummy drivers. Run each block in
+`far-lantern.mote` and `firefly-assist.json`. These commands change only
+the two new projects. They use Bash, GNU sed and the SDL dummy drivers. Run each block in
 the same shell. Keep the original recording for comparison.
 
 ```sh
@@ -373,10 +373,33 @@ saved and reopened the edited run byte for byte. The comparison found
 no differences in status, score or actor slots at boundaries 0 through
 279. Keep the old build to replay the old course. Firefly saves inputs,
 so the edited game applies its new rules to the original file.
-Chrome replayed the longer flight. Its export omitted the final newline.
-The input sequence and the states at all 280 boundaries matched.
-Reopening the old comparison in the edited game preserved the flight.
-The warning also mentioned the smaller flight size limit. The comparison
+
+In `my-game`, [build the edited browser game](../starter/README.md#share-a-browser-game).
+
+```sh
+mkdir -p target
+BLOOD_WASM_LD="$(command -v wasm-ld)" blood build firefly_web --target wasm32-unknown-unknown --emit cdylib --release -o target/firefly.wasm
+node web/build.mjs
+```
+
+Open `target/firefly.html` offline in Chrome. Choose **Open** and load
+`longer.json`. At **Tick 279 / 279**, choose **Save**. Keep the download
+as `browser.json` in `my-game`. Try to open the original
+`firefly-assist.json`. Expect **Invalid Firefly comparison**. The picture
+and tick should stay the same. Choose **Save** again and keep the
+second file as `preserved.json` in `my-game`.
+
+```sh
+cmp browser.json preserved.json
+node -e 'const fs=require("node:fs"), read=f=>JSON.parse(fs.readFileSync(f,"utf8"))
+require("node:assert/strict").deepEqual(read("longer.json"),read("browser.json"))'
+blood run headless.main --release -- --compare-all longer.json browser.json
+```
+
+Both Chrome saves were identical. Chrome omitted the final newline in
+`longer.json`. The parsed inputs matched. The native replay matched on
+status, score and actor slots at all 280 boundaries. The warning in
+0.40.0 also mentioned the smaller flight size limit. The comparison
 limit is 8 MiB.
 
 ### Minimum Linux runtime
