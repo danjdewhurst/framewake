@@ -161,10 +161,6 @@ namespace sound;
 /// Surface struck by an impact. Each has a body tone and a higher resonance.
 @derive(Copy, std.Json)
 pub enum Material { Wood, Stone, Metal, Glass }
-[fn] sound.impact
-pub fn impact(material: Material, force: u8, seed: u64) -> Vec<i16>
-[fn] sound.jump
-pub fn jump(force: u8, seed: u64) -> Vec<i16>
 [struct] sound.Tone
 pub struct Tone
 namespace sound;
@@ -183,3 +179,7 @@ pub struct Tone {
 }
 [fn] sound.Tone.synthesize
 pub fn Tone.synthesize(t: Tone, seed: u32) -> Option<Vec<i16>>
+[fn] sound.impact
+pub fn impact(material: Material, force: u8, seed: u64) -> Vec<i16>
+[fn] sound.jump
+pub fn jump(force: u8, seed: u64) -> Vec<i16>
