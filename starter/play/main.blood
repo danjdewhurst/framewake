@@ -1,6 +1,6 @@
 namespace play
 
-priv const USAGE: str = "usage: play [--demo | --smoke | --replay FILE | --resume FILE [TICK]] [--break FILTER] [--boxes] [--record | --png]\n       play (--benchmark | --benchmark-normal) FILE"
+priv const USAGE: str = "usage: play [--demo | --smoke | --replay FILE | --resume FILE [TICK]] [--break FILTER] [--boxes] [--record | --png]\n       play (--benchmark | --benchmark-normal) FILE [--device]"
 
 @derive(Copy, Eq)
 enum Mode { Live, Demo, Replay, Resume, Smoke, Paced, Normal }
@@ -14,6 +14,7 @@ struct Options {
     mode: Mode, output: Output
     file: str = ""
     filter: Option<game.EventFilter> = .None
+    device: bool = false
     boxes: bool = false
     tick: Option<u64> = .None
 }
@@ -21,9 +22,10 @@ struct Options {
 fn options(args: [str]) -> Option<Options> {
     let n = args.len()
     if n > 0 && (args[0] == "--benchmark" || args[0] == "--benchmark-normal") {
-        if n != 2 || args[1] == "" || args[1].starts_with("--") { return .None }
+        let device = n == 3 && args[2] == "--device"
+        if (n != 2 && !device) || args[1] == "" || args[1].starts_with("--") { return .None }
         let mode = if args[0] == "--benchmark" { Mode.Paced } else { Mode.Normal }
-        return .Some(Options { mode, output: .Summary, file: args[1].clone() })
+        return .Some(Options { mode, output: .Summary, file: args[1].clone(), device })
     }
     let output = if n > 0 && args[n-1] == "--record" { Output.Record }
         else if n > 0 && args[n-1] == "--png" { Output.Png }
@@ -99,13 +101,13 @@ fn finish(p: Player, output: Output, status: u8) -> u8 needs { std.sys.Stdio } {
 
 pub fn main() -> u8 {
     provide { std.Unsafe } {
-        provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, desktop.Live } {
+        provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, desktop.Measured } {
             let .Some(opt) = options(std.os.args()) else { std.sys.Stdio.eprintln(USAGE); return 2 }
             let .Some(p) = prepare(opt) else {
                 std.sys.Stdio.eprintln("Cannot load that flight or tick")
                 return 1
             }
-            let status = if opt.output == .Png && opt.mode != .Smoke { 0u8 } else { window(mut p) }
+            let status = if opt.output == .Png && opt.mode != .Smoke { 0u8 } else { window(mut p, opt.device) }
             if opt.mode.benchmark() { return status }
             return finish(p, opt.output, status)
         }

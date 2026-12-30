@@ -143,12 +143,50 @@ void SDL_Delay(unsigned ms) {
     queued = frames >= queued ? 0 : queued - frames;
 }
 
+// A partial SDL implementation. Reading this device is optional. The
+// start of the first flight has an unknown refresh rate. Mid-flight
+// the test moves the window to another display and resizes it.
+static int resized;
+const char *SDL_GetCurrentVideoDriver(void) {
+    assert(getenv("OBSERVE") && window && renderer && texture);
+    fprintf(stderr, "device read\n");
+    return getenv("VIDEO");
+}
+
+void SDL_GetWindowSize(void *win, int *w, int *h) {
+    assert(win == &window && window);
+    *w = width * (resized ? 3 : 2);
+    *h = height * 2;
+}
+
+int SDL_GetRendererOutputSize(void *r, int *w, int *h) {
+    assert(r == &renderer && renderer);
+    *w = 1500;
+    *h = 820;
+    return resized ? 0 : -1;
+}
+
+int SDL_GetWindowDisplayIndex(void *win) {
+    assert(win == &window && window);
+    return resized;
+}
+
+typedef struct { U format; int w, h, refresh; void *data; } Display;
+int SDL_GetCurrentDisplayMode(int index, Display *mode) {
+    assert(index == resized);
+    *mode = (Display){0, 1920, 1080, resized ? 144 : 0, NULL};
+    return 0;
+}
+
 int SDL_PollEvent(Event *event) {
     int at, scan, n = 0;
     if (sscanf(events, "%d:%d,%n", &at, &scan, &n) != 2 || at != (int)frame) return 0;
     assert(n > 0);
     events += n;
-    if (scan == 512 || scan == 513) {
+    if (scan == 515) {
+        resized = 1;
+        *event = (Event){.win = {.type = 0x200, .event = 6}};
+    } else if (scan == 512 || scan == 513) {
         *event = (Event){.win = {.type = 0x200, .event = scan == 512 ? 12 : 13}};
     } else {
         assert(scan && abs(scan) < 512);

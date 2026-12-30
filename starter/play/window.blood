@@ -24,7 +24,7 @@ priv fn smoke_input(p: Player, frame: u64) -> bool needs { desktop.Host } {
     }
 }
 
-fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
+fn window(mut p: Player, observe: bool) -> u8 needs { desktop.Host, desktop.Observation, std.sys.Stdio } {
     let device = desktop.Host.open(c"Firefly", game.WIDTH, game.HEIGHT)
     if device < 0 { return 1 }
     defer desktop.Host.close()
@@ -48,6 +48,7 @@ fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
         p.rebase = !paced
         track.reset()
         let trial = Trial {}
+        let start: Option<desktop.Device> = if observe { desktop.Observation.device() } else { .None }
         if !trial.begin(p.flight.current()) || run(mut p, true, mut track, mut pixels, mut trial) != 0 {
             std.sys.Stdio.eprintln("Benchmark interrupted flight=$pass tick=${p.flight.current().ticks()}")
             return 1
@@ -57,6 +58,7 @@ fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
             std.sys.Stdio.eprintln("Incomplete benchmark flight=$pass")
             return 1
         }
+        if observe && !trial.devices(pass, start, desktop.Observation.device()) { return 2 }
         if pass == 0 && trial.overflows != 0 {
             std.sys.Stdio.eprintln("Warm-up audio_overflows=${trial.overflows}")
             status = 1
@@ -85,6 +87,7 @@ priv fn run(mut p: Player, enabled: bool, mut track: desktop.Track, mut pixels: 
         loop {
             let scan = desktop.Host.poll_game()
             if scan == 0 { break }
+            if benchmark && scan == 515 { trial.redraws += 1 }
             if !p.event(scan) { return 1 }
             if benchmark && (p.quit || p.stopped() || p.boxes) { return 1 }
             if p.hit { std.sys.Stdio.eprintln(p.trace.report_json(.Ready)) }
