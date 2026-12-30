@@ -300,7 +300,28 @@ The example loads the fall in A and retries it with one tick of grace in B.
    from A again. Buffering can retain a press for a later landing.
    It cannot grant a jump in midair.
 
-To change the input instead, choose **Move press** under **Retry original**.
+### Change the approach
+
+Leave the jump press where it is. Stop moving for one tick before it.
+
+1. Load **Example**. Go back one boundary to 11.
+2. Under **Retry original**, choose **Set input**. The form loads the
+   buttons from A at tick 11. Switch off **Right**. Check that B says
+   **None**.
+3. Choose **Run trial**. Compare the inputs at tick 11. Step forward
+   once. A lost ground contact. B is still on the platform.
+4. Play to the end. B lands at boundary 20. **Discard trial** keeps A.
+
+Enter any tick to load its original buttons. Left and Right together
+cancel horizontal movement. Jump records a new press on that tick.
+At the last boundary **Set input** appends one tick, up to 36,000.
+**Trim run** ends B at the chosen boundary. Zero keeps only the spawn.
+The trial starts from A even while you inspect B. To build on the
+result, save B and open that file as the next original.
+
+### Move the press
+
+To change the timing, choose **Move press** under **Retry original**.
 In the example, choose **Jump at 11**. The form shows **From tick** 12
 and **To tick** 11.
 Select **Run trial**. B now jumps from the ground with zero grace.
@@ -322,6 +343,8 @@ then after it. You can enter either tick yourself. A tick can contain only
 one press. If A has no press or no
 free tick, choose a different change. A rejected move leaves both runs
 in place. [The command line](#move-one-jump-press) uses the same operation.
+
+### Compare and save
 
 **Open recording** replaces the view with one verified FWMR file.
 Try a run from [your game](#record-a-live-controller) or either runner

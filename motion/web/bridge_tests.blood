@@ -49,6 +49,29 @@ test "moving a jump changes only its two input bits and replays the new run" {
     assert restored == data
 }
 
+test "input masks replay the future and a trimmed recording can grow again" {
+    let walk = framewake.Buttons { right: true }
+    let press = framewake.Buttons { jump: true }
+    let data = platform([walk, press])
+    let bytes = Vec.filled(data.len(), 99u8)
+    for mask in 0u64..8 {
+        let .Some(buttons) = framewake.Buttons.from_mask(mask) else { assert false; return }
+        assert set_input(data, 0, mask.to_u32(), mut bytes) == data.len().to_i32()
+        assert bytes == platform([buttons, press])
+    }
+    let spawn = platform([])
+    let empty = Vec.filled(spawn.len(), 99u8)
+    assert truncate(data, 0, mut empty) == spawn.len().to_i32()
+    assert empty == spawn
+    let prefix = platform([walk])
+    let one = Vec.filled(prefix.len(), 99u8)
+    assert set_input(empty, 0, 2, mut one) == prefix.len().to_i32()
+    assert one == prefix
+    assert set_input(one, 1, 4, mut bytes) == data.len().to_i32()
+    assert bytes == data
+    assert data == platform([walk, press])
+}
+
 test "a press on landing is consumed from the buffer next tick" {
     let size = framewake.Vec2 { x: 1, y: 1 }
     let .Some(map) = framewake.TileMap.new(1, 2, size, framewake.Vec2 {}, 0) else { assert false }
@@ -112,6 +135,17 @@ test "malformed, divergent or short calls never publish a partial result" {
     assert retry(data, 2, 1, mut bytes) == -1
     assert retry(bad, 0, 1, mut bytes) == -1
     assert retry(b"FWMR", 0, 1, mut bytes) == -1
+    assert set_input(b"FWMR", 0, 0, mut bytes) == -1
+    assert truncate(b"FWMR", 0, mut bytes) == -1
+    assert set_input(bad, 0, 0, mut bytes) == -1
+    assert truncate(bad, 0, mut bytes) == -1
+    assert set_input(data, 1, 7, mut bytes) == -1
+    assert truncate(data, 1, mut bytes[..data.len() - 1]) == -1
+    for mask in [8u32, 256, std.u32.MAX] { assert set_input(data, 0, mask, mut bytes) == -1 }
+    for index in [2u32, std.u32.MAX] {
+        assert set_input(data, index, 0, mut bytes) == -1
+        assert truncate(data, index, mut bytes) == -1
+    }
     for byte in bytes { assert byte == 99 }
     for word in out { assert word == 99 }
     assert check(bad, mut out[..2]) == 0

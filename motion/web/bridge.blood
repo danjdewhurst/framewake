@@ -100,6 +100,21 @@ pub fn retime(bytes: [u8], source_tick: u32, target_tick: u32, mut out: [u8]) ->
     write_trial(next, mut out)
 }
 
+@export("motion_set")
+pub fn set_input(bytes: [u8], tick: u32, mask: u32, mut out: [u8]) -> i32 {
+    let .Some(buttons) = framewake.Buttons.from_mask(mask.to_u64()) else { return -1 }
+    let .Some(source) = verified(bytes) else { return -1 }
+    let .Some(next) = source.edit_input(.Set { tick: tick.to_u64(), buttons }) else { return -1 }
+    write_trial(next, mut out)
+}
+
+@export("motion_truncate")
+pub fn truncate(bytes: [u8], boundary: u32, mut out: [u8]) -> i32 {
+    let .Some(source) = verified(bytes) else { return -1 }
+    let .Some(next) = source.edit_input(.Truncate { boundary: boundary.to_u64() }) else { return -1 }
+    write_trial(next, mut out)
+}
+
 priv fn write_trial(next: framewake.MovementRecording, mut out: [u8]) -> i32 {
     let data = next.serialize()
     if out.len < data.len() { return -1 }
