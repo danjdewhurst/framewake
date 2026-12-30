@@ -190,6 +190,13 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         new = exercise(candidate, Path(tmp))
     assert old.keys() == new.keys()
-    for command in old:
-        assert old[command] == new[command], f"Output changed for {command}"
+    for command, expected in old.items():
+        # Keep the placement and spelling of the new Windpost command
+        # exact. Every line already shown in 0.38.0 must still match.
+        if command[0] == "assets" and expected.startswith(b"Usage: framewake assets "):
+            expected = expected.replace(
+                b"\n  tidewatch pack ",
+                b"\n  windpost import-bloodsynth PACK FOLDER NAME EVENT_ID [NAME EVENT_ID ...]"
+                b"\n  tidewatch pack ", 1)
+        assert expected == new[command], f"Output changed for {command}"
     print(f"Matched {len(old)} 2D CLI requests and checked generated entry points (no builds).")
