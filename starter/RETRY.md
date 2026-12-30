@@ -82,7 +82,8 @@ must support hard links. An existing name, including a dangling symlink,
 causes an error and stays untouched. Check the exit status before using
 the result. An earlier file at that name still describes the earlier run.
 
-Use `--show` alone. It needs only Python, this script and the saved file.
+Use `python3 retry.py --show FILE` alone for a check that needs only Python,
+this script and the saved file.
 It validates both traces and recomputes the comparison before printing
 the summary. The label `Candidate` replaces the rule path. This checks
 internal consistency, including continuous positions, legal vertical
@@ -90,7 +91,23 @@ motion, event pairs, scores and terminal outcomes. It does not replay the
 course or check whether each contact was possible. It cannot authenticate
 the file or prove that a particular rule produced the traces.
 
-To check contacts against the game, [open the comparison in Firefly](README.md#compare-a-rule-in-the-browser).
+To verify the contacts against the course in a generated project, run
+
+```sh
+blood run headless.main --release -- --show target/trial.json
+```
+
+With the Linux download, use `./firefly --show FILE` without a compiler.
+Use a regular file. The command refuses a symbolic link in the final
+path component. It replays the baseline and the shared prefix with the
+original buttons. From the fork it applies the saved vertical moves to
+the trial while retaining those buttons. It checks every tick against
+the compiled course, including any baseline ticks after the trial ends.
+It prints a summary only when both complete traces and their comparison
+match. It runs no candidate rule. A match cannot identify the rule
+that made the file.
+
+You can also [open the comparison in Firefly](README.md#compare-a-rule-in-the-browser).
 The browser runs the original buttons in one WebAssembly instance.
 In a second it follows the same buttons up to the fork, then uses each
 recorded vertical move to drive the game. It restores the original button

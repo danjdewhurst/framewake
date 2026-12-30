@@ -173,6 +173,16 @@ pub fn Session.encode(s: Session) -> str {
     std.json.encode(Flight { firefly: 1, inputs: move inputs })
 }
 
+priv fn flight_input(c: u8) -> Option<Input> {
+    match c {
+        '.' => .Some(Input {}),
+        'U' => .Some(Input { up: true }),
+        'D' => .Some(Input { down: true }),
+        'B' => .Some(Input { up: true, down: true }),
+        _ => .None
+    }
+}
+
 /// Play every input before returning, even when the caller intends to rewind.
 pub fn Session.decode(text: str) -> Option<Session> {
     if text.len() > 65536 { return .None }
@@ -181,14 +191,7 @@ pub fn Session.decode(text: str) -> Option<Session> {
     let .Some(s) = Session.new() else { return .None }
     let bytes: [u8] = f.inputs
     for c in bytes {
-        let input = match c {
-            '.' => Input {},
-            'U' => Input { up: true },
-            'D' => Input { down: true },
-            'B' => Input { up: true, down: true },
-            _ => return .None
-        }
-        if !s.step(input) { return .None }
+        if !s.step(flight_input(c)?) { return .None }
     }
     .Some(move s)
 }

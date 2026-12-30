@@ -1,0 +1,138 @@
+namespace game
+
+pub const EVIDENCE_LIMIT: u64 = 8 * 1024 * 1024
+
+// Walk the generated report. Its keys are unique, so requiring every key
+// and the exact member count also rules out duplicates in the saved data.
+// Only the engine controls the depth and width of this comparison.
+priv fn matches_report(saved: std.json.DocNode, expected: std.json.Value) -> bool {
+    match expected {
+        .Object { keys, values } => {
+            if !saved.is_object() || saved.len() != keys.len() { return false }
+            for i in 0u64..keys.len() {
+                let .Some(value) = saved.get(keys.get(i)) else { return false }
+                if !matches_report(value, values.get(i)) { return false }
+            }
+            true
+        },
+        .List { items } => {
+            if !saved.is_array() || saved.len() != items.len() { return false }
+            for i in 0u64..items.len() {
+                let .Some(value) = saved.at(i) else { return false }
+                if !matches_report(value, items.get(i)) { return false }
+            }
+            true
+        },
+        .Null => saved.is_null(),
+        .Bool { value } => saved.as_bool() == .Some(value),
+        .Str { value } => saved.as_str() == .Some(value.clone()),
+        .Number { .. } => saved.as_i64() == expected.as_i64()
+    }
+}
+
+priv fn replay_report(mut g: Game, mut trace: Trace, input: Input, saved: std.json.DocNode,
+                      edited: bool) -> Option<str> {
+    if g.status() != .Playing { return .None }
+    let result = if edited {
+        // Reapply the recorded displacement with the original buttons. Never
+        // execute a rule from the local project while reading evidence.
+        let dy = saved.get("resolved")?.get("y")?.as_i64()?
+        if dy < -2 || dy > 2 { return .None }
+        trace.clear()
+        let fly = g.actor(0)?
+        let after = apply_retry(mut g, fly, input, dy.to_i32(), mut trace)
+        let (status, _) = finish_trace(mut trace, after)
+        status
+    } else { g.step_traced(input, mut trace) }
+    if result != .Ready { return .None }
+    let text = trace.report_json(result)
+    // The recorder normally writes this exact byte sequence. Only parse
+    // a second copy when the file uses a different JSON representation.
+    let encoded: [u8] = text
+    if saved.raw_bytes() != encoded {
+        let .Ok(report) = try std.json.Value.parse(text) else { return .None }
+        if !matches_report(saved, report) { return .None }
+    }
+    .Some(move text)
+}
+
+@derive(Copy)
+priv struct Heights { left: i32, right: i32 }
+
+@derive(std.Json)
+priv struct Comparison {
+    first: Option<u64> = .None
+    last: Option<u64> = .None
+    field: Option<str> = .None
+    left: Option<i32> = .None
+    right: Option<i32> = .None
+    differing: u64 = 0
+    unmatched: u64
+}
+
+priv fn outcome(g: Game) -> str {
+    let status = match g.status() { .Playing => "playing", .Lost => "lost", .Won => "won" }
+    "$status at boundary ${g.ticks()}, score ${g.score()}"
+}
+
+/// Verify both complete traces on the compiled course before showing a
+/// comparison. This establishes a possible replay, not the rule's identity.
+pub fn show_evidence(bytes: [u8]) -> Option<str> {
+    if bytes.len() > EVIDENCE_LIMIT { return .None }
+    let .Ok(doc) = try std.json.Doc.parse_bytes(bytes) else { return .None }
+    let root = doc.root()
+    if root.len() != 7 || root.get("evidence")?.as_i64()? != 1 || root.get("course")?.as_i64()? != 1 {
+        return .None
+    }
+    let flight = root.get("flight")?
+    if flight.len() != 2 || flight.get("firefly")?.as_i64()? != 1 { return .None }
+    let inputs = flight.get("inputs")?.as_str_bytes()?
+    let fork = root.get("fork")?.as_i64()?
+    let baseline = root.get("baseline")?
+    let candidate = root.get("candidate")?
+    if inputs.len() > FINISH || !baseline.is_array() || baseline.len() != inputs.len() ||
+       !candidate.is_array() || candidate.len() > inputs.len() || fork < 0 || fork.to_u64() >= candidate.len() {
+        return .None
+    }
+    let original = Game.new()?
+    let trial = Game.new()?
+    let normal = Trace.new(EVENT_LIMIT)
+    let edited = Trace.new(EVENT_LIMIT)
+    let a = baseline.elems()
+    let b = candidate.elems()
+    let scan = framewake.ReplayComparison.new<Heights>(baseline.len(), candidate.len())?
+    if !scan.observe(0, .None) { return .None }
+    for tick in 0u64..inputs.len() {
+        let input = flight_input(inputs[tick])?
+        let left = replay_report(mut original, mut normal, input, a.next(baseline)?, false)?
+        if tick >= candidate.len() { continue }
+        let right = replay_report(mut trial, mut edited, input, b.next(candidate)?, tick >= fork.to_u64())?
+        let change: Option<Heights> = .None
+        if left != right {
+            // Starting from the same boxes and buttons, the rule can change
+            // only dy. The first unequal field is always the new height.
+            change = .Some(Heights { left: normal.tick()?.after.position.y, right: edited.tick()?.after.position.y })
+        }
+        if !scan.observe(tick+1, change) { return .None }
+    }
+    if trial.ticks() < inputs.len() && trial.status() == .Playing { return .None }
+    let summary = scan.report()?
+    let facts = Comparison { unmatched: summary.unmatched_a }
+    let detail = ""
+    if summary.differences is .Some(d) {
+        if d.first <= fork.to_u64() || d.field.left == d.field.right { return .None }
+        facts.first = .Some(d.first)
+        facts.last = .Some(d.last)
+        facts.field = .Some("after.position.y")
+        facts.left = .Some(d.field.left)
+        facts.right = .Some(d.field.right)
+        facts.differing = d.count
+        detail = "\n  first change at boundary ${d.first} (after.position.y ${d.field.left} -> ${d.field.right}), last at ${d.last}"
+    }
+    let .Ok(comparison) = try std.json.Value.parse(std.json.encode(facts)) else { return .None }
+    if !matches_report(root.get("comparison")?, comparison) { return .None }
+    let text = "Baseline (fork $fork): ${outcome(original)}\nCandidate: ${outcome(trial)}"
+    text.push("\n  $fork pre-fork traces matched, trace boundaries 1..${trial.ticks()}, ")
+    text.push("${facts.differing} differing, ${facts.unmatched} unmatched baseline$detail")
+    .Some(move text)
+}

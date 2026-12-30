@@ -360,8 +360,8 @@ pages' embedded modules. It runs offline without opening a browser.
   WebAssembly replay and original bytes after failed imports.
 - Reopen both Firefly flights. Change the losing run at tick 137.
   Check the cursor, both branches and the recorded future after rejected
-  replacements. Check the assist evidence in Python and replay its two
-  event traces with the game module.
+  replacements. Replay the assist evidence in the native Firefly command
+  and WebAssembly. Compare the native summary with the Python reader.
 - Use the old Ledge lab module to produce a terrain comparison and
   a rule change. Reopen both. Verify each runner's movement bytes
   against the old writer, the current module and native `motion`.

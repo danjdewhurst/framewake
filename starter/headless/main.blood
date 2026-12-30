@@ -183,6 +183,13 @@ priv fn retry(mut source: game.Session, boundary: str, edited: bool) -> str fail
 
 priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { Problem } {
     if args.len() == 0 { return example()? }
+    if args.len() == 2 && args[0] == "--show" {
+        let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(args[1], game.EVIDENCE_LIMIT)
+            else { fail Problem { message: "expected a regular evidence file of at most 8 MiB" } }
+        let .Some(report) = game.show_evidence(bytes)
+            else { fail Problem { message: "invalid Firefly evidence for this course" } }
+        return move report
+    }
     if args.len() == 1 && args[0] == "--straight" { return straight()?.encode() }
     if args.len() == 3 && (args[0] == "--retry" || args[0] == "--baseline") {
         let source = load(args[1])?
@@ -210,7 +217,7 @@ priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { Problem } {
         let b = load(args[2])?
         return compare(a, b, args[0] == "--compare-all")?
     }
-    fail Problem { message: "usage: headless [--demo | --straight | --baseline FILE BOUNDARY | --retry FILE BOUNDARY | --audio FILE | --inspect FILE [TURN] | --compare A B | --compare-all A B | --explain FILE TICK | --previous FILE BOUNDARY FILTER | --next FILE BOUNDARY FILTER]" }
+    fail Problem { message: "usage: headless [--demo | --straight | --baseline FILE BOUNDARY | --retry FILE BOUNDARY | --show FILE | --audio FILE | --inspect FILE [TURN] | --compare A B | --compare-all A B | --explain FILE TICK | --previous FILE BOUNDARY FILTER | --next FILE BOUNDARY FILTER]" }
 }
 
 priv fn output_bytes(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
