@@ -2,23 +2,25 @@ namespace freightview
 
 /// Attach a presentation to an existing course. The caller keeps the run.
 pub fn open(run: gantry.Run, session: u64) -> Option<diorama.Stage> {
-    let stage = diorama.Stage.new(session,diorama.LANDSCAPE+7*23-1,8.8)?
     let state = [0i32;64]
     let tiles = [0i32;207]
-    if !run.snapshot(mut state,mut tiles) || !freight(mut stage.scene,stage.world,tiles) { return .None }
-    .Some(move stage)
+    if !run.snapshot(mut state,mut tiles) { return .None }
+    diorama.Stage.build(session,diorama.LANDSCAPE+7*23-1,8.8,.Freight) { f,w => freight(mut f,w,tiles) }
 }
 
 /// Project the live cursor. Call after recording a control or seeking.
 pub fn present(mut stage: diorama.Stage, run: gantry.Run, mut state: [i32]) -> bool {
     let tiles = [0i32;207]
-    if !run.snapshot(mut state,mut tiles) { return false }
-    for i in [0u32,3,8] {
-        if !stage.place(diorama.LANDSCAPE+i*7,centre(tiles,i.to_u64()*9)) { return false }
+    // The first three tiles move. The last five are collectable lamps.
+    let tiles_to_update = [0u32,3,8,15,16,17,18,19]
+    let targets = [0u32;8]
+    for i in 0u64..8 { targets[i] = diorama.LANDSCAPE+tiles_to_update[i]*7 }
+    if !stage.ready(.Freight,targets) || !run.snapshot(mut state,mut tiles) { return false }
+    for i in 0u64..3 {
+        if !stage.place(targets[i],centre(tiles,tiles_to_update[i].to_u64()*9)) { return false }
     }
     for i in 0u32..5 {
-        let lamp = stage.scene.resolve(diorama.LANDSCAPE+(15+i)*7) ?? return false
-        if !stage.scene.display(lamp,(state[1] & (1i32 << i.to_i32())) == 0) { return false }
+        if !stage.display(targets[3+i.to_u64()],(state[1] & (1i32 << i.to_i32())) == 0) { return false }
     }
     let feet = diorama.point(state,4).add(camera3d.vec(0.3,0.0,0.3))
     stage.follow(state[0],feet,camera3d.vec(2.2,0.32,0.0),.None)

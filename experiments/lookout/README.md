@@ -61,7 +61,11 @@ a live Blood run. The viewer is optional. See the two executable examples.
 Give each stage an independent nonzero session. Add the game's view
 package, [diorama](diorama/stage.blood) and its dependencies to the game
 workspace. Both games use the same `stage.frame` and `stage.pick` calls.
-They reuse a [courier](diorama/models.blood) with 15 children. A moving
+Each adapter checks its layout and required addresses before writing
+the state buffer. Passing the other game's stage preserves the last view.
+A drone selection belongs to its recorded actor. It vanishes on death,
+stays hidden for the replacement and returns on rewinding to that actor.
+The two games reuse a [courier](diorama/models.blood) with 15 children. A moving
 parent carries all the parts. A patch changes the tip of the indexed
 flag. Several materials share a block mesh. The camera centres on the
 character when a drawable narrower than 1:2 would lose the action.
@@ -138,12 +142,12 @@ matched the updated players byte for byte at these boundaries.
 
 | Workload | Frame median / p95 ms | Seek + frame median / p95 ms | Peak vertex bytes | Linear memory bytes |
 | --- | ---: | ---: | ---: | ---: |
-| Gantry at `1b1ddfd` | 0.1445 / 0.1924 | 0.2330 / 0.3475 | 633,600 | 5,177,344 |
-| Gantry with shared header | 0.1420 / 0.1782 | 0.2332 / 0.3302 | 633,600 | 5,177,344 |
-| Gantry in Lookout | 0.1838 / 0.2462 | 0.2834 / 0.3828 | 175,920 | 1,638,400 |
-| Blood Rush at `1b1ddfd` | 0.1557 / 0.2262 | 0.1982 / 0.2820 | 637,680 | 4,849,664 |
-| Blood Rush with shared header | 0.1534 / 0.2210 | 0.1992 / 0.2765 | 637,680 | 4,849,664 |
-| Blood Rush in Lookout | 0.1168 / 0.1757 | 0.1553 / 0.2313 | 109,680 | 2,424,832 |
+| Gantry at `1b1ddfd` | 0.1539 / 0.3829 | 0.2479 / 0.5210 | 633,600 | 5,177,344 |
+| Gantry with shared header | 0.1529 / 0.4035 | 0.2566 / 0.5128 | 633,600 | 5,177,344 |
+| Gantry in Lookout | 0.1888 / 0.2983 | 0.2956 / 0.4865 | 175,920 | 1,638,400 |
+| Blood Rush at `1b1ddfd` | 0.1603 / 0.1976 | 0.1971 / 0.2613 | 637,680 | 4,849,664 |
+| Blood Rush with shared header | 0.1616 / 0.2350 | 0.2003 / 0.2766 | 637,680 | 4,849,664 |
+| Blood Rush in Lookout | 0.1201 / 0.1676 | 0.1645 / 0.2347 | 109,680 | 2,424,832 |
 
 Lookout's Gantry path used more CPU time despite emitting fewer vertices.
 The Blood Rush overview has less work than the original shadow, world and
@@ -152,6 +156,13 @@ view. Linear memory includes both Gantry modules and the players' reserved
 storage. Each original player reuses a single 65,536-vertex buffer.
 Lookout reserves 8,192 vertices. The byte counts exclude JS heap, process
 overhead and GPU storage.
+
+The table uses a fresh Wasm instance for each game. The browser
+opens a new scene before releasing the previous one. A separate run
+switched from Gantry to Blood Rush, back to Gantry and then to the
+empty scene in one module. Linear memory was 2,555,904 bytes after
+one round and after eight rounds. Each previous session remained
+readable until disposal and refused reads afterwards.
 
 After preparation and a warm draw, [native tests](session_tests.blood)
 saw zero additional Blood heap allocations, bytes or buffer copies on

@@ -1,21 +1,41 @@
 namespace diorama
 
+@derive(Copy, Eq)
+pub enum Layout { Freight, Foundry }
+
+@derive(Copy)
+pub struct Drone {
+    pub position: camera3d.Vec3
+    pub first: u32
+    pub last: u32
+    pub actor: i32
+}
+
+@derive(Copy)
+priv struct Selection {
+    instance: scene3d.Instance
+    actor: Option<i32>
+}
+
 // Shared presentation for the two game packages. Device resets never
 // touch these CPU-side bindings or the games' independent recordings.
 pub struct Stage {
-    pub world: scene3d.World
-    pub scene: scene3d.Forest
+    priv world: scene3d.World
+    priv scene: scene3d.Forest
+    priv layout: Option<Layout> = .None
     priv assets: Assets
     priv radius: f64
     priv tick: i32 = 0
     priv focus: camera3d.Vec3 = v(0.0,0.0,0.0)
     priv feet: camera3d.Vec3 = v(0.0,0.0,0.0)
-    priv drone: Option<camera3d.Vec3> = .None
-    priv selected: Option<scene3d.Instance> = .None
+    priv drone: Option<Drone> = .None
+    priv selected: Option<Selection> = .None
 }
 
-pub fn Stage.new(session: u64, capacity: u32, radius: f64) -> Option<Stage> {
-    if session == 0 || !radius.is_finite() || radius <= 0.0 { return .None }
+priv fn prepare_stage(session: u64, capacity: u32, radius: f64) -> Option<Stage> {
+    // The orbit distance ranges from radius*2.22/1.4 to radius*2.22/0.5.
+    // Leave room between the target and both clip planes at every aspect.
+    if session == 0 || !radius.is_finite() || radius < 0.5 || radius > 32.0 { return .None }
     let bank = assets()?
     let d = Stage {
         world: scene3d.World.new(session,0), scene: scene3d.Forest.create(session,capacity)
@@ -26,18 +46,57 @@ pub fn Stage.new(session: u64, capacity: u32, radius: f64) -> Option<Stage> {
     .Some(move d)
 }
 
+pub fn Stage.empty(session: u64) -> Option<Stage> { prepare_stage(session,0,8.8) }
+
+/// Build privately. Once published the set of addresses stays fixed.
+pub fn Stage.build(session: u64, capacity: u32, radius: f64, layout: Layout,
+                   populate: (mut scene3d.Forest,scene3d.World) -> bool) -> Option<Stage> {
+    let d = prepare_stage(session,capacity,radius)?
+    if capacity == 0 || !populate(mut d.scene,d.world) { return .None }
+    d.layout = .Some(layout)
+    d.scene.sync(d.world,false)
+    .Some(move d)
+}
+
+/// Verify the whole set of targets before the adapter touches output or state.
+pub fn Stage.ready(d: Stage, layout: Layout, required: [u32]) -> bool {
+    if d.layout != .Some(layout) || d.scene.resolve(1) is .None { return false }
+    for address in required { if d.scene.resolve(address) is .None { return false } }
+    true
+}
+
+pub fn Stage.display(mut d: Stage, address: u32, visible: bool) -> bool {
+    let node = d.scene.resolve(address) ?? return false
+    d.scene.display(node,visible)
+}
+
+pub fn Stage.shown(d: Stage, address: u32) -> bool {
+    let node = d.scene.resolve(address) ?? return false
+    d.scene.shown(node)
+}
+
+// The games use signed 32-bit coordinates in units of 1/36000 m. Allow
+// their full extent and camera offsets while keeping sub-metre precision.
+priv fn supported(p: camera3d.Vec3) -> bool {
+    p.finite() && p.x.abs() <= 65536.0 && p.y.abs() <= 65536.0 && p.z.abs() <= 65536.0
+}
+
 pub fn Stage.place(mut d: Stage, address: u32, pos: camera3d.Vec3) -> bool {
+    if !supported(pos) { return false }
     let node = d.scene.resolve(address) ?? return false
     d.scene.transform(d.world,node,pose(pos))
 }
 
 pub fn Stage.follow(mut d: Stage, tick: i32, feet: camera3d.Vec3, offset: camera3d.Vec3,
-                    drone: Option<camera3d.Vec3>) -> bool {
+                    drone: Option<Drone>) -> bool {
+    let focus = feet.add(offset)
+    if !supported(focus) || !supported(offset) { return false }
+    if drone is .Some(bot) && (!supported(bot.position) || bot.first == 0 || bot.last < bot.first) { return false }
     if !d.place(1,feet) || !d.assets.meshes[1].update(d.assets.models[FLAG.to_u64()].key,2,[tip(tick)]) {
         return false
     }
     d.feet = feet
-    d.focus = feet.add(offset)
+    d.focus = focus
     d.drone = drone
     d.tick = tick
     d.scene.sync(d.world,false)
@@ -60,11 +119,20 @@ priv fn Stage.camera(d: Stage, aspect: f64, parallel: bool, yaw: f64) -> Option<
     camera3d.orbit(target,orbit,camera3d.Perspective { aspect,scale: 2.22,near: 0.08,far: 160.0 })
 }
 
+// The view reuses one subtree across a kill and replacement. Its scene
+// handle alone cannot identify the recorded actor occupying it.
+priv fn Stage.actor(d: Stage, h: scene3d.Instance) -> Option<i32> {
+    if d.drone is .Some(bot) && h.address() >= bot.first && h.address() <= bot.last {
+        return .Some(bot.actor)
+    }
+    .None
+}
+
 pub fn Stage.pick(mut d: Stage, aspect: f64, parallel: bool, yaw: f64, x: f64, y: f64) -> i32 {
     let camera = d.camera(aspect,parallel,yaw) ?? return -1
     let result = renderer3d.pick(d.scene,camera,d.assets.meshes,d.assets.models,x,y) ?? return -1
     if result.hit is .Some(h) {
-        d.selected = .Some(h.instance)
+        d.selected = .Some(Selection { instance: h.instance, actor: d.actor(h.instance) })
         return h.instance.address().to_i32()
     }
     d.selected = .None
@@ -74,8 +142,9 @@ pub fn Stage.pick(mut d: Stage, aspect: f64, parallel: bool, yaw: f64, x: f64, y
 pub fn Stage.frame(d: Stage, aspect: f64, parallel: bool, yaw: f64, mut out: [f32]) -> i32 {
     let camera = d.camera(aspect,parallel,yaw) ?? return -1
     let data = geometry3d.Uniforms { time: d.tick.to_f64()/60.0 }
-    if d.selected is .Some(h) {
-        if d.scene.shown(h) && d.scene.pose(h) is .Some(m) {
+    if d.selected is .Some(s) {
+        let h = s.instance
+        if d.actor(h) == s.actor && d.scene.shown(h) && d.scene.pose(h) is .Some(m) {
             data.subject = v(m.t.x,m.t.y,m.t.z)
             data.status = 1.0
         }
@@ -91,9 +160,9 @@ pub fn Stage.frame(d: Stage, aspect: f64, parallel: bool, yaw: f64, mut out: [f3
         out[26] = feet.t.z.to_f32()
         out[31] = 0.0
         if d.drone is .Some(bot) {
-            out[28] = bot.x.to_f32()
-            out[29] = bot.y.to_f32()
-            out[30] = bot.z.to_f32()
+            out[28] = bot.position.x.to_f32()
+            out[29] = bot.position.y.to_f32()
+            out[30] = bot.position.z.to_f32()
             out[31] = 1.0
         }
     }

@@ -1,20 +1,18 @@
 namespace foundryview
 
 pub fn open(session: u64) -> Option<diorama.Stage> {
-    let stage = diorama.Stage.new(session,BOT+9+6*10-1,10.5)?
-    if !foundry(mut stage.scene,stage.world) { return .None }
-    .Some(move stage)
+    diorama.Stage.build(session,BOT+9+6*10-1,10.5,.Foundry,foundry)
 }
 
 /// A developer can inspect any recorded boundary without moving the live player.
 pub fn present(mut stage: diorama.Stage, run: bloodrush.Session, tick: u64, mut state: [i32]) -> bool {
-    if !run.snapshot(tick,mut state) { return false }
+    if !stage.ready(.Foundry,[BOT]) || !run.snapshot(tick,mut state) { return false }
     let drone = diorama.point(state,17)
-    let bot = stage.scene.resolve(BOT) ?? return false
     let alive = state[16] > 0
-    if !stage.scene.display(bot,alive) || (alive && !stage.place(BOT,drone)) { return false }
+    if !stage.display(BOT,alive) || (alive && !stage.place(BOT,drone)) { return false }
     let feet = diorama.point(state,11).add(camera3d.vec(0.3,0.0,0.3))
-    stage.follow(state[0],feet,camera3d.vec(5.5,0.5,0.0),if alive { .Some(drone) } else { .None })
+    let subject = diorama.Drone { first: BOT, last: BOT+8, position: drone, actor: 1000+state[3] }
+    stage.follow(state[0],feet,camera3d.vec(5.5,0.5,0.0),if alive { .Some(subject) } else { .None })
 }
 
 priv const BOT: u32 = 22

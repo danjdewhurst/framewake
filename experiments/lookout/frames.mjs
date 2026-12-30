@@ -130,3 +130,32 @@ for (const [source,game,end] of [[1,freight,1286],[2,rush,409]]) {
         item.close?.()
     })
 }
+
+// The browser keeps the old recording live until its replacement opens.
+// Fresh-instance figures above miss this overlap and Wasm's high-water mark.
+async function switches() {
+    const {instance:{exports:a}} = await WebAssembly.instantiate(binary(root,"look"))
+    a.__wasm_call_ctors()
+    const capacity=32+8192*10, out=a.blood_alloc((capacity+64)*4,16)>>>0
+    assert(out)
+    let previous, firstRound, lastRound
+    for (let round=0;round<8;round++) {
+        for (const game of [1,2,1,0]) {
+            const next=a.look_open(game)
+            assert(next)
+            if (previous) {
+                assert(a.look_state(previous,out+capacity*4,64))
+                a.look_drop(previous)
+                assert(!a.look_state(previous,out+capacity*4,64))
+            }
+            const count=a.look_frame(next,aspect,0,.96,out,capacity)
+            assert(game ? count>0 : count===0)
+            previous=next
+        }
+        lastRound=a.memory.buffer.byteLength
+        if (round===0) firstRound=lastRound
+    }
+    a.look_drop(previous)
+    console.log("Switches Gantry / Blood Rush / Gantry / empty, linear bytes after rounds 1 and 8",firstRound,lastRound)
+}
+await switches()

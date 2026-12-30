@@ -64,3 +64,27 @@ test "a tall drawable keeps the focal plane visible and selectable with either l
         assert pick(id,aspect,parallel,0.96,0.0,0.0) > 0
     }
 }
+
+test "each adapter rejects the other game's stage before touching state or graphics" {
+    let .Some(gantry_run) = gantry.Run.new(4) else { assert false }
+    let .Some(rush_run) = bloodrush.Session.new() else { assert false }
+    let .Some(course) = freightview.open(gantry_run,12) else { assert false }
+    let .Some(arena) = foundryview.open(13) else { assert false }
+    let freight = [0i32;64]
+    let rush = [0i32;30]
+    assert freightview.present(mut course,gantry_run,mut freight)
+    assert foundryview.present(mut arena,rush_run,0,mut rush)
+    let out = Vec.filled(32+10*8192,0.0f32)
+    let original = freight
+    let saved = rush
+    let n = arena.frame(1.5,false,0.96,mut out)
+    let before = out.clone()
+    assert n > 0 && gantry_run.record(1)
+    assert !freightview.present(mut arena,gantry_run,mut freight) && freight == original
+    assert arena.frame(1.5,false,0.96,mut out) == n && out == before
+    let m = course.frame(1.5,false,0.96,mut out)
+    let after = out.clone()
+    assert m > 0 && rush_run.append(bloodrush.Command {})
+    assert !foundryview.present(mut course,rush_run,1,mut rush) && rush == saved
+    assert course.frame(1.5,false,0.96,mut out) == m && out == after
+}

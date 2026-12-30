@@ -11,7 +11,7 @@ priv struct Viewer {
 
 priv fn prepare(source: i32) -> Option<Viewer> {
     if source == 0 {
-        let stage = diorama.Stage.new(1,0,8.8)?
+        let stage = diorama.Stage.empty(1)?
         return .Some(Viewer { stage: move stage })
     }
     if source == 1 {
