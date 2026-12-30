@@ -70,6 +70,7 @@ jobs:
           BLOOD_NO_VERDICT_CACHE: "1"
         run: |
           blood pkg fetch
+          git diff --exit-code -- package.lock
           export BLOOD_OFFLINE=1
           blood check --frozen
           blood lint --frozen
