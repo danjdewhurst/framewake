@@ -73,7 +73,6 @@ At 30, 60 and 144 Hz, the pilot finishes at `(90, 225)` after 120 ticks. The exa
 <a name="inspect-a-saved-jump"></a>
 <a name="try-a-code-change-without-restarting"></a>
 <a name="tests-and-benchmarks"></a>
-<a name="roadmap"></a>
 
 ## Examples
 
@@ -89,7 +88,11 @@ At 30, 60 and 144 Hz, the pilot finishes at `(90, 225)` after 120 ticks. The exa
 | [Mote](https://framewake.ddewhurst.com/play/mote/) | Light the lanterns over the pond. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.42.0/minimal) |
 | [Motion](https://framewake.ddewhurst.com/play/motion/) | Stop moving for one tick and land the jump. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.42.0/motion) |
 
+<a name="roadmap"></a>
+
 ## Go further
+
+See the [development roadmap](docs/README.md#roadmap) for the shared 3D renderer, editor plans and 2D release checks.
 
 [Example guides](docs/play.md) · [Record a run](docs/crossing-tour.md) · [Inspect a missed jump](docs/authoring.md) · [Engine guide](docs/engine-guide.md) · [2D release checklist](docs/stability.md) · [Offline downloads](https://framewake.ddewhurst.com/releases/)
 
