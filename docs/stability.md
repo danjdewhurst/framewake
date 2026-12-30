@@ -53,15 +53,16 @@ Keep the original files and edited game sources on a failed upgrade.
 Mark a row complete only with a link to reproducible evidence. Include the
 commit or archive digest, test command, environment, result and omissions.
 An unchecked row blocks 1.0. Reopen it when a relevant change invalidates
-the evidence. Rerun the suite on the exact release candidate.
+the evidence. Rerun the suite on the exact release candidate. The
+[0.40.0 results](#evidence-so-far) below apply to that release alone.
 
-- [ ] **G1. Public API.** Inventory public declarations and capabilities in the five packages. Compile external consumers against 0.38 and the candidate. Check generated entry points, command exit codes, binary output and refusal of occupied paths. Account for every difference.
-- [ ] **G2. Migration.** Generate all three 2D games with the published 0.38 tool. Add a game change and a test to each. Apply the published upgrade steps to copies. Keep the changes, build and play the copies, exercise a vendor conflict and verify rollback. Load original files from the table, compare decoded data, round-trip canonical bytes and reject unsupported versions, malformed files and over-limit inputs without changing live state.
-- [ ] **G3. Determinism.** Use identical initial state and inputs. Run 30, 60 and 144 Hz display schedules and a stalled frame over equal elapsed time. Check debt and fractional time against each schedule's expected values. Drain debt without adding elapsed time. Require the exact expected tick count and final boundary. Compare state, random streams and ordered events with a headless reference at every boundary from start to finish, including after a seek. Cover serial and 2- and 4-worker movement, development and release, native and Wasm where supported. A missing tick fails even if the remaining observations agree.
+- [x] **G1. Public API.** Inventory public declarations and capabilities in the five packages. Compile external consumers against 0.38 and the candidate. Check generated entry points, command exit codes, binary output and refusal of occupied paths. Account for every difference.
+- [x] **G2. Migration.** Generate all three 2D games with the published 0.38 tool. Add a game change and a test to each. Apply the published upgrade steps to copies. Keep the changes, build and play the copies, exercise a vendor conflict and verify rollback. Load original files from the table, compare decoded data, round-trip canonical bytes and reject unsupported versions, malformed files and over-limit inputs without changing live state.
+- [x] **G3. Determinism.** Use identical initial state and inputs. Run 30, 60 and 144 Hz display schedules and a stalled frame over equal elapsed time. Check debt and fractional time against each schedule's expected values. Drain debt without adding elapsed time. Require the exact expected tick count and final boundary. Compare state, random streams and ordered events with a headless reference at every boundary from start to finish, including after a seek. Cover serial and 2- and 4-worker movement, development and release, native and Wasm where supported. A missing tick fails even if the remaining observations agree.
 - [x] **G4. Reversible debugging.** [Record a failed 2D jump](#windpost-jump). Identify the first unsupported tick, change one rule, replay the same controls and show the first changed field and landing. Discard and restore the original bytes, selected state and future. Test a rejected edit and a shorter recording. Label an unobserved interval unknown.
 - [x] **G5. Independent games.** [Build and replay two games](#two-games-from-the-linux-download). Two independent testers start in separate clean Linux environments with empty caches. Give them only the downloads, documented tools and instructions. Disable network access after provisioning. Each builds, changes, tests and plays a different 2D game, saves and reopens a recording and confirms the change. Cover SDL and Chrome between them. Exercise the minimum runtime versions as well as a current system. Report missing steps and retest fixes from scratch.
 - [ ] **G6. Hardware.** Meet the [frame budget](#frame-budget) below. Confirm real keyboard input, focus loss, resize, presentation and audio on the physical system. Test the same game offline in Chrome. An emulator or a dummy device cannot close this row.
-- [ ] **G7. Release.** Check, lint and run native development, release and guarded release tests for 2D. Require independently runnable 2D [scaffold](../scaffold/README.md) and [download](../release/README.md) checks and a build that can omit all 3D components. Build twice from the clean candidate, compare bytes and verify checksums, notices, links and documented launches. Resolve every reproducible blocker for the supported paths, including shared tooling failures that affect 2D. Verify public candidate downloads before promoting the same bytes.
+- [x] **G7. Release.** Check, lint and run native development, release and guarded release tests for 2D. Require independently runnable 2D [scaffold](../scaffold/README.md) and [download](../release/README.md) checks and a build that can omit all 3D components. Build twice from the clean candidate, compare bytes and verify checksums, notices, links and documented launches. Resolve every reproducible blocker for the supported paths, including shared tooling failures that affect 2D. Verify public candidate downloads before promoting the same bytes.
 
 ## Frame budget
 
@@ -94,9 +95,10 @@ other threads and driver work separately when measured.
 
 ## Evidence so far
 
-Use the [candidate check](../release/README.md#check-one-release-candidate)
-to repeat the package, 2D compatibility, migration and replay checks on
-one build. Keep its log with the source revision and archive digests.
+The [0.40.0 checks](#repeat-the-0400-checks) passed for both the full and
+2D builds at `1e72354`. Keep the [candidate check](../release/README.md#check-one-release-candidate)
+log with each new source revision and archive digest. A new candidate
+needs a new run. Physical hardware checks remain open.
 
 - [0.38 downloads](https://github.com/danjdewhurst/framewake/releases/tag/v0.38.0)
   provide a published baseline. The Linux archive has SHA-256
@@ -105,7 +107,7 @@ one build. Keep its log with the source revision and archive digests.
   The [release verifier](../release/verify.sh)
   rebuilds examples with the matching checkout. This does not establish an
   independent upgrade or a clean install at the minimum library versions.
-- **G1, partial.** The [API inventory](../release/README.md#inspect-the-2d-public-api)
+- **G1.** The [API inventory](../release/README.md#inspect-the-2d-public-api)
   checks all 290 public declarations, 34 implementations and five package
   manifests from 0.38.0. The [additions](../release/compat/additions.txt)
   cover `Clock.advance_hz`, `Replay.can_record`, `Track.pump_counted`, the
@@ -114,27 +116,29 @@ one build. Keep its log with the source revision and archive digests.
   The external consumer checks the five public
   constant values. The [command comparison](../release/README.md#compare-the-2d-command-line)
   checks 69 requests per generator, including generated entry points,
-  binary output and exit codes. Rerun both against the release candidate.
-- **G1 and G2, partial.** The [file upgrade test](../release/README.md#test-a-2d-file-upgrade)
+  binary output, exit codes and refusals on occupied paths. It ignores
+  trailing whitespace and experimental help for Skyhook and GLB.
+  The separate package check builds the generated projects.
+- **G1 and G2.** The [file upgrade test](../release/README.md#test-a-2d-file-upgrade)
   compiles a consumer of all five packages against the pinned Linux kit
   and current sources. It checks FWTL, both FWTM versions, FWMR and both
   asset profiles. Both consumers reject invalid versions, inconsistent
   lengths and over-limit data. The old value still encodes to the same
   bytes after each set of rejected candidates.
-- **G2, partial.** The [edited game upgrade](../release/README.md#upgrade-an-edited-2d-game)
+- **G2.** The [edited game upgrade](../release/README.md#upgrade-an-edited-2d-game)
   checks a Mote detour, a wider Firefly gap and a deeper Windpost
   island. Each 0.38.0 project retains the game's changes and saved data
   after a library upgrade in a sibling directory. The test covers
   conflicts, rollback and native/Wasm comparisons on Linux x86-64.
-- **G2, partial.** The [game file test](../release/README.md#reopen-historical-game-files)
+- **G2.** The [game file test](../release/README.md#reopen-historical-game-files)
   checks the 0.38.0 Mote, Firefly, Ledge lab, Crossing, Tidewatch and
   Windpost inputs with native and WebAssembly readers. It covers missing
   Mote settings, both Firefly histories, Studio undo, Windpost redo and
   asset edits. The [offline Chrome check](../release/README.md#test-the-downloads-in-chrome)
-  also passes with 0.38.0 files and a local 2D build. It uses the pages'
-  open and save controls, checks displayed results and compares downloads
-  after rejected imports. Repeat both checks with the release candidate.
-- **G3, partial.** Run `bash release/test_replay.sh` once for both
+  opened 0.38.0 files in both builds. It used the pages' open and save
+  controls, checked displayed results and compared downloads after
+  rejected imports. This covers the listed histories and selections.
+- **G3.** Run `bash release/test_replay.sh` once for both
   native movement and Firefly. The [movement test](../engine/cadence_tests.blood)
   compares the serial and parallel worlds at every boundary from 0 to 15,
   then branches at 7 and compares through 15 again. It starts with 32,771
@@ -149,9 +153,10 @@ one build. Keep its log with the source revision and archive digests.
   At boundary 7 the game restores its contact history and stream alongside
   the movement branch. Tick 7 must report Start, Stay and End in order.
   Starting fresh would report two Starts and change the damage.
-  On Linux x86-64 the test passed with two and four workers in development,
-  release and guarded release.
-- **G3, partial.** The [Firefly test](../release/README.md#compare-every-firefly-tick)
+  Each development, release and guarded release process used its own
+  serial reference. The runner set `BLOOD_THREADS` to two and four. It
+  did not count active workers or compare traces across processes.
+- **G3.** The [Firefly test](../release/README.md#compare-every-firefly-tick)
   compares a normal session with a traced one, including playback after
   a seek. On Linux x86-64 with Blood 0.0.25
   and Node.js 24.24.0, native and Wasm development and release builds
@@ -159,24 +164,27 @@ one build. Keep its log with the source revision and archive digests.
   including every boundary after a seek to 137. The test compares the
   full gameplay state, an engine random stream used for test inputs and
   ordered events. Firefly uses serial movement. The large native world
-  above covers parallel movement. Repeat both on the release candidate.
+  above covers parallel movement. Both tests check schedules before
+  the seek and advance one tick at a time after it. Node ran the Wasm
+  comparison.
 - **G4.** The [Windpost jump](#windpost-jump) passed on Linux in the
   native tools, WebAssembly and offline Chrome.
 - [Movement](movement.md), [replay](replay.md) and the
   [game generator tests](../scaffold/test.py) cover parts of the contract.
   The [engine benchmark](../bench/main.blood) measures movement. It excludes
   the window, frame presentation and audio.
-- **G7, partial.** Run `python3 -IB release/test_workspace.py` on a clean
-  checkout. At `24030f1` all 677 tests from the 36-package 2D workspace
+- **G7.** Run `python3 -IB release/test_workspace.py` on a clean
+  checkout. At `1e72354` all 694 tests from the 37-package 2D workspace
   passed in development, release and guarded release on Linux x86-64
   with Blood 0.0.25 and SDL dummy drivers. Each run covered the same test
-  IDs and cases without reusing verdicts. The [2D generator](../scaffold/README.md) builds with
-  `--2d --verify`. Run `python3 -IB scaffold/test.py --2d` to check the three
-  project templates, both asset commands and refusal of experimental
-  requests. Run [`release/test.sh --2d`](../release/README.md#build-just-the-2d-downloads)
-  for two clean builds, byte comparison, verification and rejection of
-  modified downloads without the 3D packages. Repeat these checks on the
-  release candidate and verify its public downloads before promotion.
+  IDs and cases without reusing verdicts. Both separate Firefly assist
+  tests passed in each mode. The [2D generator](../scaffold/README.md)
+  passed its five checks, including all three game templates and the
+  refusal of experimental requests. This suite skips the compatibility
+  launcher, which builds the full CLI. [The 2D release test](../release/README.md#build-just-the-2d-downloads)
+  compares two builds, checks the documentation and rejects modified
+  downloads without the 3D packages. All 12 public files matched the
+  tested full build byte for byte before and after promotion.
 - **G6, partial.** With the 0.38 `climb.json` and SDL dummy drivers,
   all three paced flights and three normal flights matched 1,201 boundaries
   each with zero dropped ticks, queue overflows, Blood heap allocations
@@ -197,24 +205,84 @@ for width in 2 4; do
 done
 ```
 
+### Repeat the 0.40.0 checks
+
+Use [commit 1e72354](https://github.com/danjdewhurst/framewake/commit/1e723547e2b92a356a6c5799118884adf624ee43)
+with the tools in the [release guide](../release/README.md#check-one-release-candidate).
+The runs used Linux x86-64, Blood 0.0.25, Clang and LLD 21.1.8,
+glibc 2.43, SDL 2.32.10 with dummy drivers, Node.js 24.24.0 and
+headless Chrome 159.0.8154.112. Set `old` to the complete, verified
+0.38.0 download directory. Choose a new directory for each build.
+
+```sh
+set -e
+export BLOOD_OFFLINE=1 BLOOD_NO_VERDICT_CACHE=1
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+python3 -IB release/test_workspace.py
+python3 -IB scaffold/test.py --2d
+bash release/test.sh --2d
+bash release/build.sh ../full
+bash release/build.sh ../another-full
+diff -r ../full ../another-full
+bash release/test_candidate.sh "$old" ../full
+bash release/build.sh --2d ../two
+bash release/build.sh --2d ../another-two
+diff -r ../two ../another-two
+bash release/test_candidate.sh --2d "$old" ../two
+```
+
+Use `sha256sum -c SHA256SUMS` from each download directory.
+Both builds of each profile matched byte for byte. The eight HTML games,
+the Mote recording and the Firefly comparison matched across profiles.
+Only the Linux archive and its entry in the manifest differed.
+For 0.40.0 the public `SHA256SUMS` file has SHA-256
+`650870695183081532e3450035e94ce66ac7e1fffe900cf7a230f29ba35582ed`.
+
+To repeat the download check, use a new directory for each pass. Run
+this from the same checkout. `curl` uses the public release URL. Compare
+all files, including the checksum list, against the trusted local build.
+
+```sh
+set -e
+check=$(mktemp -d)
+for path in ../full/*; do
+    file=${path##*/}
+    curl -fsSL "https://github.com/danjdewhurst/framewake/releases/download/v0.40.0/$file" -o "$check/$file"
+    cmp "$path" "$check/$file"
+done
+(cd "$check" && sha256sum -c SHA256SUMS)
+```
+
+| Linux x86-64 | Archive SHA-256 |
+| --- | --- |
+| [Full download](https://github.com/danjdewhurst/framewake/releases/tag/v0.40.0) | `624287df7fc06eacbf59895689eedced82f6eac9a8ffefbc5ab77593e2d7232e` |
+| Local 2D build | `982c05672cb326b71fa414ac132be198d1a7f210ceabaf55564f2c9c465764a2` |
+
+The results apply to these files. Repeat the checks before promoting a
+new build. The local 2D build is a test of the reduced package set. The
+full download includes experimental 3D tools outside the 2D commitment.
+Neither build establishes physical display, audio or input behaviour.
+
 ## Two games from the Linux download
 
-Two independent Codex testers used the [0.39.0 downloads](https://github.com/danjdewhurst/framewake/releases/tag/v0.39.0)
-in separate clean Linux x86-64 sandboxes on the same host. Each started
-with an empty build cache and the documented tools. They had no checkout
-or network access after provisioning. Both verified all 11 checksums. The
+Two independent Codex testers used the [0.40.0 files](https://github.com/danjdewhurst/framewake/releases/tag/v0.40.0)
+before publication in separate Linux x86-64 sandboxes on the same host. Each started
+with an empty build cache and the documented tools. The command-line
+sandboxes had no checkout. Both testers ran the tools and Chrome offline
+after provisioning. Both verified all 11 checksums. The
 Linux archive had SHA-256
-`24afaf8ef45ffcdae098dc86ecd292c4077caf819907170dd22719a9516c8c41`.
+`624287df7fc06eacbf59895689eedced82f6eac9a8ffefbc5ab77593e2d7232e`.
 
 The builds used Blood 0.0.25, Clang and LLD 21.1.8, glibc 2.43, SDL
-2.32.10 and Node.js 24.24.0. Both testers rebuilt the stock web game
-byte for byte. Neither found a missing build step.
+2.32.10 and Node.js 24.24.0. Both testers rebuilt their stock web game
+byte for byte. Compare the default output with the download. A custom
+output path omits the comment that identifies a generated page.
 
 ### Repeat the two edits
 
 Use a new directory with the verified Linux archive and
-`far-lantern.mote`. These commands change only the two new projects.
-They use Bash, GNU sed and the SDL dummy drivers. Run each block in
+`far-lantern.mote` and `firefly-assist.json`. These commands change only
+the two new projects. They use Bash, GNU sed and the SDL dummy drivers. Run each block in
 the same shell. Keep the original recording for comparison.
 
 ```sh
@@ -275,6 +343,20 @@ cd ../my-game
 blood test --release --guard --engine native
 blood run headless.main --release -- --straight > original.json
 sed -i 's/(150, 68, 32)/(150, 68, 48)/' game/game.blood
+cat >> game/game_tests.blood <<'BLOOD'
+
+test "widened opening lets neutral flight reach the next thorn" {
+    let .Some(g) = Game.new() else { assert false; return }
+    for _ in 0u64..144 { assert g.step(Input {}) }
+    assert g.status() == .Playing && g.ticks() == 144
+    for _ in 144u64..278 { assert g.step(Input {}) }
+    assert g.status() == .Playing && g.ticks() == 278
+    assert g.step(Input {})
+    assert g.status() == .Lost && g.ticks() == 279
+    assert !g.step(Input {})
+}
+BLOOD
+blood test --release --guard --engine native -k 'widened opening'
 blood run headless.main --release -- --inspect original.json
 blood run headless.main --release -- --straight > longer.json
 blood run play.main --release -- --replay longer.json --record > saved.json
@@ -284,19 +366,49 @@ cmp saved.json reopened.json
 blood run headless.main --release -- --compare-all longer.json reopened.json
 ```
 
-**Firefly.** All 84 stock tests passed. Widening the opening kept the
+**Firefly.** All 87 stock tests passed before the edit. After the edit,
+only the new test ran. It passed. Widening the opening kept the
 pilot alive at 144. The neutral flight ended at 279. The SDL player
 saved and reopened the edited run byte for byte. The comparison found
 no differences in status, score or actor slots at boundaries 0 through
 279. Keep the old build to replay the old course. Firefly saves inputs,
 so the edited game applies its new rules to the original file.
 
+In `my-game`, [build the edited browser game](../starter/README.md#share-a-browser-game).
+
+```sh
+mkdir -p target
+BLOOD_WASM_LD="$(command -v wasm-ld)" blood build firefly_web --target wasm32-unknown-unknown --emit cdylib --release -o target/firefly.wasm
+node web/build.mjs
+```
+
+Open `target/firefly.html` offline in Chrome. Choose **Open** and load
+`longer.json`. At **Tick 279 / 279**, choose **Save**. Keep the download
+as `browser.json` in `my-game`. Try to open the original
+`firefly-assist.json`. Expect **Invalid Firefly comparison**. The picture
+and tick should stay the same. Choose **Save** again and keep the
+second file as `preserved.json` in `my-game`.
+
+```sh
+cmp browser.json preserved.json
+node -e 'const fs=require("node:fs"), read=f=>JSON.parse(fs.readFileSync(f,"utf8"))
+require("node:assert/strict").deepEqual(read("longer.json"),read("browser.json"))'
+blood run headless.main --release -- --compare-all longer.json browser.json
+```
+
+Both Chrome saves were identical. Chrome omitted the final newline in
+`longer.json`. The parsed inputs matched. The native replay matched on
+status, score and actor slots at all 280 boundaries. The warning in
+0.40.0 also mentioned the smaller flight size limit. The comparison
+limit is 8 MiB.
+
 ### Minimum Linux runtime
 
-All 11 published programs ran with an isolated glibc 2.34 loader and
-SDL 2.0.18. The four SDL players ran with dummy drivers. The edited
-Mote and Firefly programs also ran there when built on the current
-system with the [Linux release settings](https://github.com/danjdewhurst/framewake/blob/v0.39.0/release/build.py#L53-L55).
+All 11 programs in the full kit and all 10 in the 2D build ran with an
+isolated glibc 2.34 loader and SDL 2.0.18. The four SDL players ran
+with dummy drivers. The edited Mote and Firefly programs also ran
+there when built on the current
+system with the [Linux release settings](https://github.com/danjdewhurst/framewake/blob/v0.40.0/release/test_minimum.sh#L92-L94).
 Mote's 126-tick recording, Firefly's 279-tick recording and Firefly's
 frame at 144 matched the current runtime byte for byte.
 
@@ -316,33 +428,33 @@ against that sysroot. Keep dummy video and audio enabled. Disable
 platform drivers that need newer libraries. Put `libSDL2-2.0.so.0` in
 `usr/lib/x86_64-linux-gnu` under the sysroot.
 
-From the checkout containing [the runtime test](../release/test_minimum.sh),
-set `kit` to the extracted directory with both edits. Use absolute paths.
-The test needs Bash, GCC, GNU coreutils, tar, Bubblewrap with user namespaces
-and the native build tools. It verifies the archive digest and the loaded
-library versions. It runs a fresh copy of the kit in a networkless sandbox
-and builds the edited games in temporary copies using `release/cc`.
+Run [the runtime test](../release/test_minimum.sh) from the checkout at
+`1e72354`. Use Bash, GCC, GNU coreutils, tar, Bubblewrap with user
+namespaces and the native build tools. Set `sysroot` and `downloads` to
+absolute paths. Keep `far-lantern.mote` and `firefly-assist.json` with
+the matching Linux archive. Use the first command for the
+[full 0.40.0 downloads](https://github.com/danjdewhurst/framewake/releases/tag/v0.40.0).
+For the second command set `two` to the directory of the
+[local 2D build](#repeat-the-0400-checks).
 
 ```sh
-bash release/test_minimum.sh "$sysroot" "$kit/../framewake-linux-x86_64.tar.gz" "$kit"
+bash release/test_minimum.sh --candidate \
+    624287df7fc06eacbf59895689eedced82f6eac9a8ffefbc5ab77593e2d7232e "$sysroot" "$downloads"
+bash release/test_minimum.sh --2d --candidate \
+    982c05672cb326b71fa414ac132be198d1a7f210ceabaf55564f2c9c465764a2 "$sysroot" "$two"
 ```
 
-For a clean release candidate, start with the [verified downloads](../release/README.md#check-one-release-candidate).
-Set `digest` to the trusted SHA-256 of the Linux tarball from that build.
-Pass the directory of downloads. Use `--2d` before `--candidate` for
-the 2D build. Keep the matching `far-lantern.mote` and
-`firefly-assist.json` with the archive.
-
-```sh
-bash release/test_minimum.sh --candidate "$digest" "$sysroot" "$downloads"
-```
+Use the trusted digest of each new build when you test a later candidate.
+The older three-argument form is pinned to 0.39.0. It rejects other
+archives.
 
 The candidate command creates both projects with the supplied generator.
 It moves the lantern, checks the two extra inputs against the downloaded
 recording and widens Firefly's first opening. The edited flight must end
 after 279 neutral inputs. The test also opens the saved assist and checks
 that the stock rule saves an identical flight at the same fork.
-Both commands use the same isolated runtime.
+Both commands check the archive digest and the loaded library versions.
+They use the same isolated runtime with the network disabled.
 The full kit includes an additional Skyhook command. The 2D kit must omit it.
 
 Only the programs ran with the older libraries. The compiler and Chrome
@@ -354,7 +466,7 @@ timing, audio output or hardware input.
 Run the [workshop build](../windpost/web/README.md#build), then its
 [verification commands](../windpost/web/README.md#verify). The tested
 offline HTML archive has SHA-256
-`933a33a70e0c838e8305f12cb5afb505fea3f45e40c0ab3689e86d58a8c3d36d`.
+`24aa25c4cb8d63bf08a0c5d52721cf9d1ecbfe8c088e7c22b2f22ceccae3bc8e`.
 The run used Linux x86-64, Blood 0.0.25, Node.js 24.24.0 and headless
 Chrome 159.0.8154.112. Touch input was simulated.
 
@@ -369,5 +481,6 @@ grace from three ticks to five first changes the grace field at boundary
 After discarding the change, the saved bytes and the selection at 51
 match again. The [native and Wasm comparison](../windpost/web/parity.mjs)
 also checks each pose from 51 through 60. Truncating the trial to 51
-inputs leaves boundaries 52 through 60 unknown. Repeat on the release
-candidate. This test does not measure physical input or display latency.
+inputs leaves boundaries 52 through 60 unknown. The rebuilt page
+matched the 0.40.0 download byte for byte. This test does not measure
+physical input or display latency.
