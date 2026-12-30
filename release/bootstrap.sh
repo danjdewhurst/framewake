@@ -5,17 +5,15 @@ error() { printf '%s\n' "$1" >&2; exit 2; }
 [[ $# == 2 && -n $2 ]] || exit 2
 profile=$1
 source_flags=()
-extra=()
-terminal=0
 case $profile in
-    2d) source_flags=(--2d) ;;
-    full) ;;
-    assets3d) terminal=1 ;;
-    gantry) terminal=1; extra=(sha256sum) ;;
-    glb) terminal=1; extra=(sed) ;;
-    glb-viewer) terminal=1; extra=(sed wasm-ld sha256sum timeout readlink ln) ;;
+    full|2d) extra=(wasm-ld node) ;;
+    assets3d) extra=() ;;
+    gantry) extra=(sha256sum) ;;
+    glb) extra=(sed) ;;
+    glb-viewer) extra=(sed wasm-ld sha256sum timeout readlink ln) ;;
     *) exit 2 ;;
 esac
+if [[ $profile == 2d ]]; then source_flags=(--2d); fi
 unset CDPATH BLOOD_CPU
 source "$(dirname -- "$0")/paths.sh"
 framewake_anchor_paths
@@ -26,12 +24,11 @@ dest=$2
 [[ $OSTYPE == linux* && $(uname -m) == x86_64 ]] || error "build on Linux x86-64"
 
 export LC_ALL=C BLOOD_OFFLINE=1 GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
-if (( ! terminal )); then extra=(wasm-ld node); fi
 if [[ $profile != assets3d ]]; then extra+=(strip readelf); fi
 for command in bash git tar blood clang "${extra[@]}"; do
     type -P "$command" >/dev/null || error "missing tool: $command"
 done
-if (( ! terminal )); then
+if [[ $profile == full || $profile == 2d ]]; then
     BLOOD_WASM_LD=$(type -P wasm-ld)
     export BLOOD_WASM_LD
 fi
@@ -55,35 +52,8 @@ mkdir target
 (cd release/archive && blood build releasepack.main --release --frozen \
     --db "$work/source/target/pack-db" -o "$work/source/target/releasepack")
 
-if [[ $profile == assets3d ]]; then
-    # Read the selected Git blobs directly, even with export attributes.
-    cd target
-    GIT_DIR="$git_dir" ./releasepack --assets3d -- "$commit" "$epoch" "$dest"
-    exit
-fi
-if [[ $profile == glb-viewer ]]; then
-    # The viewer builds its own importer. Keep its cache and CPU settings
-    # separate from the generic Linux binaries in the archive.
-    (
-        unset VIEWERPACK_DB
-        export XDG_CACHE_HOME="$work/viewer-cache"
-        bash experiments/assets3d/viewer.sh "$PWD/target/deck.html"
-    )
-fi
+# Only the source kit reads Git blobs. Do not redirect Git in game builds.
+if [[ $profile == assets3d ]]; then export GIT_DIR="$git_dir"; fi
 export XDG_CACHE_HOME="$work/cache"
-# Generic Linux settings change Wasm output. Keep them in the native build.
-(
-    export BLOOD_CPU=generic BLOOD_DIRECT_LD=0
-    export BLOOD_CC="$PWD/release/cc" BLOOD_RELEASE_CC="$PWD/release/cc"
-    cd target
-    if (( terminal )); then
-        ./releasepack "--$profile" -- "$commit" "$epoch" "${compiler%/*}" "$dest"
-    else
-        ./releasepack --linux -- "$profile"
-    fi
-)
-if (( ! terminal )); then
-    bash release/assist/build.sh > target/firefly-assist.json
-    cd target
-    ./releasepack --downloads -- "$commit" "$epoch" "${compiler%/*}" "$profile" "$dest"
-fi
+cd target
+./releasepack --build -- "$commit" "$epoch" "${compiler%/*}" "$profile" "$dest"

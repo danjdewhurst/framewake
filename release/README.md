@@ -28,9 +28,12 @@ bash release/build.sh target/downloads
 (cd target/downloads && sha256sum -c SHA256SUMS)
 ```
 
-Both profiles build without Python. Bash checks the tools and prepares
-the source tree. The [Blood packer](archive/src/downloads.blood) builds
-and packages the games. `python3 release/build.py` still accepts the same
+Both profiles build without Python. Bash checks the tools, anchors
+relative paths and extracts a clean Git snapshot. It builds the locked
+packer from that snapshot and removes the temporary tree on exit.
+The [Blood packer](archive/src/build.blood) selects the build stages.
+It uses GNU `env` to isolate native compiler settings from the browser
+builds. It publishes the downloads after all stages succeed. `python3 release/build.py` still accepts the same
 arguments and starts the Bash command. The independent verifier and test
 scripts need Python 3.10 or newer.
 

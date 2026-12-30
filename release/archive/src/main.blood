@@ -83,12 +83,10 @@ pub fn main() -> u8 fails { std.sys.IoError, tar.Error } {
             let command = if raw.len() >= 2 && (raw[1].to_str() ?? "") == "--" {
                 raw[0].to_str() ?? ""
             } else { "" }
-            if command == "--gantry" || command == "--glb" || command == "--glb-viewer" {
-                terminal_kit(command, raw[2..])?
-            } else if command == "--assets3d" {
-                assets3d_kit(raw[2..])?
-            } else if command == "--linux" && raw.len() == 3 {
-                linux_programs(is_2d(raw[2].to_str() ?? "")?)?
+            if command == "--build" {
+                build(raw[2..])?
+            } else if command == "--native" && raw.len() == 3 {
+                native_programs(raw[2].to_str() ?? "")?
             } else if command == "--downloads" {
                 downloads(raw[2..])?
             } else if raw.len() >= 3 && command == "--publish" {

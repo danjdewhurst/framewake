@@ -11,19 +11,17 @@ priv fn check_binary(path: str) needs { std.sys.Process } fails { Problem, std.s
 
 // Build in the private target/ directory. Run the stripped programs on
 // the checked-in examples before publishing the archive and its manifest.
-priv fn terminal_kit(command: str, args: [std.bytes.Bytes])
+priv fn terminal_kit(profile: str, args: [std.bytes.Bytes])
     needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError, tar.Error } {
-    if args.len() != 4 { fail Problem { message: "Expected commit, epoch, notices and destination." } }
+    if args.len() != 5 { fail Problem { message: "Expected commit, epoch, notices, profile and destination." } }
     let fields = words(args[0..2])?
     let commit = fields[0]
     let notices = std.path.OsPath.from_bytes(args[2])
-    let dest = std.path.OsPath.from_bytes(args[3])
-    let gantry = command == "--gantry"
+    let dest = std.path.OsPath.from_bytes(args[4])
+    let gantry = profile == "gantry"
     let directory = if gantry { GANTRY } else { GLB }
     let guide_path = if gantry { "../release/gantry.md" } else { "../release/glb.md" }
     let executables: Vec<str> = if gantry { ["yardcli", "deckcli"] } else { ["glb", "asset-preview"] }
-    std.sys.Fs.create_dir_mode(directory, 0o755)?
-    if gantry { gantry_tools()? } else { glb_tools()? }
     let archive: Vec<str> = [directory.clone(), fields[1].clone()]
     for name in executables {
         check_binary("$directory/$name")?
@@ -36,6 +34,6 @@ priv fn terminal_kit(command: str, args: [std.bytes.Bytes])
     let bundle = "$directory.tar.gz"
     write_new(std.path.OsPath.from_str(bundle), pack(archive)?)?
     let files: Vec<str> = [bundle.clone()]
-    if command == "--glb-viewer" { files.push("deck.html") }
+    if profile == "glb-viewer" { files.push("deck.html") }
     publish(dest, files)?
 }
