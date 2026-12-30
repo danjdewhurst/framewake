@@ -133,6 +133,30 @@ landing. Each window counts extra ticks. See the [limits](../route.md#binary-lay
 Rule changes replay Trial from spawn. **Undo** and **Redo** still apply
 to the map. In **Inputs**, **Swap inputs** still changes only the recording.
 
+### Isolate a missed jump
+
+On a fresh route, pause **Trial**, choose **Jump press · 51** and open
+**Inputs**. Choose **Isolate missed jump**. Windpost tries clearing
+recorded buttons and replays the trial offline. Choose **Cancel search**
+to keep the trial as it was. Changing the tick, run or editing mode
+also cancels a pending search.
+
+On the demo, eight of the first 56 inputs are cleared. The courier
+still walks off at tick 46, loses support at 50 and misses the press
+at 51 when it expires at 55. The remaining 527 inputs stay unchanged.
+Movement and later events can change. Choose **Swap inputs** to
+restore the full recording before you test a fix on the rest of the level.
+
+This action appears for an unsupported press that expired after a
+walk-off. It uses the [same search as the command line](../route.md#isolate-a-missed-jump)
+with up to 4096 attempts. It reports when the budget runs out.
+A successful edit moves the current Trial recording into the single
+**Swap inputs** slot. To keep the recording already in that slot,
+choose **Swap inputs**, then **Save → Recording**. Swap back and
+select the missed press again before starting the search. **Save →
+Offline workshop** omits the spare recording. A cancelled, rejected or
+unchanged search leaves the slot intact.
+
 ## Play and edit
 
 | Action | Control |

@@ -112,6 +112,7 @@ async function start() {
     }
 
     function refresh(remember = false) {
+        stopSearch()
         sound.quiet()
         w.resetClock()
         maps = [w.map(0), w.map(1)]
@@ -293,10 +294,11 @@ async function start() {
             jump.landing === "unknown" ? "Landing unknown" :
             jump.landing === "stayed_grounded" ? "Stayed grounded" : ""
         note.hidden = !note.textContent
+        return jump
     }
 
     function inspection() {
-        jumpTimeline()
+        showReduction(jumpTimeline())
         if (live) return
         let title, detail = "", result = ""
         if (running) title = "Pause to inspect a tick."
@@ -487,6 +489,7 @@ async function start() {
 
     function seek(at, run = side, recenter = false) {
         if (live) return
+        stopSearch()
         stop()
         cancelStroke()
         w.resetClock()
@@ -680,6 +683,66 @@ async function start() {
         } else preview()
     }
 
+    const reduceButton = $("reduceJump")
+    const reductionNote = $("reductionNote")
+    let search = null
+
+    function stopSearch(message = "") {
+        if (search) {
+            clearTimeout(search.timeout)
+            search.worker.terminate()
+            search = null
+        }
+        reduceButton.textContent = "Isolate missed jump"
+        reductionNote.textContent = message
+    }
+
+    function showReduction(jump) {
+        const eligible = tool === "inputs" && canEdit() && !live &&
+            jump?.result === "expired" && jump.support === "unsupported" &&
+            jump.walked_off_tick !== null && jump.first_unsupported_tick !== null
+        $("reduction").hidden = !eligible
+        if (!eligible || search && search.tick !== tick) stopSearch()
+        if (eligible && !reductionNote.textContent)
+            reductionNote.textContent = "Clear extra inputs through tick " + jump.resolved_tick + " and keep this miss."
+    }
+
+    reduceButton.onclick = () => {
+        if (search) return stopSearch("Search cancelled. Both runs are intact.")
+        if ($("reduction").hidden || !canEdit() || live) return
+        const route = w.route(1)
+        const failed = "Could not isolate this jump. Both runs are intact."
+        let url, worker
+        try {
+            url = URL.createObjectURL(new Blob([code], {type: "text/javascript"}))
+            worker = new Worker(url)
+        } catch {
+            return stopSearch(failed)
+        } finally {
+            if (url) URL.revokeObjectURL(url)
+        }
+        const fail = () => { if (search?.worker === worker) stopSearch(failed) }
+        search = {worker, tick, timeout: setTimeout(fail, 30000)}
+        reduceButton.textContent = "Cancel search"
+        reductionNote.textContent = "Replaying the trial with fewer inputs…"
+        worker.onerror = worker.onmessageerror = fail
+        worker.onmessage = ({data}) => {
+            if (search?.worker !== worker) return
+            if (!data || live || !canEdit() || tool !== "inputs" ||
+                search.tick !== tick || !equal(route, w.route(1))) return fail()
+            const {initial, remaining, complete, end} = data.result
+            const removed = initial - remaining
+            const limit = complete ? "" : " Reached the search limit."
+            if (!removed) return stopSearch("No inputs cleared." + limit)
+            if (!w.record(data.inputs)) return fail()
+            refresh(true)
+            stopSearch("Cleared " + removed + " of " + initial + " active inputs through tick " +
+                (end - 1) + "." + limit + " Swap inputs to undo.")
+        }
+        try { worker.postMessage({wasm: decode(module), route, tick}) }
+        catch { fail() }
+    }
+
     function changeInputs(apply) {
         if (!canEdit()) return
         cancelStroke()
@@ -836,6 +899,7 @@ async function start() {
     document.addEventListener("visibilitychange", () => { if (document.hidden) pause() })
 
     function show(id) {
+        stopSearch()
         pause()
         $(id).showModal()
     }
@@ -987,7 +1051,21 @@ async function start() {
     document.querySelector("main").hidden = false
 }
 
-start().catch(error => {
-    $("loading").textContent = "Could not load Windpost. Open an intact workshop in a browser with WebAssembly."
-    console.error(error)
-})
+// Reuse the embedded module in an isolated instance. A saved HTML page
+// contains everything the worker needs, even when opened offline.
+if (typeof document === "undefined") {
+    self.onmessage = async ({data}) => {
+        try {
+            const w = await createWorkshop(data.wasm)
+            const result = w.openRoute(data.route) && w.reduceJump(data.tick)
+            self.postMessage(result ? {result, inputs: w.keys(1)} : null)
+        } catch {
+            self.postMessage(null)
+        }
+    }
+} else {
+    start().catch(error => {
+        $("loading").textContent = "Could not load Windpost. Open an intact workshop in a browser with WebAssembly."
+        console.error(error)
+    })
+}
