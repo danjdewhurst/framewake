@@ -61,11 +61,13 @@ def test(firefly, root):
     (root / "long").write_bytes(flight.ljust(65537))
     (root / "bad-tail").write_bytes(flight.replace(b'."', b'?"'))
     (root / "truncated").write_bytes(flight.rstrip()[:-1])
+    (root / "extra").write_bytes(b'{"firefly":1,"inputs":"U","course":2}')
+    (root / "duplicate").write_bytes(b'{"firefly":1,"inputs":"D","inputs":"U"}')
     before = snapshot(root)
     for dest in ("flight", "existing", "link", "dangling", "directory"):
         assert record(dest) == 1, dest
-    for source in ("invalid", "truncated", "directory", "alias", "long", "bad-tail"):
-        assert record("rejected", source) == 1, source
+    for source in ("invalid", "truncated", "directory", "alias", "long", "bad-tail", "extra", "duplicate"):
+        assert record("rejected", source, fork="0") == 1, source
     for fork in ("-1", "144", "bad"):
         assert record("rejected", fork=fork) == 1, fork
     assert snapshot(root) == before

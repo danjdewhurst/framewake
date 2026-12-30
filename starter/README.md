@@ -164,8 +164,9 @@ opening a valid flight or reloading the page clears both old slots.
 
 ### Compare a rule in the browser
 
-[Save a comparison](RETRY.md#save-and-inspect-one-comparison) with
-`retry.py`. In the browser game, choose **Open** and select the comparison
+Save a trial with [the compiled rule](RETRY.md#save-a-trial-using-the-compiled-rule)
+or [the Python launcher](RETRY.md#save-and-inspect-one-comparison).
+In the browser game, choose **Open** and select the comparison
 JSON. The game pauses and replays both runs separately. Neither flight slot
 changes. A report that the game cannot reproduce is rejected.
 

@@ -242,6 +242,10 @@ priv fn save_trial(path: str, text: str) needs { std.sys.Fs } fails { Problem } 
 priv fn record_retry(args: [str]) needs { std.sys.Fs } fails { Problem } {
     let flight = std.sys.Fs.read_regular_bounded_nofollow(args[1], 65536)
         ?? fail Problem { message: "expected a regular flight of at most 65536 bytes" }
+    // Match the launcher’s two-field flight format. Ordinary playback
+    // can ignore unknown fields. A trial must not silently discard them.
+    let .Ok(doc) = try std.json.Doc.parse_bytes(flight) else { fail Problem { message: "invalid flight" } }
+    if doc.root().len() != 2 { fail Problem { message: "expected only firefly and inputs" } }
     let text = flight.into_str() ?? fail Problem { message: "invalid UTF-8 flight" }
     let .Some(source) = game.Session.decode(text) else { fail Problem { message: "invalid flight" } }
     let fork = std.num.parse_u64(args[2]) ?? fail Problem { message: "expected a nonnegative fork boundary" }

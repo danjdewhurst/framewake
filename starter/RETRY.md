@@ -20,7 +20,8 @@ target/headless --record-retry target/straight.json 137 target/trial.json &&
 
 The binary needs no compiler or Python to save another trial. Replace
 `target/straight.json` in the last command with any regular flight file
-up to 65,536 bytes. The final path component must not be a symbolic link.
+up to 65,536 bytes with exactly the `firefly` and `inputs` fields.
+The final path component must not be a symbolic link.
 The fork must name an input tick. The stock rule gives equal runs.
 The assist first changes the height at boundary 138 and avoids the thorn.
 
@@ -98,7 +99,7 @@ the original flight, fork, actual end and a complete array of tick reports.
 
 To check the launcher without a compiler, run `python3 -B retry_tests.py`.
 
-## Save one launcher comparison and inspect it
+## Save and inspect one comparison
 
 Choose a new file in an existing directory. From the project directory run
 
