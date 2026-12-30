@@ -163,6 +163,7 @@ verify the output independently.
 | Download | Regression test | What the restricted build exercises |
 | --- | --- | --- |
 | Full and 2D | `bash release/test.sh` and `bash release/test.sh --2d` | Compare each download set with the Python compatibility launcher's output. Check the inventory and checksums. |
+| Studio 3D | `bash release/test_studio3d.sh` | Reproduce the offline editor kit and check the extracted native and browser tools. |
 | Gantry | `bash release/test_gantry.sh` | Build the terminal kit and compare it with the compatibility launcher's output. |
 | Native GLB and optional viewer | `bash release/test_glb.sh --viewer` | Build both variants and check that adding the page leaves the native archive unchanged. |
 | Python converter source | `bash release/test_assets3d_native.sh --python-reference` | Assemble the source kit without executing the converter. Compare it with the Python reference build. |
@@ -842,6 +843,42 @@ A third adds a newline to the Firefly comparison. The last replaces
 the Mote recording with a flight that holds both vertical directions on
 the final tick. They cancel, so every recorded position and lantern bit
 stays the same. Verification must still detect the different input.
+
+## Studio 3D offline preview
+
+Build this separate experimental kit from a clean Linux x86-64 checkout.
+Use the [Gantry prerequisites](#gantry-terminal-preview), GNU findutils
+and `wasm-ld`. Provision the archive writer before going offline.
+The builder uses Blood and the existing Studio build scripts. Verification
+also requires Chrome with WebGL 2, uv and a cached Playwright package.
+Use the verifier only on a trusted local build. It runs the extracted
+program and opens the extracted page.
+
+```sh
+mkdir -p target
+bash release/studio3d.sh target/studio-preview
+uv run --offline --no-project --with playwright python -EB release/verify_studio3d.py target/studio-preview
+bash release/test_studio3d.sh
+```
+
+The test builds twice with different temporary paths and permissions.
+It compares the downloads byte for byte and checks modified archives.
+To try the kit, use an empty extraction directory.
+
+```sh
+cd target/studio-preview
+sha256sum -c SHA256SUMS &&
+    tar -xzf framewake-studio3d-experimental-linux-x86_64.tar.gz
+cd framewake-studio3d-experimental-linux-x86_64
+./studio-evidence compare example.sobs
+```
+
+Follow the [quick start](studio3d.md) in the extracted README. The
+[example project](../experiments/studio3d/example.fws) is a direct
+**Save project** from Studio's opening example. The build creates its
+native observations and converts the parcel deck from the GLB fixture.
+The offline browser check saves the example again, compares the bytes,
+opens the project and tests the converted deck.
 
 ## Gantry terminal preview
 

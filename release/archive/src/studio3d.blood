@@ -1,0 +1,26 @@
+namespace releasepack
+
+const STUDIO: str = "framewake-studio3d-experimental-linux-x86_64"
+
+priv fn studio_tools() needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    run_build(".", "bash", ["../experiments/studio3d/build.sh", "--evidence", STUDIO])?
+    std.sys.Fs.rename("editor/studio3d.html", "$STUDIO/studio3d.html")?
+    run_build("../experiments/assets3d/importer", "blood",
+        ["build", "glb.main", "--release", "-o", "../../../target/glb"])?
+    let fixtures = "../experiments/assets3d/fixtures"
+    let deck = capture(".", "./glb", ["pack", "$fixtures/original.glb"])?
+    let row = "${std.enc.hex_32(std.crypto.sha256(deck))}  original.pack\n"
+    if !text_file("$fixtures/SHA256SUMS")?.contains(row) {
+        fail Problem { message: "Wrong converted Studio deck." }
+    }
+    write_new(std.path.OsPath.from_str("$STUDIO/original.pack"), deck)?
+}
+
+// Keep the project the editor actually saved. Capture observations with
+// the same stripped executable that will ship in the archive.
+priv fn studio_examples() needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let sample = std.sys.Fs.read("../experiments/studio3d/example.fws")?
+    write_new(std.path.OsPath.from_str("$STUDIO/example.fws"), sample)?
+    let _ = capture(STUDIO, "./studio-evidence", ["capture", "example.fws", "example.sobs"])?
+    let _ = capture(STUDIO, "./studio-evidence", ["compare", "example.sobs"])?
+}
