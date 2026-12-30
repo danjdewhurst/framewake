@@ -923,6 +923,18 @@ assert.deepEqual(game.pairPixels("left", 0), a)
             self.assertEqual(native("--show", "early"), reference)
             self.assertEqual((work / "demo").read_bytes(), demo)
 
+            if sys.platform == "linux":
+                # Exercise the checkout layout and a run where either default
+                # (neutral inputs or fork 137) would change the evidence.
+                checkout = work / "checkout.json"
+                report = subprocess.check_output([
+                    "blood", "run", "starter/retry.blood", "--", "--save", checkout,
+                    "--flight", work / "demo", "--fork", "0", project / "target/rule0.blood",
+                ], cwd=HERE.parent, env=env, timeout=420)
+                self.assertEqual(checkout.read_bytes(), (work / "early").read_bytes())
+                self.assertEqual(report, reference)
+                self.assertEqual((work / "demo").read_bytes(), demo)
+
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0], *sys.argv[2:]] if TWO_D else None)
