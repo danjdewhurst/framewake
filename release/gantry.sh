@@ -39,7 +39,8 @@ version=$(blood --version) || error "cannot read Blood version"
 cd -P -- "$(dirname -- "$0")/.."
 changes=$(git status --porcelain --untracked-files=normal)
 [[ -z $changes ]] || error "commit or set aside local changes first"
-read -r commit epoch < <(git log -1 --format='%H %ct')
+revision=$(git log -1 --format='%H %ct') || error "cannot read source revision"
+read -r commit epoch <<< "$revision"
 export SOURCE_DATE_EPOCH=$epoch
 echo "Building $commit"
 

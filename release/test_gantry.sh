@@ -22,6 +22,15 @@ printf '%s\n' '#!/bin/sh' 'echo "blood 0.0.25 bad"' 'exit 1' > "$work/bad/blood"
 chmod +x "$work/bad/blood"
 if PATH="$PWD/$work/bad:$PATH" bash release/gantry.sh "$work/unused" 2>"$work/error"; then exit 1; fi
 grep -q 'cannot read Blood version' "$work/error"
+rm "$work/bad/blood"
+cat > "$work/bad/git" <<'SH'
+#!/bin/sh
+"$REAL_GIT" "$@" || exit 1
+test "$1" != log
+SH
+chmod +x "$work/bad/git"
+if REAL_GIT="$(type -P git)" PATH="$PWD/$work/bad:$PATH" bash release/gantry.sh "$work/unused" 2>"$work/error"; then exit 1; fi
+grep -q 'cannot read source revision' "$work/error"
 [[ ! -e $work/unused ]]
 
 # Command substitution would strip the newline and select the other directory.
