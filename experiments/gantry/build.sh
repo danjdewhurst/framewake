@@ -117,7 +117,7 @@ case $mode in
     --check) pages=both ;;
     *) pages=game ;;
 esac
-python3 -B pack.py "$bin" "$pages"
+run bash "$here/../viewerpack/build.sh" gantry "$bin" "$pages"
 if [[ $pages != game ]]; then
     build_host gantry-display -DGANTRY_DISPLAY_PROBE
 fi
