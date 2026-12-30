@@ -62,6 +62,12 @@ same recording in `motion.html` before creating the archive. Follow
 [Retry a missed jump](linux.md#retry-a-missed-jump) to compare the fall
 with a landing.
 
+The [sample builder](archive/src/samples.blood) runs the packaged tools
+to create the recordings, pictures and sound. For Far Lantern it creates a
+Mote project, moves the last lamp four pixels to the right and records the
+extra two ticks. It also bundles the guides, pictures and compiler notices
+for offline use. Both download profiles use the same steps.
+
 Blood records the Firefly comparison in a temporary workspace. It restores
 the game at boundary 137 and runs the bundled assist with the original
 inputs. The first change is the firefly's height at boundary 138. The
@@ -112,7 +118,7 @@ font and notices. Node.js 24 runs its optional replay and control checks.
 
 | Workflow | Python use |
 | --- | --- |
-| Stable 2D and full download sets | `release/build.py` prepares the source tree, runs the builds and generates examples. Blood writes the Linux archive, download set and checksums. Blood generates the Firefly comparison for both sets. |
+| Stable 2D and full download sets | `release/build.py` prepares the source tree and runs the builds. Blood generates the examples, guides and Firefly comparison. It writes the Linux archive, download set and checksums. |
 | Project generation | `scaffoldbuild.main` builds the generator in Blood. `scaffold/build.py` is a compatibility launcher. Some templates include Python tests. Firefly uses Python to compare two builds of its rules. |
 | Experimental viewers | [Deck](../experiments/deckview/README.md), [Jump](../experiments/jumpview/README.md) and [Skyhook](../experiments/skyview/README.md) share the Blood Rush packer in [viewerpack](../experiments/viewerpack/main.blood). Building them and the [Gantry terminal kit](#gantry-terminal-preview) needs no Python. Their independent checks and the Gantry, Instances and Render3D web packers still use Python. |
 | Asset conversion | The full CLI runs `framewake assets glb` in Blood. The standalone converter kit uses Python. The asset preview and bundle host uses Python. Regenerating the Blender fixtures uses Blender’s Python interface. |

@@ -1,0 +1,49 @@
+namespace releasepack
+
+priv fn tool(program: str, args: Vec<str>) -> str
+    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.stderr = .Inherit
+    let result = std.sys.Process.run_status(cmd)?
+    if result.status != (.Code { code: 0 }) { fail Problem { message: "Failed to run $program." } }
+    result.stdout.clone()
+}
+
+priv fn capture(directory: str, program: str, args: Vec<str>) -> Vec<u8>
+    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.cwd = directory.clone()
+    cmd.timeout_ns = 15000000000
+    // The tools write binary recordings directly to stdout.
+    let result = std.sys.run_bytes(cmd, 8 * 1024 * 1024)?
+    if result.status != (.Code { code: 0 }) || result.truncated || result.timed_out {
+        fail Problem { message: "Missing or incomplete sample from $program." }
+    }
+    move result.stdout
+}
+
+priv fn save(directory: str, name: str, program: str, args: Vec<str>)
+    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let data = capture(directory, "./$program", args)?
+    if data.is_empty() { fail Problem { message: "Empty sample from $program for $name." } }
+    write_new(std.path.OsPath.from_str("$directory/$name"), data)?
+}
+
+priv fn text_file(path: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let data = std.sys.Fs.read(path)?
+    let .Ok(source) = try std.bytes.to_str(data) else {
+        fail Problem { message: "Expected UTF-8 in $path." }
+    }
+    move source
+}
+
+priv fn copy_notices(directory: str, notices: std.path.OsPath) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_new(std.path.OsPath.from_str("$directory/LICENSE"), std.sys.Fs.read("../LICENSE")?)?
+    std.sys.Fs.create_dir_mode("$directory/blood", 0o755)?
+    for name in ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"] {
+        let data = std.sys.Fs.read_os(notices.join_str(name))?
+        write_new(std.path.OsPath.from_str("$directory/blood/$name"), data)?
+    }
+}

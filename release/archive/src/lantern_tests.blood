@@ -1,0 +1,25 @@
+namespace releasepack
+
+test "far lantern moves only the last lamp and extends the demo by two ticks" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("game", b"x: 80, y: 76\nx: 280, y: 48\npub const DEMO_TICKS: u64 = 124\n")?
+        edit_lantern("game")?
+        assert std.sys.Fs.read("game")? == b"x: 80, y: 76\nx: 284, y: 48\npub const DEMO_TICKS: u64 = 126\n"
+    }
+}
+
+test "missing or duplicate far lantern markers leave the generated game untouched" {
+    provide { std.sys.MemFs } {
+        let lamp = "x: 280, y: 48"
+        let ticks = "DEMO_TICKS: u64 = 124"
+        for source in [lamp.clone(), ticks.clone(), "$lamp $lamp $ticks", "$lamp $ticks $ticks"] {
+            std.sys.Fs.write("game", std.bytes.of_str(source))?
+            let original = std.sys.Fs.read("game")?
+            try { edit_lantern("game")?; assert false } catch {
+                Problem { message } => { assert message.contains("Expected one occurrence") },
+                _ => ?,
+            }
+            assert std.sys.Fs.read("game")? == original
+        }
+    }
+}

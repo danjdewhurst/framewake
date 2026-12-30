@@ -1,0 +1,31 @@
+namespace releasepack
+
+test "Linux guide keeps local links and omits the last 3D section only for 2D" {
+    let common = "[Tiles](../docs/tiles.md#walk)\n"
+    let extra = "\n## Experimental 3D\nJump\n"
+    let revision = "\n[Source revision v](tree/v/README.md)\n"
+    let guide = "$common$extra"
+    assert linux_guide(guide, "tree/v/", "v", true)? == "[Tiles](tiles.md#walk)\n$revision"
+    assert linux_guide(guide, "tree/v/", "v", false)? == "[Tiles](tiles.md#walk)\n$extra$revision"
+    for invalid in [common.clone(), "$guide$extra", "$guide\n## More help\n"] {
+        assert (try linux_guide(invalid, "tree/v/", "v", true)) is .Err(_)
+    }
+}
+
+test "compiler notices are copied as bytes and cannot replace existing game files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("sdk")?
+        std.sys.Fs.make_dir_all("target/game")?
+        std.sys.Fs.write("LICENSE", b"game")?
+        for file in ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"] {
+            std.sys.Fs.write("sdk/$file", b"compiler\x00\n")?
+        }
+        let sdk = std.path.OsPath.from_str("sdk")
+        copy_notices("target/game", sdk)?
+        assert std.sys.Fs.read("target/game/LICENSE")? == b"game"
+        assert std.sys.Fs.read("target/game/blood/LICENSE")? == b"compiler\x00\n"
+        std.sys.Fs.write("target/game/LICENSE", b"existing")?
+        assert (try copy_notices("target/game", sdk)) is .Err(_)
+        assert std.sys.Fs.read("target/game/LICENSE")? == b"existing"
+    }
+}

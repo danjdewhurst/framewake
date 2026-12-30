@@ -85,6 +85,8 @@ pub fn main() -> u8 fails { std.sys.IoError, tar.Error } {
             } else { "" }
             if command == "--gantry" {
                 gantry(raw[2..])?
+            } else if command == "--samples" {
+                samples(raw[2..])?
             } else if raw.len() >= 3 && command == "--publish" {
                 // Only the download names appear in the UTF-8 manifest.
                 publish(std.path.OsPath.from_bytes(raw[2]), words(raw[3..])?)?
