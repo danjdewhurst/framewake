@@ -343,9 +343,9 @@ and 127 edited boundaries.
 
 For the browser check, pause the block after recording `original.mote`.
 Follow [Share a browser game](../minimal/README.md#share-a-browser-game)
-in `my-pond/README.md`. Build `target/mote.wasm`, run `node web/build.mjs`
+in `my-pond/README.md`. Build `target/mote.wasm`, run `blood run webexport.main -- mote`
 and run `node web/parity.mjs` with Node.js 24. Keep the first page with
-`node web/build.mjs first-pond.html`. After recording `edited.mote`, rebuild
+`blood run webexport.main -- mote first-pond.html`. After recording `edited.mote`, rebuild
 the Wasm and page. Run `node web/parity.mjs` again, then
 `node web/parity.mjs original.mote`.
 
@@ -430,7 +430,7 @@ In `my-game`, [build the browser page](../starter/README.md#share-a-browser-game
 from the edited Wasm that `compare_frames` just checked.
 
 ```sh
-node web/build.mjs
+blood run webexport.main -- firefly
 ```
 
 Open `target/firefly.html` offline in Chrome. Choose **Open** and load

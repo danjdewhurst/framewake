@@ -1,0 +1,12 @@
+namespace webexport
+
+test "a missing or duplicate HTML marker fails instead of dropping an embedded asset" {
+    assert (try fill("<script></script>", "WASM", "bytes")) is .Err(_)
+    assert (try fill("@@WASM@@@@WASM@@", "WASM", "bytes")) is .Err(_)
+    assert (fill("(@@WASM@@)", "WASM", "$$&") ?? "") == "($$&)"
+}
+
+test "neither a truncated recording nor a header alone is a Motion fall" {
+    assert !fall([])
+    assert !fall(b"FWMR")
+}

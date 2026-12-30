@@ -1,12 +1,12 @@
 namespace releasepack
 
-priv fn page(entry: str, wasm: str, builder: str)
+priv fn page(entry: str, wasm: str)
     needs { std.sys.Process } fails { Problem, std.sys.IoError } {
     run_build("..", "blood", ["build", entry.clone(), "--target", "wasm32-unknown-unknown",
         "--emit", "cdylib", "--release", "-o", "target/$wasm.wasm"])?
-    let args: Vec<str> = ["$builder/build.mjs"]
+    let args: Vec<str> = [wasm.clone()]
     if wasm == "motion" { args.push("target/$LINUX/fall.fwmr") }
-    run_build("..", "node", args)?
+    run_build("..", "target/webexport", args)?
 }
 
 // Run in target/ after the native programs have been stripped. The output
@@ -25,13 +25,14 @@ priv fn downloads(args: [std.bytes.Bytes])
     copy_notices(LINUX, notices)?
     lantern()?
 
-    page("studio", "studio", "studio")?
-    page("tidewatch_web", "tidewatch", "tidewatch-web")?
-    page("firefly_web", "firefly", "starter/web")?
-    page("postweb", "windpost", "windpost/web")?
-    page("moteweb", "mote", "minimal/web")?
-    page("ledgeweb", "ledges", "ledges/web")?
-    page("motionweb", "motion", "motion/web")?
+    run_build("..", "blood", ["build", "webexport", "--release", "-o", "target/webexport"])?
+    page("studio", "studio")?
+    page("tidewatch_web", "tidewatch")?
+    page("firefly_web", "firefly")?
+    page("postweb", "windpost")?
+    page("moteweb", "mote")?
+    page("ledgeweb", "ledges")?
+    page("motionweb", "motion")?
 
     let archive: Vec<str> = [LINUX, fields[1].clone()]
     for (name, _) in programs(two_d) { archive.push(name.clone()) }

@@ -51,8 +51,8 @@ hosts the tests select packages that can run without the desktop host.
 With SDL2 2.0.18 or later in the 2.x series on Linux x86-64, the tests
 also fly an edited Mote route through all four directions with dummy drivers
 and compare the recording byte for byte with the headless demo.
-When Node.js and `wasm-ld` are on the path, the script builds all three
-browser games and verifies their embedded modules and notices. It compares
+With `wasm-ld` on the path, the script builds all three browser games
+and checks the notices. With Node.js it also verifies the embedded modules and compares
 Mote's state and pixels with the native demo at each tick. It checks that
 the recording and comparison report match across native and Wasm builds.
 It also compares Windpost with the native command-line tool.
@@ -201,8 +201,8 @@ python3 -EB experiments/assets3d/test_importer.py --framewake target/framewake
 reuse the `vendor/engine`, `vendor/draw`, `vendor/sound` and `vendor/desktop` entries.
 [minimal.txt](minimal.txt) maps Mote sources to short project paths.
 [windpost.txt](windpost.txt) lists the other Windpost files. Keep the
-workshop in `windpost/web` so it can import `studio/bundle.mjs` and include
-the root `LICENSE` in the offline page.
+workshop in `windpost/web`. Its Blood exporter reads the root `LICENSE`
+and the shared scripts in `studio`.
 
 [skyhook.txt](skyhook.txt) adds the 3D packages, game, tests and terminal
 commands to the `vendor/engine` entries. Leave the test-only browser

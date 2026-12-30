@@ -46,7 +46,7 @@ Windows. Check version support even if pointers resolve. Use
 and [WebGL 2](https://registry.khronos.org/webgl/specs/latest/2.0/)
 GLSL `#version 300 es` with explicit fragment precision. Share a restricted
 shader body and compile both variants in tests. Embed script, shaders, assets
-and Wasm as in the [existing exporter](../../tidewatch-web/build.mjs).
+and Wasm as in the [existing exporter](../../webexport/checkout.blood).
 Avoid runtime fetches. Report a missing context and rebuild resources on
 restoration. [SDL2](https://wiki.libsdl.org/SDL2/FrontPage) is zlib licensed.
 No new shader SDK is needed for this path.

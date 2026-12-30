@@ -116,7 +116,7 @@ def check_edit(page, root):
     saved = root / "copy.html"
     download(page, "exportGame", saved)
     built = root / "built.html"
-    subprocess.run(["node", "tidewatch-web/build.mjs", built, edited], timeout=15, check=True)
+    subprocess.run(["blood", "run", "webexport.main", "--", "tidewatch", built, edited], timeout=180, check=True)
     assert saved.read_bytes() == built.read_bytes()
     leave(page)
     expect(page.locator("#sound")).to_have_attribute("aria-pressed", "false")

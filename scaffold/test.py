@@ -47,7 +47,6 @@ class Scaffold(unittest.TestCase):
     def test_source_inventory(self):
         root = HERE.parent
         sources = dict(line.split() for line in (HERE / "files.txt").read_text().splitlines())
-        self.assertEqual(sources.get("studio/bundle.mjs"), "vendor/studio/bundle.mjs")
         for name in ("RETRY.md", "assist.blood.example", "retry.blood", "retry.py", "retry_tests.py"):
             self.assertEqual(sources.get("starter/" + name), name)
         for package in ("engine", "desktop", "draw", "sound"):
@@ -59,7 +58,6 @@ class Scaffold(unittest.TestCase):
                 self.assertIn(source.relative_to(root).as_posix(), sources)
 
         windpost = dict(line.split() for line in (HERE / "windpost.txt").read_text().splitlines())
-        self.assertEqual(windpost["studio/bundle.mjs"], "studio/bundle.mjs")
         self.assertEqual(windpost["LICENSE"], "LICENSE")
         for source in (root / "windpost").glob("*/*"):
             if source.suffix in {".blood", ".html", ".css", ".mjs", ".py", ".sh"}:
@@ -69,9 +67,10 @@ class Scaffold(unittest.TestCase):
         minimal = dict(line.split() for line in (HERE / "minimal.txt").read_text().splitlines())
         self.assertEqual(minimal["minimal/README.md"], "README.md")
         self.assertEqual(minimal["LICENSE"], "vendor/LICENSE")
-        for helper in ("bundle.mjs", "frames.mjs"):
-            for manifest in (minimal, sources):
-                self.assertEqual(manifest[f"studio/{helper}"], f"vendor/studio/{helper}")
+        for manifest in (minimal, sources):
+            self.assertEqual(manifest["studio/frames.mjs"], "vendor/studio/frames.mjs")
+        for manifest in (minimal, sources, windpost):
+            self.assertEqual(manifest["webexport/main.blood"], "vendor/webexport/main.blood")
         for source in (root / "minimal").glob("*/*"):
             if source.suffix in {".blood", ".html", ".css", ".mjs", ".py"}:
                 self.assertEqual(minimal.get(source.relative_to(root).as_posix()),
@@ -563,7 +562,7 @@ printf '%s\\n' "$@"
         self.assertIn(b"Original (grace=3) docked at 351.", edited)
 
     def verify_web(self, project, env, template):
-        if shutil.which("wasm-ld") and shutil.which("node"):
+        if shutil.which("wasm-ld"):
             env["BLOOD_WASM_LD"] = shutil.which("wasm-ld")
             web = "windpost/web" if template == "windpost" else "web"
             package, name = {"windpost": ("postweb", "windpost"), "minimal": ("moteweb", "mote"),
@@ -571,7 +570,12 @@ printf '%s\\n' "$@"
             subprocess.run(["blood", "build", package, "--target", "wasm32-unknown-unknown",
                             "--emit", "cdylib", "--release", "-o", f"target/{name}.wasm"],
                            cwd=project, env=env, timeout=180, check=True)
-            commands = [["build.mjs"], ["build_test.mjs"]]
+            subprocess.run(["blood", "run", "webexport.main", "--", name],
+                           cwd=project, env=env, timeout=180, check=True)
+            self.assertIn(b"Blood 0.0.25", (project / f"target/{name}.html").read_bytes())
+            if not shutil.which("node"):
+                return
+            commands = [["build_test.mjs"]]
             if template == "minimal":
                 commands.extend([["test.mjs"], ["parity.mjs"]])
             elif template == "windpost":
@@ -587,7 +591,7 @@ printf '%s\\n' "$@"
                                  *(["target/trial.json"] if os.name == "posix" else [])])
             for script, *args in commands:
                 subprocess.run(["node", f"{web}/{script}", *args], cwd=project, env=env,
-                               timeout=200 if script == "parity.mjs" else 60, check=True)
+                               timeout=200 if script in ("parity.mjs", "build_test.mjs") else 60, check=True)
 
     def verify_mote(self, project, env, desktop):
         demo = ["blood", "run", "demo.main", "--release"]

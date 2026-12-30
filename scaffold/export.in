@@ -1,0 +1,6 @@
+Package {
+    name: "webexport"
+    entry: "webexport.main"
+    deps: []
+    caps: [.Env, .Fs, .Process, .Stdio]
+}

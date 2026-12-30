@@ -1,0 +1,109 @@
+namespace webexport
+
+priv fn render(work: str, game: str, paths: [str])
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    match game {
+        "studio" => studio(work, paths)?
+        "tidewatch" => tidewatch_page(work, paths)?
+        "ledges" => ledges(work, paths)?
+        "motion" => motion(work, paths)?
+        "windpost" => workshop(work, paths)?
+        "firefly" => simple(work, game, paths, "starter/web", ".")?
+        "mote" => simple(work, game, paths, "minimal/web", ".")?
+        _ => fail Problem { message: "Unknown game: $game" }
+    }
+}
+
+priv fn studio(work: str, paths: [str])
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let doc = if paths.len == 0 { crossing.Document.demo() } else {
+        let bytes = std.sys.Fs.read_regular_bounded(paths[0], 262144)?
+        crossing.Document.decode(bytes.to_str() ?? "")
+    }
+    let .Some(scene) = doc else { fail Problem { message: "Invalid Crossing recording" } }
+    let recording = scene.encode() ?? fail Problem { message: "Cannot save recording" }
+    let wasm = module(work, "studio", "studio")?
+    let credits = notices(".")?
+    let player = shell("studio", ("player", "player"), credits)?
+    let template = fill(player, "SCRIPT", scripts("studio", ["engine", "effects", "runtime", "player"])?)?
+    let html = fill(fill(template, "ENGINE", wasm)?, "DOCUMENT", std.enc.base64_str(recording, .Standard))?
+    let crossing_page = prepare(work, "crossing", html, paths[std.num.min(1u64, paths.len)..])?
+    if paths.len == 0 {
+        let editor = shell("studio", ("editor", "editor"), credits)?
+        let code = scripts("studio", ["engine", "effects", "runtime", "project", "tracks", "movement", "inspector", "scene", "inputs", "editor"])?
+        let page = fill(fill(editor, "ENGINE", wasm)?, "TEMPLATE", std.enc.base64_str(template, .Standard))?
+        publish(prepare(work, "framewake", fill(page, "SCRIPT", code)?, [])?)?
+    }
+    publish(crossing_page)?
+}
+
+priv fn tidewatch_page(work: str, paths: [str])
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let art = ""
+    if paths.len == 2 {
+        let bytes = std.sys.Fs.read_regular_bounded(paths[1], tidewatch.MAX_PACK_BYTES)?
+        let pack = tidewatch.Assets.decode(bytes) ?? fail Problem { message: "Invalid Tidewatch pack" }
+        art = std.enc.base64_str(pack.encode(), .Standard)
+    }
+    for district in 0u64..5 {
+        let orders = tidewatch.route(district) ?? fail Problem { message: "Missing demo" }
+        let v = tidewatch.Voyage { district, orders }
+        let board = v.play(v.orders.len()) ?? fail Problem { message: "Invalid demo" }
+        if board.status() != 1 { fail Problem { message: "Unfinished demo" } }
+    }
+    let wasm = module(work, "tidewatch", "tidewatch_web")?
+    let dir = "tidewatch-web"
+    let page = shell(dir, ("game", "game"), notices(".")?)?
+    // page.mjs itself names the placeholders. Insert it after filling the shell.
+    let code = scripts(dir, ["engine", "page", "workshop", "turns", "game"])?
+    let template = fill(page, "SCRIPT", code)?
+    let html = fill(fill(page, "WASM", wasm)?, "ART", art)?
+    html = fill(fill(html, "TEMPLATE", std.enc.base64_str(template, .Standard))?, "SCRIPT", code)?
+    publish(prepare(work, "tidewatch", html, paths[..std.num.min(1u64, paths.len)])?)?
+}
+
+priv fn ledges(work: str, paths: [str])
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let same = ledgetrial.experiment(12, 12) ?? fail Problem { message: "Invalid landing" }
+    let changed = ledgetrial.experiment(13, 12) ?? fail Problem { message: "Invalid trial" }
+    let terrain = changed.terrain()
+    if same.first_difference is .Some(_) || changed.trial.traces()[12].jump != .Press ||
+        terrain.len() < 4 || terrain[..4] != b"FWTM" { fail Problem { message: "Unexpected ledge trial" } }
+    let wasm = module(work, "ledges", "ledgeweb")?
+    let dir = "ledges/web"
+    let page = shell(dir, ("index", "lab"), notices(".")?)?
+    let html = fill(fill(page, "WASM", wasm)?, "SCRIPT", scripts(dir, ["engine", "scene", "lab"])?)?
+    publish(prepare(work, "ledges", html, paths)?)?
+}
+
+priv fn fall(bytes: [u8]) -> bool {
+    let .Verified { recording } = framewake.MovementRecording.verify(bytes) else { return false }
+    let rules = recording.rules()
+    rules.grace = 1
+    let .Some(trial) = recording.retry(rules) else { return false }
+    let a = recording.run()
+    let b = trial.run()
+    let jumps = a.compare_jumps(b)
+    let .Some(jump) = jumps.first_difference else { return false }
+    let .Some(diff) = a.compare(b).differences else { return false }
+    a.poses().len == 21 && a.poses()[20].at.y == 55 && b.poses()[20].at.y == 10 &&
+        jumps.different_ticks == 1 && jump.tick == 12 && jump.b == .Press &&
+        diff.first == 12 && diff.field == .Grace && diff.count == 9
+}
+
+priv fn motion(work: str, paths: [str])
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    if paths.len == 0 { fail Problem { message: "Expected fall.fwmr" } }
+    let sample = std.sys.Fs.read_regular_bounded(paths[0], 1132721)?
+    if !fall(sample) { fail Problem { message: "Use the fall saved by motion --record" } }
+    let wasm = module(work, "motion", "motionweb")?
+    let dir = "motion/web"
+    let page = shell(dir, ("index", "motion"), notices(".")?)?
+    let engine = scripts(dir, ["engine", "worker"])?
+    let worker = "\"use strict\"\n"
+    worker.push(engine.replace("\nexport async function createMotion(", "\nasync function createMotion("))
+    if worker.contains("\nexport ") || worker.contains("\nimport ") { fail Problem { message: "Invalid classic worker" } }
+    let html = fill(fill(page, "WASM", wasm)?, "SAMPLE", std.enc.base64_str(sample, .Standard))?
+    html = fill(fill(html, "WORKER", worker)?, "SCRIPT", scripts(dir, ["scene", "motion"])?)?
+    publish(prepare(work, "motion", html, paths[1..])?)?
+}

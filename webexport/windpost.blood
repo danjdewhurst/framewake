@@ -1,0 +1,24 @@
+namespace webexport
+
+priv fn workshop(work: str, paths: [str])
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let assets = "null"
+    if paths.len == 2 {
+        let bytes = std.sys.Fs.read_regular_bounded(paths[1], postscene.MAX_PACK_BYTES)?
+        if postscene.Assets.decode(bytes) is .None { fail Problem { message: "Invalid Windpost asset pack" } }
+        assets = std.json.encode(std.enc.base64_str(bytes, .Standard))
+    }
+    let wasm = module(work, "windpost", "postweb")?
+    let dir = "windpost/web"
+    let escaped = notices(".")?.replace("&", "&amp;").replace("<", "&lt;")
+    let page = shell(dir, ("index", "workshop"), escaped)?
+    let source = scripts(dir, ["engine", "../../studio/effects", "../../studio/movement", "pack", "rules", "art", "app"])?
+    // The same script runs as a module and in a classic file: worker.
+    let code = source.replace("\nexport ", "\n")
+    if code.starts_with("export ") { code = code[7..].clone() }
+    let html = fill(fill(fill(page, "PROJECT", "null")?, "ASSETS", assets)?, "WASM", wasm)?
+    html = fill(html, "CODE", code)?
+    // Fill last so the pristine shell keeps its own template markers.
+    html = fill(html, "SHELL", std.json.encode(page).replace("<", "\\u003c"))?
+    publish(prepare(work, "windpost", html, paths[..std.num.min(1u64, paths.len)])?)?
+}

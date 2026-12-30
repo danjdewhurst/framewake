@@ -3,17 +3,15 @@ import assert from "node:assert/strict"
 import {spawnSync} from "node:child_process"
 import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs"
 import {join} from "node:path"
-import {fileURLToPath} from "node:url"
 import {customPack} from "./test_pack.mjs"
 import {createWorkshop, MAX_PACK_BYTES} from "./engine.mjs"
 import {pack} from "./pack.mjs"
 
-const script = fileURLToPath(new URL("build.mjs", import.meta.url))
 const wasm = readFileSync("target/windpost.wasm")
 const cwd = mkdtempSync("target/windpost-build-")
 const output = join(cwd, "target/windpost.html"), module = join(cwd, "target/windpost.wasm")
 function build(ok, ...args) {
-    const r = spawnSync(process.execPath, [script, ...args], {cwd, timeout: 10000, encoding: "utf8"})
+    const r = spawnSync("blood", ["run", "webexport.main", "--", "--in", cwd, "windpost", ...args], {timeout: 180000, encoding: "utf8"})
     assert.equal(r.status, ok ? 0 : 1, r.stderr)
 }
 

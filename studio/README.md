@@ -14,12 +14,12 @@ Pause or finish a run to download the current [Crossing recording](../docs/recor
 
 ## Build
 
-Use Blood 0.0.25, LLVM's WebAssembly linker `wasm-ld` and Node.js. These commands ran on Linux x86-64 with LLD 21 and Node 26. The builder reads the notices next to the installed Blood binary.
+Use Blood 0.0.25, LLVM's WebAssembly linker `wasm-ld` and Clang. The builder reads the notices next to the installed Blood binary.
 
 ```sh
 mkdir -p target
 BLOOD_WASM_LD="$(command -v wasm-ld)" blood build studio --target wasm32-unknown-unknown --emit cdylib --release -o target/studio.wasm
-node studio/build.mjs
+blood run webexport.main -- studio
 ```
 
 Open `target/framewake.html` for [Studio](EDITOR.md) or `target/crossing.html` to play. Both need a browser with WebAssembly support. To share your own level, pass a valid recording and a new destination to the same builder. This builds only the game. The scene and its inputs will be visible to anyone who receives the file.
@@ -28,7 +28,7 @@ Open `target/framewake.html` for [Studio](EDITOR.md) or `target/crossing.html` t
 blood build wake.main --release -o target/wake
 target/wake demo > target/harbour.json
 target/wake set target/harbour.json grace 0 > target/fall.json
-node studio/build.mjs target/fall.json target/overboard.html
+blood run webexport.main -- studio target/fall.json target/overboard.html
 ```
 
 An explicit destination must be new. The builder refuses existing files, directories and links. It stages the complete page beside the destination, then copies it with exclusive creation.

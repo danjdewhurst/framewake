@@ -47,23 +47,12 @@ for name in bash sh env cat cp dirname git mkdir mktemp mv realpath rm sed sha25
     ln -s "$tool" "$scratch/tools/$name"
 done
 build_path="$search:$scratch/tools"
-if PATH="$build_path" bash release/build.sh "${profile[@]}" "$scratch/unused" 2>"$scratch/log"; then
-    echo "accepted a missing Node runtime" >&2
-    exit 1
-fi
-grep -F 'missing tool: node' "$scratch/log"
-[[ ! -e $scratch/unused && ! -L $scratch/unused ]]
-
-# A version manager's shim can need other tools. Link the selected runtime.
-runtime=$(node -p 'process.execPath')
-ln -s "$runtime" "$scratch/tools/node"
 (
     export PATH="$build_path"
-    if command -v python || command -v python3; then
-        echo "unexpected Python on the build PATH" >&2
+    if command -v python || command -v python3 || command -v node; then
+        echo "unexpected Python or Node.js on the build PATH" >&2
         exit 1
     fi
-    node studio/bundle.mjs
     bash release/build.sh "${profile[@]}" "$scratch/first"
 )
 # The independent verifier still needs Python and the same compiler lookup.

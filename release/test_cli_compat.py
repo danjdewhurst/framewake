@@ -52,7 +52,11 @@ def projects(root, run):
         assert [line.strip() for line in manifest if line.strip().startswith("name:")] == [f'name: "{wasm}"']
         assert (web / "bridge.blood").read_bytes()
         assert "@@WASM@@" in (web / html).read_text()
-        assert f'read("{html}")' in (web / "build.mjs").read_text()
+        if '"vendor/webexport"' in workspace:
+            assert 'entry: "webexport.main"' in (project / "vendor/webexport/package.blood").read_text()
+            assert (project / "vendor/webexport/main.blood").read_bytes()
+        else:
+            assert f'read("{html}")' in (web / "build.mjs").read_text()
 
 
 def assets(root, run, profile):

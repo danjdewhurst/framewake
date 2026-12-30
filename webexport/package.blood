@@ -1,0 +1,12 @@
+Package {
+    name: "webexport"
+    entry: "webexport.main"
+    deps: [
+        Dep { name: "crossing", caps: [.Stdio] }
+        Dep { name: "framewake" }
+        Dep { name: "ledgetrial" }
+        Dep { name: "postscene" }
+        Dep { name: "tidewatch" }
+    ]
+    caps: [.Env, .Fs, .Process, .Stdio]
+}

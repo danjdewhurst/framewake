@@ -1,5 +1,4 @@
 LICENSE vendor/LICENSE
-studio/bundle.mjs vendor/studio/bundle.mjs
 studio/frames.mjs vendor/studio/frames.mjs
 starter/.gitignore .gitignore
 scaffold/minimal.in workspace.blood
@@ -28,7 +27,6 @@ minimal/scene/paint.blood scene/paint.blood
 minimal/scene/paint_tests.blood scene/paint_tests.blood
 minimal/web/bridge.blood web/bridge.blood
 minimal/web/bridge_tests.blood web/bridge_tests.blood
-minimal/web/build.mjs web/build.mjs
 minimal/web/build_test.mjs web/build_test.mjs
 minimal/web/engine.mjs web/engine.mjs
 minimal/web/index.html web/index.html
@@ -39,3 +37,8 @@ minimal/web/pond.css web/pond.css
 minimal/web/pond.mjs web/pond.mjs
 minimal/web/runs.mjs web/runs.mjs
 minimal/web/test.mjs web/test.mjs
+webexport/main.blood vendor/webexport/main.blood
+webexport/output.blood vendor/webexport/output.blood
+webexport/games.blood vendor/webexport/games.blood
+scaffold/export.in vendor/webexport/package.blood
+scaffold/mote_export.in vendor/webexport/project.blood
