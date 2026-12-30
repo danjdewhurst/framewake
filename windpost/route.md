@@ -77,6 +77,44 @@ extra input files for `compare`, `inspect`, `explain` or `frame`. Standalone rec
 allow one final LF or CRLF. `keys` always writes a final LF. Neither the
 extracted map nor the recording stores movement rules.
 
+## Isolate a missed jump
+
+Use the seed 42 map and demo keys above. Add eight controls to the
+approach, then reduce the recording around the press at tick 59.
+
+```sh
+{ printf '12333333'; cat "$dir/keys"; } > "${dir:?}/noisy.keys"
+target/post route "$dir/map" "$dir/noisy.keys" > "${dir:?}/late"
+target/post reduce-jump "$dir/late" 59 > "${dir:?}/small"
+target/post jump "$dir/late" 59
+target/post jump "$dir/small" 59
+target/post tune "$dir/small" grace 5 > "${dir:?}/retry"
+target/post jump "$dir/retry" 59
+target/post inspect "$dir/retry" 166
+target/post tune "$dir/late" grace 5 > "${dir:?}/full"
+target/post inspect "$dir/full" 591
+```
+
+The search clears 16 of the first 64 samples. Both runs walk off at 54,
+lose support after grace at 58 and let the press at 59 expire at 63.
+With five ticks of grace the smaller case lands at boundary 77, then
+falls at 166. The full case with the same fix delivers six stamps at
+591. Use the small case to test the jump. Keep the full case to test
+the level.
+
+`reduce-jump ROUTE TICK [BUDGET]` writes a complete FWPR route. It needs
+a played, unsupported jump press that expired after walking off a ledge.
+Give it the press tick. The replay uses the original map and rules. It
+can replace whole input masks with zero through expiry. All later inputs
+stay intact, even beyond a fall. Earlier poses and later outcomes may
+change. Redirect to a fresh file and discard it on error.
+
+The budget limits search attempts, including the source (1 to 4096,
+default 4096). A partial result still reproduces the miss. To see counts
+and completion in Blood, call `Run.reduce_jump(tick, budget)`. It returns
+the input prefix through expiry. When complete, no single remaining mask
+in that prefix can be cleared while keeping the same jump attempt.
+
 ## Edit a complete route
 
 `paint`, `input` and `take` each write a new route when the source is a

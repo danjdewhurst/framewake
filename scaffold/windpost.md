@@ -58,6 +58,11 @@ jumped. The same 583 inputs now deliver all six stamps. Use the
 fall route again to undo the rule change. See `windpost/route.md` for
 the other rules and the file format.
 
+To find which controls reproduce an expired press after a walk-off, use
+[`post reduce-jump`](windpost/route.md#isolate-a-missed-jump). It writes a new route
+and keeps every input after the press expires. Retest the full route
+after fixing the jump.
+
 ## Play on Linux
 
 Use little-endian Linux x86-64 with libdl and SDL2 2.0.18 or later in
