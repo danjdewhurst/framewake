@@ -217,6 +217,7 @@ and the generated JSON implementation for the private report.
 | New method | Effect on existing games |
 | --- | --- |
 | [Clock.advance_hz](../engine/clock.blood) | Chooses a tick rate explicitly. `Clock.advance` still uses 60 Hz. |
+| [Track.pump_counted](../desktop/track.blood) | Counts forced audio queue discards up to the maximum `u64`. A reset leaves the count alone. `Track.pump` still works without a counter. |
 | [Replay.can_record](../engine/replay.blood) | Checks the tick and available space without changing the replay. `Replay.record` still checks before saving. |
 | [jump_attempt and MovementRun.jump_attempt](../docs/movement.md#follow-a-jump-press) | Trace a played press from the current airborne interval through expiry, replacement or landing. |
 | [JumpAttempt.report](../engine/movement_report.blood) | Formats that observation as JSON. The existing tick and jump comparison reports keep their formats. |
