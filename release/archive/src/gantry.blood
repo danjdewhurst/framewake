@@ -2,16 +2,7 @@ namespace releasepack
 
 const GANTRY: str = "gantry-cli-experimental-linux-x86_64"
 
-priv fn check_binary(path: str) needs { std.sys.Process } fails { Problem, std.sys.IoError } {
-    strip_linux(path)?
-    let header = tool("readelf", ["-hW", path.clone()])?
-    let dynamic = tool("readelf", ["-dW", path.clone()])?
-    if !gantry_elf(header, dynamic) {
-        fail Problem { message: "Unexpected Gantry executable or library requirements for $path." }
-    }
-}
-
-priv fn examples() needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+priv fn gantry_examples() needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
     save(GANTRY, "fall.gtry", "yardcli", ["--record", "3"])?
     save(GANTRY, "held.gscn", "yardcli", ["--record-scene", "12", "3"])?
     save(GANTRY, "win.gtry", "yardcli", ["--retry", "fall.gtry", "4"])?
@@ -47,28 +38,9 @@ priv fn examples() needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sy
     }
 }
 
-// Called in target/ of a fresh git archive. Keep all output private
-// until both executables and the reference recordings pass their checks.
-priv fn gantry(args: [std.bytes.Bytes])
-    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError, tar.Error } {
-    if args.len() != 4 { fail Problem { message: "Expected commit, epoch, notices and destination." } }
-    let fields = words(args[0..2])?
-    let commit = fields[0]
-    let epoch = fields[1]
-    let notices = std.path.OsPath.from_bytes(args[2])
-    let dest = std.path.OsPath.from_bytes(args[3])
+priv fn gantry_tools() needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
     let _ = tool("bash", ["../experiments/deckjump/build.sh", "--headless", "tools"])?
-    std.sys.Fs.create_dir_mode(GANTRY, 0o755)?
     for name in ["yardcli", "deckcli", "original.pack", "visual.pack", "trial.pack"] {
         std.sys.Fs.rename("tools/$name", "$GANTRY/$name")?
     }
-    for name in ["yardcli", "deckcli"] { check_binary("$GANTRY/$name")? }
-    examples()?
-    copy_notices(GANTRY, notices)?
-    let guide = text_file("../release/gantry.md")?
-    write_new(std.path.OsPath.from_str("$GANTRY/README.md"), "$guide\nBuilt from `$commit`.\n")?
-    let bundle = "$GANTRY.tar.gz"
-    let data = pack([GANTRY, epoch.clone(), "yardcli", "deckcli"])?
-    write_new(std.path.OsPath.from_str(bundle), data)?
-    publish(dest, [bundle.clone()])?
 }

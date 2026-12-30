@@ -9,7 +9,7 @@ Install the following tools in advance.
 
 Before going offline, provision the locked official Blood `tar` package
 for the [Linux archive writer](archive/package.lock). Run this once per
-Blood cache for 2D, full and Gantry builds. The engine workspace, shipped
+Blood cache for 2D, full, Gantry and native GLB builds. The engine workspace, shipped
 games and Python-only converter kit do not need this package.
 
 ```sh
@@ -127,7 +127,7 @@ font and notices. Node.js 24 runs its optional replay and control checks.
 | Stable 2D and full download sets | `bash release/build.sh` builds both profiles without Python. The compatibility launcher, verification and comparison tests still use Python. |
 | Project generation | `scaffoldbuild.main` builds the generator in Blood. `scaffold/build.py` is a compatibility launcher. Some templates include Python tests. Firefly uses Python to compare two builds of its rules. |
 | Experimental viewers | [Deck](../experiments/deckview/README.md), [Jump](../experiments/jumpview/README.md) and [Skyhook](../experiments/skyview/README.md) share the Blood Rush packer in [viewerpack](../experiments/viewerpack/main.blood). Building them and the [Gantry terminal kit](#gantry-terminal-preview) needs no Python. Their independent checks and the Gantry, Instances and Render3D web packers still use Python. |
-| Asset conversion | The full CLI runs `framewake assets glb` in Blood. The standalone converter kit uses Python. The asset preview and bundle host uses Python. Regenerating the Blender fixtures uses Blender’s Python interface. |
+| Asset conversion | The full CLI runs `framewake assets glb` in Blood. The [Linux converter kit](#native-glb-converter) also builds and runs without Python. The portable source kit retains the Python reference. The asset preview and bundle host uses Python. Regenerating the Blender fixtures uses Blender’s Python interface. |
 | Physics comparison | The optional Rapier reference build uses Python to check and extract its pinned source archive. |
 | Verification and measurement | The release verifier, browser tests, frame inspection and independent reference checks use Python. These tools stay outside the game loop. |
 
@@ -704,6 +704,39 @@ recordings and captures, and a valid study at the wrong boundary.
 For a public preview, tag the tested commit under `gantry-cli-vX.Y.Z`.
 Publish `gantry-cli-experimental-linux-x86_64.tar.gz` and `SHA256SUMS`
 as a prerelease. Leave GitHub's latest release on the stable 2D tag.
+
+## Native GLB converter
+
+Build a [standalone converter](glb.md) for Linux x86-64. This contains the
+same Blood importer as `framewake assets glb`, with a small set of models
+and their reference hashes. The recipient needs glibc 2.34 or later.
+The kit runs offline without Python, Blender or a Blood installation.
+
+Use a clean checkout with the Linux build tools and [locked tar
+package](#build-the-offline-downloads). This build skips Node and
+`wasm-ld`. Use a new directory under an existing parent. The independent
+tests need Python 3.11+, diff, grep and a temporary filesystem that
+supports hard links and symbolic links.
+
+```sh
+mkdir -p target
+bash release/glb.sh target/glb-kit
+python3 -B release/verify_glb.py target/glb-kit
+bash release/test_glb.sh
+```
+
+The builder checks the stripped executable's architecture, libraries and
+glibc requirements. It compares every input and generated pack with
+[the fixture manifest](../experiments/assets3d/fixtures/SHA256SUMS).
+Verify only trusted local builds at the same commit. The verifier checks
+the manifest, members, file modes, notices, guide and models. It runs
+the extracted tool with an empty PATH and compares pack bytes and JSON
+fields against the independent Python converter. The test rebuilds under
+a different umask and checks changed files with renewed checksums.
+
+Tag the tested revision under `glb-vX.Y.Z`. Publish
+`framewake-glb-experimental-linux-x86_64.tar.gz` and `SHA256SUMS` as a
+prerelease. Keep the stable 2D version as the latest release.
 
 ## Offline 3D converter
 

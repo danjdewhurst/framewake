@@ -2,19 +2,15 @@
 
 import argparse
 import csv
-import gzip
 import hashlib
 import io
 import os
 from pathlib import Path
-import re
-import shutil
 import subprocess
-import tarfile
 import tempfile
 import zlib
 
-import build
+from check_kit import require, unpack_kit
 
 PACKAGE = "gantry-cli-experimental-linux-x86_64"
 ARCHIVE = PACKAGE + ".tar.gz"
@@ -22,8 +18,6 @@ SAMPLES = Path("experiments/gantry/samples")
 BINARIES = ("yardcli", "deckcli")
 PACKS = ("original.pack", "visual.pack", "trial.pack")
 FILES = (
-    "README.md", "LICENSE", *BINARIES, "blood/LICENSE",
-    "blood/THIRD-PARTY-NOTICES.md", "blood/UNICODE-LICENSE.txt",
     "fall.gtry", "win.gtry", "held.gscn", "delivered.gscn",
     "fall.gobs", "win.gobs", "held.gobs", "delivered.gobs",
     *PACKS, "original.gscn", "trial.gscn", "original.gobs", "trial.gobs",
@@ -34,78 +28,14 @@ FILES = (
 )
 
 
-def check_binary(binary):
-    build.check_glibc(binary)
-    header = build.output("readelf", "-hW", binary)
-    if not re.search(r"Class:\s+ELF64", header) or not re.search(
-            r"Machine:\s+Advanced Micro Devices X86-64", header):
-        raise SystemExit("Expected a Linux x86-64 binary")
-    dynamic = build.output("readelf", "-dW", binary)
-    needed = set(re.findall(r"\(NEEDED\).*?\[(.*?)\]", dynamic))
-    if not needed or needed - {"libc.so.6", "libm.so.6"} or re.search(r"\((RUNPATH|RPATH)\)", dynamic):
-        raise SystemExit(f"Unexpected Gantry library requirements or search paths: {needed}")
-
-
-def require(condition, message):
-    if not condition:
-        raise SystemExit(message)
-
-
 def unpack(output, root):
-    paths = list(output.iterdir())
-    require({p.name for p in paths} == {"SHA256SUMS", ARCHIVE}
-            and all(p.is_file() and not p.is_symlink() for p in paths),
-            "Expected only SHA256SUMS and " + ARCHIVE)
-    data = (output / ARCHIVE).read_bytes()
-    checksum = f"{hashlib.sha256(data).hexdigest()}  {ARCHIVE}\n"
-    require((output / "SHA256SUMS").read_bytes() == checksum.encode(), "Invalid SHA256SUMS")
-
-    directories = {PACKAGE, PACKAGE + "/blood"}
-    files = {f"{PACKAGE}/{name}": name for name in FILES}
-    remaining = directories.union(files)
-    (root / "blood").mkdir()
-    originals = {}
-    payload = gzip.decompress(data)
-    with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
-        for member in archive:
-            name = member.name
-            require(name in remaining, f"Unexpected or repeated member: {name}")
-            remaining.remove(name)
-            if name in directories:
-                require(member.isdir() and member.mode == 0o755, f"Invalid directory: {name}")
-                continue
-            local = files[name]
-            mode = 0o755 if local in BINARIES else 0o644
-            require(member.isfile() and member.mode == mode and member.size > 0,
-                    f"Invalid file: {name}")
-            with archive.extractfile(member) as stream:
-                originals[local] = stream.read()
-            (root / local).write_bytes(originals[local])
-            (root / local).chmod(mode)
-        # A normal extractor stops at the first end marker. Do not look
-        # past it for missing files or accept another archive after it.
-        padding = payload[archive.offset:]
-        require(len(padding) >= 1024 and len(padding) % 512 == 0 and not any(padding),
-                "Invalid archive end marker or trailing data")
-    require(not remaining, f"Missing members: {sorted(remaining)}")
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], timeout=10).strip()
-    guide = Path("release/gantry.md").read_bytes() + b"\nBuilt from `" + head + b"`.\n"
-    require(originals["README.md"] == guide, "Wrong Gantry guide or source revision")
-    require(originals["LICENSE"] == Path("LICENSE").read_bytes(), "Wrong project license")
-    compiler = shutil.which("blood")
-    require(compiler, "Install Blood 0.0.25 to verify its notices")
-    notices = Path(compiler).resolve().parent
-    for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"):
-        require(originals["blood/" + name] == (notices / name).read_bytes(),
-                f"Wrong Blood notice: {name}")
+    originals = unpack_kit(output, root, PACKAGE, BINARIES, FILES, "release/gantry.md", "Gantry")
     for name in ("fall.gtry", "win.gtry", "held.gscn"):
         require(originals[name] == (SAMPLES / name).read_bytes(), f"Wrong sample: {name}")
     manifest = Path("experiments/assets3d/fixtures/SHA256SUMS").read_text().splitlines()
     for name in PACKS:
         digest = hashlib.sha256(originals[name]).hexdigest()
         require(f"{digest}  {name}" in manifest, f"Wrong deck pack: {name}")
-    for binary in BINARIES:
-        check_binary(root / binary)
     return originals
 
 
