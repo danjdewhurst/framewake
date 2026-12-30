@@ -9,7 +9,7 @@ import {createMotion} from "./engine.mjs"
 const target = fileURLToPath(new URL("../../target/", import.meta.url))
 const binary = resolve(process.argv[2] ?? join(target, "motion"))
 const wasm = readFileSync(join(target, "motion.wasm"))
-const {open, retry, retime, compare, comparePair} = await createMotion(wasm)
+const {open, retry, retime, setInput, truncate, compare, comparePair} = await createMotion(wasm)
 const root = mkdtempSync(join(tmpdir(), "motion-"))
 
 function run(...args) {
@@ -20,21 +20,36 @@ function load(name) {
     return readFileSync(join(root, name))
 }
 
-async function checkLegacy(bytes, ticks) {
+async function checkBridge(bytes, ticks) {
     // Existing readers reserve only the five trace words per input.
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
     api.__wasm_call_ctors()
     const words = 2 + ticks * 5
-    const out = api.blood_alloc(4 * words + bytes.length, 16)
+    const capacity = Math.max(4 * words, bytes.length)
+    const out = api.blood_alloc(capacity + bytes.length, 16)
     assert.ok(out)
-    const input = out + 4 * words
+    const input = out + capacity
     new Uint8Array(api.memory.buffer, input, bytes.length).set(bytes)
     assert.equal(api.motion_check(input, bytes.length, out, words), 1)
     const legacy = new DataView(api.memory.buffer, out, 4 * words)
     const word = i => legacy.getInt32(4 * i, true)
     assert.deepEqual([word(0), word(1)], [20, 0])
     assert.deepEqual(Array.from({length: 5}, (_, i) => word(2 + 12 * 5 + i)), [0, 0, 2, 2, 0])
+    // Bypass the JS range checks and test publication at the Wasm boundary.
+    const result = () => new Uint8Array(api.memory.buffer, out, bytes.length)
+    result().fill(99)
+    const set = (tick, mask, size = bytes.length) => api.motion_set(input, bytes.length, tick, mask, out, size)
+    const trim = (boundary, size = bytes.length) => api.motion_truncate(input, bytes.length, boundary, out, size)
+    for (const mask of [8, 256, 0xffffffff]) assert.equal(set(0, mask), -1)
+    assert.equal(set(ticks + 1, 0), -1)
+    assert.equal(trim(ticks + 1), -1)
+    assert.equal(set(0, 0, bytes.length - 1), -1)
+    assert.equal(trim(ticks, bytes.length - 1), -1)
     assert.deepEqual(new Uint8Array(api.memory.buffer, input, bytes.length), bytes)
+    new Uint8Array(api.memory.buffer, input, bytes.length)[bytes.length - 25] ^= 1
+    assert.equal(set(0, 0), -1)
+    assert.equal(trim(0), -1)
+    assert.deepEqual(result(), new Uint8Array(bytes.length).fill(99))
 }
 
 function inspect(name, report) {
@@ -65,7 +80,7 @@ try {
     const saved = structuredClone(original)
     const {bytes, ticks} = original
 
-    await checkLegacy(bytes, ticks)
+    await checkBridge(bytes, ticks)
 
     run("--retry", "original", "grace", 1, "trial")
     const trial = retry(bytes, "grace", 1)
@@ -87,13 +102,36 @@ try {
         assert.throws(() => retime(bytes, 12, n), RangeError)
     }
 
+    for (let mask = 0; mask <= 7; mask++) {
+        run("--set", "original", 11, mask, `mask-${mask}`)
+        inspect(`mask-${mask}`, setInput(bytes, 11, mask))
+    }
+    run("--truncate", "original", 12, "prefix")
+    const prefix = truncate(bytes, 12)
+    inspect("prefix", prefix)
+    run("--set", "prefix", 12, 7, "appended")
+    inspect("appended", setInput(prefix.bytes, 12, 7))
+    assert.deepEqual(truncate(bytes, ticks), original)
+    assert.throws(() => setInput(bytes, ticks + 1, 0), /Cannot replay/)
+    assert.throws(() => truncate(bytes, ticks + 1), /Cannot replay/)
+    assert.throws(() => setInput(bytes, 0), RangeError)
+    assert.throws(() => setInput(bytes, 0, 0, 0), RangeError)
+    assert.throws(() => truncate(bytes), RangeError)
+    assert.throws(() => truncate(bytes, 0, 0), RangeError)
+    for (const n of [-1, 36_001, 0x100000000, 1.5, NaN, Infinity, "1", true, null, 1n]) {
+        assert.throws(() => setInput(bytes, n, 0), RangeError)
+        assert.throws(() => setInput(bytes, 0, n), RangeError)
+        assert.throws(() => truncate(bytes, n), RangeError)
+    }
+    assert.throws(() => setInput(bytes, 36_000, 0), RangeError)
+    assert.throws(() => setInput(bytes, 0, 8), RangeError)
+
     // Keep only the spawn to exercise a run with no outgoing decisions.
     const inputs = 52 + load("original").readUInt32LE(8)
     const poses = inputs + ticks
-    const spawn = Buffer.concat([bytes.subarray(0, inputs), bytes.subarray(poses, poses + 25)])
-    spawn.writeUInt32LE(0, 12)
-    writeFileSync(join(root, "spawn"), spawn)
-    inspect("spawn", open(spawn))
+    run("--truncate", "original", 0, "spawn")
+    const spawn = load("spawn")
+    inspect("spawn", truncate(bytes, 0))
     for (const [a, b] of [["original", "trial"], ["trial", "trial"], ["buffered", "original"], ["original", "early"],
         ["original", "spawn"], ["spawn", "trial"]]) {
         const comparison = JSON.parse(run("--compare", a, b))
@@ -109,6 +147,8 @@ try {
     assert.throws(() => open(short), /Invalid movement recording/)
     assert.throws(() => retry(short, "grace", 1), /Invalid movement recording/)
     assert.throws(() => retime(short, 12, 11), /Invalid movement recording/)
+    assert.throws(() => setInput(short, 0, 0), /Invalid movement recording/)
+    assert.throws(() => truncate(short, 0), /Invalid movement recording/)
     assert.throws(() => compare(bytes, short), /Invalid movement recording/)
 
     for (const bad of [null, [], "FWMR", bytes.buffer, new Int8Array(bytes), new Uint8Array(),
@@ -135,6 +175,8 @@ try {
         assert.throws(() => open(corrupt), error)
         assert.throws(() => retry(corrupt, "grace", 1), error)
         assert.throws(() => retime(corrupt, 12, 11), error)
+        assert.throws(() => setInput(corrupt, 0, 0), error)
+        assert.throws(() => truncate(corrupt, 0), error)
         assert.throws(() => compare(bytes, corrupt), error)
         assert.throws(() => compare(corrupt, bytes), error)
         corrupt[corrupt.length - 1] |= 16
@@ -153,6 +195,8 @@ try {
     assert.equal(full.length, 1_132_721)
     writeFileSync(join(root, "full"), full)
     assert.equal(open(full).poses.length, 36_001)
+    assert.deepEqual(truncate(full, 36_000).bytes, new Uint8Array(full))
+    assert.deepEqual(setInput(truncate(full, 35_999).bytes, 35_999, 0).bytes, new Uint8Array(full))
     assert.deepEqual(retry(full, "buffer", 0).bytes, new Uint8Array(full))
     assert.deepEqual(compare(full, full), JSON.parse(run("--compare", "full", "full")))
     assert.deepEqual(comparePair(full, full).decisions, JSON.parse(run("--compare-jumps", "full", "full")))

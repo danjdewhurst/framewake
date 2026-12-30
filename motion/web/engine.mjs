@@ -66,7 +66,7 @@ function decode(bytes, trace) {
 
 export async function createMotion(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
-    if (["motion_inspect", "motion_retry", "motion_retime", "motion_compare"].some(k => typeof api[k] !== "function"))
+    if (["motion_inspect", "motion_retry", "motion_retime", "motion_set", "motion_truncate", "motion_compare"].some(k => typeof api[k] !== "function"))
         throw new Error("Rebuild motion.wasm.")
     api.__wasm_call_ctors()
 
@@ -105,9 +105,9 @@ export async function createMotion(wasm) {
         return read(left, upload(left, bytes))
     }
 
-    function trial(bytes, operation, a, b) {
+    function trial(bytes, operation, ...args) {
         const length = upload(left, bytes)
-        const written = operation(left, length, a, b, right, capacity)
+        const written = operation(left, length, ...args, right, capacity)
         if (written <= 0 || written > capacity) {
             // Verify again to distinguish a bad recording from a rejected edit.
             check(left, length)
@@ -128,6 +128,19 @@ export async function createMotion(wasm) {
         if (arguments.length !== 3 || ![from, to].every(n => Number.isInteger(n) && n >= 0 && n < 36_000))
             throw new RangeError("Choose two recorded ticks.")
         return trial(bytes, api.motion_retime, from, to)
+    }
+
+    function setInput(bytes, tick, mask) {
+        if (arguments.length !== 3 || !Number.isInteger(tick) || tick < 0 || tick >= 36_000 ||
+            !Number.isInteger(mask) || mask < 0 || mask > 7)
+            throw new RangeError("Choose a tick from 0 to 35999 and a button mask from 0 to 7.")
+        return trial(bytes, api.motion_set, tick, mask)
+    }
+
+    function truncate(bytes, boundary) {
+        if (arguments.length !== 2 || !Number.isInteger(boundary) || boundary < 0 || boundary > 36_000)
+            throw new RangeError("Choose a boundary from 0 to 36000.")
+        return trial(bytes, api.motion_truncate, boundary)
     }
 
     function comparePair(leftBytes, rightBytes) {
@@ -157,5 +170,5 @@ export async function createMotion(wasm) {
         return {comparison, decisions}
     }
     const compare = (...args) => comparePair(...args).comparison
-    return {open, retry, retime, compare, comparePair}
+    return {open, retry, retime, setInput, truncate, compare, comparePair}
 }

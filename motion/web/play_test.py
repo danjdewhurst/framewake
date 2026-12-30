@@ -473,6 +473,87 @@ def move_press(page, files, early, late, touch):
         check_width(page)
 
 
+def change_input(page, files, waited, trimmed, extended, touch):
+    loc = page.locator
+
+    def activate(key):
+        button = loc("#" + key)
+        if touch:
+            button.tap()
+        else:
+            button.press("Enter")
+
+    if touch:
+        page.set_viewport_size({"width": 320, "height": 568})
+    fall, _, _, spawn, _ = files
+    load(page, "open", fall, "fall-again.fwmr")
+    expect(loc("#filename")).to_have_text("fall-again.fwmr")
+    activate("jump")
+    activate("prev")
+    loc("#rule").select_option("set")
+    expect(loc("#ticks")).to_have_value("11")
+    expect(loc("#right")).to_have_attribute("aria-pressed", "true")
+    activate("right")
+    expect(loc("#hint")).to_contain_text("B · None")
+    check_width(page)
+    activate("retry")
+    expect(loc("#filename")).to_have_text("set-11.fwmr")
+    expect(loc("#result")).to_have_text("Position X changes at boundary 12")
+    expect(loc("#now")).to_have_text("11")
+    expect(loc("#right")).to_have_attribute("aria-pressed", "false")
+    check_saved(page, "B", waited, touch)
+    for bad in ("-1", "", "0.1", "21", "4294967307"):
+        loc("#ticks").fill(bad)
+        activate("retry")
+        expect(loc("#invalid")).to_be_visible()
+        expect(loc("#ticks")).to_be_focused()
+    check_saved(page, "B", waited, touch)
+    loc("#ticks").fill("12")
+    expect(loc("#press")).to_have_attribute("aria-pressed", "true")
+    expect(loc("#right")).to_have_attribute("aria-pressed", "true")
+    # B can have a different future. Trim the original from the displayed pose.
+    loc("#rule").select_option("truncate")
+    expect(loc("#keys")).to_be_hidden()
+    expect(loc("#ticks")).to_have_value("11")
+    loc("#ticks").fill("19")
+    activate("retry")
+    expect(loc("#filename")).to_have_text("truncate-19.fwmr")
+    expect(loc("#now")).to_have_text("19")
+    expect(loc("#detail")).to_contain_text("A has 1 unpaired pose")
+    check_saved(page, "B", trimmed, touch)
+    check_width(page)
+    activate("discard")
+    check_saved(page, "A", fall, touch)
+    load(page, "open", trimmed, "short.fwmr")
+    expect(loc("#filename")).to_have_text("short.fwmr")
+    loc("#cursor").press("End")
+    loc("#rule").select_option("set")
+    expect(loc("#hint")).to_contain_text("Append")
+    activate("right")
+    activate("retry")
+    expect(loc("#detail")).to_contain_text("B has 1 unpaired pose")
+    activate("next")
+    expect(loc("#sceneNote")).to_have_text("A ended at boundary 19")
+    check_saved(page, "B", fall, touch)
+    loc("#rule").select_option("truncate")
+    loc("#ticks").fill("0")
+    activate("retry")
+    expect(loc("#filename")).to_have_text("truncate-0.fwmr")
+    check_saved(page, "B", spawn, touch)
+    load(page, "open", spawn, "spawn.fwmr")
+    expect(loc("#filename")).to_have_text("spawn.fwmr")
+    loc("#rule").select_option("set")
+    for key in ["right", "left", "press"]:
+        activate(key)
+    expect(loc("#hint")).to_contain_text("Left + Right + Jump")
+    check_width(page)
+    activate("retry")
+    expect(loc("#filename")).to_have_text("set-0.fwmr")
+    check_saved(page, "B", extended, touch)
+    activate("discard")
+    check_saved(page, "A", spawn, touch)
+
+
 def full_recording(page, fall):
     # The entire 256 by 256 map is solid except for the spawn cell.
     data = bytearray(fall[:88])
@@ -489,6 +570,10 @@ def full_recording(page, fall):
     expect(loc("#end")).to_have_text("36000", timeout=30_000)
     loc("#cursor").press("End")
     expect(loc("#now")).to_have_text("36000")
+    loc("#rule").select_option("set")
+    loc("#retry").click()
+    expect(loc("#invalid")).to_contain_text("full")
+    expect(loc("#b")).to_be_hidden()
     loc("#rule").select_option("buffer")
     loc("#retry").click()
     expect(loc("#detail")).to_contain_text("0 of 36001", timeout=30_000)
@@ -540,6 +625,13 @@ def main():
             return (Path(tmp) / name).read_bytes()
 
         early, late = moved(11), moved(13)
+        (Path(tmp) / "spawn.fwmr").write_bytes(files[3])
+        edits = []
+        for args in [("--set", "fall.fwmr", "11", "0", "wait.fwmr"),
+                     ("--truncate", "fall.fwmr", "19", "trim.fwmr"),
+                     ("--set", "spawn.fwmr", "0", "7", "extend.fwmr")]:
+            run([native, *args], cwd=tmp, check=True, timeout=10, capture_output=True)
+            edits.append((Path(tmp) / args[-1]).read_bytes())
         drop = missed_on_drop()
         (Path(tmp) / "drop.fwmr").write_bytes(drop)
         run([native, "--retime", "drop.fwmr", "2", "3", "buffered.fwmr"], cwd=tmp,
@@ -558,6 +650,7 @@ def main():
             jump_changes(page, files[-1], mobile)
             move_press(page, files, early, late, mobile)
             choose_timing(page, drop, buffered, mobile)
+            change_input(page, files, *edits, mobile)
             if not mobile:
                 collisions(page, files[0])
                 full_recording(page, files[0])

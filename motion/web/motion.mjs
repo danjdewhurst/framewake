@@ -182,7 +182,7 @@ function install(pairOfRuns, filenames, report, index, edit, start = 0) {
     const diff = report?.differences
     if (!b) {
         text("result", a.ticks ? "All " + (a.ticks + 1) + " poses verified" : "Spawn pose verified")
-        text("detail", "Change a rule, move a jump press or compare another recording.")
+        text("detail", "Change a rule, edit the inputs or compare another recording.")
     } else {
         const tail = report.unmatched_a + report.unmatched_b
         const total = report.common_through + 1
@@ -205,6 +205,12 @@ function install(pairOfRuns, filenames, report, index, edit, start = 0) {
     get("play").disabled = !last
     get("rule").value = edit?.rule ?? "grace"
     suggest(edit)
+    // Keep the edited boundary visible, even when the two inputs lead
+    // to identical poses or the trial ends before the previous cursor.
+    if (edit?.rule === "set" || edit?.rule === "truncate") {
+        show(edit.ticks, true)
+        return
+    }
     const moved = edit?.rule === "retime" ? Math.min(edit.from, edit.ticks) : null
     show(changes[0] ?? jumpChanges[0] ?? moved ?? (b ? n : start), true)
 }
@@ -247,16 +253,70 @@ function showTimings() {
         "A missed at tick " + tick + ". Choose a jump.")
 }
 
+// The edits always start from A. Changing the target tick loads its actual
+// input, including opposing directions. Only Run trial replaces B.
+const keyButtons = [get("left"), get("right"), get("press")]
+
+function inputMask() {
+    return keyButtons.reduce((mask, button, i) =>
+        button.getAttribute("aria-pressed") === "true" ? mask | (1 << i) : mask, 0)
+}
+
+function showInput(mask) {
+    const tick = enteredTick("ticks"), a = runs[0]
+    const setting = get("rule").value === "set"
+    const limit = setting ? Math.min(a.ticks, 35999) : a.ticks
+    const valid = Number.isInteger(tick) && tick <= limit
+    for (const button of keyButtons) button.disabled = !valid || !setting
+    if (!valid) {
+        text("hint", "Choose a " + (setting ? "tick" : "boundary") + " from 0 to " + limit + ".")
+        return
+    }
+    if (!setting) {
+        text("hint", tick === 0 ? "Keep only the spawn pose in B." :
+            "Keep the first " + count(tick, "tick", "ticks") + " of A. B ends at boundary " + tick + ".")
+        return
+    }
+    const original = a.poses[tick].next?.input
+    const buttons = [original?.left, original?.right, original?.jump]
+    keyButtons.forEach((button, i) => {
+        const down = mask == null ? !!buttons[i] : Boolean(mask & (1 << i))
+        button.setAttribute("aria-pressed", String(down))
+    })
+    const selected = inputMask()
+    const input = controls({left: selected & 1, right: selected & 2, jump: selected & 4})
+    const from = original ? "A · " + controls(original) : "Append one tick"
+    text("hint", from + "  →  B · " + input)
+}
+
+for (const button of keyButtons) {
+    button.onclick = () => {
+        button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"))
+        showInput(inputMask())
+    }
+}
+
 function suggest(edit) {
     const rule = get("rule").value
     const moving = rule === "retime"
-    document.querySelector(".retry").classList.toggle("moving", moving)
+    const setting = rule === "set"
+    const form = document.querySelector(".retry")
+    form.classList.toggle("moving", moving)
+    form.classList.toggle("setting", setting)
+    get("keys").hidden = !setting
     get("source").hidden = !moving
     get("timings").hidden = true
     text("units", moving ? "To tick" : "Ticks")
     get("invalid").hidden = true
     get("retry").disabled = get("ticks").disabled = false
     get("from").disabled = !moving
+    if (setting || rule === "truncate") {
+        stop()
+        text("units", setting ? "Tick" : "Boundary")
+        get("ticks").value = edit?.ticks ?? Math.min(n, runs[0].ticks)
+        showInput(edit?.mask)
+        return
+    }
     if (moving) {
         // The trial always branches from A, even while inspecting B.
         const {poses, timings} = runs[0]
@@ -403,7 +463,12 @@ new ResizeObserver(() => {
 }).observe(get("view"))
 
 get("rule").onchange = () => suggest()
-get("ticks").oninput = () => { get("invalid").hidden = true; highlightTiming() }
+get("ticks").oninput = () => {
+    get("invalid").hidden = true
+    const rule = get("rule").value
+    if (rule === "set" || rule === "truncate") showInput()
+    if (rule === "retime") highlightTiming()
+}
 get("from").oninput = () => { get("invalid").hidden = true; showTimings() }
 function invalid(id, message) {
     text("invalid", message)
@@ -418,7 +483,13 @@ document.querySelector(".retry").onsubmit = event => {
     event.preventDefault()
     if (get("retry").disabled) return
     const rule = get("rule").value, ticks = enteredTick("ticks")
-    if (rule === "retime") {
+    if (rule === "set" || rule === "truncate") {
+        if (!Number.isInteger(ticks) || ticks > runs[0].ticks)
+            return invalid("ticks", "Choose a boundary in A from 0 to " + runs[0].ticks + ".")
+        if (rule === "set" && ticks === 36_000)
+            return invalid("ticks", "A is full. Choose an existing tick from 0 to 35999.")
+        request("retry", null, {rule, ticks, mask: rule === "set" ? inputMask() : undefined})
+    } else if (rule === "retime") {
         const from = enteredTick("from")
         const poses = runs[0].poses
         if (!poses[from]?.next?.input.jump) return invalid("from", "Start at a tick with a jump press in A.")
