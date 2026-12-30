@@ -1,0 +1,7 @@
+# Keep the HTML served by Pages identical to the validated files.
+/
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+/*/
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+/*.html
+  Cache-Control: public, max-age=0, must-revalidate, no-transform

@@ -88,8 +88,13 @@ project in Pages before pointing the CNAME at the project's pages.dev hostname.
 
 The site workflow uses the generator from main. Its Blood publisher uses
 `curl` to upload the validated directory and check deployment status.
-It tests pull requests that
-change the site and publishes on site changes to main or GitHub release events.
+Run it from `site/` so it can attach [the Pages rules](_headers) to the
+deployment. HTML responses request `no-transform` to prevent Cloudflare
+from rewriting licence email addresses or adding scripts. This can also
+disable compression for HTML. The rules leave other assets alone.
+
+The workflow tests pull requests that change the site. It publishes on
+site changes to main or GitHub release events.
 Run it manually after changing which release is latest or publishing with
 GitHub Actions' built-in token, which can suppress release events.
 If the build or link check fails, the previous deployment stays live.
