@@ -499,19 +499,26 @@ static int dispatch(Event e) {
     return 1;
 }
 
+// Recovery must consume the deferred event before later releases or focus changes.
+static Event deferred;
+static int next_event(Event *e) {
+    if (!deferred.type) return SDL_PollEvent(e);
+    *e=deferred;
+    deferred.type=0;
+    return 1;
+}
+
 static int pump(void) {
-    static Event e;
-    static int pending;
+    Event e;
     int budget=8;
     for (int i=0;i<256;i++) {
-        if (!pending && !SDL_PollEvent(&e)) return advance(SDL_GetTicks64(),&budget);
+        if (!next_event(&e)) return advance(SDL_GetTicks64(),&budget);
         uint64_t now=SDL_GetTicks64();
         U age=(U)now-e.key.time;
         if (!advance(age<now-last?now-age:last,&budget)) return 0;
         // Losing focus during graphics recovery can pause with a backlog.
         // Leave that debt for resume without blocking the resume event.
-        pending=playing && debt>=1000;
-        if (pending) return 1;
+        if (playing && debt>=1000) { deferred=e; return 1; }
         if (!dispatch(e)) return 0;
         if (quit) return 1;
     }
@@ -534,7 +541,7 @@ static int wait_for_graphics(void) {
     drag=0;
     for (;;) {
         Event e;
-        if (!SDL_PollEvent(&e)) { SDL_Delay(15); continue; }
+        if (!next_event(&e)) { SDL_Delay(15); continue; }
         int down=e.type==KEYDOWN && !e.key.repeat;
         if (e.type==WINDOW && e.window.event==FOCUS_LOST && !pause_player()) return 0;
         if (e.type==QUIT || (down && e.key.scan==ESC)) { quit=1; return 1; }
@@ -554,6 +561,7 @@ static int run(void) {
     last=SDL_GetTicks64();
     while (!quit) {
         if (!update()) return 0;
+        if (quit) break;
         if (drawable()) {
             int count=prepare();
             if (!scene_fits(sizeof frame/sizeof *frame,count)) return 0;
@@ -754,14 +762,28 @@ static int retry_graphics(void) {
 }
 
 static int recovery_focus(void) {
-    CHECK(press(R) && playing && live && schedule(200,0)==0 && debt==12000);
     Event focus={.window={.type=WINDOW,.event=FOCUS_LOST}};
-    CHECK(SDL_PushEvent(&focus)==1 && retry_graphics());
-    CHECK(!playing && live && !v[0] && debt==12000);
-    last=SDL_GetTicks64();
-    Event resume={.key={.type=KEYDOWN,.scan=P}};
-    CHECK(SDL_PushEvent(&resume)==1 && pump() && playing && v[0]==8);
-    CHECK(send((Event){.key={.type=KEYUP,.scan=P}}));
+    for (int i=0;i<2;i++) {
+        CHECK(press(R) && playing && live && schedule(400,0)==0 && debt==24000);
+        Event keydown={.key={.type=KEYDOWN,.scan=i?P:W}};
+        Event release=keydown;
+        release.type=KEYUP;
+        last=SDL_GetTicks64();
+        CHECK(SDL_PushEvent(&keydown)==1 && pump() && deferred.type==KEYDOWN && v[0]==8);
+        uint64_t backlog=debt;
+        CHECK(SDL_PushEvent(&release)==1 && SDL_PushEvent(&focus)==1 && retry_graphics());
+        CHECK(!deferred.type && !playing && live && v[0]==8 && debt==backlog);
+        Event resume={.key={.type=KEYDOWN,.scan=P}};
+        CHECK(SDL_PushEvent(&resume)==1 && pump() && playing && v[0]==16 && !held[W]);
+        CHECK(send((Event){.key={.type=KEYUP,.scan=P}}));
+    }
+    CHECK(pause_player());
+    Event stop={.type=QUIT};
+    rebuild=1;
+    CHECK(SDL_PushEvent(&stop)==1 && run() && quit && rebuild);
+    quit=rebuild=0;
+    Event e;
+    for (int i=0;i<256 && SDL_PollEvent(&e);i++) {}
     return 1;
 }
 

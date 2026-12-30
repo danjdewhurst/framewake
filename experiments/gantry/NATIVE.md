@@ -77,9 +77,9 @@ to the previous context when possible. The Blood player, both recordings,
 selected boundary, trial and camera stay in memory.
 
 If neither context works, the host stops advancing the player. It clears
-held keys and dragging, keeps queued jumps and excludes the wait from
-elapsed simulation time. Focus loss still pauses play. The terminal shows
-the recovery controls. Press **F8** to try again or **Esc** to exit.
+held keys, dragging and deferred keypresses. It keeps accepted jumps
+and excludes the wait from elapsed simulation time. Focus loss still
+pauses play. The terminal shows the recovery controls. Press **F8** to try again or **Esc** to exit.
 Exiting loses unsaved changes.
 
 For an offline Linux check, run
