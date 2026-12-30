@@ -145,6 +145,61 @@ On success, read `group.traces()` in actor order. Publish every
 `trace.next` together and advance the platforms once. On failure,
 leave the simulation unchanged. The group retains its prior traces.
 
+## Walk on stairs and slopes
+
+Use [`Terrain`](terrain.blood) for a static level with box stairs and
+solid ramps. Each ramp fills the space from its flat underside at
+`bounds.lo.y` to an incline. Choose `.PositiveX`, `.NegativeX`,
+`.PositiveZ` or `.NegativeZ` as the uphill direction. The high edge reaches
+`bounds.hi.y`. The actor stays upright. The highest point under its
+footprint sets the support height, rounded up to the nearest grid unit.
+Touching the edge alone gives no support.
+
+This example adds a ramp that climbs half a metre over two metres.
+Supply `boxes` with a flat approach at Y = 0 and use a distinct ID for
+the incline. Build the terrain and reserve its query once.
+
+```blood
+let ramp = controller3d.Ramp {
+    id: 10, uphill: .PositiveX
+    bounds: controller3d.Bounds {
+        lo: controller3d.V3 { z: -18000 }
+        hi: controller3d.V3 { x: 72000, y: 18000, z: 18000 }
+    }
+}
+let .Some(terrain) = controller3d.Terrain.build(boxes, [ramp]) else { return false }
+let query = terrain.query()
+let .Some(row) = terrain.tick(mut query, rider, rules, input, 5400) else { return false }
+rider = row.trace.next
+```
+
+The last argument permits a rise or descent of 5,400 grid units (15 cm)
+per tick. It limits the height change per stride, so speed matters. Use
+zero to disable automatic stepping. Only a grounded actor that did not
+jump may step. The controller first tries to lift by the exact rise
+under the intended landing, then sweeps X and Z at that height. It
+requires headroom, the full stride and a supporting surface. An
+obstruction discards this path and its trigger hits. The controller then
+uses the ordinary X and Z sweeps at foot level. A short descent follows
+the surface. Larger drops start a fall with the usual grace period.
+
+Read `row.attempted_rise` and `row.blocked_by` to identify a ceiling or
+wall on the raised path. Zero means no blocking ID was recorded.
+`row.climbed` reports success. `row.snap_down` is the total downward
+distance when a snap replaces the ordinary gravity displacement. `row.trace.motion`
+records net movement and contacts for the accepted path. Invalid input,
+out-of-range movement or a fifth distinct trigger on a tested path
+rejects the tick. Keep the actor and input cursor unchanged on failure.
+
+`TerrainTrace.save` writes 76 words. The first 71 use the existing trace
+layout. The rest are the step limit, attempted rise, blocking ID,
+climbed flag and downward adjustment. Save the terrain geometry, limit,
+rules and inputs with the history. Use
+`terrain.restore(mut query, words, filter)` for the actor's 14 saved
+words. This checks the actual incline at the restored footprint.
+The static terrain path does not accept moving platforms or actor
+groups. Those use the box-only APIs above.
+
 ## Replay a decision
 
 `State.save` writes exactly 14 u32 words. Keep the tick, scene, rules

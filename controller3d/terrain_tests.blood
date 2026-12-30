@@ -1,0 +1,255 @@
+namespace controller3d
+
+priv fn hiker() -> State {
+    State { bounds: Bounds { lo: V3 {}, hi: point(100, 200, 100) } }
+}
+
+priv fn pace() -> Rules {
+    Rules { speed: 6000, acceleration: 12000, gravity: 120, jump_speed: 1200 }
+}
+
+priv fn incline() -> Ramp {
+    Ramp { id: 10, uphill: .PositiveX,
+           bounds: Bounds { lo: point(100, 0, -100), hi: point(1100, 500, 200) } }
+}
+
+priv fn step_box() -> Body { block(11, point(100, -1, -50), point(400, 50, 150)) }
+
+test "stair ascent needs exact clearance and a low ceiling blocks the trial only" {
+    let roof = block(12, point(0, 249, 0), point(100, 300, 100))
+    let exact = Body { bounds: Bounds { lo: point(0, 250, 0), hi: point(100, 300, 100) }, ..roof }
+    let trigger = Body { trigger: true, ..block(15, point(0, 220, 0), point(100, 221, 100)) }
+    let .Some(low) = Terrain.build([roof, floor(), step_box(), trigger], []) else { assert false }
+    let .Some(high) = Terrain.build([step_box(), exact, trigger, floor()], []) else { assert false }
+    let q = low.query()
+    let right = Input { x: 1 }
+    let .Some(stopped) = low.tick(mut q, hiker(), pace(), right, 50) else { assert false }
+    assert stopped.blocked_by == 12 && stopped.attempted_rise == 50 && !stopped.climbed
+    assert stopped.trace.next == hiker() && stopped.trace.motion.triggers[0] == 0
+    let .Some(step) = high.tick(mut q, hiker(), pace(), right, 50) else { assert false }
+    assert step.trace.motion.resolved == point(100, 50, 0) && step.climbed
+    assert step.trace.motion.triggers[0] == 15 && step.trace.motion.y.low == 11
+    let .Some(down) = high.tick(mut q, step.trace.next, pace(), Input { x: -1 }, 50) else { assert false }
+    assert down.snap_down == 50 && down.trace.motion.resolved == point(-100, -50, 0)
+    assert !down.trace.walked_off && down.trace.motion.y.low == floor().id
+    let .Some(short) = high.tick(mut q, hiker(), pace(), right, 49) else { assert false }
+    assert short.attempted_rise == 0 && short.trace.motion.x.high == 11
+    assert high.tick(mut q, hiker(), pace(), right, -1) is .None
+}
+
+test "ramp reverses on the same grid without losing speed or drifting" {
+    let .Some(t) = Terrain.build([floor()], [incline()]) else { assert false }
+    let q = t.query()
+    let s = hiker()
+    for i in 0i32..20 {
+        let sign = if i < 10 { 1 } else { -1 }
+        let .Some(row) = t.tick(mut q, s, pace(), Input { x: sign }, 50) else { assert false }
+        assert row.trace.motion.resolved == point(sign*100, sign*50, 0)
+        assert row.trace.next.velocity.x == sign*6000 && row.trace.next.velocity.y == 0
+        assert row.trace.motion.y.low == if i == 19 { floor().id } else { 10 }
+        s = row.trace.next
+    }
+    assert s.bounds == hiker().bounds
+}
+
+test "terrain restores a valid slope boundary and rejects a one-unit penetration" {
+    let .Some(t) = Terrain.build([floor()], [incline()]) else { assert false }
+    let q = t.query()
+    let .Some(step) = t.tick(mut q, hiker(), pace(), Input { x: 1 }, 50) else { assert false }
+    let state = step.trace.next
+    let words = [0u32; 14]
+    assert state.save(mut words)
+    let .Some(restored) = t.restore(mut q, words, Filter {}) else { assert false }
+    assert restored == state
+    words[1] -= 1
+    assert t.restore(mut q, words, Filter {}) is .None
+    let .Some(jump) = t.tick(mut q, state, pace(), Input { jump: true }, 50) else { assert false }
+    assert jump.trace.jump == .Press && jump.trace.motion.resolved.y == 19 && !jump.climbed
+    let .Some(replay) = t.tick(mut q, restored, pace(), Input { jump: true }, 50) else { assert false }
+    assert jump == replay
+    let saved = [77u32; 76]
+    assert !jump.save(mut saved[..75]) && saved == [77u32; 76]
+    assert jump.save(mut saved) && saved[71] == 50 && saved[74] == 0
+}
+
+test "static boxes with stepping disabled have the exact flat trace" {
+    let bodies = [floor(), step_box(), Body { trigger: true, ..block(15, point(-50, 0, -50), point(50, 80, 50)) }]
+    let .Some(t) = Terrain.build(bodies, []) else { assert false }
+    let q = t.query()
+    let s = hiker()
+    for i in 0u64..300 {
+        let input = Input { x: if i%60 < 30 { 1 } else { -1 }, jump: i%43 == 0 }
+        let .Some(flat) = tick(s, pace(), input, bodies) else { assert false }
+        let .Some(row) = t.tick(mut q, s, pace(), input, 0) else { assert false }
+        assert row.trace == flat && !row.climbed && row.snap_down == 0
+        s = flat.next
+    }
+}
+
+test "step attempts cannot cross a thin obstruction or float beyond the landing" {
+    let wall = block(17, point(150, -10, 0), point(151, 500, 100))
+    let landing = block(20, point(200, -10, 0), point(300, 50, 100))
+    let .Some(t) = Terrain.build([floor(), landing, wall], []) else { assert false }
+    let q = t.query()
+    let fast = Rules { speed: 12000, ..pace() }
+    let .Some(row) = t.tick(mut q, hiker(), fast, Input { x: 1 }, 50) else { assert false }
+    assert row.attempted_rise == 50 && !row.climbed && row.blocked_by == 17 && row.trace.motion.x.high == 17
+    assert row.trace.motion.resolved == point(50, 0, 0)
+    let .Some(edge) = Terrain.build([landing], []) else { assert false }
+    let .Some(on) = hiker().bounds.shift(point(200, 50, 0)) else { assert false }
+    let .Some(fall) = edge.tick(mut q, State { bounds: on }, pace(), Input { x: 1 }, 50) else { assert false }
+    assert fall.snap_down == 0 && fall.trace.walked_off && fall.trace.next.grace == pace().grace
+    assert fall.trace.motion.resolved == point(100, -1, 0)
+}
+
+test "steep faces stop a grounded walker and airborne entrants cannot step" {
+    let .Some(t) = Terrain.build([floor()], [incline()]) else { assert false }
+    let q = t.query()
+    let .Some(blocked) = t.tick(mut q, hiker(), pace(), Input { x: 1 }, 49) else { assert false }
+    assert !blocked.climbed && blocked.trace.motion.x.high == 10 && blocked.trace.next == hiker()
+    let .Some(above) = hiker().bounds.shift(point(0, 20, 0)) else { assert false }
+    let .Some(air) = t.tick(mut q, State { bounds: above }, pace(), Input { x: 1 }, 50) else { assert false }
+    assert !air.climbed && air.trace.motion.resolved == point(40, 0, 0)
+    assert air.trace.motion.x.high == 10 && air.trace.motion.y.low == 10
+}
+
+test "ramp orientation and nondivisible heights round toward the safe side" {
+    for direction in [Uphill.PositiveX, Uphill.NegativeX, Uphill.PositiveZ, Uphill.NegativeZ] {
+        let b = match direction {
+            .PositiveX => Bounds { lo: point(100, 0, 0), hi: point(400, 100, 100) },
+            .NegativeX => Bounds { lo: point(-300, 0, 0), hi: point(0, 100, 100) },
+            .PositiveZ => Bounds { lo: point(0, 0, 100), hi: point(100, 100, 400) },
+            .NegativeZ => Bounds { lo: point(0, 0, -300), hi: point(100, 100, 0) }
+        }
+        let request = match direction {
+            .PositiveX => Input { x: 1 }, .NegativeX => Input { x: -1 },
+            .PositiveZ => Input { z: 1 }, .NegativeZ => Input { z: -1 }
+        }
+        let r = Ramp { id: 1, uphill: direction, bounds: b }
+        let .Some(t) = Terrain.build([floor()], [r]) else { assert false }
+        let q = t.query()
+        let s = hiker()
+        for y in [34i32, 67, 100] {
+            let .Some(row) = t.tick(mut q, s, pace(), request, 34) else { assert false }
+            assert row.climbed && row.trace.next.bounds.lo.y == y && row.trace.motion.y.low == 1
+            s = row.trace.next
+        }
+    }
+}
+
+test "a ramp allows travel below its underside and rejects invalid static geometry" {
+    let r = Ramp { bounds: Bounds { lo: point(0, 201, 0), hi: point(300, 501, 100) }, ..incline() }
+    let .Some(t) = Terrain.build([floor()], [r]) else { assert false }
+    let q = t.query()
+    let .Some(jump) = t.tick(mut q, hiker(), pace(), Input { jump: true }, 50) else { assert false }
+    assert jump.trace.motion.y.high == r.id && jump.trace.motion.resolved.y == 1
+    let .Some(walk) = t.tick(mut q, hiker(), pace(), Input { x: 1 }, 500) else { assert false }
+    assert walk.trace.motion.resolved == point(100, 0, 0)
+    assert Terrain.build([Body { id: r.id, ..floor() }], [r]) is .None
+    assert Terrain.build([], [r, r]) is .None
+    assert Terrain.build([], [Ramp { id: 0, ..r }]) is .None
+    assert Terrain.build([], [Ramp { bounds: Bounds { lo: V3 {}, hi: V3 {} }, ..r }]) is .None
+    assert Terrain.build([Body { delta: point(0, 1, 0), ..floor() }], []) is .None
+}
+
+test "full world span uses unsigned products for height and side projections" {
+    let r = Ramp { id: 1, uphill: .PositiveX, bounds: Bounds {
+        lo: point(-1800000000, -1800000000, -1), hi: point(1800000000, 1800000000, 101)
+    } }
+    let .Some(t) = Terrain.build([], [r]) else { assert false }
+    let q = t.query()
+    let .Some(b) = hiker().bounds.shift(point(1700000000, 1700000100, 0)) else { assert false }
+    let .Some(row) = t.tick(mut q, State { bounds: b }, pace(), Input { x: 1 }, 100) else { assert false }
+    assert row.trace.motion.resolved == point(100, 100, 0) && row.trace.support.id == 1
+}
+
+test "an overhang blocks the raised stride even with headroom at the start" {
+    let lip = block(19, point(101, 249, 0), point(102, 250, 100))
+    let .Some(t) = Terrain.build([floor(), step_box(), lip], []) else { assert false }
+    let q = t.query()
+    let .Some(row) = t.tick(mut q, hiker(), pace(), Input { x: 1 }, 50) else { assert false }
+    assert row.attempted_rise == 50 && row.blocked_by == 19 && !row.climbed
+    assert row.trace.motion.x.high == 11 && row.trace.next == hiker()
+}
+
+test "masked slopes cannot claim support and a rejected step preserves the saved state" {
+    let r = Ramp { filter: Filter { mask: 2 }, ..incline() }
+    let .Some(t) = Terrain.build([floor()], [r]) else { assert false }
+    let q = t.query()
+    let .Some(row) = t.tick(mut q, hiker(), pace(), Input { x: 1 }, 50) else { assert false }
+    assert row.trace.motion.resolved == point(100, 0, 0) && row.trace.motion.y.low == floor().id
+    let s = row.trace.next
+    let words = [0u32; 14]
+    assert s.save(mut words)
+    let unmasked = Rules { filter: Filter { layer: 2 }, ..pace() }
+    assert t.tick(mut q, s, unmasked, Input {}, 50) is .None
+    assert t.restore(mut q, words, unmasked.filter) is .None
+    assert t.restore(mut q, words, pace().filter) == .Some(s)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn replay_walk(t: Terrain, mut q: Query) {
+    let s = hiker()
+    let words = [0u32; 14]
+    for i in 0u64..600 {
+        let input = Input { x: if i%24 < 12 { 1 } else { -1 } }
+        let .Some(row) = t.tick(mut q, s, pace(), input, 50) else { assert false; return }
+        let p = (i+1)%24
+        let k = std.num.min(p, 24-p).to_i32()
+        assert row.trace.next.bounds.lo == point(k*100, std.num.min(k, 11)*50, 0)
+        assert row.trace.next.save(mut words)
+        let .Some(next) = t.restore(mut q, words, pace().filter) else { assert false; return }
+        assert next == row.trace.next
+        s = next
+    }
+}
+
+test "a ramp joined to a stair replays every saved boundary in reserved storage" {
+    let stair = block(11, point(1100, -1, -50), point(1400, 550, 150))
+    let .Some(t) = Terrain.build([floor(), stair], [incline()]) else { assert false }
+    let q = t.query()
+    replay_walk(t, mut q)
+}
+
+test "slow walkers accumulate a stride at a ramp toe and exact interior contacts" {
+    let .Some(t) = Terrain.build([floor()], [incline()]) else { assert false }
+    let q = t.query()
+    let slow = Rules { speed: 30, acceleration: 30, ..pace() }
+    let right = Input { x: 1 }
+    let s = hiker()
+    for i in 1i32..13 {
+        let .Some(row) = t.tick(mut q, s, slow, right, 50) else { assert false }
+        s = row.trace.next
+        assert s.bounds.lo == point(i/2, (i/2+1)/2, 0)
+    }
+    let .Some(stopped) = t.tick(mut q, hiker(), slow, right, 0) else { assert false }
+    assert stopped.trace.next == hiker()
+    let .Some(wall) = Terrain.build([floor(), step_box()], []) else { assert false }
+    let w = wall.query()
+    let .Some(hit) = wall.tick(mut w, hiker(), slow, right, 49) else { assert false }
+    assert hit.trace.next == hiker()
+    let .Some(start) = wall.tick(mut w, hiker(), slow, right, 50) else { assert false }
+    let .Some(up) = wall.tick(mut w, start.trace.next, slow, right, 50) else { assert false }
+    assert up.trace.next.bounds.lo == point(1, 50, 0)
+    let tall = block(20, point(100, 50, 0), point(200, 300, 100))
+    let .Some(both) = Terrain.build([floor(), step_box(), tall], []) else { assert false }
+    let query = both.query()
+    let .Some(blocked) = both.tick(mut query, hiker(), slow, right, 50) else { assert false }
+    assert blocked.trace.next == hiker() && blocked.trace.motion.x.high == 20
+}
+
+test "slow walkers enter the low side of a ramp and climb an elevated toe" {
+    let side = Ramp { bounds: Bounds { lo: point(0, 0, 100), hi: point(1000, 500, 200) }, ..incline() }
+    let raised = Ramp { bounds: Bounds { lo: point(100, 49, 0), hi: point(1100, 549, 100) }, ..incline() }
+    let slow = Rules { speed: 30, acceleration: 30, ..pace() }
+    for r in [side, raised] {
+        let .Some(t) = Terrain.build([floor()], [r]) else { assert false }
+        let q = t.query()
+        let input = if r == side { Input { z: 1 } } else { Input { x: 1 } }
+        let .Some(start) = t.tick(mut q, hiker(), slow, input, 50) else { assert false }
+        let .Some(up) = t.tick(mut q, start.trace.next, slow, input, 50) else { assert false }
+        assert up.climbed && up.trace.next.bounds.lo.y == 50
+        let .Some(too_high) = t.tick(mut q, hiker(), slow, input, 49) else { assert false }
+        assert too_high.trace.next == hiker()
+    }
+}

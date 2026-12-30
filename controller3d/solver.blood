@@ -16,7 +16,7 @@ pub struct Bounds { pub lo: V3, pub hi: V3 }
 @derive(Copy, Eq)
 pub struct Filter { pub layer: u32 = 1, pub mask: u32 = std.u32.MAX }
 
-priv fn Filter.accepts(a: Filter, b: Filter) -> bool {
+fn Filter.accepts(a: Filter, b: Filter) -> bool {
     (a.layer & b.mask) != 0 && (b.layer & a.mask) != 0
 }
 
@@ -66,7 +66,7 @@ fn Bounds.valid(b: Bounds) -> bool {
         b.shift(V3 {}) is .Some(_)
 }
 
-priv fn Bounds.crosses(a: Bounds, b: Bounds, axis: Axis) -> bool {
+fn Bounds.crosses(a: Bounds, b: Bounds, axis: Axis) -> bool {
     (axis == .X || (a.lo.x < b.hi.x && a.hi.x > b.lo.x)) &&
     (axis == .Z || (a.lo.z < b.hi.z && a.hi.z > b.lo.z)) &&
     (axis == .Y || (a.lo.y < b.hi.y && a.hi.y > b.lo.y))
@@ -144,6 +144,11 @@ priv fn Motion.record(mut m: Motion, id: u32) -> bool {
 }
 
 priv fn sweep(mut m: Motion, filter: Filter, scene: [Body], request: V3, axis: Axis) -> Option<Contacts> {
+    sweep_leg(mut m, filter, scene, request, axis, 0)
+}
+
+priv fn sweep_leg(mut m: Motion, filter: Filter, scene: [Body], request: V3, axis: Axis,
+                  clearance: i32) -> Option<Contacts> {
     let a = m.bounds
     let low = Limit { value: std.i64.MIN }
     let high = Limit { value: std.i64.MAX }
@@ -151,6 +156,9 @@ priv fn sweep(mut m: Motion, filter: Filter, scene: [Body], request: V3, axis: A
         if b.trigger || !filter.accepts(b.filter) { continue }
         let other = b.phase(axis)?
         if !a.crosses(other, axis) { continue }
+        // A static stair touching an idle horizontal axis must not
+        // erase fractional travel. Higher walls still participate.
+        if clearance > 0 && other.hi.y.to_i64()-a.lo.y.to_i64() <= clearance.to_i64() { continue }
         // Starting disjoint and ending on the same side implies no penetration
         // anywhere along this linear leg, even for a fast moving obstacle.
         if a.lo.at(axis) >= other.hi.at(axis) {

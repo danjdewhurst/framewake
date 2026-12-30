@@ -1,0 +1,219 @@
+namespace controller3d
+
+/// Direction from the bottom of the wedge to its high end.
+@derive(Copy, Eq)
+pub enum Uphill { PositiveX, NegativeX, PositiveZ, NegativeZ }
+
+/// A solid wedge. The underside is flat at bounds.lo.y.
+@derive(Copy, Eq)
+pub struct Ramp {
+    pub id: u32
+    pub bounds: Bounds
+    pub uphill: Uphill
+    pub filter: Filter = Filter {}
+}
+
+/// A static level. Boxes and ramp envelopes share one spatial index.
+pub struct Terrain {
+    priv map: CollisionMap
+    priv ramps: Map<u32, Ramp>
+}
+
+pub fn Terrain.build(boxes: [Body], slopes: [Ramp]) -> Option<Terrain> {
+    let bodies = Vec.with_capacity<Body>(boxes.len()+slopes.len())
+    for b in boxes { bodies.push(b) }
+    let ramps = Map.new<u32, Ramp>()
+    for r in slopes {
+        bodies.push(Body { id: r.id, bounds: r.bounds, filter: r.filter })
+        ramps.insert(r.id, r)
+    }
+    let map = CollisionMap.build(bodies)?
+    .Some(Terrain { map: move map, ramps: move ramps })
+}
+
+pub fn Terrain.query(t: Terrain) -> Query { t.map.query() }
+
+priv fn Ramp.axis(r: Ramp) -> Axis {
+    match r.uphill { .PositiveX | .NegativeX => .X, .PositiveZ | .NegativeZ => .Z }
+}
+
+priv fn Ramp.positive(r: Ramp) -> bool { r.uphill == .PositiveX || r.uphill == .PositiveZ }
+
+// Highest point under the footprint. Round up to keep the box out of the
+// wedge. Each span is at most 3.6 billion. The product fits u64 but not i64.
+priv fn Ramp.top(r: Ramp, a: Bounds) -> i32 {
+    let b = r.bounds
+    let axis = r.axis()
+    let run = extent(b, axis).to_u64()
+    let rise = extent(b, .Y).to_u64()
+    let along = if r.positive() { a.hi.at(axis)-b.lo.at(axis) }
+                else { b.hi.at(axis)-a.lo.at(axis) }
+    let d = std.num.min(along.to_u64(), run)
+    (b.lo.y.to_i64() + ((d*rise+run-1)/run).to_i64()).to_i32()
+}
+
+// At a fixed foot height a wedge blocks exactly one rectangular region.
+// This is the inverse of top(), rounded down. Sweep the whole horizontal
+// segment against it, including ramps crossed between the two endpoints.
+priv fn Ramp.side(r: Ramp, actor: Bounds, axis: Axis, request: V3) -> Bounds {
+    let b = r.bounds
+    let y = actor.lo.y
+    if y <= b.lo.y || y >= b.hi.y { return b }
+    let run = extent(b, r.axis()).to_u64()
+    let rise = extent(b, .Y).to_u64()
+    let d = ((y.to_i64()-b.lo.y.to_i64()).to_u64()*run/rise).to_i64()
+    match r.uphill {
+        .PositiveX => b.lo.x = (b.lo.x.to_i64()+d).to_i32(),
+        .NegativeX => b.hi.x = (b.hi.x.to_i64()-d).to_i32(),
+        .PositiveZ => b.lo.z = (b.lo.z.to_i64()+d).to_i32(),
+        .NegativeZ => b.hi.z = (b.hi.z.to_i64()-d).to_i32()
+    }
+    // A stride ending exactly on the incline has a ground contact. Do
+    // not cancel horizontal speed against the next unit of rising ground.
+    if axis == r.axis() {
+        let dx = request.at(axis)
+        if (r.positive() && dx > 0 && actor.hi.at(axis)+dx == b.lo.at(axis)) ||
+           (!r.positive() && dx < 0 && actor.lo.at(axis)+dx == b.hi.at(axis)) {
+            b.hi.y = y
+        }
+    }
+    b
+}
+
+priv fn vertical(t: Terrain, mut q: Query, a: Bounds) {
+    for b in mut q.candidates {
+        let .Some(r) = t.ramps.lookup(b.id) else { continue }
+        b.bounds = r.bounds
+        if a.crosses(r.bounds, .Y) { b.bounds.hi.y = r.top(a) }
+    }
+}
+
+priv fn horizontal(t: Terrain, mut q: Query, mut m: Motion, filter: Filter, request: V3, step: i32) -> bool {
+    for axis in [Axis.X, Axis.Z] {
+        let clearance = if request.at(axis) == 0 { step } else { 0 }
+        for b in mut q.candidates {
+            let .Some(r) = t.ramps.lookup(b.id) else { continue }
+            b.bounds = r.side(m.bounds, axis, request)
+            // Test the first grid unit past a touching face. The ramp's
+            // full height can be much greater than the local stair rise.
+            if clearance == 0 { continue }
+            let a = m.bounds
+            let dir: i32 = if a.hi.at(axis) == b.bounds.lo.at(axis) { 1 }
+                      else if a.lo.at(axis) == b.bounds.hi.at(axis) { -1 } else { 0 }
+            if dir == 0 { continue }
+            let delta = if axis == .X { V3 { x: dir } } else { V3 { z: dir } }
+            if a.shift(delta) is .Some(next) && next.crosses(r.bounds, .Y) {
+                b.bounds.hi.y = r.top(next)
+            }
+        }
+        let .Some(c) = sweep_leg(mut m, filter, q.candidates, request, axis, clearance) else { return false }
+        if axis == .X { m.x = c } else { m.z = c }
+    }
+    true
+}
+
+priv fn terrain_support(t: Terrain, mut q: Query, a: Bounds, filter: Filter,
+                        radius: i64) -> Option<Support> {
+    if q.capacity < t.map.bodies.len() || !a.valid() { return .None }
+    q.candidates.clear()
+    gather(t.map, mut q, a, radius)
+    vertical(t, mut q, a)
+    support_in(a, filter, q.candidates, true)
+}
+
+/// Validate the saved pose against the actual incline at this boundary.
+pub fn Terrain.restore(t: Terrain, mut q: Query, words: [u32], filter: Filter) -> Option<State> {
+    let s = State.restore(words, filter, [])?
+    let _ = terrain_support(t, mut q, s.bounds, filter, 0)?
+    .Some(s)
+}
+
+// After vertical projection, all candidate tops have the right height for
+// this footprint. Only consider solids in the permitted step range.
+priv fn step_height(q: Query, a: Bounds, filter: Filter, limit: i32) -> i32 {
+    let best = -limit.to_i64()-1
+    for b in q.candidates {
+        if b.trigger || !filter.accepts(b.filter) || !a.crosses(b.bounds, .Y) ||
+            b.bounds.lo.y >= a.hi.y { continue }
+        let d = b.bounds.hi.y.to_i64()-a.lo.y.to_i64()
+        if d <= limit.to_i64() && d > best { best = d }
+    }
+    if best < -limit.to_i64() { 0 } else { best.to_i32() }
+}
+
+@derive(Eq)
+pub struct TerrainTrace {
+    pub trace: Trace
+    pub step: i32
+    pub attempted_rise: i32
+    pub blocked_by: u32
+    pub climbed: bool
+    pub snap_down: i32
+}
+
+/// Record the flat trace layout followed by five terrain decision words.
+pub fn TerrainTrace.save(row: TerrainTrace, mut out: [u32]) -> bool {
+    if out.len() != WIDTH+5 { return false }
+    let _ = row.trace.save(mut out[..WIDTH])
+    out[WIDTH] = row.step.to_u32()
+    out[WIDTH+1] = row.attempted_rise.to_u32()
+    out[WIDTH+2] = row.blocked_by
+    out[WIDTH+3] = flag(row.climbed)
+    out[WIDTH+4] = row.snap_down.to_u32()
+    true
+}
+
+/// A grounded stride can rise before X/Z or follow the ground down after
+/// X/Z. Require the entire raised stride and an actual landing. On blockage
+/// discard the trial path and its trigger events, then sweep at foot level.
+pub fn Terrain.tick(t: Terrain, mut q: Query, s: State, rules: Rules,
+                    input: Input, step: i32) -> Option<TerrainTrace> {
+    if step < 0 { return .None }
+    let support = terrain_support(t, mut q, s.bounds, rules.filter,
+        std.num.max(step.to_i64(), reach(s, rules, [])))?
+    let plan = plan_tick(s, rules, input, support)?
+    let d = plan.requested
+    let allowance = if support.id != 0 && plan.jump == .None { step } else { 0 }
+    let walk = allowance > 0 && (d.x != 0 || d.z != 0)
+    let rise = 0i32
+    let blocked_by = 0u32
+    let climbed = false
+    let snap = 0i32
+    if walk {
+        if s.bounds.shift(V3 { x: d.x, z: d.z }) is .Some(target) {
+            vertical(t, mut q, target)
+            rise = std.num.max(0, step_height(q, target, rules.filter, step))
+        }
+    }
+    let m = Motion { bounds: s.bounds }
+    if rise > 0 && s.bounds.shift(V3 { y: rise }) is .Some(_) {
+        vertical(t, mut q, s.bounds)
+        let up = sweep(mut m, rules.filter, q.candidates, V3 { y: rise }, .Y)?
+        if m.resolved.y < rise { blocked_by = up.high }
+        else {
+            if !horizontal(t, mut q, mut m, rules.filter, d, allowance) { return .None }
+            if m.resolved.x != d.x {
+                blocked_by = if d.x > 0 { m.x.high } else { m.x.low }
+            } else if m.resolved.z != d.z {
+                blocked_by = if d.z > 0 { m.z.high } else { m.z.low }
+            } else {
+                vertical(t, mut q, m.bounds)
+                m.y = sweep(mut m, rules.filter, q.candidates, V3 {}, .Y)?
+                climbed = m.y.low != 0
+                m.resolved.y = rise
+            }
+        }
+    }
+    if !climbed {
+        m = Motion { bounds: s.bounds }
+        if !horizontal(t, mut q, mut m, rules.filter, d, allowance) { return .None }
+        vertical(t, mut q, m.bounds)
+        if walk {
+            let height = step_height(q, m.bounds, rules.filter, step)
+            if height < d.y { snap = -height }
+        }
+        m.y = sweep(mut m, rules.filter, q.candidates, V3 { y: if snap > 0 { -snap } else { d.y } }, .Y)?
+    }
+    let trace = finish_tick(s, rules, input, support, plan, move m)
+    .Some(TerrainTrace { trace: move trace, step, attempted_rise: rise, blocked_by, climbed, snap_down: snap })
+}
