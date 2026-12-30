@@ -9,6 +9,9 @@ the current game no longer accepts the save.
 FWRN is a separate format. Existing Mote, Crossing and 3D files keep their
 own readers. [Game projects in Studio](../studio/PROJECTS.md) also use
 FWRN. They have a different game schema from the Pond example below.
+The Pond example below stays in one level. To record the
+player across a level change, see [Mote and Crossing round trips](scenes.md)
+and the [two-build checks](scenes.md#reproduce-the-checks).
 
 ## Try a run offline
 
