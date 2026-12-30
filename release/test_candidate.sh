@@ -59,7 +59,12 @@ node release/test_games.mjs "$old" "$new"
 python3 -EB release/test_browser.py "$old" "$new"
 bash release/test_replay.sh
 
-sha256sum --check --strict --quiet "$work/manifests"
+# Some sha256sum builds cannot parse their own escaped directory names.
+# Compare the same two listings without interpreting the paths again.
+sha256sum "$old/SHA256SUMS" "$new/SHA256SUMS" | cmp "$work/manifests" - || {
+    echo "Download manifest changed during checks" >&2
+    exit 1
+}
 for dir in "$old" "$new"; do
     (cd "$dir" && sha256sum --check --strict --quiet SHA256SUMS)
 done

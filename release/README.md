@@ -181,8 +181,11 @@ you trust and keep both directories unchanged throughout the run.
 
 In addition to the [build tools](#build-the-offline-downloads), use SDL2,
 Python 3.11 or newer with Playwright, Chrome and Node.js 24. Use a temporary
-filesystem that allows execution and hard links. Run the command for your
-profile. Save the terminal output outside the source tree.
+filesystem that allows execution and hard links. Keep `TMPDIR` short.
+Chrome puts a Unix socket under it and can fail with `Socket path too long`
+on Linux. For example, set `TMPDIR=$(mktemp -d "$HOME/.cache/fw.XXXXXXXX")`
+and export it before testing. Run the command for your profile.
+Save the terminal output outside the source tree.
 
 ```sh
 bash release/test_candidate.sh ../0.38.0 target/downloads
