@@ -1,0 +1,35 @@
+namespace packcheck
+
+// Give the changed kit a valid manifest so a checksum failure cannot hide
+// an absent or incomplete comparison of the USTAR stream.
+priv fn repacked(expected: [u8], changed: [u8]) fails { Problem } {
+    let packed = std.compress.gzip.compress_level(changed, 1)
+    let digest = std.enc.hex_32(std.crypto.sha256(packed))
+    check_download(expected, packed, "$digest  framewake-assets3d-experimental.tar.gz\n")?
+}
+
+test "reject repacked converter files and premature archive ends with correct digests" {
+    let raw: Vec<u8> = []
+    let offsets: Vec<u64> = []
+    for name in ["LICENSE", "README.md", "convert.py", "fixtures/beacon.glb"] {
+        offsets.push(raw.len() + 512)
+        member(mut raw, "$PACKAGE/$name", b"original", 1)
+    }
+    let last = raw.len()
+    member(mut raw, "$PACKAGE/test_convert.py", b"tests", 1)
+    pad(mut raw)
+    repacked(raw, raw)?
+    for offset in offsets {
+        let edited = raw.clone()
+        edited[offset] ^= 1
+        let .Err(issue) = try repacked(raw, edited) else { assert false; return }
+        assert issue.message.contains("USTAR metadata")
+    }
+    let early = raw.clone()
+    early.truncate(last)
+    for _ in 0..1024 { early.push(0) }
+    for byte in raw[last..] { early.push(byte) }
+    let .Err(issue) = try repacked(raw, early) else { assert false; return }
+    assert issue.message.contains("USTAR metadata")
+    assert (try check_download(raw, std.compress.gzip.compress_level(raw, 1), b"wrong")) is .Err(_)
+}
