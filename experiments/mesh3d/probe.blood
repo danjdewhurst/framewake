@@ -1,0 +1,160 @@
+namespace mesh3d
+
+// The hosts choose the same boundary once and draw both alternatives.
+// Seeking, checking, file access and the allocation control stay outside
+// the measured interval.
+struct Probe {
+    yard: gantry.Run
+    flight: skyhook.Session
+    state: [i32; 64] = [0i32; 64]
+    tiles: [i32; 207] = [0i32; 207]
+    game: i32 = -1
+    scene: geometry3d.Mesh
+    current: Option<geometry3d.MeshHandle> = .None
+    full: Net
+    live: Net
+}
+
+fn Probe.new() -> Option<Probe> {
+    let yard = gantry.Run.example(3)?
+    let inputs = skyhook.route(265)
+    let flight = skyhook.Session.new(inputs,4)?
+    let scene = geometry3d.Mesh.new(1,gantryart.MAX_VERTICES,0)?
+    let full = Net.new(2)?
+    let live = Net.new(3)?
+    .Some(Probe { yard: move yard, flight: move flight, scene: move scene, full: move full, live: move live })
+}
+
+fn Probe.select(mut p: Probe, game: i32, tick: u64, mut observation: [i32]) -> bool {
+    if observation.len() != 4 { return false }
+    if game == 0 {
+        if !p.yard.seek(tick) || !gantry.mesh_snapshot(p.yard,mut p.state,mut p.tiles) { return false }
+        observation[0] = p.state[0]
+        for i in 0u64..3 { observation[1+i] = p.state[4+i] }
+    } else if game == 1 {
+        let rev = p.flight.revision()
+        if !p.flight.seek(rev,tick) { return false }
+        let .Some(m) = p.flight.moment() else { return false }
+        observation[0] = m.boundary.to_i32()
+        observation[1] = m.actor.bounds.lo.x
+        observation[2] = m.actor.bounds.lo.y
+        observation[3] = m.actor.bounds.lo.z
+    } else { return false }
+    p.game = game
+    true
+}
+
+priv fn net(mut n: Net, pilot: camera3d.Vec3, partial: bool,
+            mut data: [u32], mut indices: [u32], mut span: [u32]) -> bool {
+    let .Some(change) = n.generate(pilot,partial) else { return false }
+    if !n.pack(change,mut data,mut indices) { return false }
+    span[0] = change.first.to_u32()
+    span[1] = change.count.to_u32()
+    span[2] = change.elements.to_u32()
+    true
+}
+
+fn Probe.frame(mut p: Probe, candidate: bool, mut frame: [f32], mut data: [u32],
+               mut indices: [u32], mut span: [u32]) -> i32 {
+    if frame.len() != gantryart.WORDS || data.len() != POINTS*PACKED ||
+       indices.len() != ELEMENTS || span.len() != 3 { return 0 }
+    let count = 0i32
+    if p.game == 0 {
+        count = gantryart.mesh_frame(p.state[..24],p.tiles,[0.28f32,0.40,7.5,16.0/9.0],mut frame)
+        for i in 0u64..3 { span[i] = 0 }
+        if !candidate { return count }
+    } else if p.game == 1 {
+        let .Some(m) = p.flight.moment() else { return 0 }
+        let .Some(n) = skyview.scene(m,16.0/9.0,1.89,0.48,false,mut frame) else { return 0 }
+        count = n.to_i32()
+        let pilot = camera3d.vec(frame[20].to_f64(),frame[21].to_f64(),frame[22].to_f64())
+        if candidate {
+            if !net(mut p.live,pilot,true,mut data,mut indices,mut span) { return 0 }
+        } else if !net(mut p.full,pilot,false,mut data,mut indices,mut span) { return 0 }
+    } else { return 0 }
+    if count <= 0 { return 0 }
+    let end = 32+count.to_u64()*geometry3d.STRIDE
+    let .Some(h) = p.scene.publish_stream(frame[32..end]) else { return 0 }
+    p.current = .Some(h)
+    let .Some(view) = p.scene.view(h) else { return 0 }
+    if std.slice.copy_from(mut frame[32..end],view.words()) != end-32 { return 0 }
+    count
+}
+
+priv fn rejected(mut mesh: geometry3d.Mesh, handle: geometry3d.MeshHandle) -> bool {
+    let .Some(before) = mesh.view(handle) else { return false }
+    let rev = before.revision()
+    let a = geometry3d.Vertex { position: camera3d.vec(100.0,100.0,100.0) }
+    let bad = geometry3d.Vertex { position: camera3d.vec(0.0,std.f64.INFINITY,0.0) }
+    if mesh.update(handle,0,[move a,move bad]) { return false }
+    let .Some(after) = mesh.view(handle) else { return false }
+    after.revision() == rev
+}
+
+fn Probe.verify(mut p: Probe, frame: [f32]) -> bool {
+    let .Some(h) = p.current else { return false }
+    if !rejected(mut p.scene,h) { return false }
+    let .Some(v) = p.scene.view(h) else { return false }
+    if frame.len() != 32+v.words().len() || v.words() != frame[32..] { return false }
+    if p.game == 0 { return true }
+    let .Some(live) = p.live.key else { return false }
+    rejected(mut p.live.mesh,live) && p.full.matches(p.live)
+}
+
+priv fn retired(mut mesh: geometry3d.Mesh, key: Option<geometry3d.MeshHandle>) -> bool {
+    let .Some(h) = key else { return true }
+    if !mesh.dispose(h) || mesh.view(h) is .Some(_) || mesh.dispose(h) { return false }
+    let .Some(next) = mesh.publish_stream([0.0f32; 30]) else { return false }
+    let v = geometry3d.Vertex { position: camera3d.vec(1.0,1.0,1.0) }
+    mesh.view(h) is .None && !mesh.update(h,0,[move v]) && !mesh.dispose(h) && mesh.dispose(next)
+}
+
+@export("mesh_open")
+pub fn open() -> u64 {
+    let .Some(p) = Probe.new() else { return 0 }
+    std.hot.box_new(move p)
+}
+
+@export("mesh_select")
+pub fn select(id: u64, game: i32, tick: u32, mut observation: [i32]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Probe>(id) else { return false }
+    defer std.hot.box_put(id,move p)
+    p.select(game,tick.to_u64(),mut observation)
+}
+
+@export("mesh_frame")
+pub fn frame(id: u64, candidate: bool, mut out: [f32], mut data: [u32],
+             mut indices: [u32], mut span: [u32]) -> i32 {
+    let .Some(p) = std.hot.try_box_take<Probe>(id) else { return 0 }
+    defer std.hot.box_put(id,move p)
+    p.frame(candidate,mut out,mut data,mut indices,mut span)
+}
+
+@export("mesh_verify")
+pub fn verify(id: u64, out: [f32]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Probe>(id) else { return false }
+    defer std.hot.box_put(id,move p)
+    p.verify(out)
+}
+
+@export("mesh_close")
+pub fn close(id: u64) -> bool {
+    let .Some(p) = std.hot.try_box_into_inner<Probe>(id) else { return false }
+    retired(mut p.scene,p.current) && retired(mut p.live.mesh,p.live.key) && retired(mut p.full.mesh,p.full.key)
+}
+
+@export("mesh_stats")
+pub fn stats(mut counters: [u64]) -> bool {
+    if counters.len() != 3 { return false }
+    counters[0] = std.perf.heap_allocs()
+    counters[1] = std.perf.heap_bytes()
+    counters[2] = std.perf.buffer_copies()
+    true
+}
+
+@export("mesh_control")
+pub fn control(seed: u8) -> u8 {
+    let original = Vec.filled(4096,seed)
+    let copied = original.clone()
+    copied[4095].black_box()
+}

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gantry and Skyhook mesh checks</title>
+<style>
+body{margin:0 auto;max-width:1304px;padding:clamp(16px,4vw,64px);background:#071821;color:#edf8ff;font:16px/1.5 system-ui}
+h1{font-size:clamp(24px,4vw,38px);margin:0}h2{margin:0;font-size:20px}
+p,footer{color:#afc5d0}#status{color:#6df3d6}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,470px),1fr));gap:24px;margin:32px 0}
+section{background:#102833}header{display:flex;align-items:center;justify-content:space-between;padding:12px 16px}
+span,small{color:#afc5d0}canvas{display:block;width:100%;height:auto}[hidden]{display:none}
+table{border-collapse:collapse;width:100%;font-size:clamp(12px,2vw,15px);font-variant-numeric:tabular-nums}
+th,td{padding:8px clamp(5px,1vw,16px);text-align:right;border-top:1px solid #28434f}
+th:first-child,td:first-child{text-align:left}small{display:block;overflow-wrap:anywhere}
+</style>
+<h1>Framewake mesh comparison</h1>
+<p id="status" role="status">Drawing both recordings and comparing reference frames…</p>
+<canvas id="device" hidden width="640" height="360"></canvas>
+<main hidden></main>
+<footer>Blood 0.0.25 release · WebGL 2 · 640 × 360 · 24 measured frames per path after four warmups.
+The frame time includes the build, uploads, draws and pixel readback. Times and uploads are medians.
+Allocations are the maximum Blood heap allocation count on the calling thread.
+<small></small></footer>
+<script>
+/*BUNDLE*/
+/*HOST*/
+</script>
+</html>

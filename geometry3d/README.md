@@ -2,7 +2,95 @@
 
 Add `Dep { name: "geometry3d" }` and `Dep { name: "camera3d" }` to a Blood
 0.0.25 package. Include both packages in the workspace. They require no
-platform capabilities. The caller supplies storage and decides how to draw it.
+platform capabilities. Use a [Mesh](mesh.blood) to retain triangles for
+drawing and picking. Use a [Writer](writer.blood) for camera-relative
+blocks, beams and quads. The host owns all GPU resources.
+
+## Publish triangles
+
+Reserve one slot per mesh with `Mesh.new(owner, vertex_capacity, index_capacity)`.
+Issue a fresh nonzero `u64` owner number for every slot. Never reuse an
+owner number, even after dropping the slot. A slot reserves 52 bytes per
+vertex and four per index. Choose a positive vertex capacity and keep the
+total below 2 GiB and within available memory. Reserve before the frame loop.
+
+```blood
+pub fn square(mut mesh: geometry3d.Mesh) -> Option<geometry3d.MeshHandle> {
+    let grid = geometry3d.Grid.new(1,1)?
+    let points = [grid.vertex(0)?,grid.vertex(1)?,grid.vertex(2)?,grid.vertex(3)?]
+    let elements = [0u32; 6]
+    if !grid.write_indices(mut elements) { return .None }
+    mesh.publish(points,elements)
+}
+```
+
+`publish(vertices,indices)` copies one triangle list. Each index is a
+zero-based `u32` vertex number. Supply `[]` for consecutive triples.
+Publication rejects empty geometry, incomplete triangles, excess capacity
+requests, out-of-range indices and any nonfinite component after conversion to
+f32. This includes vertices outside the index list. It returns `.None` on
+failure and keeps the previous mesh. On success, keep the new handle. A
+previous handle cannot read, change or dispose of the replacement.
+
+`Vertex` takes `camera3d.Vec3` for position, normal and RGB colour. Supply
+positions in one coordinate space. For large scenes use local coordinates,
+then transform relative to the eye. The normal defaults to +Y, the colour
+to white and the UV pair and both custom scalars to zero. The two custom
+channels have fixed types. Give them meanings in your shader.
+
+## Draw and pick the same triangles
+
+```blood
+pub fn corner_position(mesh: geometry3d.Mesh, key: geometry3d.MeshHandle,
+                       corner: u64) -> Option<camera3d.Vec3> {
+    let view = mesh.view(key)?
+    view.position(view.index(corner)?)
+}
+```
+
+`mesh.view(key)` rejects a stale or foreign handle. Use this read-only
+borrow until the next mutation. For each triangle, read three consecutive
+corners in `0..view.corner_count()`. Use `view.corner(i)` for all attributes,
+or `view.index(i)` to resolve either draw form. `view.vertex(j)` and
+`view.position(j)` take a **vertex number** in `0..view.vertex_count()`.
+Each checked lookup returns `.None` outside its range.
+
+| Read-only upload slice | Layout |
+| --- | --- |
+| `view.words()` | Ten f32 words per vertex. Position XYZ, normal XYZ, colour RGB and `custom_f32`. |
+| `view.uvs()` | One `[f32; 2]` per vertex. |
+| `view.tags()` | One `custom_u32` per vertex. Use an integer GPU attribute to preserve all 32 bits. |
+| `view.indices()` | Empty for a non-indexed draw. Otherwise one u32 per corner. |
+
+`view.bounds()` gives the axis-aligned `min` and `max` of the packed f32
+positions, including unused vertices. Picking reads those same positions
+widened to f64. The bounds have the same coordinate space as the positions.
+
+## Update a range
+
+`mesh.update(key, first, vertices)` replaces a nonempty contiguous range
+starting at a **vertex number**. It checks the whole range before writing.
+On success, upload just that range. The handle and index list stay valid.
+The bounds scan visits all positions so either extreme can move inward.
+`view.revision()` starts at one and advances with each successful patch.
+Cache uploads by handle and revision together. After a missed update,
+resynchronise the complete mesh. On false, keep the previous draw. The
+mesh, bounds and revision are unchanged. Replace topology with `publish`.
+
+`mesh.dispose(key)` invalidates the handle and keeps the reservation for
+reuse. It returns false on a stale handle. Drop the slot to release CPU
+memory. Delete its GPU buffers separately. Keep both kinds of handle out
+of recorded state.
+
+`Grid.new(width,depth)` counts cells. Allocate `grid.vertex_count()`
+vertices and `grid.index_count()` indices. `grid.vertex(i)` gives a point
+in the unit XZ square with UV equal to XZ. X varies fastest.
+`grid.write_indices(mut indices)` needs the exact size and winds triangles
+towards +Y. See the [Skyhook grid](../experiments/mesh3d/net.blood) for
+a moving patch and [both device checks](../experiments/mesh3d/README.md)
+for reference comparisons.
+
+## Write blocks and beams
 
 ```blood
 pub fn draw(mut words: [f32], camera: camera3d.Camera) -> Option<u64> {
@@ -15,6 +103,12 @@ pub fn draw(mut words: [f32], camera: camera3d.Camera) -> Option<u64> {
     w.count()
 }
 ```
+
+To retain a successful, nonempty draw, pass
+`words[..count*geometry3d.STRIDE]` to `mesh.publish_stream`. Exclude any
+header when the writer starts at a nonzero offset. This adapter preserves
+the material in `custom_f32` and clears UV and integer tags. Skip a successful
+empty draw. Discard a failed draw.
 
 Use the same near distance as the projection. This example uses 0.08 metres.
 Use a perspective camera for opaque face selection. The writer normalises

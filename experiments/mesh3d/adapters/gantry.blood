@@ -1,0 +1,15 @@
+namespace gantry
+
+// The exported yard_view entry point is host-only. Use its scripted
+// course path in this test workspace without opening a second FFI module.
+pub fn mesh_snapshot(run: Run, mut state: [i32], mut tiles: [i32]) -> bool {
+    if state.len() != 64 || tiles.len() != TILE_COUNT*9 { return false }
+    for j in 0u64..state.len() { state[j] = 0 }
+    let actor = run.actor()
+    let layout = course(actor.tick)
+    let info = run.summary()
+    if !actor_view(actor,direction(run),info,info,layout,mut state) { return false }
+    if run.trace() is .Some(t) { incoming(t,mut state) }
+    write_tiles(layout,mut tiles)
+    true
+}

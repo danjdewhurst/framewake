@@ -1,0 +1,120 @@
+namespace mesh3d
+
+const CELLS: u64 = 48
+const SIDE: u64 = CELLS+1
+const POINTS: u64 = SIDE*SIDE
+const ELEMENTS: u64 = 6*CELLS*CELLS
+const PACKED: u64 = 13
+const RADIUS: f64 = 0.80
+
+@derive(Copy)
+struct Upload { first: u64, count: u64, elements: u64 }
+
+struct Net {
+    shape: geometry3d.Grid
+    mesh: geometry3d.Mesh
+    key: Option<geometry3d.MeshHandle> = .None
+    patch: Vec<geometry3d.Vertex>
+    indices: Vec<u32>
+    last_z: f64 = 0.0
+}
+
+fn Net.new(owner: u64) -> Option<Net> {
+    let shape = geometry3d.Grid.new(CELLS,CELLS)?
+    let mesh = geometry3d.Mesh.new(owner,shape.vertex_count(),shape.index_count())?
+    .Some(Net { shape, mesh: move mesh, patch: Vec.with_capacity(POINTS), indices: Vec.filled(ELEMENTS,0u32) })
+}
+
+// A visual downdraft indicator below the jump. The pilot displaces the
+// net inside a compact disc. Both the slope and displacement vanish at
+// the edge, so unchanged rows need neither new normals nor a new upload.
+priv fn world_z(z: f64) -> f64 { 4.0*z-2.45 }
+
+priv fn displaced(shape: geometry3d.Grid, i: u64, pilot: camera3d.Vec3) -> Option<geometry3d.Vertex> {
+    let v = shape.vertex(i)?
+    let x = 1.45+4.0*v.position.x
+    let z = world_z(v.position.z)
+    let dx = x-pilot.x
+    let dz = z-pilot.z
+    let d = std.num.max(0.0,1.0-(dx*dx+dz*dz)/(RADIUS*RADIUS))
+    let depth = 0.75/std.num.max(1.0,pilot.y-0.3)
+    let slope = -4.0*depth*d/(RADIUS*RADIUS)
+    v.position = camera3d.vec(x,1.10-depth*d*d,z)
+    v.normal = camera3d.vec(dx*slope,1.0,dz*slope)
+    v.colour = geometry3d.rgb(0x40f5ec)
+    v.custom_f32 = d.to_f32()
+    v.custom_u32 = 0x81000000 | ((i/SIDE+i%SIDE)/6%2).to_u32()
+    .Some(move v)
+}
+
+priv fn rows(old: f64, current: f64) -> Upload {
+    let first = POINTS
+    let end = 0u64
+    for row in 0u64..SIDE {
+        let z = world_z(row.to_f64()/CELLS.to_f64())
+        if (z-old).abs() < RADIUS || (z-current).abs() < RADIUS {
+            first = std.num.min(first,row*SIDE)
+            end = (row+1)*SIDE
+        }
+    }
+    if end == 0 { return Upload { first: 0, count: 0, elements: 0 } }
+    Upload { first, count: end-first, elements: 0 }
+}
+
+fn Net.generate(mut n: Net, pilot: camera3d.Vec3, partial: bool) -> Option<Upload> {
+    let change = if partial && n.key is .Some(_) { rows(n.last_z,pilot.z) }
+                 else { Upload { first: 0, count: POINTS, elements: ELEMENTS } }
+    n.patch.clear()
+    for i in change.first..change.first+change.count {
+        n.patch.push(displaced(n.shape,i,pilot)?)
+    }
+    if change.elements > 0 {
+        if !n.shape.write_indices(mut n.indices) { return .None }
+        n.key = .Some(n.mesh.publish(n.patch,n.indices)?)
+    } else if change.count > 0 && !n.mesh.update(n.key?,change.first,n.patch) {
+        return .None
+    }
+    n.last_z = pilot.z
+    .Some(change)
+}
+
+// Pack the exact live range. Integer attributes never pass through a
+// float conversion. The host uses the same byte offset in the VBO.
+fn Net.pack(n: Net, change: Upload, mut data: [u32], mut indices: [u32]) -> bool {
+    let .Some(h) = n.key else { return false }
+    let .Some(v) = n.mesh.view(h) else { return false }
+    if data.len() != POINTS*PACKED || indices.len() != ELEMENTS { return false }
+    let words = v.words()
+    let uv = v.uvs()
+    let tags = v.tags()
+    for i in change.first..change.first+change.count {
+        let at = i*PACKED
+        for k in 0u64..geometry3d.STRIDE { data[at+k] = words[i*geometry3d.STRIDE+k].to_bits() }
+        data[at+10] = uv[i][0].to_bits()
+        data[at+11] = uv[i][1].to_bits()
+        data[at+12] = tags[i]
+    }
+    std.slice.copy_from(mut indices[..change.elements],v.indices()) == change.elements
+}
+
+priv fn same_point(a: camera3d.Vec3, b: camera3d.Vec3) -> bool {
+    a.x == b.x && a.y == b.y && a.z == b.z
+}
+
+fn Net.matches(a: Net, b: Net) -> bool {
+    let .Some(ah) = a.key else { return false }
+    let .Some(bh) = b.key else { return false }
+    let .Some(left) = a.mesh.view(ah) else { return false }
+    let .Some(right) = b.mesh.view(bh) else { return false }
+    let lo = left.bounds()
+    let hi = right.bounds()
+    if !same_point(lo.min,hi.min) || !same_point(lo.max,hi.max) ||
+       left.words() != right.words() || left.uvs() != right.uvs() ||
+       left.tags() != right.tags() || left.indices() != right.indices() { return false }
+    for i in [0u64,ELEMENTS/2,ELEMENTS-1] {
+        let .Some(x) = left.corner(i) else { return false }
+        let .Some(y) = right.corner(i) else { return false }
+        if !same_point(x.position,y.position) || x.custom_u32 != y.custom_u32 { return false }
+    }
+    true
+}

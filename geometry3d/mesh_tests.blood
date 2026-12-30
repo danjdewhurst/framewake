@@ -1,0 +1,170 @@
+namespace geometry3d
+
+priv fn sample(x: f64) -> Vertex {
+    Vertex {
+        position: camera3d.vec(x,2.0,-1.0), normal: camera3d.vec(0.0,0.0,3.0)
+        colour: rgb(0x00ff00), uv: [0.25f32,0.75], custom_f32: -2.5, custom_u32: 0xfedcba98
+    }
+}
+
+priv fn unchanged(m: Mesh, h: MeshHandle) {
+    let .Some(v) = m.view(h) else { assert false }
+    assert v.vertex_count() == 4 && v.corner_count() == 3 && v.revision() == 1
+    assert v.bounds().min.x == -4.0 && v.bounds().max.x == 6.0
+    assert v.index(0) is .Some(2) && v.index(2) is .Some(1)
+    let .Some(a) = v.corner(0) else { assert false }
+    assert a.position.x == 3.0 && a.normal.z == 3.0 && a.colour.y == 1.0
+    assert a.uv[0] == 0.25 && a.uv[1] == 0.75
+    assert a.custom_u32 == 0xfedcba98 && a.custom_f32 == -2.5
+    assert v.words().len() == 40 && v.words()[0] == -4.0 && v.words()[29] == -2.5
+    assert v.uvs().len() == 4 && v.tags().len() == 4 && v.tags()[0] == 0xfedcba98
+    assert v.indices().len() == 3 && v.indices()[1] == 0
+}
+
+test "publication validates the complete index and attribute streams before replacing anything" {
+    assert Mesh.new(0,1,0) is .None && Mesh.new(1,0,0) is .None
+    assert Mesh.new(1,std.u64.MAX,0) is .None && Mesh.new(1,1,std.u64.MAX) is .None
+    let .Some(m) = Mesh.new(13,4,3) else { assert false }
+    let points = [sample(-4.0),sample(1.0),sample(3.0),sample(6.0)]
+    let indices = [2u32,0,1]
+    let .Some(h) = m.publish(points,indices) else { assert false }
+    points[0].position.x = 9.0
+    indices[0] = 1
+    unchanged(m,h)
+    assert m.publish(points[..0],[]) is .None
+    assert m.publish(points,[]) is .None
+    assert m.publish(points,[0u32,1]) is .None
+    assert m.publish(points,[0u32,1,4]) is .None
+    assert m.publish(points,[0u32,1,0xffffffff]) is .None
+    assert m.publish(points,[0u32,1,2,2,1,3]) is .None
+    assert m.publish([sample(0.0),sample(0.0),sample(0.0),sample(0.0),sample(0.0)],indices) is .None
+    points[3].position.x = 1.0e45
+    assert m.publish(points,indices) is .None
+    points[3] = sample(6.0)
+    points[3].normal.y = std.f64.INFINITY
+    assert m.publish(points,indices) is .None
+    points[3] = sample(6.0)
+    points[3].colour.x = -std.f64.INFINITY
+    assert m.publish(points,indices) is .None
+    points[3] = sample(6.0)
+    points[3].uv[1] = std.f32.from_bits(0x7fc00000)
+    assert m.publish(points,indices) is .None
+    points[3] = sample(6.0)
+    points[3].custom_f32 = std.f32.INFINITY
+    assert m.publish(points,indices) is .None
+    assert m.publish_stream([0.0f32; 29]) is .None
+    assert m.publish_stream([0.0f32; 60]) is .None
+    let raw = [0.0f32; 30]
+    raw[29] = std.f32.INFINITY
+    assert m.publish_stream(raw) is .None
+    unchanged(m,h)
+    let .Some(v) = m.view(h) else { assert false }
+    assert v.position(3) is .Some(_) && v.vertex(4) is .None && v.index(3) is .None
+    assert v.index(std.u64.MAX) is .None && v.corner(std.u64.MAX) is .None
+    assert v.position(std.u64.MAX) is .None && v.vertex(std.u64.MAX) is .None
+}
+
+test "a range can move both extrema inward and a bad final vertex cannot change the first" {
+    let .Some(m) = Mesh.new(1,4,3) else { assert false }
+    let points = [sample(-4.0),sample(1.0),sample(3.0),sample(6.0)]
+    let .Some(h) = m.publish(points,[2u32,0,1]) else { assert false }
+    let patch = [sample(2.0),sample(2.5)]
+    patch[0].custom_u32 = 0
+    patch[0].uv[0] = 0.5
+    assert !m.update(h,4,patch) && !m.update(h,3,patch)
+    assert !m.update(h,0,patch[..0]) && !m.update(h,std.u64.MAX,patch)
+    patch[1].uv[0] = std.f32.INFINITY
+    assert !m.update(h,0,patch)
+    unchanged(m,h)
+    patch[1] = sample(2.5)
+    assert m.update(h,0,patch) && m.update(h,3,[sample(2.75)])
+    let .Some(v) = m.view(h) else { assert false }
+    assert v.bounds().min.x == 2.0 && v.bounds().max.x == 3.0 && v.revision() == 3
+    assert v.bounds().min.y == 2.0 && v.bounds().max.z == -1.0
+    assert v.index(1) is .Some(0) && v.tags()[0] == 0 && v.uvs()[0][0] == 0.5
+    assert v.words()[10] == 2.5 && v.words()[20] == 3.0 && v.words()[30] == 2.75
+}
+
+test "stream replacement clears auxiliary channels and disposal never resurrects a handle" {
+    let .Some(m) = Mesh.new(1,6,3) else { assert false }
+    let .Some(other) = Mesh.new(2,6,3) else { assert false }
+    let .Some(first) = m.publish([sample(0.1)],[0u32,0,0]) else { assert false }
+    let .Some(initial) = m.view(first) else { assert false }
+    assert initial.bounds().max.x == 0.1f32.to_f64()
+    let raw = [0.0f32; 60]
+    let .Some(w) = Writer.new(raw,0,origin(),forward(),0.1) else { assert false }
+    w.mat = 23
+    tile(mut w,mut raw)
+    assert w.count() is .Some(6)
+    let .Some(next) = m.publish_stream(raw) else { assert false }
+    let .Some(foreign) = other.publish_stream(raw) else { assert false }
+    assert m.view(first) is .None && !m.dispose(first) && !m.update(first,0,[sample(2.0)])
+    assert m.view(foreign) is .None && other.view(next) is .None
+    // The generation numbers match. The owner must still be checked.
+    assert other.view(first) is .None && !other.dispose(first) && other.view(foreign) is .Some(_)
+    let .Some(v) = m.view(next) else { assert false }
+    assert v.indices().len() == 0 && v.vertex_count() == 6 && v.corner_count() == 6
+    for i in 0u64..6 {
+        let .Some(a) = v.corner(i) else { assert false }
+        assert v.index(i) == .Some(i) && a.position.x == raw[i*STRIDE].to_f64()
+        assert a.custom_f32 == 23.0 && a.custom_u32 == 0 && a.uv[0] == 0.0 && a.uv[1] == 0.0
+    }
+    assert v.corner(6) is .None
+    assert m.dispose(next) && !m.dispose(next) && m.view(next) is .None
+    let .Some(last) = m.publish_stream(raw) else { assert false }
+    assert m.view(next) is .None && !m.update(next,0,[sample(7.0)]) && !m.dispose(next)
+    assert m.view(last) is .Some(_)
+}
+
+test "a grid shares edge vertices and winds every triangle up" {
+    assert Grid.new(0,2) is .None && Grid.new(1,0) is .None
+    assert Grid.new(std.u64.MAX,1) is .None && Grid.new(1,std.u64.MAX) is .None
+    let .Some(g) = Grid.new(2,1) else { assert false }
+    assert g.vertex_count() == 6 && g.index_count() == 12
+    let points: Vec<Vertex> = Vec.with_capacity(g.vertex_count())
+    for i in 0u64..g.vertex_count() {
+        let .Some(v) = g.vertex(i) else { assert false }
+        assert v.position.x == v.uv[0].to_f64() && v.position.z == v.uv[1].to_f64()
+        points.push(move v)
+    }
+    assert g.vertex(6) is .None && g.vertex(std.u64.MAX) is .None
+    let elements = [99u32; 12]
+    assert !g.write_indices(mut elements[..11]) && elements[0] == 99
+    assert g.write_indices(mut elements)
+    assert elements == [0u32,3,4,0,4,1,1,4,5,1,5,2]
+    let .Some(m) = Mesh.new(1,6,12) else { assert false }
+    let .Some(h) = m.publish(points, elements) else { assert false }
+    let .Some(mesh) = m.view(h) else { assert false }
+    for i in 0u64..4 {
+        let .Some(a) = mesh.corner(i*3) else { assert false }
+        let .Some(b) = mesh.corner(i*3+1) else { assert false }
+        let .Some(c) = mesh.corner(i*3+2) else { assert false }
+        assert b.position.sub(a.position).cross(c.position.sub(a.position)).y == 0.5
+    }
+}
+
+test "a typed triangle needs no index storage and patches keep its draw order" {
+    let .Some(m) = Mesh.new(11,3,0) else { assert false }
+    let points = [sample(-1.0),sample(0.0),sample(2.0)]
+    let .Some(h) = m.publish(points,[]) else { assert false }
+    assert m.publish(points,[2u32,1,0]) is .None
+    assert m.update(h,1,[sample(-3.25)])
+    let .Some(v) = m.view(h) else { assert false }
+    assert v.vertex_count() == 3 && v.corner_count() == 3 && v.indices().len() == 0
+    let .Some(b) = v.corner(1) else { assert false }
+    assert b.position.x == -3.25 && b.custom_u32 == 0xfedcba98 && b.uv[1] == 0.75
+    assert v.bounds().min.x == -3.25 && v.index(1) is .Some(1)
+}
+
+test "a saturated generation or revision never wraps back to an old identity" {
+    let .Some(m) = Mesh.new(1,3,0) else { assert false }
+    m.key.generation = std.u64.MAX-1
+    let .Some(h) = m.publish_stream([0.0f32; 30]) else { assert false }
+    m.revision = std.u64.MAX
+    assert !m.update(h,0,[sample(1.0)])
+    assert m.publish_stream([2.0f32; 30]) is .None
+    assert m.publish([sample(1.0),sample(2.0),sample(3.0)],[]) is .None
+    let .Some(v) = m.view(h) else { assert false }
+    assert v.revision() == std.u64.MAX && v.bounds().max.x == 0.0
+    assert m.dispose(h) && m.publish_stream([0.0f32; 30]) is .None
+}
