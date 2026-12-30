@@ -1,0 +1,88 @@
+namespace assist
+
+// The offline download demonstrates one fork of the neutral flight. The
+// general trial launcher handles user code, other recordings and other forks.
+const FORK: u64 = 137
+const END: u64 = 144
+
+priv struct Problem { message: str }
+
+priv fn straight(mut flight: game.Session, mut trace: game.Trace) -> str fails { Problem } {
+    let result = flight.step_traced(game.Input {}, mut trace)
+    if result != .Ready { fail Problem { message: "Missing ordinary trace." } }
+    trace.report_json(result)
+}
+
+// Check all earlier fields in Trace.report_json order before naming the edit.
+priv fn heights(a: game.Trace, b: game.Trace) -> (i32, i32) fails { Problem } {
+    let .Some(x) = a.tick() else { fail Problem { message: "Missing ordinary tick." } }
+    let .Some(y) = b.tick() else { fail Problem { message: "Missing assisted tick." } }
+    if x.tick != y.tick || x.input != y.input || x.before != y.before || x.after.kind != y.after.kind ||
+       x.after.position.x != y.after.position.x || x.after.position.y == y.after.position.y {
+        fail Problem { message: "Expected the first change in after.position.y." }
+    }
+    (x.after.position.y, y.after.position.y)
+}
+
+priv fn evidence() -> str fails { Problem } {
+    let .Some(flight) = game.Session.new() else { fail Problem { message: "Cannot start Firefly." } }
+    let normal = game.Trace.new(game.EVENT_LIMIT)
+    let assisted = game.Trace.new(game.EVENT_LIMIT)
+    let baseline = ""
+    for tick in 0u64..FORK {
+        if tick != 0 { baseline.push(",") }
+        baseline.push(straight(mut flight, mut normal)?)
+    }
+
+    // Only the restored game calls the assist rule. Both arrays include
+    // the common prefix and every subsequent report, including contacts.
+    let saved = flight.current().checkpoint()
+    let .Some(trial) = saved.resume() else { fail Problem { message: "Cannot restore Firefly." } }
+    if !trial.same(flight.current()) { fail Problem { message: "Changed state at the fork." } }
+    let candidate = baseline.clone()
+    let first = 0u64
+    let last = 0u64
+    let differing = 0u64
+    let left: i32 = 0
+    let right: i32 = 0
+    for tick in FORK..END {
+        let a = straight(mut flight, mut normal)?
+        let .Some(input) = flight.input(tick) else { fail Problem { message: "Missing input." } }
+        let result = trial.retry_traced(input, mut assisted)
+        if result != .Ready { fail Problem { message: "Missing assisted trace." } }
+        let b = assisted.report_json(result)
+        baseline.push(",")
+        baseline.push(a)
+        candidate.push(",")
+        candidate.push(b)
+        if a == b { continue }
+        differing += 1
+        last = tick + 1
+        if first == 0 {
+            first = last
+            let (x, y) = heights(normal, assisted)?
+            left = x
+            right = y
+        }
+    }
+    if flight.end() != END || trial.ticks() != END || flight.current().status() != .Lost ||
+       trial.status() != .Playing || flight.current().score() != 1 || trial.score() != 1 ||
+       first != FORK + 1 || differing != END - FORK {
+        fail Problem { message: "Expected the assist to avoid the first thorn." }
+    }
+
+    let recording = flight.encode()
+    let text = "{\"evidence\":1,\"course\":1,\"flight\":$recording,\"fork\":$FORK,"
+    text.push("\"baseline\":[$baseline],\"candidate\":[$candidate],")
+    text.push("\"comparison\":{\"first\":$first,\"last\":$last,\"field\":\"after.position.y\",")
+    text.push("\"left\":$left,\"right\":$right,\"differing\":$differing,\"unmatched\":0}}\n")
+    move text
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let text = try { evidence()? } catch {
+        Problem { message } => { std.sys.Stdio.eprintln(message); return 1 }
+    }
+    std.sys.Stdio.write_out(text) ?? return 2
+    0
+}

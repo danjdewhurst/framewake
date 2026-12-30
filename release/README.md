@@ -62,10 +62,15 @@ same recording in `motion.html` before creating the archive. Follow
 [Retry a missed jump](linux.md#retry-a-missed-jump) to compare the fall
 with a landing.
 
-The builder saves the Firefly comparison with
-`python3 starter/retry.py --save target/firefly-assist.json starter/assist.blood.example`.
-It records the same neutral inputs on both sides. The assist starts at tick
-137 and avoids the loss at boundary 144.
+Blood records the Firefly comparison in a temporary workspace. It restores
+the game at boundary 137 and runs the bundled assist with the original
+inputs. The first change is the firefly's height at boundary 138. The
+ordinary flight hits a thorn at 144. The assisted flight stays in play.
+
+Run `bash release/assist/build.sh --check` to test the recorder. Run
+`bash release/assist/build.sh` to write the complete evidence to stdout
+without Python. The release verifier uses the general Python trial launcher
+to build the two versions separately and compare every byte.
 
 ## Check the Linux archive writer
 
@@ -107,7 +112,7 @@ font and notices. Node.js 24 runs its optional replay and control checks.
 
 | Workflow | Python use |
 | --- | --- |
-| Stable 2D and full download sets | `release/build.py` prepares the source tree, runs the builds and generates examples. Blood writes the Linux archive, download set and checksums. Both sets use `starter/retry.py` for the Firefly comparison. |
+| Stable 2D and full download sets | `release/build.py` prepares the source tree, runs the builds and generates examples. Blood writes the Linux archive, download set and checksums. Blood generates the Firefly comparison for both sets. |
 | Project generation | `scaffoldbuild.main` builds the generator in Blood. `scaffold/build.py` is a compatibility launcher. Some templates include Python tests. Firefly uses Python to compare two builds of its rules. |
 | Experimental viewers | [Deck](../experiments/deckview/README.md), [Jump](../experiments/jumpview/README.md) and [Skyhook](../experiments/skyview/README.md) share the Blood Rush packer in [viewerpack](../experiments/viewerpack/main.blood). Building them and the [Gantry terminal kit](#gantry-terminal-preview) needs no Python. Their independent checks and the Gantry, Instances and Render3D web packers still use Python. |
 | Asset conversion | The full CLI runs `framewake assets glb` in Blood. The standalone converter kit uses Python. The asset preview and bundle host uses Python. Regenerating the Blender fixtures uses Blender’s Python interface. |

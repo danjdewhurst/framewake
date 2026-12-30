@@ -1,0 +1,18 @@
+namespace assist
+
+test "the neutral trial records the first change after the shared fork" {
+    let text = evidence()?
+    assert text.starts_with(r#"{"evidence":1,"course":1,"flight":{"firefly":1,"inputs":"..."#)
+    assert text.contains(r#""fork":137,"baseline":[{"result":"ready","tick":0,"boundary":1"#)
+    assert text.contains(r#""candidate":[{"result":"ready","tick":0,"boundary":1"#)
+    let comparison = r#""comparison":{"first":138,"last":144,"field":"after.position.y","left":104,"right":102,"differing":7,"unmatched":0}}"#
+    assert text.ends_with("$comparison\n")
+}
+
+test "unchanged ticks cannot be reported as a vertical edit" {
+    let .Some(flight) = game.Session.new() else { assert false; return }
+    let trace = game.Trace.new(game.EVENT_LIMIT)
+    assert (try heights(trace, trace)) is .Err(_)
+    let _ = straight(mut flight, mut trace)?
+    assert (try heights(trace, trace)) is .Err(_)
+}

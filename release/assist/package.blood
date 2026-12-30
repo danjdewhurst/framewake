@@ -1,0 +1,6 @@
+Package {
+    name: "assist"
+    entry: "assist.main"
+    deps: [Dep { name: "game" }]
+    caps: [.Stdio]
+}
