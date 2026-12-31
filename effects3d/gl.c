@@ -186,4 +186,6 @@ void fwfx_draw(const U *o,size_t n,U vertices,const float *words,size_t count,co
     else glDrawArrays(TRIANGLES,0,(int)vertices);
 }
 
+void fwfx_redraw(U vertices) { glDrawArrays(TRIANGLES,0,(int)vertices); }
+
 U fwfx_error(void) { return glGetError(); }

@@ -145,6 +145,14 @@ the same pass count and only the remaining batches for each presentation.
 The returned byte counts cover the respective uploads. Captures clear and
 draw their own targets. A presentation leaves those targets untouched.
 
+For several views of the same triangles, use `r.capture_views(words,views)?`
+instead. Give each prefix pass an identical, single stream draw. Supply
+one `effects3d.View { arguments }` per pass. Bind each viewpoint with
+named arguments. The stream header and triangles are common to all views.
+The renderer validates every argument before the first clear. It uploads
+the vertices once, then reuses that buffer and program for the remaining
+targets. Use `views.len()` as the pass count for `draw_after`.
+
 Repeat the capture when its inputs change. Repeat it after a successful
 replacement, size change, full draw or context restore. A missing capture
 or a different count fails before the first clear. A rejected batch keeps

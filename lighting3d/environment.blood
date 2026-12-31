@@ -170,9 +170,9 @@ pub fn Environment.capture(e: Environment, rig: Rig, words: [f32]) -> u64
             args.push(effects3d.Argument { name: "lower", value: .Vector(colour(rig.ground,1.0)) })
         }
     }
-    let batches = [effects3d.Batch { geometry: .Stream(words) };12]
-    for i in 0u64..faces { batches[i].arguments = args[i*4..i*4+4] }
-    e.device.capture(faces,batches[..faces])?
+    let views = [effects3d.View {};12]
+    for i in 0u64..faces { views[i].arguments = args[i*4..i*4+4] }
+    e.device.capture_views(words,views[..faces])?
 }
 
 pub fn Environment.weights(e: Environment, eye: camera3d.Vec3) -> Option<[f32;2]> {

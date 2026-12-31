@@ -155,8 +155,8 @@ def route(page, gameplay):
                         return button.dataset.measure
                     }""")
                     size_web, ms = data.split()
-                    assert int(size_web) == size == captures[0][0] and 0 < size <= 12*36000*40
-                    assert size % (12*3*40) == 0
+                    assert int(size_web) == size == captures[0][0] and 0 < size <= 36000*40
+                    assert size % (3*40) == 0
                     refresh.append(float(ms))
             b = web(page, t)
             errors.append(inspect((a, b), t, tier, mask, 3, gameplay))
@@ -233,10 +233,11 @@ def storage(page, originals):
         previous = (3+2*(count-1), count)
         images = [n for k, n in calls if k == "image"]
         buffers = [n for k, n in calls if k == "buffer"]
-        assert (len(images), len(buffers)) == previous and sum(images) == f.facts[11]
+        assert len(images) == previous[0] and sum(images) == f.facts[11]
+        assert len(buffers) == (1 if tier == 1 else tier+2)
         if tier > 1:
-            assert len(set(buffers[:12])) == 1 and 0 < buffers[0] < f.facts[10]*40
-        presentation = buffers[12:] if tier > 1 else buffers
+            assert 0 < buffers[0] < f.facts[10]*40
+        presentation = buffers[1:] if tier > 1 else buffers
         assert sum(presentation) == f.facts[12]
         web(page, 192)
         assert page.evaluate("calls.splice(0)") == [["buffer", n] for n in presentation]

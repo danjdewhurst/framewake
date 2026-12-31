@@ -12,6 +12,10 @@ pub enum Geometry { Stream([f32]), Mesh(geometry3d.MeshView) }
 @derive(Copy)
 pub struct Batch { geometry: Geometry, arguments: [Argument] = [] }
 
+/// One projection of the shared stream supplied to capture_views.
+@derive(Copy)
+pub struct View { arguments: [Argument] = [] }
+
 priv fn Value.binding(v: Value) -> Binding {
     match v {
         .Float(_) => .Float, .Int(_) => .Int, .Vector(_) => .Vector, .Matrix(_) => .Matrix
@@ -46,6 +50,10 @@ priv fn Batch.check(b: Batch, d: Draw) fails { Error } {
         },
         .Mesh(_) => if d.layout != .Mesh { fail Error { message: "${d.name} needs a stream" } }
     }
+    b.check_arguments(d)?
+}
+
+priv fn Batch.check_arguments(b: Batch, d: Draw) fails { Error } {
     let expected = 0u64
     for u in d.uniforms {
         if u.binding is .Projection | .Data | .Sample(_) { continue }
@@ -84,6 +92,23 @@ fn Effect.check_frame(e: Effect, batches: [Batch]) fails { Error } {
     let _ = e.check_range(0,e.passes.len(),batches)?
 }
 
+// Only the arguments can vary. Check the shared triangles once and all
+// inputs before the first clear. Reuse is confined to this one call.
+fn Effect.check_views(e: Effect, words: [f32], views: [View]) fails { Error } {
+    if views.len() == 0 || views.len() >= e.passes.len() {
+        fail Error { message: "Expected at least one view before the screen" }
+    }
+    let d = e.passes[0].draws[0]
+    for i in 0u64..views.len() {
+        let pass = e.passes[i]
+        if pass.draws.len() != 1 || pass.draws[0] != d {
+            fail Error { message: "Pass $i must use the same single stream draw as pass 0" }
+        }
+        let batch = Batch { geometry: .Stream(words), arguments: views[i].arguments }
+        if i == 0 { batch.check(d)? } else { batch.check_arguments(d)? }
+    }
+}
+
 priv fn Value.send(v: Value, location: i32) needs { GL } {
     match v {
         .Int(n) => GL.integer(location,n),
@@ -93,7 +118,7 @@ priv fn Value.send(v: Value, location: i32) needs { GL } {
     }
 }
 
-priv fn Batch.submit(b: Batch, bank: Bank, d: Draw, p: Program) -> u64 needs { GL } {
+priv fn Batch.bind(b: Batch, bank: Bank, d: Draw, p: Program) needs { GL } {
     GL.bind(p.objects,d.depth)
     let unit = 0u32
     for i in 0u64..d.uniforms.len() {
@@ -120,6 +145,10 @@ priv fn Batch.submit(b: Batch, bank: Bank, d: Draw, p: Program) -> u64 needs { G
             }
         }
     }
+}
+
+priv fn Batch.submit(b: Batch, bank: Bank, d: Draw, p: Program) -> u64 needs { GL } {
+    b.bind(bank,d,p)
     match b.geometry {
         .Stream(stream) => {
             let words = stream[geometry3d.HEADER..]
@@ -131,6 +160,24 @@ priv fn Batch.submit(b: Batch, bank: Bank, d: Draw, p: Program) -> u64 needs { G
             (view.words().len()+view.vertex_count()*3+view.indices().len())*4
         }
     }
+}
+
+fn Bank.capture_views(bank: Bank, e: Effect, words: [f32], views: [View]) -> u64 needs { GL } fails { Error } {
+    let d = e.passes[0].draws[0]
+    let p = bank.programs[0]
+    let vertices = words[geometry3d.HEADER..]
+    let count = (vertices.len()/geometry3d.STRIDE).to_u32()
+    for i in 0u64..views.len() {
+        let target = bank.targets[i]
+        GL.begin(target.id,target.size.width,target.size.height)
+        let batch = Batch { geometry: .Stream(words), arguments: views[i].arguments }
+        batch.bind(bank,d,p)
+        if i == 0 { GL.draw(p.objects,count,vertices,[],[],[]) }
+        else { GL.redraw(count) }
+        let code = GL.error()
+        if code != 0 { fail Error { message: "Pass $i ${d.name} draw failed${device_error(code)}" } }
+    }
+    vertices.len()*4
 }
 
 fn Bank.submit(bank: Bank, e: Effect, first: u64, end: u64, offset: u64,

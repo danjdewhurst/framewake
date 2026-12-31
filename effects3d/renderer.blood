@@ -163,6 +163,19 @@ pub fn Renderer.capture(r: Renderer, count: u64, batches: [Batch]) -> u64 needs 
     bytes
 }
 
+/// Capture one stream from multiple viewpoints. Each prefix pass must
+/// have the same single draw. Its program, VAO and upload are shared.
+pub fn Renderer.capture_views(r: Renderer, words: [f32], views: [View]) -> u64 needs { GL } fails { Error } {
+    let s = r.take()?
+    defer std.hot.box_put(r.token,move s)
+    s.ready()?
+    s.effect.check_views(words,views)?
+    s.captured = 0
+    let bytes = s.bank.capture_views(s.effect,words,views)?
+    s.captured = views.len()
+    bytes
+}
+
 /// Supply batches just for the remaining passes. A count of zero gives a
 /// normal full draw. Never read an uninitialised or obsolete capture.
 pub fn Renderer.draw_after(r: Renderer, count: u64, batches: [Batch]) -> u64 needs { GL } fails { Error } {

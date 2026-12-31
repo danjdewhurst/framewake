@@ -165,3 +165,31 @@ test "a retained prefix counts programs separately from passes and checks its wh
     e.passes[1].draws.truncate(1)
     assert e.check_range(1,2,[b])? == 2
 }
+
+test "shared views require one identical stream draw and check the last view before capture" {
+    let d = scene("Camera","v","f")
+    d.uniforms.push(Uniform { name: "angle", binding: .Float })
+    let fixed = Output.Fixed(Size { width: 32, height: 32 })
+    let e = Effect { passes: [
+        Pass { output: fixed, draws: [d.clone()] },
+        Pass { output: fixed, draws: [d.clone()] },
+        Pass { output: .Screen, draws: [move d] }
+    ] }
+    e.validate()?
+    let words = [0.0f32;62]
+    let a = [Argument { name: "angle", value: .Float(0.25) }]
+    let b = [Argument { name: "angle", value: .Float(0.75) }]
+    let left = View { arguments: a }
+    let right = View { arguments: b }
+    e.check_views(words,[left,right])?
+    e.check_views(words[..32],[left])?
+    assert (try e.check_views(words,[])) is .Err(_)
+    assert (try e.check_views(words,[left,right,left])) is .Err(_)
+    assert (try e.check_views(words[..61],[left,right])) is .Err(_)
+    assert (try e.check_views(words,[left,View {}])) is .Err(_)
+    e.passes[1].draws[0].depth = false
+    assert (try e.check_views(words,[left,right])) is .Err(_)
+    e.passes[1].draws[0].depth = true
+    e.passes[1].draws.push(scene("Extra","v","f"))
+    assert (try e.check_views(words,[left,right])) is .Err(_)
+}

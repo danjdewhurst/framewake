@@ -22,6 +22,7 @@ pub enum Layout { Stream, Mesh }
 @derive(Copy, Eq, Show)
 pub enum Field { Position, Normal, Colour, Custom, UV, Tag }
 
+@derive(Eq)
 pub struct Attribute { name: str, field: Field }
 
 /// Projection and Data bind the mat4 and four vec4s from a stream header.
@@ -29,8 +30,10 @@ pub struct Attribute { name: str, field: Field }
 @derive(Copy, Eq, Show)
 pub enum Binding { Float, Int, Vector, Matrix, Projection, Data, Sample(Texture) }
 
+@derive(Eq)
 pub struct Uniform { name: str, binding: Binding }
 
+@derive(Eq)
 pub struct Draw {
     name: str
     vertex: str
