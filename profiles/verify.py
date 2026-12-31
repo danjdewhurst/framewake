@@ -231,6 +231,10 @@ def desktop(out, captures):
             ("0:17,0:15,1:6,2:41,", 56),   # Cancel after staging
             ("0:17,0:15,1:513,2:41,", 56), # Lose focus after staging
             ("0:17,0:15,1:8,2:41,", 57),   # Explicitly activate
+            ("0:17,0:23,0:8,0:-79,0:6,1:41,", 56),   # Release then cancel, same batch
+            ("0:17,0:23,0:8,0:-79,0:513,1:41,", 56), # Release then focus loss
+            ("0:17,0:44,6:41,", 58),   # Two due ticks across the door in 84 ms
+            ("0:17,0:44,3:41,", 58),   # Same ticks with a 75 + 9 ms burst
             ("0:17,0:23,0:8,1:41,", 57),   # Take control and enter
             ("0:23,0:79,2:-79,3:41,", 1),  # Tap Right between ticks
         ]
@@ -239,6 +243,10 @@ def desktop(out, captures):
             for count in ("1", "2"):
                 env = dict(OFFLINE, LD_LIBRARY_PATH=directory, HZ="60", PHASE="0", PULL="0",
                            EVENTS=events, CAPTURE_LAST="1", BLOOD_THREADS=count)
+                if events == "0:17,0:44,6:41,":
+                    env["HZ"] = "59"
+                if events == "0:17,0:44,3:41,":
+                    env["BURST"] = "1"
                 run("./play", cwd=work, env=env)
                 rgba = (work / "device.rgba").read_bytes()
                 assert rgba == frame, (events, at, count)

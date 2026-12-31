@@ -14,9 +14,16 @@ priv fn wait_for_level(mut p: tour.Player, ticket: u64, data: std.sync.Channel<s
     let ready = false
     desktop.Host.title(c"Framewake | Loading level | C cancel")
     loop {
-        let scan = desktop.Host.poll_game()
-        if scan == 41 || scan == 514 { return .Quit }
-        if scan == 6 || scan == 513 { return .Cancelled }
+        // Drain again after receiving the bytes. A key release must not
+        // hide a pending cancel or focus loss behind a fast read.
+        let activate = !confirm
+        loop {
+            let scan = desktop.Host.poll_game()
+            if scan == 0 { break }
+            if scan == 41 || scan == 514 { return .Quit }
+            if scan == 6 || scan == 513 { return .Cancelled }
+            if scan == 8 { activate = true }
+        }
         if !ready {
             match data.recv_timeout(2000000) {
                 .Err(.Timeout) => continue
@@ -27,12 +34,12 @@ priv fn wait_for_level(mut p: tour.Player, ticket: u64, data: std.sync.Channel<s
                     if confirm {
                         desktop.Host.title(c"Framewake | Level ready | E activate | C cancel")
                         desktop.Host.delay(2)
-                        continue
                     }
+                    continue
                 }
             }
         }
-        if !confirm || scan == 8 {
+        if activate {
             return if p.finish(ticket, true) { .Activated } else { .Failed }
         }
         desktop.Host.delay(2)
@@ -106,7 +113,9 @@ priv fn play(mut p: tour.Player, mut pixels: [u32]) -> bool
         last = now
         if operation is .Some || (due > 0 && p.required()) {
             if p.begin(operation ?? 0) is .Some(ticket) {
-                let _ = p.due_ticks(-1)
+                // A recorded door consumes one scheduled tick. Retain
+                // the rest of this interval and exclude only the I/O wait.
+                if operation is .Some { let _ = p.due_ticks(-1) }
                 let result = request(mut p, ticket, confirm)
                 if result == .Quit { return true }
                 running = result == .Activated && !confirm
