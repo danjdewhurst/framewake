@@ -61,6 +61,8 @@ blood run flight.main --release
 
 At 30, 60 and 144 Hz, the pilot finishes at `(90, 225)` after 120 ticks. The example checks both serial and parallel movement.
 
+Run `blood run patrol.main --release -- inspect 3` to [inspect two guards at a closed gate](docs/decisions.md). Follow their target choice, state changes and signals without a display.
+
 <a name="compare-a-flight-in-mote"></a>
 <a name="repair-a-route-in-windpost"></a>
 <a name="retry-a-flight-in-firefly"></a>

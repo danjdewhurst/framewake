@@ -1,0 +1,243 @@
+namespace decisions
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Patrol, Blocked, Chase, Attack }
+
+@derive(Copy, Eq, Show)
+pub enum Action { Patrol, Blocked, Chase, Strike, Recover }
+
+@derive(Copy)
+pub enum Event {
+    Ready
+    Lost(inspection.Entity)
+    Acquired(inspection.Entity)
+    Changed(Transition<Mode>)
+    Hit(inspection.Entity)
+}
+
+@derive(Copy, Eq)
+pub struct Spawn {
+    pub id: inspection.Entity
+    pub at: framewake.Vec2
+    pub senses: Senses
+    pub period: u32 = 3
+    pub east: bool = true
+}
+
+@derive(Copy)
+pub struct Body {
+    pub at: framewake.Vec2
+    pub east: bool
+    pub state: State<Mode> = State { active: .Patrol }
+    pub target: Option<inspection.Entity> = .None
+    pub cooldown: Timer = Timer {}
+}
+
+/// None means the tree did not test this condition.
+@derive(Copy, Eq)
+pub struct Conditions {
+    pub detected: bool
+    pub reachable: Option<bool> = .None
+    pub in_reach: Option<bool> = .None
+    pub ready: Option<bool> = .None
+}
+
+pub struct Decision {
+    pub before: Body
+    pub selection: Selection
+    pub conditions: Conditions
+    pub expired: bool
+    pub action: Action
+    pub status: Status
+    pub change: Option<Transition<Mode>>
+}
+
+@derive(Eq)
+pub struct Guard {
+    pub id: inspection.Entity
+    pub senses: Senses
+    pub period: u32
+    pub body: Body
+    pub last: Option<Decision> = .None
+}
+
+@derive(Copy)
+priv enum Rule { Detected, Reachable, InReach, Ready, Strike, Recover, Chase, Blocked, Patrol }
+
+// A failed condition selects the next sibling. A running action stops
+// evaluation for this tick. Retest from Detected even during recovery.
+priv fn behaviour() -> Node<Rule> {
+    let strike: Node<Rule> = .Sequence([.Leaf(.Ready), .Leaf(.Strike)])
+    let attack: Node<Rule> = .Sequence([.Leaf(.InReach), .Selector([move strike, .Leaf(.Recover)])])
+    let engage: Node<Rule> = .Sequence([.Leaf(.Reachable), .Selector([move attack, .Leaf(.Chase)])])
+    let alert: Node<Rule> = .Sequence([.Leaf(.Detected), .Selector([move engage, .Leaf(.Blocked)])])
+    .Selector([move alert, .Leaf(.Patrol)])
+}
+
+priv fn patrol(mut b: Body, scene: Scene) {
+    // Walk a horizontal beat. Turn immediately at a wall and stay put
+    // when the other side is also closed.
+    for _ in 0u64..2 {
+        let p = framewake.Vec2 { x: b.at.x + (if b.east { 1 } else { -1 }), y: b.at.y }
+        if scene.passable(p) { b.at = p; return }
+        b.east = !b.east
+    }
+}
+
+priv fn decide(mut g: Guard, scene: Scene, tree: Node<Rule>, tick: u64) {
+    let before = g.body
+    let expired = g.body.cooldown.tick()
+    let selection = perceive(scene, before.at, g.senses) { _ => }
+    g.body.target = if selection.best is .Some(q) { .Some(q.target.id) } else { .None }
+    let checks = Conditions { detected: selection.detected != 0 }
+    let action = Action.Patrol
+    let status = tree.tick { rule =>
+        match rule {
+            .Detected => condition(checks.detected)
+            .Reachable => {
+                let found = g.body.target is .Some
+                checks.reachable = .Some(found)
+                condition(found)
+            }
+            .InReach => {
+                let close = selection.best is .Some(q) && q.distance is .Some(d) && d <= 1
+                checks.in_reach = .Some(close)
+                condition(close)
+            }
+            .Ready => {
+                let ready = g.body.cooldown.remaining == 0
+                checks.ready = .Some(ready)
+                condition(ready)
+            }
+            .Strike => { action = .Strike; .Success }
+            .Recover => { action = .Recover; .Running }
+            .Chase => { action = .Chase; .Running }
+            .Blocked => { action = .Blocked; .Running }
+            .Patrol => { action = .Patrol; .Running }
+        }
+    }
+    let mode: Mode = match action {
+        .Strike => { g.body.cooldown.remaining = g.period; .Attack }
+        .Recover => .Attack
+        .Chase => {
+            if selection.best is .Some(q) && q.next is .Some(p) { g.body.at = p }
+            .Chase
+        }
+        .Blocked => .Blocked
+        .Patrol => { patrol(mut g.body, scene); .Patrol }
+    }
+    let change = g.body.state.enter(mode, tick+1)
+    g.last = .Some(Decision { before, selection: move selection, conditions: checks, expired, action, status, change })
+}
+
+/// Sort the roster once by birth key. Workers can read all the routes
+/// but cannot read another guard's decisions or publish effects.
+pub struct Squad {
+    priv guards: Vec<Guard>
+    priv tree: Node<Rule>
+    priv events: Signals<Event>
+    priv tick: u64 = 0
+}
+
+pub fn Squad.new(spawns: [Spawn]) -> Option<Squad> {
+    let guards: Vec<Guard> = Vec.with_capacity(spawns.len())
+    for spawn in spawns {
+        if !valid_key(spawn.id) || spawn.period == 0 { return .None }
+        guards.push(Guard {
+            id: spawn.id, senses: spawn.senses, period: spawn.period
+            body: Body { at: spawn.at, east: spawn.east }
+        })
+    }
+    guards.sort_by { a, b => by_key(a.id, b.id) }
+    for i in 1u64..guards.len() {
+        if guards[i-1].id == guards[i].id { return .None }
+    }
+    // One expiry, loss, acquisition, transition and attack per guard.
+    .Some(Squad { guards: move guards, tree: behaviour(), events: Signals.new(5*spawns.len()) })
+}
+
+pub fn Squad.boundary(q: Squad) -> u64 { q.tick }
+pub fn Squad.guards(q: Squad) -> [Guard] { q.guards.view_of() }
+pub fn Squad.events(q: Squad) -> [Signal<Event>] { q.events.read() }
+
+// A bad map or identity must reject the whole tick before any timer fires.
+priv fn accepts(q: Squad, scene: Scene) -> bool {
+    if q.tick == std.u64.MAX { return false }
+    let j = 0u64
+    for g in q.guards {
+        if !scene.passable(g.body.at) { return false }
+        while j < scene.targets.len() && earlier(scene.targets[j].id, g.id) { j += 1 }
+        if j < scene.targets.len() && g.id == scene.targets[j].id { return false }
+    }
+    true
+}
+
+priv fn publish(mut q: Squad) {
+    q.events.begin(q.tick)
+    for g in q.guards {
+        let .Some(d) = g.last else { assert false; return }
+        if d.expired { assert q.events.emit(g.id, .Ready) }
+        if d.before.target != g.body.target {
+            if d.before.target is .Some(old) { assert q.events.emit(g.id, .Lost(old)) }
+            if g.body.target is .Some(id) { assert q.events.emit(g.id, .Acquired(id)) }
+        }
+        if d.change is .Some(change) { assert q.events.emit(g.id, .Changed(change)) }
+        if d.action == .Strike && g.body.target is .Some(id) { assert q.events.emit(g.id, .Hit(id)) }
+    }
+    q.tick += 1
+}
+
+// Check the budget on the executing thread, including inside each worker.
+// The scheduler and the later publication pass are outside this region.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn evaluate(mut guards: [Guard], scene: Scene, tree: Node<Rule>, tick: u64) {
+    for g in mut guards { decide(mut g, scene, tree, tick) }
+}
+
+/// Advance once. On rejection preserve guards, timers and the last complete events.
+pub fn Squad.step(mut q: Squad, scene: Scene) -> bool {
+    if !accepts(q, scene) { return false }
+    evaluate(mut q.guards.view_of_mut(), scene, q.tree, q.tick)
+    publish(mut q)
+    true
+}
+
+/// Use disjoint tasks for the same decisions. Join before publishing.
+pub fn Squad.step_parallel(mut q: Squad, scene: Scene, chunk: u64) -> bool needs { std.tasks.Tasks } {
+    if chunk == 0 || !accepts(q, scene) { return false }
+    let tree = q.tree
+    let tick = q.tick
+    std.tasks.par_for_chunks_mut(mut q.guards.view_of_mut(), chunk) { _, guards =>
+        evaluate(mut guards, scene, tree, tick)
+    }
+    publish(mut q)
+    true
+}
+
+// Blood 0.0.25 cannot derive equality for these nested generic fields.
+impl Eq for Body {
+    fn eq(a: Self, b: Self) -> bool {
+        a.at == b.at && a.east == b.east && a.state == b.state &&
+        a.target == b.target && a.cooldown == b.cooldown
+    }
+}
+
+impl Eq for Decision {
+    fn eq(a: Self, b: Self) -> bool {
+        a.before == b.before && a.selection == b.selection && a.conditions == b.conditions &&
+        a.expired == b.expired && a.action == b.action && a.status == b.status && a.change == b.change
+    }
+}
+
+impl Eq for Event {
+    fn eq(a: Self, b: Self) -> bool {
+        match (a,b) {
+            (.Ready,.Ready) => true
+            (.Lost(x),.Lost(y)) => x == y
+            (.Acquired(x),.Acquired(y)) => x == y
+            (.Changed(x),.Changed(y)) => x == y
+            (.Hit(x),.Hit(y)) => x == y
+            _ => false
+        }
+    }
+}

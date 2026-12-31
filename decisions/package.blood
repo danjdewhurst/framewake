@@ -1,0 +1,6 @@
+Package {
+    name: "decisions"
+    deps: [Dep { name: "framewake" }, Dep { name: "inspection" }]
+    caps: []
+    test_caps: [.Scheduler]
+}

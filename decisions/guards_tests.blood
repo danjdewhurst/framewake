@@ -1,0 +1,197 @@
+namespace decisions
+
+priv fn key(serial: u64) -> inspection.Entity { inspection.Entity { birth_run: 1, serial } }
+priv fn cell(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+priv fn mark(serial: u64, x: i32, y: i32) -> Target { Target { id: key(serial), at: cell(x, y) } }
+priv fn start(serial: u64, x: i32, y: i32) -> Spawn {
+    Spawn { id: key(serial), at: cell(x, y), senses: Senses { sight: 8, hearing: 4 } }
+}
+
+priv fn lane(targets: [Target]) -> Option<Scene> {
+    Scene.new(framewake.Grid.new(7, 3)?, targets)
+}
+
+test "cooldowns expire once and a fresh birth on the same tile cancels the old lock" {
+    let .Some(q) = Squad.new([start(2, 1, 1), start(1, 3, 1)]) else { assert false; return }
+    let .Some(first) = lane([mark(7, 2, 1)]) else { assert false; return }
+    let .Some(second) = lane([mark(8, 2, 1)]) else { assert false; return }
+    assert q.step(first) && q.events().len() == 6
+    for i in 0u64..2 {
+        assert q.guards()[i].id == key(i+1)
+        assert q.guards()[i].body.state.active == .Attack
+        assert q.guards()[i].body.cooldown.remaining == 3
+        assert q.events()[i*3].event == .Acquired(key(7))
+        assert q.events()[i*3+1].event == .Changed(Transition { from: .Patrol, to: .Attack })
+        assert q.events()[i*3+2] == Signal { tick: 0, source: key(i+1), event: Event.Hit(key(7)) }
+    }
+    for _ in 0u64..2 {
+        assert q.step(first) && q.events().len() == 0
+        let .Some(d) = q.guards()[0].last else { assert false; return }
+        assert d.action == .Recover && d.conditions.ready == .Some(false) && !d.expired
+    }
+    assert q.step(second) && q.boundary() == 4 && q.events().len() == 8
+    for i in 0u64..2 {
+        assert q.guards()[i].body.state.since == 1
+        assert q.guards()[i].body.target == .Some(key(8))
+        assert q.events()[i*4].event == .Ready
+        assert q.events()[i*4+1].event == .Lost(key(7))
+        assert q.events()[i*4+2].event == .Acquired(key(8))
+        assert q.events()[i*4+3].event == .Hit(key(8))
+    }
+}
+
+test "serial and parallel guard decisions and all signals agree at each boundary" {
+    provide { std.tasks.PoolTasks } {
+        let spawns: Vec<Spawn> = []
+        for i in 0u64..67 { spawns.push(start(100+i, (i%7).to_i32(), (i%3).to_i32())) }
+        let .Some(a) = Squad.new(spawns) else { assert false; return }
+        spawns.reverse()
+        let .Some(b) = Squad.new(spawns) else { assert false; return }
+        let .Some(duo) = lane([mark(8, 1, 1), mark(7, 5, 1)]) else { assert false; return }
+        let .Some(reverse) = lane([mark(7, 5, 1), mark(8, 1, 1)]) else { assert false; return }
+        let .Some(none) = lane([]) else { assert false; return }
+        assert a.guards() == b.guards() && a.events() == b.events()
+        for tick in 0u64..24 {
+            let chunk = tick%5+1
+            if tick%3 == 2 {
+                assert a.step(none) && b.step_parallel(none, chunk)
+            } else {
+                assert a.step(duo) && b.step_parallel(reverse, chunk)
+            }
+            assert a.boundary() == tick+1 && b.boundary() == tick+1
+            assert a.guards() == b.guards() && a.events() == b.events()
+        }
+    }
+}
+
+test "ties use the full birth key, the grid breaks route ties and walls never preserve a stale lock" {
+    let .Some(q) = Squad.new([start(1, 3, 1)]) else { assert false; return }
+    let old = mark(8, 2, 0)
+    let other = Target { id: inspection.Entity { birth_run: 2, serial: 1 }, at: cell(4, 2) }
+    let .Some(open) = lane([other, old]) else { assert false; return }
+    assert q.step(open)
+    let .Some(a) = q.guards()[0].last else { assert false; return }
+    assert a.selection.tied == 2 && a.conditions.in_reach == .Some(false) && a.conditions.ready is .None
+    assert q.guards()[0].body.at == cell(3, 0) && q.guards()[0].body.target == .Some(old.id)
+    let .Some(grid) = framewake.Grid.new(7, 3) else { assert false; return }
+    for y in 0i32..3 { assert grid.set_blocked(cell(4, y), true) }
+    let .Some(closed) = Scene.new(move grid, [mark(7, 5, 0)]) else { assert false; return }
+    assert q.step(closed)
+    let .Some(b) = q.guards()[0].last else { assert false; return }
+    assert b.action == .Blocked && b.selection.detected == 1 && b.selection.reachable == 0
+    assert b.conditions.reachable == .Some(false) && b.conditions.in_reach is .None && b.conditions.ready is .None
+    assert q.guards()[0].body.at == cell(3, 0) && q.guards()[0].body.target is .None
+    assert q.events().len() == 2 && q.events()[0].event == .Lost(old.id)
+    let .Some(clear) = lane([]) else { assert false; return }
+    assert q.step(clear)
+    let .Some(c) = q.guards()[0].last else { assert false; return }
+    assert !c.conditions.detected && c.conditions.reachable is .None && c.action == .Patrol
+    assert q.guards()[0].body.at == cell(4, 0)
+}
+
+test "invalid identities, overlaps with targets, solid cells and invalid chunks reject a whole tick" {
+    let a = start(1, 2, 1)
+    let b = start(2, 4, 1)
+    assert Squad.new([a, b, a]) is .None && Squad.new([start(0, 0, 0)]) is .None
+    assert Squad.new([Spawn { period: 0, ..a }]) is .None
+    assert lane([mark(1, 0, 1), mark(1, 0, 2)]) is .None
+    assert lane([mark(0, 1, 1)]) is .None && lane([mark(1, 8, 2)]) is .None
+    let .Some(q) = Squad.new([b, a]) else { assert false; return }
+    let .Some(first) = lane([mark(7, 3, 1)]) else { assert false; return }
+    assert q.step(first)
+    let guards = q.guards().to_vec()
+    let events = q.events().to_vec()
+    let .Some(same_id) = lane([mark(2, 3, 1)]) else { assert false; return }
+    let .Some(grid) = framewake.Grid.new(7, 3) else { assert false; return }
+    assert grid.set_blocked(b.at, true)
+    let .Some(closed) = Scene.new(move grid, []) else { assert false; return }
+    assert !q.step(same_id) && !q.step(closed)
+    provide { std.tasks.PoolTasks } {
+        assert !q.step_parallel(first, 0) && !q.step_parallel(closed, 2)
+    }
+    assert q.boundary() == 1 && q.guards() == guards.view_of() && q.events() == events.view_of()
+    assert q.step(first) && q.guards()[0].body.cooldown.remaining == 2
+}
+
+test "empty groups, a trapped patrol, end of time and target storage limits" {
+    let .Some(empty) = Squad.new([]) else { assert false; return }
+    let .Some(grid) = framewake.Grid.new(0, 0) else { assert false; return }
+    let .Some(void) = Scene.new(move grid, []) else { assert false; return }
+    assert empty.step(void) && empty.boundary() == 1 && empty.events().len() == 0
+    let bad = void.scan(cell(0, 0), Senses { sight: 1 }) { _ => assert false }
+    assert bad is .None
+    provide { std.tasks.PoolTasks } { assert empty.step_parallel(void, 1) }
+    let .Some(single) = framewake.Grid.new(1, 1) else { assert false; return }
+    let .Some(tile) = Scene.new(move single, []) else { assert false; return }
+    let .Some(q) = Squad.new([start(1, 0, 0)]) else { assert false; return }
+    q.tick = std.u64.MAX-1
+    assert q.step(tile) && !q.step(tile) && q.guards()[0].body.at == cell(0, 0)
+    let roster: Vec<Target> = []
+    for i in 0u64..MAX_TARGETS { roster.push(mark(i+2, 0, 0)) }
+    let .Some(scene) = lane(roster) else { assert false; return }
+    roster.push(mark(100, 0, 0))
+    assert lane(roster) is .None
+    let .Some(full) = Squad.new([start(1, 0, 0)]) else { assert false; return }
+    assert full.step(scene)
+    let .Some(d) = full.guards()[0].last else { assert false; return }
+    assert d.selection.tied.to_u64() == MAX_TARGETS && d.action == .Strike
+}
+
+test "resolving live targets drops removed generations and requires a fresh recording key" {
+    let w = framewake.World.new(1)
+    let keys: framewake.Components<inspection.Entity> = framewake.Components.new(w)
+    let .Some(old) = w.spawn(cell(1, 0), .None) else { assert false; return }
+    assert keys.set(w, old, key(0)) && Target.resolve(w, keys, old) is .None
+    assert keys.set(w, old, key(10)) && Target.resolve(w, keys, old) == .Some(mark(10, 1, 0))
+    assert w.despawn(old)
+    let .Some(fresh) = w.spawn(cell(1, 0), .None) else { assert false; return }
+    assert fresh != old && Target.resolve(w, keys, old) is .None && Target.resolve(w, keys, fresh) is .None
+    assert keys.set(w, fresh, key(20)) && Target.resolve(w, keys, fresh) == .Some(mark(20, 1, 0))
+    assert Target.resolve(w, keys, old) is .None
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn patrol_loop(mut q: Squad, scene: Scene) {
+    for _ in 0u64..64 { assert q.step(scene) }
+}
+
+test "guards reuse their decision tree, routes and signal storage across ticks" {
+    let .Some(q) = Squad.new([start(1, 0, 1), start(2, 3, 1)]) else { assert false; return }
+    let .Some(scene) = lane([mark(7, 2, 1), mark(8, 5, 2)]) else { assert false; return }
+    patrol_loop(mut q, scene)
+    assert q.boundary() == 64
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn change_targets(mut scene: Scene, mut q: Squad) {
+    // A strike at 0 recharges at 2. In between, the target flees.
+    assert scene.set_targets([mark(10, 1, 0)]) && q.step(scene)
+    assert scene.set_targets([mark(10, 6, 0)])
+    assert !scene.set_targets([mark(11, 1, 0), mark(11, 2, 0)])
+    assert !scene.set_targets([mark(12, 1, 0), mark(13, -1, 0)])
+    assert !scene.set_targets([mark(12, 1, 0), mark(13, 3, 0), mark(14, 4, 0)])
+    assert q.step(scene)
+    assert q.guards()[0].body.at == cell(1, 0) && q.guards()[0].body.state.active == .Chase
+    assert q.guards()[0].body.target == .Some(key(10))
+    // The fresh birth wins while the timer expires. All five events fit.
+    assert scene.set_targets([mark(20, 2, 0), mark(10, 6, 0)]) && q.step(scene)
+    assert q.events().len() == 5 && q.events()[0].event == .Ready
+    assert q.events()[1].event == .Lost(key(10)) && q.events()[2].event == .Acquired(key(20))
+    assert q.events()[3].event == .Changed(Transition { from: .Chase, to: .Attack })
+    assert q.events()[4].event == .Hit(key(20))
+    assert scene.set_targets([]) && q.step(scene)
+    assert q.guards()[0].body.target is .None && q.events()[0].event == .Lost(key(20))
+    assert scene.set_targets([mark(30, 6, 0)]) && q.step(scene)
+    assert q.guards()[0].body.at == cell(3, 0) && q.guards()[0].body.target == .Some(key(30))
+    // Reuse the distance field when only the birth changes.
+    assert scene.set_targets([mark(40, 6, 0)]) && q.step(scene)
+    assert q.guards()[0].body.at == cell(4, 0) && q.guards()[0].body.target == .Some(key(40))
+    assert q.events().len() == 2 && q.events()[0].event == .Lost(key(30)) && q.events()[1].event == .Acquired(key(40))
+}
+
+test "moving and removing targets reuses fields and a rejected roster preserves every route" {
+    let .Some(grid) = framewake.Grid.new(7, 1) else { assert false; return }
+    let .Some(scene) = Scene.reserve(move grid, 2) else { assert false; return }
+    let .Some(q) = Squad.new([Spawn { period: 2, ..start(1, 0, 0) }]) else { assert false; return }
+    change_targets(mut scene, mut q)
+}

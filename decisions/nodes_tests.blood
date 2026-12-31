@@ -1,0 +1,63 @@
+namespace decisions
+
+test "a running leaf suspends its sequence and selector until the next tick" {
+    let tree: Node<u32> = .Selector([
+        .Sequence([.Leaf(1), .Leaf(2), .Leaf(3)]), .Leaf(4)
+    ])
+    let seen = 0u32
+    let result = tree.tick { n =>
+        seen = seen*10+n
+        if n == 2 { .Running } else { .Success }
+    }
+    assert result == .Running && seen == 12
+    seen = 0
+    let next = tree.tick { n =>
+        seen = seen*10+n
+        condition(n != 1)
+    }
+    assert next == .Success && seen == 14
+}
+
+test "empty composites have identities and a successful selector skips later children" {
+    let yes: Node<u32> = .Sequence([])
+    let no: Node<u32> = .Selector([])
+    let tree: Node<u32> = .Sequence([move yes, .Selector([move no, .Leaf(5), .Leaf(6)]), .Leaf(7)])
+    let visited = 0u32
+    let status = tree.tick { n =>
+        visited = 10*visited+n
+        condition(n == 5)
+    }
+    assert status == .Failure && visited == 57
+}
+
+@derive(Copy, Eq)
+priv enum Door { Open, Closed }
+
+test "typed state entries preserve age and countdown ticks fire only on expiry" {
+    let state = State { active: Door.Closed }
+    assert state.enter(.Open, 4) == .Some(Transition { from: .Closed, to: .Open })
+    assert state.enter(.Closed, 4) is .None && state.enter(.Closed, 2) is .None
+    assert state.enter(.Open, 6) is .None && state.active == .Open && state.since == 4
+    let timer = Timer { remaining: 2 }
+    assert !timer.tick() && timer.tick() && !timer.tick()
+    timer.remaining = std.u32.MAX
+    assert !timer.tick() && timer.remaining == std.u32.MAX-1
+    timer.remaining = 0
+    assert !timer.tick()
+}
+
+test "a full signal buffer and a late or invalid source preserve the published prefix" {
+    let a = inspection.Entity { birth_run: 1, serial: std.u64.MAX }
+    let b = inspection.Entity { birth_run: 2, serial: 1 }
+    let empty: Signals<Door> = Signals.new(0)
+    assert !empty.emit(a, .Open) && empty.read().len() == 0
+    let signals: Signals<Door> = Signals.new(3)
+    signals.begin(8)
+    assert !signals.emit(inspection.Entity { birth_run: 0, serial: 5 }, .Open)
+    assert signals.emit(a, .Open) && signals.emit(b, .Open)
+    assert !signals.emit(a, .Closed) && signals.emit(b, .Closed)
+    assert !signals.emit(b, .Open) && signals.read().len() == 3
+    assert signals.read()[2] == Signal { tick: 8, source: b, event: Door.Closed }
+    signals.begin(9)
+    assert signals.read().len() == 0 && signals.emit(a, .Closed) && signals.read()[0].tick == 9
+}

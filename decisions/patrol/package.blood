@@ -1,0 +1,6 @@
+Package {
+    name: "patrol"
+    entry: "patrol.main"
+    deps: [Dep { name: "decisions" }, Dep { name: "framewake" }, Dep { name: "inspection" }]
+    caps: [.Env, .Stdio, .Scheduler]
+}

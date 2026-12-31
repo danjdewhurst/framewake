@@ -1,0 +1,53 @@
+namespace patrol
+
+// Two guards approach a pair of equally distant targets. At tick 3
+// the north target leaves and the middle gate closes. A new birth
+// replaces the south target at tick 9, just as both attacks recharge.
+priv const TAPE: [u64; 11] = [0, 0, 0, 1, 2, 2, 2, 2, 2, 3, 4]
+
+priv fn id(serial: u64) -> inspection.Entity { inspection.Entity { birth_run: 1, serial } }
+
+priv fn yard() -> Option<[decisions.Scene; 5]> {
+    let open = framewake.Grid.new(7, 5)?
+    let closed = open.clone()
+    for x in 0i32..7 {
+        if !closed.set_blocked(framewake.Vec2 { x, y: 2 }, true) { return .None }
+    }
+    let north = decisions.Target { id: id(10), at: framewake.Vec2 { x: 3, y: 1 } }
+    let south = decisions.Target { id: id(20), at: framewake.Vec2 { x: 3, y: 3 } }
+    let fresh = decisions.Target { id: id(30), at: south.at }
+    .Some([
+        decisions.Scene.new(open.clone(), [south, north])?,
+        decisions.Scene.new(move closed, [south])?,
+        decisions.Scene.new(open.clone(), [south])?,
+        decisions.Scene.new(open.clone(), [fresh])?,
+        decisions.Scene.new(move open, [])?
+    ])
+}
+
+priv fn spawns() -> [decisions.Spawn; 2] {
+    let senses = decisions.Senses { sight: 5, hearing: 3 }
+    [
+        decisions.Spawn { id: id(1), at: framewake.Vec2 { x: 1, y: 2 }, senses },
+        decisions.Spawn { id: id(2), at: framewake.Vec2 { x: 5, y: 2 }, senses, east: false }
+    ]
+}
+
+priv fn same(a: decisions.Squad, b: decisions.Squad) -> bool {
+    a.boundary() == b.boundary() && a.guards() == b.guards() && a.events() == b.events()
+}
+
+// The input tape is the recording. Compare live states, branch evidence and
+// all ordered signals from spawn through the selected tick before reporting.
+priv fn replay(scenes: [decisions.Scene], tick: u64) -> Option<decisions.Squad> needs { std.tasks.Tasks } {
+    if tick >= TAPE.len() { return .None }
+    let starts = spawns()
+    let serial = decisions.Squad.new(starts)?
+    let parallel = decisions.Squad.new([starts[1], starts[0]])?
+    if !same(serial, parallel) { return .None }
+    for t in 0u64..=tick {
+        let scene = scenes[TAPE[t]]
+        if !serial.step(scene) || !parallel.step_parallel(scene, 1) || !same(serial, parallel) { return .None }
+    }
+    .Some(move parallel)
+}

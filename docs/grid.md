@@ -31,3 +31,6 @@ the cell count and reuses the storage reserved at construction.
 on ties. At the target the distance is zero and there is no next step.
 Both queries take constant time and return `None` for blocked, outside or
 unreachable cells, or without a valid field.
+
+[Follow the guards in Patrol](decisions.md) to share fields across agents,
+choose between visible or audible targets and inspect a blocked route.
