@@ -103,6 +103,76 @@ limit. The flat solver accepts up to 32 bodies. All paths allow four
 distinct trigger hits per actor per tick and coordinates between
 −1,800,000,000 and 1,800,000,000 inclusive.
 
+## Inspect a boundary
+
+A [probe](spatial.blood) tests up to 32 bodies at the start of the given
+tick. Include the actor when you want to inspect self-exclusion. The
+body's `delta` must keep it in the world, but the query tests its current
+box. To inspect the next boundary, advance the bodies first.
+
+Both filters must agree. `Filter.accepts` requires a common bit between
+each layer and the other mask. A layer can contain multiple bits. A zero
+layer or mask accepts nothing. A geometric intersection goes to one of
+two buffers. The rejection reasons, in priority order, are a matching
+`exclude` ID, a failed two-way filter and a disabled kind (`solids` or
+`triggers`). Zero disables self-exclusion.
+
+```blood
+namespace game
+
+test "report a masked trigger one third along the ray" {
+    let shape = controller3d.Bounds {
+        lo: controller3d.V3 { x: 12, y: -4, z: -4 }
+        hi: controller3d.V3 { x: 18, y: 4, z: 4 }
+    }
+    let zone = controller3d.Body { id: 32, bounds: shape, trigger: true,
+        filter: controller3d.Filter { layer: 4, mask: 1 } }
+    let probe = controller3d.Probe { filter: controller3d.Filter { mask: 3 }, exclude: 10 }
+    let ray = controller3d.ShapeQuery.Ray {
+        start: controller3d.V3 {}, end: controller3d.V3 { x: 36 }
+    }
+    let yes = [controller3d.Hit {}; 1]
+    let no = [controller3d.Hit {}; 1]
+    let .Some(result) = probe.query(ray,[zone],mut yes,mut no) else { assert false; return }
+    assert result.accepted == 0 && result.rejected == 1 && result.dropped == 0
+    assert no[0].id == 32 && no[0].decision == .Masked
+    assert no[0].at.numerator*3 == no[0].at.denominator
+}
+```
+
+- `Ray { start, end }` and `Sweep { bounds, delta }` include face contact
+  at either end. The sweep follows one straight segment. The character
+  solver moves along X, Z and Y in sequence.
+- `Overlap { bounds }` requires a positive intersection on all axes.
+  Merely standing on a platform gives no overlap with it.
+- Each output lists the earliest intersections, sorted by the exact
+  fraction of the path travelled and then body ID. Overlap and initial
+  contact have fraction zero. A fraction can be unreduced.
+- Read only `min(result.accepted, yes.len())` and
+  `min(result.rejected, no.len())` entries. The counts include the tail.
+  `dropped` counts omitted entries across both buffers. Empty buffers
+  count without writing. Invalid shape or scene returns `.None` and
+  preserves both outputs.
+
+## Record trigger transitions
+
+Save [`TriggerTrack`](transitions.blood) with the actor at each checkpoint.
+Start empty to report initial contacts on the first step. After a
+successful `tick`, call
+`track.advance(rules.filter, bodies, row.motion)` with the same filter and
+start-of-tick bodies. Commit the resulting `next` track with the new
+actor and the translated bodies. Reject the whole step on `.None`.
+Restore the track on seek. Keep the body's ID while it exists and give a
+replacement a fresh ID.
+
+Read `events[..count]` on the arrival boundary. IDs increase, with
+`Enter` then `Exit` for a complete crossing within one tick. Persistent
+overlap gives `Stay`. A removed or newly filtered trigger still gets an
+`Exit` by ID. The four IDs in `next.inside` describe positive overlap at
+the translated boundary. The event buffer allows four old exits and four
+complete crossings. [Clearance](../experiments/clearance/README.md) shows
+this distinction on a powered rail.
+
 ## Add a large static level
 
 Build a [collision map](map.blood) once from stationary boxes and triggers.
