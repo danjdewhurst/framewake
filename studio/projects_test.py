@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+from zlib import crc32
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -80,40 +81,80 @@ def pick(page, x, y, touch):
 
 
 def command_line(page, wake):
-    """Start with the browser download. Apply the same field edit through both hosts."""
+    """Compare the same edits and rejected downloads through both hosts."""
     visit(page, False)
     with TemporaryDirectory(prefix="studio-cli-") as directory:
-        def run(*args):
-            output = subprocess.check_output([wake, "studio", *args], cwd=directory, env={}, timeout=10)
-            reply = json.loads(output)
-            assert reply["version"] == 1 and reply["ok"], reply
+        def run(*args, code="ok"):
+            output = subprocess.run([wake, "studio", *args], cwd=directory, env={}, timeout=10, capture_output=True)
+            assert output.returncode == int(code != "ok") and not output.stderr, output
+            reply = json.loads(output.stdout)
+            assert reply["version"] == 1 and reply["code"] == code and reply["ok"] == (code == "ok"), reply
             return reply["data"]
 
+        def edit(source, dest, field, kind, value, code="ok"):
+            at = page.locator("#deskAt").input_value()
+            data = run("inspect", source, at)
+            row = {"entity": data["state"]["selection"]["entity"], "field": field, "value": {kind: {"0": value}}}
+            patch = source.with_suffix(".json")
+            patch.write_text(json.dumps({"version": 1, "target": data["scene"]["version"], "boundary": int(at),
+                                         "change": {"Fields": {"rows": [row]}}}))
+            result = run("edit", source, patch, dest, code=code)
+            number(page, f"Field{field}", value)
+            return result
+
         games = page.locator("#deskGames")
-        for index, game, kind, value in [(1, "mote", "I32", 1), (2, "crossing", "U32", 0)]:
+        for index, game, kind, value, end, short in [(1, "mote", "I32", 64, 124, 102),
+                                                    (2, "crossing", "U32", 0, 341, 39)]:
             games.select_option(str(index))
             source = Path(directory) / (game + ".fwrn")
             original = recording(page, "DownloadOriginal")
             source.write_bytes(original)
-            at = int(page.locator("#deskAt").input_value())
-            data = run("inspect", source, str(at))
-            row = {"entity": data["state"]["selection"]["entity"], "field": 11, "value": {kind: {"0": value}}}
-            patch = Path(directory) / (game + ".json")
-            patch.write_text(json.dumps({"version": 1, "target": data["scene"]["version"], "boundary": at,
-                                         "change": {"Fields": {"rows": [row]}}}))
+            demo = Path(directory) / (game + "-demo.fwrn")
+            run("record", game, demo)
+            assert demo.read_bytes() == original
+            number(page, "At", end)
             trial = source.with_suffix(".fwtrial")
-            result = run("edit", source, patch, trial)
-            number(page, "Field11", value)
+            result = edit(source, trial, 11, kind, value)
+            fields = result["state"]["summary"]["observed"]["fields"]
+            assert result["state"]["end"] == short and fields["unknown"] == end-short
+            expect(page.locator("#deskAt")).to_have_value(str(short))
+            expect(page.locator("#deskCoverage")).to_contain_text(f"{end-short} unpaired in Original (unknown)")
             pair = recording(page, "Save")
             assert pair == trial.read_bytes()
             page.locator("#deskDiscard").click()
-            upload(page, pair)
+            upload(page, trial.read_bytes())
             expect(games).to_have_value(f"file{index}")
-            first = result["state"]["summary"]["observed"]["fields"]["first"]
-            expect(page.locator("#deskDiff .focus")).to_contain_text(f"Boundary {first}")
+            expect(page.locator("#deskDiff .focus")).to_contain_text(f"Boundary {fields['first']}")
+
+            # A valid checksum cannot make a different content revision compatible.
+            wrong = bytearray(original)
+            wrong[20:24] = (999).to_bytes(4, "little")
+            wrong[-4:] = crc32(wrong[:-4]).to_bytes(4, "little")
+            bad = Path(directory) / "other.fwrn"
+            bad.write_bytes(wrong)
+            run("inspect", bad, code="incompatible")
+            upload(page, bytes(wrong))
+            expect(page.locator("#deskNotice")).to_contain_text("damaged")
             assert recording(page, "Save") == pair
+
+            nodes = page.locator("#deskNodes")
+            if game == "mote":
+                nodes.get_by_role("button", name="Lantern 2").click()
+                number(page, "Field1", 220)
+                nodes.get_by_role("button", name="Lantern 1").click()
+                field, invalid = 1, 90
+            else:
+                nodes.get_by_role("button", name="Departure pier").click()
+                field, invalid = 3, 10
+            current = Path(directory) / "current.fwtrial"
+            before = recording(page, "Save")
+            current.write_bytes(before)
+            refused = Path(directory) / "refused.fwtrial"
+            edit(current, refused, field, "I32", invalid, code="invalid")
+            expect(page.locator("#deskNotice")).to_contain_text("game rejected")
+            assert not refused.exists() and recording(page, "Save") == current.read_bytes() == before
             assert source.read_bytes() == recording(page, "DownloadOriginal") == original
-            print(game, "browser and command-line trial bytes match", flush=True)
+            print(game, "browser and CLI agree on shortened trials, rejected edits and incompatible files", flush=True)
 
 
 def keyboard(page, captures):

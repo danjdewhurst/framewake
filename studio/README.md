@@ -102,9 +102,9 @@ without an environment and loads the projects module embedded in
 compares input, rule and level trials, verifies exported pixels and rejects
 bad edits and incompatible content. It checks that a shorter run leaves
 the unmatched tail unknown and that existing files and links survive.
-With `--wake`, the Chrome test edits a browser download through both the
-command line and the form. It compares the saved bytes and reopens the
-trial in Studio for each game.
+With `--wake`, the Chrome test shortens each game through both the command
+line and the form. It compares the saved bytes, reopens each trial and
+checks that rejected edits and incompatible content leave the trial intact.
 
 | Where to find Game projects | Before | After |
 | --- | --- | --- |
