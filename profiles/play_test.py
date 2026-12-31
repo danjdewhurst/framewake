@@ -400,15 +400,42 @@ def player_clock_and_hold(browser, out):
     assert ticks([200]) == [40]
     expect(page.locator("#at")).to_have_text("Boundary 41 / 137")
     assert ticks([90, 100, 125]) == [42, 43, 43]
-    page.evaluate("document.getElementById('take').click()")
+    press("take")
     left = page.get_by_role("button", name="Left", exact=True)
+    right = page.get_by_role("button", name="Right", exact=True)
+    # Keyboard and assistive activation each step once from pause.
+    left.focus()
+    page.keyboard.down("Enter")
+    page.keyboard.down("Enter")  # Repeat while the key is held
+    page.keyboard.up("Enter")
+    page.keyboard.press("Space")
+    right.evaluate("button => button.click()")
+    expect(page.locator("#at")).to_have_text("Boundary 46 / 1200")
+    expect(page.locator("#play")).to_have_text("Play")
+    expect(page.locator("#pad [aria-pressed=true]")).to_have_count(0)
     page.keyboard.down("ArrowLeft")
     # The game owns the frame callback. Send real mixed input without
     # waiting for Playwright's animation-based stability check.
     left.tap(force=True)
+    left.evaluate("button => button.click()")
+    expect(left).to_have_attribute("aria-pressed", "true")
+    assert ticks([100, 116.666, 116.667]) == [46, 46, 47]
+    press("up")
+    assert ticks([133.334, 150]) == [48, 49]
     expect(left).to_have_attribute("aria-pressed", "true")
     page.keyboard.up("ArrowLeft")
     expect(left).to_have_attribute("aria-pressed", "false")
+    # A pointer click following a sampled press must not add a second move.
+    box = left.bounding_box()
+    page.mouse.move(box["x"] + box["width"]/2, box["y"] + box["height"]/2)
+    page.mouse.down()
+    assert ticks([166.667]) == [50]
+    page.mouse.up()
+    assert ticks([183.334]) == [51]
+    trace = download(page, press, "trace", "mote.jsonl")
+    positions = [(row["x"], row["y"]) for row in map(json.loads, trace.splitlines())]
+    assert positions[43:] == [(252, 92), (250, 92), (248, 92), (250, 92), (248, 92),
+                              (246, 90), (244, 90), (242, 90), (242, 90)], positions[43:]
     assert page.evaluate("""() => {
         const event = new KeyboardEvent("keydown", {code:"ArrowDown", repeat:true, cancelable:true})
         return !window.dispatchEvent(event)

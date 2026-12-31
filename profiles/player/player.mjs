@@ -111,7 +111,7 @@ async function start() {
             button.setAttribute("aria-pressed", String(i === index))
         }
         for (const button of document.querySelectorAll("[data-key]")) {
-            button.disabled = locked
+            button.disabled = locked || s.boundary === s.end
             button.setAttribute("aria-pressed", String(held.has(button.dataset.key)))
         }
         el("hint").textContent = s.manual && s.boundary === s.end ? "Live limit reached. Reset to replay the original." :
@@ -349,11 +349,22 @@ async function start() {
         update()
     }
     for (const button of document.querySelectorAll("[data-key]")) {
+        const key = button.dataset.key
         button.onpointerdown = event => {
             button.setPointerCapture(event.pointerId)
-            press(button.dataset.key, event.pointerId)
+            press(key, event.pointerId)
         }
-        button.onlostpointercapture = event => release(button.dataset.key, event.pointerId)
+        button.onlostpointercapture = event => release(key, event.pointerId)
+        button.onkeydown = event => {
+            if (event.repeat && event.key === "Enter") event.preventDefault()
+        }
+        button.onclick = event => {
+            // Pointer input was already sampled. Keyboard and assistive
+            // clicks latch one tap without releasing any held direction.
+            if (event.detail || held.has(key) || !api.fw_tour_input(id, bits[key], true)) return
+            api.fw_tour_input(id, bits[key], false)
+            if (!playing) { move(); draw(); update() }
+        }
     }
     window.onkeydown = event => {
         if (event.ctrlKey || event.metaKey || event.altKey) return

@@ -63,6 +63,10 @@ The player checks fields, ordered facts and recorded checkpoints as it
 goes. **Save trace** downloads one JSON line per boundary with the game,
 level, position and control mode. A trace omits wall time and I/O progress.
 
+After **Take control**, hold an arrow key or a movement button to move.
+To move one tick while paused, focus a movement button and press Enter
+or Space. A click from assistive software works the same way.
+
 With a display, run `(cd "$work/window" && ./play)`. Supply a game name
 after `./play` to choose a different included game. Space pauses or resumes.
 N stops at the next transition. L loads the destination. E activates
