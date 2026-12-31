@@ -1,5 +1,7 @@
 namespace tour
 
+pub const MAX_LEVEL: u64 = doors.BUNDLE_LIMIT
+
 @derive(Copy)
 priv struct Load { ticket: u64, delivery: doors.Delivery, ready: bool = false }
 
@@ -100,7 +102,7 @@ pub fn Player.receive(mut p: Player, ticket: u64, bytes: [u8]) -> bool {
     let .Some(name) = p.path() else { return false }
     let .Some(file) = p.manifest.find(name) else { return false }
     let delivery = l.delivery
-    if bytes.len() > doors.BUNDLE_LIMIT || !file.matches(bytes) {
+    if bytes.len() > MAX_LEVEL || !file.matches(bytes) {
         let _ = p.finish(ticket, false)
         return false
     }

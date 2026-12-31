@@ -62,6 +62,7 @@ test "project settings and kit errors have the same result at the Studio boundar
     let len = pack(json, [], [], mut out)
     assert len.to_u64() == json.len() && out[..json.len()] == std.bytes.of_str(json)
     assert pack(b"{}", [], [], mut out) < 0
+    assert pack(json, [], b"check", mut out) < 0
     assert pack(json, b"broken", b"check", mut out) < 0
     assert pack(json, [], [], mut out[..1]) == 0
 }

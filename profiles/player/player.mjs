@@ -78,7 +78,7 @@ async function start() {
     function update() {
         const s = state
         const locked = opening || checking || !!pending
-        const canLoad = s.manual ? s.can_enter : s.required
+        const canLoad = s.manual ? s.can_enter && s.boundary < s.end : s.required
         el("level").textContent = names[s.game][s.level - 1]
         el("at").textContent = "Boundary " + s.boundary + " / " + s.end
         el("mode").textContent = s.manual ? "Live" : "Recording"
@@ -93,7 +93,8 @@ async function start() {
         el("take").hidden = !controls || s.manual
         el("take").disabled = locked
         el("pad").hidden = el("restart").hidden = !s.manual
-        el("restart").disabled = locked
+        el("restart").disabled = locked || s.boundary === s.end
+        el("enter").disabled = locked || !canLoad
         el("up").textContent = s.game === "mote" ? "Up" : "Jump"
         el("down").hidden = s.game !== "mote"
         el("load").hidden = el("replace").hidden = !!pending
@@ -111,7 +112,8 @@ async function start() {
             button.disabled = locked
             button.setAttribute("aria-pressed", String(held.has(button.dataset.key)))
         }
-        el("hint").textContent = s.manual ? "Move with the arrows. E enters a door. R restarts the level." :
+        el("hint").textContent = s.manual && s.boundary === s.end ? "Live limit reached. Reset to replay the original." :
+            s.manual ? "Use the pad or arrow keys. Choose Enter or press E at a door. R restarts the level." :
             "Play the recording or stop at the next level change to try a bundle."
     }
     function record() {
@@ -296,6 +298,7 @@ async function start() {
         update()
     }
     el("load").onclick = () => { pause(); load(state.manual ? 1 : 0) }
+    el("enter").onclick = () => { pause(); load(1, true) }
     el("restart").onclick = () => { pause(); load(2, true) }
     el("cancel").onclick = cancel
     el("activate").onclick = activate
@@ -333,7 +336,7 @@ async function start() {
         if (pending) return
         if (event.code === "KeyP") toggle()
         if (!state.manual) return
-        if (event.code === "KeyE" && state.can_enter) { pause(); load(1, true) }
+        if (event.code === "KeyE") el("enter").click()
         if (event.code === "KeyR") el("restart").click()
         if (event.code.startsWith("Arrow")) { event.preventDefault(); press(event.code) }
     }

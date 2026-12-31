@@ -6,7 +6,7 @@ function setupProfiles(player, beginOpen) {
     const output = el("profileExport"), save = el("profileSave"), status = el("profileStatus")
     const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", {fatal: true})
     const empty = new Uint8Array(), projectLimit = 65536, kitLimit = 32 * 1024 * 1024
-    let module, project, index = 0, kit = empty, serial = 0, busy = false
+    let module, project, index = 0, kit = empty, serial = 0, busy = false, keepProject = false
 
     // Each invocation owns its memory. Loading or exporting a kit cannot
     // grow the engine memory or invalidate a paused project's pixel views.
@@ -80,6 +80,7 @@ function setupProfiles(player, beginOpen) {
         const input = event.target
         if (!project || input === picker) return
         const p = project.presets[index]
+        keepProject = true
         if (input === target) {
             p.target = target.value
             if (p.target === "headless") p.features = p.features.filter(value => value !== "controls")
@@ -99,6 +100,7 @@ function setupProfiles(player, beginOpen) {
     el("profileFields").addEventListener("input", edit)
     picker.onchange = () => { index = picker.selectedIndex; render(); change() }
     on("profileCopy", () => {
+        keepProject = true
         const p = structuredClone(project.presets[index])
         let n = 1
         while (project.presets.some(item => item.name === "copy-" + n)) ++n
@@ -119,12 +121,23 @@ function setupProfiles(player, beginOpen) {
         catch (error) { if (current()) report(error.message, true) }
         finally { if (current()) { busy = false; controls() } }
     }
-    async function install(data, isKit, current) {
+    async function install(data, source, current) {
+        const isKit = source === "kit"
         if (!data.length) throw new Error("Choose a nonempty file.")
         const bytes = isKit ? await run(empty, data) : await run(data)
         if (!current()) return
-        project = JSON.parse(decoder.decode(bytes))
-        if (isKit) kit = data
+        // Opening compiler products must never discard a project the user
+        // opened or edited before picking the kit.
+        const loaded = JSON.parse(decoder.decode(bytes))
+        if (isKit) {
+            kit = data
+            if (keepProject) {
+                report("Build kit loaded. Kept the current project and edits.")
+                return
+            }
+        }
+        project = loaded
+        keepProject = source === "project"
         index = 0
         render()
         report(kit.length ? "Choose a preset to export." : "Open a kit to enable export.")
@@ -138,7 +151,7 @@ function setupProfiles(player, beginOpen) {
             action("Reading locally…", async current => {
                 if (item.size > (isKit ? kitLimit : projectLimit))
                     throw new Error(isKit ? "Kit exceeds 32 MiB." : "Project exceeds 64 KiB.")
-                await install(new Uint8Array(await item.arrayBuffer()), isKit, current)
+                await install(new Uint8Array(await item.arrayBuffer()), isKit ? "kit" : "project", current)
             })
         }
         file.click()
@@ -149,7 +162,7 @@ function setupProfiles(player, beginOpen) {
         player.pause()
         beginOpen()
         dialog.showModal()
-        if (!project) action("Opening presets…", current => install(studioBytes(el("profileSample").textContent), false, current))
+        if (!project) action("Opening presets…", current => install(studioBytes(el("profileSample").textContent), "sample", current))
         else { render(); change() }
     })
     dialog.onclose = () => { ++serial; busy = false; el("exportMenu").focus() }

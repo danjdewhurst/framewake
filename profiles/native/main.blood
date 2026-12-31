@@ -7,7 +7,7 @@ priv fn display(p: tour.Player, mut pixels: [u32], trace: bool) -> bool needs { 
 }
 
 priv fn read(path: str) -> std.bytes.Bytes needs { std.sys.Fs } {
-    std.sys.Fs.read_regular_bounded_nofollow(path, 8192) ?? std.bytes.Bytes.new()
+    std.sys.Fs.read_regular_bounded_nofollow(path, tour.MAX_LEVEL) ?? std.bytes.Bytes.new()
 }
 
 // A worker only owns file bytes. It cannot observe a game, a handle, a

@@ -61,10 +61,17 @@ priv fn prepare(project: profiles.Project, selected: str) -> profiles.Kit
 }
 
 priv fn publish(path: str, data: [u8]) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    let file = std.sys.Fs.open(path, .CreateNew)?
+    // Publish a complete file, even when the destination already exists or
+    // the write runs out of space. Linking fails atomically on a name race.
+    let parent = std.sys.Fs.resolve(std.path.parent(path) ?? ".")?
+    let temp = std.r#test.TempDir.new_in(parent, "parcel")?
+    defer { temp.close_quiet() }
+    let staged = "${temp.path()}/output"
+    let file = std.sys.Fs.open(staged, .CreateNew)?
     let written = try std.sys.Fs.write_all(file, data)
     std.sys.Fs.close(move file)?
     if written is .Err(e) { fail e }
+    std.sys.Fs.link_os(std.path.OsPath.from_str(staged), std.path.OsPath.from_str(path))?
     std.sys.Stdio.write_out("${std.enc.hex_32(std.crypto.sha256(data))}  $path\n")?
 }
 

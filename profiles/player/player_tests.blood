@@ -19,6 +19,7 @@ priv fn manifest(route: [u8], a: [u8], b: [u8]) -> str {
 }
 
 test "both hosts reject foreign manifests and cancelled tickets before changing a valid level" {
+    assert profiles.MIN_BUDGET == doors.REPLACEMENT_BYTES
     let .Some(r) = doors.demo(doors.MOTE, false) else { assert false; return }
     let route = r.encode()
     let .Some(a) = doors.bundle(doors.MOTE, 1) else { assert false; return }
@@ -44,6 +45,10 @@ test "both hosts reject foreign manifests and cancelled tickets before changing 
     for _ in 32u64..40 { assert !finish(id, fresh, true) && tick(id, false) }
     assert !tick(id, false) && finish(id, fresh, true) && !finish(id, fresh, true)
     assert tick(id, true) && input(id, 1, true) && tick(id, false) && close(id) && !tick(id, false)
+    let replacement = start(json, 0, 2, route)
+    let opening = begin(replacement, 0)
+    assert replacement != 0 && opening != 0 && !receive(id, first, a)
+    assert receive(replacement, opening, a) && finish(replacement, opening, true) && close(replacement)
 }
 
 test "Crossing samples a jump edge once while Mote holds Up" {

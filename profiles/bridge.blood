@@ -11,6 +11,7 @@ priv fn write(bytes: [u8], mut out: [u8]) -> i32 {
 
 priv fn operation(project: [u8], kit: [u8], name: [u8]) -> Vec<u8> fails { Problem } {
     if kit.is_empty() {
+        if !name.is_empty() { fail Problem { message: "Open a build kit to export a preset." } }
         let p = Project.decode(project)?
         return std.bytes.of_str(std.json.encode(p))
     }

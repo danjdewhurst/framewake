@@ -57,7 +57,10 @@ priv fn request(mut p: tour.Player, ticket: u64, confirm: bool)
 }
 
 priv fn caption(p: tour.Player, running: bool) needs { desktop.Host } {
-    if p.manual() { desktop.Host.title(c"Framewake | Arrows move | E enter | L load | R restart | Space pause") }
+    if p.finished() && p.manual() { desktop.Host.title(c"Framewake | Live limit reached | Esc quit") }
+    else if p.finished() && p.controls() { desktop.Host.title(c"Framewake | Replay complete | T take control | Esc quit") }
+    else if p.finished() { desktop.Host.title(c"Framewake | Replay complete | Esc quit") }
+    else if p.manual() { desktop.Host.title(c"Framewake | Arrows move | E enter | L load | R restart | Space pause") }
     else if !running && p.required() { desktop.Host.title(c"Framewake | At door | L prepare | Space continue") }
     else if p.controls() { desktop.Host.title(c"Framewake | Space play/pause | N next door | T take control | Esc quit") }
     else { desktop.Host.title(c"Framewake | Space play/pause | N next door | Esc quit") }
@@ -95,7 +98,7 @@ priv fn play(mut p: tour.Player, mut pixels: [u32]) -> bool
                 if scan == 21 { operation = .Some(2) }
                 if arrow(scan) != 0 && running { let _ = p.input(arrow(scan), scan > 0) }
             }
-            caption(p, running)
+            if scan > 0 { caption(p, running) }
             if operation is .Some { break }
         }
         let now = desktop.Host.now()

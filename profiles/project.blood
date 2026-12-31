@@ -5,6 +5,9 @@ pub const MAX_KIT: u64 = 32*1024*1024
 pub const MAX_ARTIFACT: u64 = 24*1024*1024
 pub const MAX_ROUTE: u64 = 262144
 pub const MAX_MANIFEST: u64 = 8192
+// The editor can validate settings without bringing the games into its
+// packer. The player tests check this against the resource layout.
+pub const MIN_BUDGET: u64 = 22432
 
 pub struct Problem { pub message: str }
 
@@ -69,7 +72,7 @@ priv fn check(p: Preset) fails { Problem } {
     if p.target != "headless" && p.target != "desktop" && p.target != "html" {
         fail Problem { message: "Choose headless, desktop or html." }
     }
-    if p.budget < 22432 || p.budget > 67108864 {
+    if p.budget < MIN_BUDGET || p.budget > 67108864 {
         fail Problem { message: "Allow 22,432 to 67,108,864 bytes for a complete level replacement." }
     }
     if p.assets.is_empty() || !distinct(p.assets) {
