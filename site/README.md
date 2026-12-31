@@ -53,6 +53,9 @@ to write a staging directory. It checks links, downloads, social cards and
 icons before replacing `dist/`. Serve that directory at the root of a static host.
 The Inter font and its licence are in `public/`.
 
+A pull request that changes a guide or image also builds its own guides as
+the next release. This catches a broken page before the tag exists.
+
 To save the inputs for offline builds, fetch the locked packages and
 tags first. Give the builder a new private directory. Keep this cache
 outside the repository. It contains trusted release metadata and the
