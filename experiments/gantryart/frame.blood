@@ -82,12 +82,13 @@ pub fn art_frame_at(state: [i32], tiles: [i32], camera: [f32], origin: [i32], mu
 // A comparison uses one camera for both courses. Keep each courier's
 // landing mark at its own feet even when the camera follows neither one.
 @derive(Copy)
-priv struct Focus { target: camera3d.Vec3, scale: f64 }
+priv struct Focus { target: camera3d.Vec3, scale: f64, coverage: geometry3d.Coverage }
 
-pub fn orbit_scene(state: [i32], tiles: [i32], camera: [f32], target: camera3d.Vec3, scale: f64, mut out: [f32]) -> Option<Drawing> {
+pub fn orbit_scene(state: [i32], tiles: [i32], camera: [f32], target: camera3d.Vec3, scale: f64,
+                   mut out: [f32], coverage: geometry3d.Coverage = .Camera) -> Option<Drawing> {
     if !scale.is_finite() || scale <= 0.0 ||
        !target.x.is_finite() || !target.y.is_finite() || !target.z.is_finite() { return .None }
-    build_frame(state,tiles,camera,[0i32;3],.Some(Focus {target,scale}),mut out)
+    build_frame(state,tiles,camera,[0i32;3],.Some(Focus {target,scale,coverage}),mut out)
 }
 
 priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], focus: Option<Focus>, mut out: [f32]) -> Option<Drawing> {
@@ -116,6 +117,7 @@ priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], fo
     }
     let zero = v(0.0,0.0,0.0)
     let p = geometry3d.Writer.new(out,32,eye,centre.sub(eye),NEAR)?
+    if focus is .Some(f) { p.coverage = f.coverage }
     courier(mut p,mut out,feet,state[3],state[15] == 0,time,false)
     if state[10] != 0 {
         let ghost = position(state,11,origin).add(v(0.3,0.0,0.3))
@@ -161,6 +163,7 @@ priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], fo
     }
     let clip = [0.0f32;16]
     for i in 0u64..16 { clip[i] = out[i] }
+    p.coverage = .Camera
     draw_district(mut p,mut out,eye,clip)
     p.mat = 1
     p.quad(mut out,v(-1.0,-1.0,0.0),v(1.0,-1.0,0.0),v(1.0,1.0,0.0),v(-1.0,1.0,0.0),zero,zero)

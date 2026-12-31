@@ -1,0 +1,41 @@
+namespace relight
+
+test "the offline recipe has a single representation and belongs to its game" {
+    assert defaults(2) is .None
+    for game in 0u32..2 {
+        let .Some(p) = defaults(game) else { assert false; return }
+        let text = std.json.encode(p)
+        let .Some(saved) = Project.decode(game,std.bytes.of_str(text)) else { assert false; return }
+        assert saved == p
+        assert Project.decode(1-game,std.bytes.of_str(text)) is .None
+        p.rig.deck.rough = 0
+        assert Project.decode(game,std.bytes.of_str(std.json.encode(p))) is .None
+        p.rig.deck.rough = 51
+        p.right.x = 301
+        assert Project.decode(game,std.bytes.of_str(std.json.encode(p))) is .None
+    }
+}
+
+test "lower quality preserves the same normal maps and drops optional passes in order" {
+    let q = lighting3d.Quality.High
+    for expected in [4u64,3,1] {
+        let graph = lighting3d.effect(q,normals(false),normals(true))
+        assert (try graph.validate()) is .Ok(_)
+        assert graph.passes.len() == expected && graph.images.len() == 2
+        assert graph.passes[expected-1].output == .Screen
+        if q.lower() is .Some(next) { q = next }
+    }
+    assert q == .Direct && q.lower() is .None
+}
+
+test "only the same canonical project can be reopened" {
+    let .Some(p) = defaults(0) else { assert false; return }
+    let text = std.json.encode(p)
+    for replacement in ["2","1,\"format\":1","1,\"other\":1","-1","1.0"] {
+        let invalid = text.replace("\"format\":1","\"format\":$replacement")
+        assert Project.decode(0,std.bytes.of_str(invalid)) is .None
+    }
+    assert Project.decode(0,[255u8]) is .None
+    assert Project.decode(0,[32u8;4097]) is .None
+    assert Project.decode(0,std.bytes.of_str(text)[..text.len()-1]) is .None
+}

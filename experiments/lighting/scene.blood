@@ -1,0 +1,104 @@
+namespace relight
+
+// Both projects use the first four seconds of a real recording. Moving
+// the playhead invokes the game's seek operation even on a reverse scrub.
+enum Route { Yard(gantry.Run), Lift(skyhook.Session) }
+
+fn Route.new(game: u32) -> Option<Route> {
+    match game {
+        0 => .Some(.Yard(gantry.Run.example(4)?)),
+        1 => .Some(.Lift(skyhook.Session.new(skyhook.route(265),4)?)),
+        _ => .None
+    }
+}
+
+@derive(Copy)
+struct Frame { anchor: camera3d.Vec3, count: u64, actor: [i32;3] }
+
+priv fn yard(mut run: gantry.Run, tick: u64, angle: f64, aspect: f64, mut out: [f32]) -> Option<Frame> {
+    let state = [0i32;64]
+    let tiles = [0i32;207]
+    if !run.seek(tick) || !run.snapshot(mut state,mut tiles) { return .None }
+    let lo = gantryart.point(tiles,3)
+    let hi = gantryart.point(tiles,6)
+    let base = camera3d.vec((lo.x+hi.x)*0.5,hi.y,(lo.z+hi.z)*0.5)
+    let pose = [(0.78+angle).to_f32(),0.55f32,7.6,aspect.to_f32()]
+    let view = gantryart.orbit_scene(state[..24],tiles,pose,base.add(camera3d.vec(0.25,0.55,0.0)),
+                                     2.3,mut out,.AllFaces)?
+    for i in 0u64..view.opaque_vertices {
+        let k = 32+i*10
+        let tag = out[k+9]
+        if tag == 3.0 {
+            // The stock procedural deck carries its centre and extents
+            // in the normal and tint channels. This top is horizontal.
+            out[k+3] = 0.0
+            out[k+4] = 1.0
+            out[k+5] = 0.0
+        } else if tag > 3.0 { out[k+9] = 0.0 }
+    }
+    .Some(Frame { anchor: base, count: view.opaque_vertices, actor: [state[4],state[5],state[6]] })
+}
+
+priv fn lift(mut run: skyhook.Session, tick: u64, angle: f64, aspect: f64, mut out: [f32]) -> Option<Frame> {
+    let rev = run.revision()
+    if !run.seek(rev,tick) { return .None }
+    let m = run.moment()?
+    let lo = m.lift.bounds.lo
+    let hi = m.lift.bounds.hi
+    let base = camera3d.vec((lo.x+hi.x).to_f64()/72000.0,hi.y.to_f64()/36000.0,(lo.z+hi.z).to_f64()/72000.0)
+    let count = skyview.scene(m,aspect,1.91+angle,0.57,false,mut out,.AllFaces)?
+    for i in 0u64..count {
+        let j = 32+i*10+9
+        if out[j] == 4.0 || out[j] == 5.0 { out[j] = 3.0 }
+        else if out[j] >= 3.0 { out[j] = 0.0 }
+    }
+    let a = m.actor.bounds.lo
+    .Some(Frame { anchor: base, count, actor: [a.x,a.y,a.z] })
+}
+
+priv fn cargo(mut w: geometry3d.Writer, mut out: [f32], base: camera3d.Vec3, c: Crate, width: f64) {
+    if !c.show { return }
+    let h = c.height.to_f64()/100.0
+    let at = base.add(camera3d.vec(c.x.to_f64()/100.0,0.0,c.z.to_f64()/100.0))
+    w.reset(at)
+    let skip = if c.cast { 0i32 } else { 8 }
+    w.mat = 4+skip
+    w.block(mut out,camera3d.vec(0.0,h/2.0,0.0),camera3d.vec(width,h,width),0xffffff)
+    w.mat = skip
+    for y in [0.045f64,h-0.045] {
+        w.block(mut out,camera3d.vec(0.0,y,0.0),camera3d.vec(width+0.03,0.075,width+0.03),0x080f19)
+    }
+    for x in [-0.3f64*width,0.3*width] {
+        w.block(mut out,camera3d.vec(x,h/2.0,0.0),camera3d.vec(0.055,h+0.02,width+0.02),0x263445)
+    }
+    w.mat = 2+skip
+    w.block(mut out,camera3d.vec(0.0,h+0.01,0.0),camera3d.vec(width*0.36,0.02,0.055),0x70edff)
+}
+
+priv fn triple(out: [f32], offset: u64) -> camera3d.Vec3 {
+    camera3d.vec(out[offset].to_f64(),out[offset+1].to_f64(),out[offset+2].to_f64())
+}
+
+fn Route.frame(mut route: Route, p: Project, tick: u64, aspect: f64, mut out: [f32]) -> Option<Frame> {
+    if tick > 240 || aspect < 0.25 || aspect > 6.0 || !aspect.is_finite() { return .None }
+    let angle = (tick.to_f64()*0.02617993877991494).sin()*0.48
+    let frame = match move route {
+        .Yard(run) => {
+            let result = yard(mut run,tick,angle,aspect,mut out)
+            route = .Yard(move run)
+            result
+        },
+        .Lift(run) => {
+            let result = lift(mut run,tick,angle,aspect,mut out)
+            route = .Lift(move run)
+            result
+        }
+    } ?? return .None
+    let w = geometry3d.Writer.new(out,32+frame.count*10,triple(out,16),triple(out,24),0.15)?
+    w.coverage = .AllFaces
+    let width = if p.game == 0 { 0.89 } else { 0.54 }
+    cargo(mut w,mut out,frame.anchor,p.left,width)
+    cargo(mut w,mut out,frame.anchor,p.right,width)
+    frame.count += w.count()?
+    .Some(frame)
+}

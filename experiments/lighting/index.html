@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Lighting · Framewake Studio</title>
+<style>@@STYLE@@</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="31" height="31" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <path d="M3 19V4h15M29 13v15H14" stroke="currentColor" stroke-width="3"/>
+      <path d="M9 23V10h14l-4 4h-6v3h4l-4 4v2Z" fill="currentColor"/>
+    </svg>
+    <strong>Framewake <span>Studio</span></strong><span class="slash">/</span><h1>Lighting</h1>
+  </div>
+  <nav aria-label="Project">
+    <select id="game" aria-label="Game"><option>Gantry</option><option>Skyhook</option></select>
+    <button id="load">Open</button>
+    <input hidden type="file" id="file" accept=".json,application/json">
+    <button id="save" class="primary">Save<span> lighting</span></button>
+  </nav>
+</header>
+<main>
+  <section id="stage" aria-label="Recorded scene">
+    <div class="bar">
+      <h2><span class="dot"></span><span id="scene">Freight yard</span></h2>
+      <span class="meta">800 × 450</span>
+      <select id="quality" aria-label="Render quality">
+        <option>High</option><option>Standard</option><option>Direct</option>
+      </select>
+    </div>
+    <div class="canvas"><canvas width="800" height="450" aria-label="Recorded game with edited lights"></canvas></div>
+    <div class="transport">
+      <div class="row">
+        <button id="play" class="primary" aria-label="Play" title="Play or pause (Space)">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+            <path id="symbol" d="M3 1v14l12-7Z"/>
+          </svg>
+        </button>
+        <button id="back" aria-label="Previous tick" title="Previous tick (Left arrow)">−1</button>
+        <button id="next" aria-label="Next tick" title="Next tick (Right arrow)">+1</button>
+        <label for="tick">Tick <output id="now" for="tick">0</output> / 240</label>
+        <span class="meta rate">60 Hz · 4 s</span>
+      </div>
+      <input type="range" id="tick" min="0" max="240" step="1" value="0" aria-label="Recorded tick">
+      <div class="labels" aria-hidden="true"><span>0</span><span>60</span><span>120</span><span>180</span><span>240</span></div>
+    </div>
+    <div class="passes">
+      <h3>Render passes</h3>
+      <ol id="pipeline"></ol>
+      <div class="meta" id="stats"></div>
+    </div>
+  </section>
+  <aside aria-label="Lighting controls">
+    <div class="bar"><h2>Inspector</h2><button id="undo">Undo</button><button id="reset">Reset</button></div>
+    <div id="tabs" role="group" aria-label="Inspect a setting"></div>
+    <div id="notice" role="status">Preparing the recording…</div>
+    <div id="controls"></div>
+  </aside>
+</main>
+<footer>
+  <span>Offline · Lighting edits leave the recording intact.</span>
+  <details><summary>Licences</summary><pre>@@LICENSE@@</pre></details>
+</footer>
+<script type="module">
+@@SCRIPT@@
+</script>
+</body>
+</html>

@@ -1,0 +1,119 @@
+namespace relight
+
+// Fixed presentation size keeps camera composition and pass footprints
+// identical on phones and on the Linux verifier.
+struct Studio {
+    project: Project
+    route: Route
+    words: Vec<f32>
+    device: Option<effects3d.Renderer> = .None
+    quality: lighting3d.Quality = .Direct
+}
+
+priv fn message(reason: str, mut log: [u8]) -> u32 {
+    if log.len() != 0 {
+        let n = std.num.min(log.len()-1,reason.len())
+        for i in 0u64..n { log[i] = reason.byte(i) }
+        log[n] = 0
+    }
+    0
+}
+
+priv fn tier(q: lighting3d.Quality) -> u32 {
+    match q { .Direct => 1, .Standard => 2, .High => 3 }
+}
+
+priv fn Studio.configure(mut s: Studio, move next: Project) needs { effects3d.GL } fails { effects3d.Error } {
+    if s.device is .Some(_) && s.project.rig.quality == next.rig.quality {
+        s.project = move next
+        return
+    }
+    let q = next.rig.quality
+    // Replacement creates the complete new bank before it releases the
+    // old bank. Only commit the recipe once a usable tier is installed.
+    loop {
+        let e = lighting3d.effect(q,normals(false),normals(true))
+        if s.device is .Some(r) {
+            if (try r.replace(move e)) is .Err(err) {
+                if q.lower() is .Some(lower) { q = lower; continue }
+                fail err
+            }
+        } else {
+            match try effects3d.Renderer.open(move e,effects3d.Size { width: 800, height: 450 }) {
+                .Ok(r) => s.device = .Some(r),
+                .Err(err) => {
+                    if q.lower() is .Some(lower) { q = lower; continue }
+                    fail err
+                }
+            }
+        }
+        s.quality = q
+        s.project = move next
+        return
+    }
+}
+
+@export("light_open")
+pub fn open(game: u32) -> u64 {
+    let p = defaults(game) ?? return 0
+    let route = Route.new(game) ?? return 0
+    let s = Studio { project: move p, route: move route, words: Vec.filled(gantryart.WORDS+4320,0.0f32) }
+    let .Ok(id) = std.hot.try_box_new(move s) else { return 0 }
+    id
+}
+
+@export("light_read")
+pub fn read(id: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.try_box_take<Studio>(id) ?? return 0
+    defer std.hot.box_put(id,move s)
+    let text = std.json.encode(s.project)
+    if out.len() <= text.len() { return 0 }
+    let _ = message(text,mut out)
+    text.len().to_u32()
+}
+
+@export("light_edit")
+pub fn edit(id: u64, input: [u8], mut log: [u8]) -> u32 needs { effects3d.GL } {
+    let s = std.hot.try_box_take<Studio>(id) ?? return message("Closed project",mut log)
+    defer std.hot.box_put(id,move s)
+    let p = Project.decode(s.project.game,input) ??
+            return message("Expected a lighting file for this game with valid settings",mut log)
+    if (try s.configure(move p)) is .Err(err) { return message(err.message,mut log) }
+    tier(s.quality)
+}
+
+@export("light_draw")
+pub fn draw(id: u64, tick: u32, mut facts: [i32], mut log: [u8]) -> u32 needs { effects3d.GL } {
+    let s = std.hot.try_box_take<Studio>(id) ?? return message("Closed project",mut log)
+    defer std.hot.box_put(id,move s)
+    let r = s.device ?? return message("Open a lighting file first",mut log)
+    if facts.len() != 5 { return message("Expected five frame facts",mut log) }
+    let t = tick.to_u64()
+    let view = s.route.frame(s.project,t,800.0/450.0,mut s.words) ??
+               return message("Cannot draw that boundary",mut log)
+    let stream = s.words[..32+10*view.count]
+    let amount = match try lighting3d.draw(r,s.quality,s.project.rig,stream,view.anchor,t) {
+        .Ok(n) => n, .Err(err) => return message(err.message,mut log)
+    }
+    for i in 0u64..3 { facts[i] = view.actor[i] }
+    facts[3] = view.count.to_i32()
+    facts[4] = (r.texture_bytes() ?? 0).to_i32()
+    amount.to_u32()
+}
+
+@export("light_lost")
+pub fn lost(id: u64) -> bool needs { effects3d.GL } {
+    let s = std.hot.try_box_take<Studio>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    let r = s.device ?? return true
+    if (try r.lost()) is .Err(_) { return false }
+    s.device = .None
+    r.close()
+}
+
+@export("light_close")
+pub fn close(id: u64) -> bool needs { effects3d.GL } {
+    let s = std.hot.try_box_into_inner<Studio>(id) ?? return false
+    let r = s.device ?? return true
+    r.close()
+}

@@ -46,7 +46,7 @@ priv fn record(mut out: [f32], at: u64, xyz: camera3d.Vec3, value: f64) {
 // use the same eye-relative coordinates. Time advances with the recording.
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 pub fn scene(m: skyhook.Moment, aspect: f64, yaw: f64, pitch: f64,
-         follow: bool, mut out: [f32]) -> Option<u64> {
+         follow: bool, mut out: [f32], coverage: geometry3d.Coverage = .Camera) -> Option<u64> {
     if aspect < 0.25 || aspect > 6.0 || !aspect.is_finite() ||
        pitch < 0.12 || pitch > 1.44 || !pitch.is_finite() || !yaw.is_finite() { return .None }
     let feet = top(m.actor.bounds)
@@ -65,6 +65,7 @@ pub fn scene(m: skyhook.Moment, aspect: f64, yaw: f64, pitch: f64,
     w.quad(mut out, v(-1.0,-1.0,0.0), v(1.0,-1.0,0.0), v(1.0,1.0,0.0),
            v(-1.0,1.0,0.0), v(0.0,1.0,0.0), v(1.0,1.0,1.0))
     harbour(mut w, mut out, time)
+    w.coverage = coverage
     lift(mut w, mut out, m.lift.bounds)
     dock(mut w, mut out, m)
     rider(mut w, mut out, m, feet)

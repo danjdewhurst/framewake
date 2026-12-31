@@ -1,0 +1,24 @@
+namespace relight
+
+test "seek the same frame again after moving a prop and changing a shadow caster" {
+    for game in 0u32..2 {
+        let .Some(p) = defaults(game) else { assert false; return }
+        let .Some(run) = Route.new(game) else { assert false; return }
+        let a = Vec.filled(gantryart.WORDS+4320,0.0f32)
+        let b = Vec.filled(gantryart.WORDS+4320,0.0f32)
+        let .Some(first) = run.frame(p,20,1.6,mut a) else { assert false; return }
+        assert run.frame(p,241,1.6,mut b) is .None
+        assert run.frame(p,240,1.6,mut b) is .Some(_)
+        let .Some(same) = run.frame(p,20,1.6,mut b) else { assert false; return }
+        assert first.actor == same.actor && first.count == same.count
+        let n = 32+first.count*10
+        for i in 0u64..n { assert a[i] == b[i] }
+        p.left.x += 50
+        p.right.cast = false
+        let .Some(changed) = run.frame(p,20,1.6,mut b) else { assert false; return }
+        assert changed.actor == first.actor && first.count == changed.count
+        assert a[n-4320] != b[n-4320]
+        assert a[n-4311] == 4.0 && b[n-4311] == 4.0
+        assert a[n-2151] == 4.0 && b[n-2151] == 12.0
+    }
+}

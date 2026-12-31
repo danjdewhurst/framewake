@@ -1,0 +1,123 @@
+:root {
+    color-scheme: dark;
+    --bg: #10131d;
+    --panel: #181c29;
+    --well: #111521;
+    --raised: #252b3c;
+    --line: #353b4f;
+    --ink: #eef0f7;
+    --muted: #a8b2c9;
+    --coral: #ff927d;
+    --mint: #69dbbd;
+    --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    font: 14px/1.4 system-ui, sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+}
+* { box-sizing: border-box }
+body, h1, h2, h3, p, ol { margin: 0 }
+header, nav, .brand, .bar, .row, h2, footer, .setting, ol { display: flex; align-items: center; gap: 9px }
+header, footer { justify-content: space-between; flex-wrap: wrap; padding: 14px max(3vw, (100vw - 1296px)/2) }
+header { background: var(--panel); border-bottom: 1px solid var(--line); gap: 14px }
+.brand { font-size: 17px; letter-spacing: -.03em }
+.brand svg { color: var(--coral) }
+.brand strong span { font-weight: 450; color: var(--muted) }
+.slash { color: #68708a; margin: 0 4px }
+h1 { font-size: 17px; font-weight: 600 }
+button, select, input { color: inherit; font: inherit; min-width: 0; cursor: pointer; accent-color: var(--coral) }
+button, select { border: 1px solid #40475d; background: var(--raised); font-size: 13px; font-weight: 550;
+    border-radius: 6px; padding: 0 12px; min-height: 36px; touch-action: manipulation }
+button:hover:not(:disabled), select:hover { border-color: var(--muted); filter: brightness(1.1) }
+button:disabled { opacity: .5; cursor: default }
+button.primary { color: #251718; background: var(--coral); border-color: var(--coral); font-weight: 680 }
+:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px }
+select { background: var(--well); padding: 0 8px }
+nav select { margin-right: 8px; min-width: 136px }
+main { width: min(94%,1296px); margin: 26px auto 0; display: grid; align-items: start;
+    grid-template-columns: minmax(0,1fr) clamp(350px,30%,406px); gap: 22px }
+#stage, aside { background: var(--panel); border-radius: 12px; border: 1px solid var(--line); min-width: 0 }
+.bar { padding: 13px 18px; min-height: 64px }
+.bar h2 { font-size: 16px; font-weight: 620; margin-right: auto }
+.dot { background: var(--mint); height: 8px; width: 8px; border-radius: 50% }
+.meta, .labels, .transport label, output, small { font: 12px/1.5 var(--mono); color: var(--muted) }
+canvas { display: block; width: 100%; height: auto; background: var(--well); aspect-ratio: 16/9 }
+.transport { padding: 17px 20px 12px; border-bottom: 1px solid var(--line) }
+.transport button { font-family: var(--mono); display: grid; place-content: center; padding: 0; min-width: 38px }
+.transport label { margin-left: 8px; font-size: 13px; white-space: nowrap }
+.transport output { font-size: 13px; font-weight: 650; color: var(--ink) }
+.rate { margin-left: auto }
+input[type=range] { height: 30px; width: 100%; margin: 0 }
+#tick { display: block; margin-top: 10px }
+.labels { display: flex; justify-content: space-between; padding: 0 2px }
+.passes { padding: 16px 20px }
+h3 { font-size: 13px; font-weight: 630 }
+ol { list-style: none; padding: 0; flex-wrap: wrap; gap: 6px; margin: 10px 0 }
+li { display: flex; gap: 6px; align-items: center; font-size: 12px }
+li+li::before { content: '→'; color: var(--muted) }
+li span { display: block; background: #23373d; color: #92e7ce; padding: 5px 10px; border-radius: 5px }
+#tabs { display: grid; grid-template-columns: repeat(4,1fr); border-block: 1px solid var(--line) }
+#tabs button { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+    color: var(--muted); font-size: 13px; min-width: 0; padding: 0 2px; min-height: 44px }
+#tabs button[aria-pressed=true] { color: var(--coral); border-color: currentColor; background: #272532 }
+#notice { color: var(--mint); padding: 12px 18px 0; font-size: 13px; overflow-wrap: anywhere }
+#notice:empty { display: none }
+#notice.warn { color: #ffc08c }
+fieldset { margin: 0; min-width: 0; border: 0; padding: 17px 18px }
+fieldset+fieldset { border-top: 1px solid var(--line) }
+legend { font-size: 15px; font-weight: 640; padding: 0; float: left; width: 100%; margin-bottom: 9px }
+.setting { clear: left; min-height: 39px; font-size: 13px; justify-content: space-between }
+.setting>span { width: 100px; flex: none; color: #d2d8e6 }
+.setting select { width: 58%; height: 33px; min-height: 33px }
+.setting output { text-align: right; min-width: 54px }
+input[type=color] { height: 30px; width: 54px; border: 1px solid var(--line); border-radius: 5px;
+    background: var(--well); padding: 2px }
+input[type=checkbox] { width: 19px; height: 19px; margin: 0 }
+p { color: var(--muted); font-size: 13px; margin-top: 10px }
+footer { align-items: baseline; color: var(--muted); font-size: 12px; padding-block: 17px }
+summary { cursor: pointer }
+pre { white-space: pre-wrap; max-height: 36vh; width: min(90vw,640px); overflow: auto; overflow-wrap: anywhere }
+@media (min-width: 901px) {
+    #stage { position: sticky; top: 10px }
+}
+@media (max-width: 900px) {
+    main { max-width: 760px; grid-template-columns: minmax(0,1fr); gap: 14px; margin-top: 14px }
+    nav select { min-width: 0; margin: 0 }
+    .setting { min-height: 44px }
+    button, select { min-height: 42px }
+}
+@media (max-width: 640px) {
+    header { padding-block: 12px }
+    nav { width: 100% }
+    nav select { margin-right: auto }
+    .bar { min-height: 50px; padding: 9px 12px }
+    .bar h2 { font-size: 15px }
+    .bar .meta, .rate { display: none }
+    .passes, .transport, fieldset { padding: 12px }
+    .transport label { margin-left: auto }
+    .transport button { min-width: 42px }
+    .setting>span { width: 88px }
+    .transport .row { gap: 6px }
+    .brand { font-size: 16px }
+}
+@media (max-width: 375px) {
+    #save span { display: none }
+    .setting { gap: 4px }
+    .setting output { min-width: 46px }
+    .bar button { padding-inline: 8px }
+}
+
+/* Keep the result visible while editing with a thumb below the preview. */
+@media (max-width: 900px) and (min-height: 600px) {
+    html { scroll-padding-top: min(35svh,56vw) }
+    main { gap: 0 }
+    #stage { display: contents }
+    #stage>* { background: var(--panel) }
+    #stage .bar { border-radius: 10px 10px 0 0 }
+    .canvas { position: sticky; top: 0; z-index: 2 }
+    canvas { max-height: 33svh; object-fit: contain; background: var(--bg) }
+    .passes { border-radius: 0 0 10px 10px }
+    aside { margin-top: 14px }
+}
+@media (max-height: 599px) {
+    canvas { max-height: 72svh; object-fit: contain }
+}
