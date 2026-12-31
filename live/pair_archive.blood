@@ -168,6 +168,10 @@ priv fn valid_history(r: recording.Run, scene: Scene) -> bool {
     if inputs_of(scene).len() < r.end() { return false }
     let .Some(initial) = initial_pair(scene) else { return false }
     let before = initial.clone()
+    // Replay the evidence three ticks behind without rerunning either
+    // controller. Keep the four boundaries spanning the follower's step.
+    let leaders = [initial.leader; 4]
+    let producers = [1u64; 4]
     for i in 0u64..=r.end() {
         let .Some(b) = r.at(i) else { return false }
         let .Some(s) = runners(r, i) else { return false }
@@ -185,8 +189,18 @@ priv fn valid_history(r: recording.Run, scene: Scene) -> bool {
             // Waiting at spawn is not a played tick, even on the beacon.
             if i <= 3 {
                 if s.follower != initial.follower { return false }
-            } else if !compatible_step(scene, before.follower, s.follower) { return false }
+            } else {
+                // The queue already proves both actors received the same
+                // buttons. After a handoff their states or builds may differ.
+                let from = (i-4)%4
+                let to = (i-3)%4
+                if producers[to] == b.at.run && leaders[from] == before.follower {
+                    if leaders[to] != s.follower { return false }
+                } else if !compatible_step(scene, before.follower, s.follower) { return false }
+            }
         }
+        leaders[i%4] = s.leader
+        producers[i%4] = b.at.run
         before = move s
     }
     ended(before) || r.end() == inputs_of(scene).len()

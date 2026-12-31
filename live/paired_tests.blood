@@ -271,6 +271,36 @@ test "a ceiling can block a jump without grounding the runner on the ledge" {
     assert report.first_difference is .None && check_suffix(mut trial, p.run)
 }
 
+test "blocked rise cannot explain contradictory contacts for the same build and input" {
+    let unit = framewake.Vec2 { x: 1, y: 1 }
+    let .Some(map) = framewake.TileMap.new(1, 3, unit, framewake.Vec2 {}, 0) else { assert false; return }
+    assert map.set(framewake.Vec2 {}, framewake.Tile { solid: true })
+    assert map.set(framewake.Vec2 { y: 2 }, framewake.Tile { ledge: true })
+    let rules = framewake.Movement { speed: 1, gravity: 1, jump_speed: 3 }
+    let inputs = Vec.filled(8, framewake.Buttons {})
+    inputs[1].jump = true
+    let .Some(m) = framewake.MovementRecording.record(map, framewake.Vec2 { y: 1 }, unit, rules, inputs)
+        else { assert false; return }
+    let tape = Recording.Motion(move m)
+    let .Some(source) = source_of(tape) else { assert false; return }
+    let .Some(p) = open_pair(tape, 1) else { assert false; return }
+    let .Some(before) = initial_pair(p.scene) else { assert false; return }
+    let .Some(bad) = start_pair(p.scene, source, before) else { assert false; return }
+    let bytes: Vec<u8> = Vec.with_capacity(PAIR_BYTES)
+    for tick in 0..p.run.end() {
+        let .Some(next) = runners(p.run, tick+1) else { assert false; return }
+        if tick == 0 {
+            assert next.leader.grounded && next.leader.ceiling
+            next.leader.grounded = false
+        }
+        if tick == 3 { assert next.follower.grounded }
+        assert record_pair(mut bad, tick, next, before.queue[0], mut bytes)
+        before = move next
+    }
+    assert resume_pair(p.run.encode(), 1, 2) is .Some(_)
+    assert resume_pair(bad.encode(), 1, 2) is .None
+}
+
 priv fn check_last_tick(move m: framewake.MovementRecording) {
     let .Some(p) = open_pair(.Motion(move m), 35_999) else { assert false; return }
     let bytes = p.run.encode()
