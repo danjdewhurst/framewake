@@ -285,7 +285,7 @@ def minimal(page):
 
 
 with sync_playwright() as driver:
-    browser = driver.chromium.launch(channel="chrome", headless=True)
+    browser = driver.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
     context = browser.new_context(offline=True, service_workers="block", has_touch=True,
                                   viewport={"width": 1360, "height": 900})
     context.route("**/*", intercept)

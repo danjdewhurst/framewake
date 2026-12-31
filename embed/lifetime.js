@@ -42,12 +42,23 @@ async () => {
         check(!events.size && !frames.size && !audio && !observers.size,"Callbacks or audio left")
         check(a.innerHTML === initial && !b.childElementCount,"Host content changed")
     }
+    // Suspend the first activation until a replacement owns its host.
+    // Even an immediate Wasm cache hit must exercise this race.
     const pending = new AbortController()
+    const instantiate = WebAssembly.instantiate
+    const gate = Promise.withResolvers()
+    WebAssembly.instantiate = async (...args) => {
+        WebAssembly.instantiate = instantiate
+        await gate.promise
+        return instantiate(...args)
+    }
     const failed = mount(a,{source:"gantry",signal:pending.signal})
     const cancelled = refuses(() => failed)
+    check(WebAssembly.instantiate === instantiate,"Did not reach the pending load")
     await refuses(() => mount(a))
     pending.abort()
     const active = await mount(a)
+    gate.resolve()
     await cancelled
     check(active.state.game === "Mote","Late completion overwrote replacement")
     await refuses(() => mount(a))
