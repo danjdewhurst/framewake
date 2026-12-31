@@ -84,6 +84,12 @@ export async function mount(host, {source = "mote", tick = 0, trial = false, sig
     // Retain fractional ticks across pauses. A queued frame timestamp may
     // precede play(). Bound catch-up by the remaining recording length.
     function advance(now) {
+        // WebGL can report loss before the contextlost event reaches us.
+        // Keep the last presented boundary even if a frame is already due.
+        if (model.contextLost?.()) {
+            stop()
+            return true
+        }
         const timestamp = Math.max(last,Math.round(now*1e6))
         const remaining = model.end - tick
         const elapsed = Math.min(timestamp-last,Math.ceil(remaining*1e9/60))
@@ -109,7 +115,7 @@ export async function mount(host, {source = "mote", tick = 0, trial = false, sig
     }
     function play() {
         alive()
-        if (playing || lost || !notice.hidden || !model.end || document.hidden) return
+        if (playing || lost || !notice.hidden || !model.end || document.hidden || model.contextLost?.()) return
         if (tick === model.end) select(0)
         last = Math.round(performance.now()*1e6)
         playing = true
@@ -154,6 +160,17 @@ export async function mount(host, {source = "mote", tick = 0, trial = false, sig
         bind(previous,"click",() => step(-1))
         bind(next,"click",() => step(1))
         bind(range,"input",() => seek(range.valueAsNumber))
+        // Outside the shadow root these keys appear to come from the
+        // player. Preserve the native control action without triggering
+        // shortcuts on the embedding page. Tab still leaves the player.
+        function controlKey(e) {
+            if (e.metaKey || e.ctrlKey || e.altKey) return
+            if (e.target === range
+                ? ["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","PageUp","PageDown","Home","End"].includes(e.key)
+                : e.key === " " || e.key === "Enter") e.stopPropagation()
+        }
+        bind(find("nav"),"keydown",controlKey)
+        bind(find("nav"),"keyup",controlKey)
         bind(canvas,"keydown",e => {
             if (e.metaKey || e.ctrlKey || e.altKey || lost || !notice.hidden) return
             switch (e.key) {

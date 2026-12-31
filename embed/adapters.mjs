@@ -97,6 +97,7 @@ async function sceneViewer(canvas, source, trial) {
         const state = () => new Int32Array(a.memory.buffer,ptr+4*capacity,count)
         return {
             title, end:a.look_end(game), close, restore,
+            contextLost: () => gl.isContextLost(),
             scope:count + " integer " + title + " view fields at this boundary",
             observe() {
                 const values = new Map()

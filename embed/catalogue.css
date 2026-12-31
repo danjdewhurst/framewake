@@ -30,7 +30,9 @@ h2 { font-size: 22px; letter-spacing: -.035em }
 .bar h2 { font-size: 19px }
 .file { margin-left: auto; color: #39564d; border-color: transparent; padding: 4px 8px; gap: 7px; flex: none }
 .screen { background: #e4e9e0; border-radius: 14px; position: relative }
-.screen:empty { aspect-ratio: 16/9 }
+.screen:empty, .unavailable { aspect-ratio: 16/9 }
+.unavailable { display: grid; align-content: center; justify-items: center; gap: 16px; padding: 16px; text-align: center }
+.unavailable button { background: #fff; color: #173d35; border-color: #93aba0 }
 .pending { position: absolute; top: 0; left: 0; width: 100%; visibility: hidden; pointer-events: none }
 .report { padding: 16px 0 22px; gap: 16px; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--muted) }
 .result { flex: 1; min-width: 0 }

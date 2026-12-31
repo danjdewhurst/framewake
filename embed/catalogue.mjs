@@ -84,6 +84,7 @@ async function prepare({target,file,source,trial = false,tick = 0}, signal) {
     }
     const node = document.createElement("div")
     node.className = "pending"
+    node.inert = true
     target.screen.append(node)
     try {
         const player = await mount(node,{source,tick,trial,signal})
@@ -92,9 +93,31 @@ async function prepare({target,file,source,trial = false,tick = 0}, signal) {
     } catch (error) { node.remove(); throw error }
 }
 
+function unavailable(target,error) {
+    target.section.querySelector("h2").textContent = "Unavailable"
+    const note = document.createElement("div")
+    note.className = "unavailable"
+    note.textContent = error.message
+    const button = document.createElement("button")
+    button.type = "button"
+    button.textContent = "Load Mote in 2D"
+    button.onclick = () => load([{target,source:"mote",tick:72,reveal:true}])
+    note.append(button)
+    target.node?.remove()
+    target.node = note
+    target.screen.append(note)
+}
+
+// A later interaction takes priority over revealing a slow card load.
+let intent = 0
+for (const type of ["focusin","pointerdown","keydown","wheel"]) {
+    document.addEventListener(type,() => { intent++ },{capture:true,passive:true})
+}
+
 // Keep both current players live until all replacements have drawn. A
 // newer choice for either side cancels the whole pending comparison.
 async function load(entries) {
+    const request = ++intent
     const batch = new AbortController()
     const {signal} = batch
     failure.hidden = true
@@ -111,10 +134,11 @@ async function load(entries) {
             target.node?.remove()
             target.node = node
             node.className = ""
+            node.inert = false
             target.player = player
             target.section.querySelector("h2").textContent = player.state.game+(player.state.trial ? " · Trial" : "")
             node.addEventListener("framewakechange",report)
-            if (entries[0].reveal) {
+            if (entries[0].reveal && request === intent) {
                 target.section.scrollIntoView({block:"nearest"})
                 player.focus()
             }
@@ -123,8 +147,13 @@ async function load(entries) {
     } catch (error) {
         if (!signal.aborted) {
             batch.abort()
-            failure.textContent = error.message
-            failure.hidden = false
+            for (const {target} of entries) {
+                if (!target.player) unavailable(target,error)
+                else {
+                    failure.textContent = error.message
+                    failure.hidden = false
+                }
+            }
         }
     } finally {
         for (const {target} of entries) {

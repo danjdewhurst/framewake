@@ -1,5 +1,6 @@
 :host {
-    all: initial; display: block; min-width: 0; isolation: isolate; position: relative; container-type: inline-size;
+    all: initial; visibility: inherit; pointer-events: inherit;
+    display: block; min-width: 0; isolation: isolate; position: relative; container-type: inline-size;
     background: #142323; color: #f2f4ed; color-scheme: dark; border-radius: 14px;
     font: 500 14px/1.35 system-ui, sans-serif;
 }
