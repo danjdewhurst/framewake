@@ -32,7 +32,7 @@ def run(*args, cwd=ROOT, env=None, data=b"", fail=False, timeout=15):
 
 def build(out, commit, direct):
     # Rebuild the CLI itself. Each pass gets its own sources, objects and cache.
-    cache_root = os.environ.get("XDG_CACHE_HOME", out)
+    cache_root = os.environ.get("XDG_CACHE_HOME") or out
     with TemporaryDirectory(dir=out) as scratch, TemporaryDirectory(dir=cache_root) as cache:
         work = Path(scratch)
         src = work / "src"
@@ -50,6 +50,7 @@ def build(out, commit, direct):
         assert project == json.loads((src / SAMPLE).read_bytes())
         if direct:
             command("blood", "build", "doorway.main", "--release", "-o", out / "reference")
+            native_symbols(work, out, project, command)
         else:
             command(parcel, "prepare", SAMPLE, out / "game.fwkit")
             shutil.copyfile(parcel, out / "parcel")
@@ -141,20 +142,18 @@ def audit(out, project, preset):
             assert item["level"] == 1 and item["reserved"] == 7120 and not item["pending"]
 
 
-def native_symbols(out, project):
+def native_symbols(work, out, project, command):
     # Keep debug paths in the temporary tree. Only the standard stripped
     # Linux presets are compared across checkout locations.
-    with TemporaryDirectory(dir=out) as scratch:
-        work = Path(scratch)
-        preset = dict(name="debug", target="headless", symbols=True, assets=["mote"],
-                      notices=[], features=[], budget=22432)
-        local = dict(project, presets=[preset])
-        source = work / "debug.json"
-        source.write_text(json.dumps(local))
-        shutil.copy2(out / "reference", work / "reference")
-        run(out / "parcel", "build", source, "debug", work / "debug.tar", timeout=180)
-        audit(work, local, preset)
-        run("./play", "--trace", cwd=work / "debug", env=OFFLINE, fail=True)
+    preset = dict(name="debug", target="headless", symbols=True, assets=["mote"],
+                  notices=[], features=[], budget=22432)
+    local = dict(project, presets=[preset])
+    source = work / "debug.json"
+    source.write_text(json.dumps(local))
+    shutil.copy2(out / "reference", work / "reference")
+    command(work / "parcel", "build", source, "debug", work / "debug.tar")
+    audit(work, local, preset)
+    run("./play", "--trace", cwd=work / "debug", env=OFFLINE, fail=True)
 
 
 def compare(out):
@@ -264,7 +263,6 @@ def main():
     assert packaged == project
     for preset in project["presets"]:
         audit(out, project, preset)
-    native_symbols(out, project)
     compare(out)
     refusal(out)
     desktop(out, args.captures)

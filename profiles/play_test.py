@@ -133,10 +133,58 @@ def pixels(page):
     }""")
 
 
+def bounded_restarts(page):
+    # Reuse the exported Wasm module and buffers through the live limit.
+    sizes = page.evaluate("""async () => {
+        const read = name => Uint8Array.from(atob(document.getElementById(name).textContent), c => c.charCodeAt(0))
+        const {instance: {exports: api}} = await WebAssembly.instantiate(read("engine.wasm"))
+        api.__wasm_call_ctors()
+        const ptr = api.blood_alloc(8192 + 262144, 16) >>> 0, buf = ptr + 8192
+        const put = (bytes, at = buf) => new Uint8Array(api.memory.buffer, at, bytes.length).set(bytes)
+        const json = read("manifest.json"), decoder = new TextDecoder(), sizes = []
+        put(json, ptr)
+        for (const [i, name] of ["mote", "crossing"].entries()) {
+            const route = read(name + ".fwrn"), level = read(name + "-1.fwlb")
+            put(route)
+            const id = api.fw_tour_open(ptr, json.length, i, BigInt(i + 1), buf, route.length)
+            const check = ok => { if (!ok) throw new Error("Failed restart in " + name) }
+            const state = () => {
+                const n = api.fw_tour_status(id, false, buf + 8192, 1024)
+                return JSON.parse(decoder.decode(new Uint8Array(api.memory.buffer, buf + 8192, n)))
+            }
+            put(level)
+            const prepare = mode => {
+                const ticket = api.fw_tour_begin(id, mode)
+                check(ticket && api.fw_tour_receive(id, ticket, buf, level.length))
+                return ticket
+            }
+            check(api.fw_tour_finish(id, prepare(0), true) && api.fw_tour_tick(id, true))
+            let warm
+            for (let tick = 0; tick < 1200; ++tick) {
+                const cancelled = prepare(2)
+                check(api.fw_tour_finish(id, cancelled, false))
+                const ticket = prepare(2)
+                check(!api.fw_tour_finish(id, cancelled, true))
+                check(state().reserved === 22432 && api.fw_tour_finish(id, ticket, true))
+                const s = state()
+                check(s.reserved === 7120 && s.boundary === tick + 1)
+                if (tick === 31) warm = api.memory.buffer.byteLength
+            }
+            sizes.push([warm, api.memory.buffer.byteLength])
+            check(!api.fw_tour_begin(id, 2) && api.fw_tour_close(id))
+        }
+        return sizes
+    }""")
+    assert all(start == end for start, end in sizes), sizes
+    print("Wasm linear memory after 32 and 1200 restarts per game", sizes, flush=True)
+
+
 def player(page, click, out, capture, touch):
     page.goto((out / "pocket.html").as_uri())
     expect(page.locator("main")).to_be_visible()
     assert page.title() == "Through the arch"
+    if not touch:
+        bounded_restarts(page)
     assert page.evaluate("""async () => {
         const b = Uint8Array.from(atob(document.getElementById('engine.wasm').textContent), c => c.charCodeAt(0))
         const module = await WebAssembly.compile(b)
