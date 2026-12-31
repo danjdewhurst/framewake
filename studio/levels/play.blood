@@ -1,0 +1,192 @@
+namespace levels
+
+@derive(Copy, Eq, std.Json)
+pub enum Mode { Editing, Playing, Paused, Won }
+
+@derive(Copy, Eq, std.Json)
+pub enum GateState { Absent, Locked, Open }
+
+@derive(Copy, Eq, std.Json)
+pub enum Field { X, Y, Width, Height }
+
+@derive(Copy, Eq, std.Json)
+pub struct Choice { pub id: u32, pub field: Field }
+
+@derive(Copy, Eq, std.Json)
+pub struct Difference { pub key: Choice, pub before: i32, pub after: i32 }
+
+@derive(Copy, Eq, std.Json)
+pub struct Status {
+    pub mode: Mode
+    pub tick: u64
+    pub player: u32
+    pub position: Rect
+    pub collected: u32
+    pub total: u32
+    pub falls: u32
+    pub gate: GateState
+}
+
+struct Play {
+    scene: Scene
+    selected: u32 = 0
+    actor: u64 = 0
+    taken: Vec<bool> = []
+    spawn: Rect
+    clock: framewake.Clock = framewake.Clock {}
+    pending: u8 = 0
+    status: Status
+}
+
+fn Play.off() -> Play {
+    let blank = Kind.Group.size()
+    Play {
+        scene: Scene { id: 0, name: "", entities: [] }, spawn: blank
+        status: Status { mode: .Editing, tick: 0, player: 0, position: blank,
+                         collected: 0, total: 0, falls: 0, gate: .Absent }
+    }
+}
+
+fn Rect.overlaps(a: Rect, b: Rect) -> bool {
+    a.x < b.x+b.width && a.x+a.width > b.x && a.y < b.y+b.height && a.y+a.height > b.y
+}
+
+fn Scene.blocked(s: Scene, area: Rect, hazards: bool) -> bool {
+    for e in s.entities {
+        if (e.kind == .Wall || (hazards && e.kind == .Thorns)) && area.overlaps(e.rect) { return true }
+    }
+    false
+}
+
+fn Status.unlock(mut s: Status) {
+    if s.gate == .Locked && s.collected == s.total { s.gate = .Open }
+}
+
+fn Play.start(scene: Scene) -> Option<Play> {
+    let game = Play.off()
+    for i in 0u64..scene.entities.len() {
+        let e = scene.entities[i]
+        match e.kind {
+            .Player => {
+                if game.selected != 0 || scene.blocked(e.rect,true) { return .None }
+                game.actor = i
+                game.spawn = e.rect
+                game.selected = e.id
+                game.status.player = e.id
+                game.status.position = e.rect
+            }
+            .Crystal => game.status.total += 1
+            .Gate => game.status.gate = .Locked
+            _ => {}
+        }
+    }
+    if game.selected == 0 { return .None }
+    game.status.unlock()
+    game.status.mode = .Playing
+    game.scene = scene.clone()
+    game.taken = Vec.filled<bool>(scene.entities.len(), false)
+    .Some(move game)
+}
+
+priv fn axis(input: u8, negative: u8, positive: u8) -> i32 {
+    let a = input & negative != 0
+    let b = input & positive != 0
+    if a == b { 0 } else if a { -2 } else { 2 }
+}
+
+// One tick. Move on X, then Y, so a held diagonal slides along a wall.
+// Thorns precede pickups and pickups precede the gate even after a reorder.
+fn Play.step(mut g: Play, input: u8) {
+    let r = g.status.position
+    let x = r.x
+    r.x = std.num.clamp(x+axis(input,1,2), 0, WIDTH-r.width)
+    if g.scene.blocked(r,false) { r.x = x }
+    let y = r.y
+    r.y = std.num.clamp(y+axis(input,4,8), 0, HEIGHT-r.height)
+    if g.scene.blocked(r,false) { r.y = y }
+    if g.scene.blocked(r,true) {
+        r = g.spawn
+        g.status.falls += 1
+    } else {
+        let goal = false
+        for i in 0u64..g.scene.entities.len() {
+            let e = g.scene.entities[i]
+            if e.kind == .Gate && e.rect.overlaps(r) { goal = true }
+            if e.kind == .Crystal && !g.taken[i] && e.rect.overlaps(r) {
+                g.taken[i] = true
+                g.status.collected += 1
+            }
+        }
+        g.status.unlock()
+        if goal && g.status.gate == .Open { g.status.mode = .Won }
+    }
+    g.status.tick += 1
+    g.status.position = r
+    g.scene.entities[g.actor].rect = r
+}
+
+// A tap that began and ended between frames still contributes one input.
+// The clock retains unserved ticks, including across a pause.
+fn Play.advance(mut g: Play, nanos: u64, held: u8, pressed: u8) {
+    g.pending |= pressed
+    let due = g.clock.advance(nanos, 8)
+    for _ in 0u64..due {
+        g.step(held | g.pending)
+        g.pending = 0
+        if g.status.mode == .Won { break }
+    }
+}
+
+fn Play.change(mut g: Play, id: u32, rect: Rect, grid: i32) -> bool {
+    if g.status.mode != .Paused { return false }
+    let i = g.scene.index(id) ?? return false
+    let candidate = g.scene.clone()
+    if !candidate.transform(i,rect,grid) || candidate == g.scene { return false }
+    let position = candidate.entities[g.actor].rect
+    if candidate.blocked(position,true) || candidate.blocked(g.spawn,true) { return false }
+    g.scene = move candidate
+    g.status.position = position
+    g.selected = id
+    true
+}
+
+fn Rect.value(r: Rect, field: Field) -> i32 {
+    match field { .X => r.x, .Y => r.y, .Width => r.width, .Height => r.height }
+}
+
+fn Play.differences(g: Play, source: Scene) -> Vec<Difference> {
+    let changes: Vec<Difference> = []
+    if g.status.mode != .Paused && g.status.mode != .Won { return move changes }
+    for i in 0u64..source.entities.len() {
+        let e = source.entities[i]
+        let r = g.scene.entities[i].rect
+        if r == e.rect { continue }
+        for field in [Field.X, Field.Y, Field.Width, Field.Height] {
+            let before = e.rect.value(field)
+            let after = r.value(field)
+            if before != after {
+                changes.push(Difference { key: Choice { id: e.id, field }, before, after })
+            }
+        }
+    }
+    move changes
+}
+
+// The caller owns a disposable candidate. Derive all values from the paused
+// copy. Never accept arbitrary host values, runtime counters or a partial batch.
+fn Play.keep(g: Play, mut scene: Scene, fields: [Choice]) -> bool {
+    if fields.len() == 0 || fields.len() > scene.entities.len()*4 { return false }
+    if g.status.mode != .Paused && g.status.mode != .Won { return false }
+    for key in fields {
+        let i = scene.index(key.id) ?? return false
+        let n = g.scene.entities[i].rect.value(key.field)
+        if scene.entities[i].rect.value(key.field) == n { return false }
+        match key.field {
+            .X => scene.entities[i].rect.x = n
+            .Y => scene.entities[i].rect.y = n
+            .Width => scene.entities[i].rect.width = n
+            .Height => scene.entities[i].rect.height = n
+        }
+    }
+    !scene.blocked(scene.entities[g.actor].rect,true)
+}

@@ -1,0 +1,326 @@
+namespace levels
+
+@derive(std.Json)
+pub enum Edit {
+    AddScene { name: str }
+    Import { file: str }
+    RenameScene { name: str }
+    DeleteScene
+    StartScene
+    Add { kind: Kind, parent: u32, x: i32, y: i32 }
+    Rename { id: u32, name: str }
+    Inspect { id: u32, name: str, parent: u32, rect: Option<Rect> }
+    Transform { id: u32, rect: Rect }
+    Parent { id: u32, parent: u32 }
+    Order { id: u32, down: bool }
+    Duplicate { id: u32 }
+    Delete { id: u32 }
+}
+
+@derive(std.Json)
+pub enum Action {
+    Scene { id: u32 }
+    Select { id: u32 }
+    Pick { x: i32, y: i32 }
+    Grid { size: i32 }
+    Edit(Edit)
+    Undo
+    Redo
+    Play
+    Pause
+    Resume
+    Step { input: u8 }
+    Stop
+    Apply { fields: Vec<Choice> }
+}
+
+@derive(std.Json)
+pub struct Command { pub at: inspection.Stamp, pub action: Action }
+
+pub fn Command.decode(text: str) -> Option<Command> {
+    let count = members(text)?
+    let .Ok(c) = try std.json.decode<Command>(text) else { return .None }
+    if members(std.json.encode(c))? != count { return .None }
+    .Some(move c)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Error { Stale, Invalid, Limit, Spawn, Locked, Selection }
+
+struct Draft { project: Project, active: u64, selected: u32 }
+
+pub struct Editor {
+    priv instance: u64
+    priv revision: u64 = 0
+    priv draft: Draft
+    priv past: Vec<Draft> = []
+    priv future: Vec<Draft> = []
+    priv grid: i32 = 8
+    priv live: Play
+    priv clean: Option<Project> = .None
+    priv local: Option<str> = .None
+}
+
+const MAX_EXACT: u64 = 9007199254740991
+
+fn Editor.begin(move p: Project, instance: u64) -> Option<Editor> {
+    if instance == 0 || instance > MAX_EXACT || !p.valid() { return .None }
+    let active = p.index(p.start)?
+    .Some(Editor { instance, draft: Draft { project: move p, active, selected: 0 }, live: Play.off() })
+}
+
+pub fn Editor.new(name: str, instance: u64) -> Option<Editor> {
+    Editor.begin(Project.empty(name)?, instance)
+}
+
+/// For a local slot retain the exact bytes observed, even if the next save
+/// will migrate the schema or normalise the source formatting.
+pub fn Editor.open(text: str, instance: u64, local: bool) -> Option<Editor> {
+    let editor = Editor.begin(Project.decode(text)?, instance)?
+    if local { editor.local = .Some(text.clone()) }
+    editor.clean = .Some(editor.draft.project.clone())
+    .Some(move editor)
+}
+
+pub fn Editor.fork(s: Editor, name: str, instance: u64) -> Option<Editor> {
+    if instance == s.instance || !s.editing() { return .None }
+    let p = s.draft.project.clone()
+    p.name = name.clone()
+    let next = Editor.begin(move p, instance)?
+    next.draft.active = s.draft.active
+    next.draft.selected = s.draft.selected
+    next.grid = s.grid
+    .Some(move next)
+}
+
+pub fn Editor.editing(s: Editor) -> bool { s.live.status.mode == .Editing }
+pub fn Editor.status(s: Editor) -> Status { s.live.status }
+pub fn Editor.project(s: Editor) -> view Project { s.draft.project }
+pub fn Editor.selected(s: Editor) -> u32 { if s.editing() { s.draft.selected } else { s.live.selected } }
+
+pub fn Editor.scene(s: Editor) -> view Scene {
+    if !s.editing() { return s.live.scene }
+    s.draft.project.scenes[s.draft.active]
+}
+
+pub fn Editor.stamp(s: Editor) -> inspection.Stamp {
+    inspection.Stamp {
+        version: inspection.Version { game: 3, build: 1, schema: FORMAT, content: 1 }
+        run: s.instance, boundary: s.live.status.tick, revision: s.revision
+    }
+}
+
+pub fn Editor.dirty(s: Editor) -> bool {
+    if s.clean is .Some(p) { return p != s.draft.project }
+    true
+}
+
+pub fn Editor.stored(s: Editor) -> bool { s.local is .Some }
+
+// Call prepare inside a read/write transaction on the named slot. Publish
+// exactly its result. Only acknowledge completion after the durable commit.
+// A failed write or aborted transaction leaves the previous base in force.
+pub fn Editor.prepare(s: Editor, observed: Option<str>) -> Option<str> {
+    if !s.editing() || s.local != observed { return .None }
+    s.project().encode()
+}
+
+pub fn Editor.acknowledge(mut s: Editor, at: inspection.Stamp) -> bool {
+    if !s.editing() || s.stamp() != at || s.revision == MAX_EXACT { return false }
+    let bytes = s.project().encode() ?? return false
+    s.local = .Some(move bytes)
+    s.clean = .Some(s.draft.project.clone())
+    s.revision += 1
+    true
+}
+
+priv fn remember(mut history: Vec<Draft>, move old: Draft) {
+    if history.len() == 32 { let _ = history.remove(0) ?? return }
+    history.push(move old)
+}
+
+priv fn Editor.travel(mut s: Editor, redo: bool) -> bool {
+    let next = if redo { s.future.pop() ?? return false } else { s.past.pop() ?? return false }
+    // Undo may restore a deleted id, but can never reissue it to a new object.
+    next.project.next_id = std.num.max(next.project.next_id, s.draft.project.next_id)
+    let old = std.mem.replace(mut s.draft, move next)
+    if redo { remember(mut s.past, move old) } else { remember(mut s.future, move old) }
+    true
+}
+
+priv fn Editor.install(mut s: Editor, move candidate: Draft) -> bool {
+    if candidate.project == s.draft.project || !candidate.project.valid() { return false }
+    let old = std.mem.replace(mut s.draft, move candidate)
+    remember(mut s.past, move old)
+    s.future.clear()
+    true
+}
+
+priv fn Draft.append(mut d: Draft, move scene: Scene) -> bool {
+    d.active = d.project.scenes.len()
+    d.selected = 0
+    d.project.scenes.push(move scene)
+    true
+}
+
+priv fn Draft.change(mut d: Draft, edit: Edit, grid: i32) -> bool {
+    let i = d.active
+    match edit {
+        .AddScene { name } => {
+            let id = issue(mut d.project.next_id) ?? return false
+            return d.append(Scene { id, name: name.clone(), entities: [] })
+        }
+        .Import { file } => {
+            let scene = Scene.decode(file) ?? return false
+            scene.id = issue(mut d.project.next_id) ?? return false
+            if !remap(mut scene.entities, mut d.project.next_id, 0) { return false }
+            return d.append(move scene)
+        }
+        .RenameScene { name } => d.project.scenes[i].name = name.clone()
+        .DeleteScene => {
+            if d.project.scenes.len() == 1 { return false }
+            let _ = d.project.scenes.remove(i) ?? return false
+            d.active = d.project.index(d.project.start) ?? 0
+            d.project.start = d.project.scenes[d.active].id
+            d.selected = 0
+        }
+        .StartScene => d.project.start = d.project.scenes[i].id
+        .Add { kind, parent, x, y } => {
+            let dest = d.project.scenes[i].destination(parent) ?? return false
+            let id = issue(mut d.project.next_id) ?? return false
+            let e = Entity { id, parent, kind, name: d.project.scenes[i].label(kind), rect: kind.place(x,y,grid) }
+            d.project.scenes[i].entities.insert(dest, move e) ?? return false
+            d.selected = id
+        }
+        .Rename { id, name } => {
+            let j = d.project.scenes[i].index(id) ?? return false
+            d.project.scenes[i].entities[j].name = name.clone()
+            d.selected = id
+        }
+        .Inspect { id, name, parent, rect } => {
+            // Submit all inspector fields together, including a possible
+            // branch move. A failed field must not leave the name changed.
+            let j = d.project.scenes[i].index(id) ?? return false
+            d.project.scenes[i].entities[j].name = name.clone()
+            if rect != d.project.scenes[i].bounds(j) {
+                let .Some(r) = rect else { return false }
+                if !d.project.scenes[i].transform(j,r,grid) { return false }
+            }
+            if d.project.scenes[i].entities[j].parent != parent &&
+               !d.project.scenes[i].reparent(j,parent) { return false }
+            d.selected = id
+        }
+        .Transform { id, rect } => {
+            let j = d.project.scenes[i].index(id) ?? return false
+            if !d.project.scenes[i].transform(j,rect,grid) { return false }
+            d.selected = id
+        }
+        .Parent { id, parent } => {
+            let j = d.project.scenes[i].index(id) ?? return false
+            if !d.project.scenes[i].reparent(j,parent) { return false }
+            d.selected = id
+        }
+        .Order { id, down } => {
+            let j = d.project.scenes[i].index(id) ?? return false
+            if !d.project.scenes[i].reorder(j,down) { return false }
+            d.selected = id
+        }
+        .Duplicate { id } => {
+            let j = d.project.scenes[i].index(id) ?? return false
+            let next = d.project.next_id
+            d.selected = d.project.scenes[i].duplicate(j,mut next,grid) ?? return false
+            d.project.next_id = next
+        }
+        .Delete { id } => {
+            let j = d.project.scenes[i].index(id) ?? return false
+            let end = d.project.scenes[i].end(j)
+            d.selected = d.project.scenes[i].entities[j].parent
+            d.project.scenes[i].cut(j,end)
+        }
+    }
+    true
+}
+
+priv fn Editor.dispatch(mut s: Editor, action: Action) -> Option<Error> {
+    match action {
+        .Select { id } => {
+            if id != 0 && s.scene().index(id) is .None { return .Some(.Selection) }
+            if s.editing() { s.draft.selected = id } else { s.live.selected = id }
+        }
+        .Pick { x, y } => {
+            let id = s.scene().pick(x,y)
+            if s.editing() { s.draft.selected = id } else { s.live.selected = id }
+        }
+        .Grid { size } => {
+            if !grid_ok(size) { return .Some(.Invalid) }
+            s.grid = size
+        }
+        .Scene { id } => {
+            if !s.editing() { return .Some(.Locked) }
+            let i = s.draft.project.index(id) ?? return .Some(.Selection)
+            s.draft.active = i
+            s.draft.selected = 0
+        }
+        .Edit(op) => {
+            if !s.editing() {
+                let .Transform { id, rect } = op else { return .Some(.Locked) }
+                if !s.live.change(id, rect, s.grid) { return .Some(.Invalid) }
+                return .None
+            }
+            if ((op is .AddScene || op is .Import) && s.project().scenes.len() == MAX_SCENES) ||
+               ((op is .Add || op is .Duplicate) && s.scene().entities.len() == MAX_ENTITIES) { return .Some(.Limit) }
+            let next = s.draft.clone()
+            if !next.change(op,s.grid) || !s.install(move next) { return .Some(.Invalid) }
+        }
+        .Undo | .Redo => {
+            if !s.editing() || !s.travel(action is .Redo) { return .Some(.Locked) }
+        }
+        .Play => {
+            if !s.editing() { return .Some(.Locked) }
+            let game = Play.start(s.scene()) ?? return .Some(.Spawn)
+            s.live = move game
+        }
+        .Pause => {
+            if s.live.status.mode != .Playing { return .Some(.Locked) }
+            s.live.status.mode = .Paused
+            s.live.pending = 0
+        }
+        .Resume => {
+            if s.live.status.mode != .Paused { return .Some(.Locked) }
+            s.live.status.mode = .Playing
+        }
+        .Step { input } => {
+            if s.live.status.mode != .Paused || input > 15 { return .Some(.Locked) }
+            s.live.step(input)
+        }
+        .Stop => {
+            if s.editing() { return .Some(.Locked) }
+            s.live = Play.off()
+        }
+        .Apply { fields } => {
+            let next = s.draft.clone()
+            let i = next.active
+            if !s.live.keep(mut next.project.scenes[i],fields) { return .Some(.Invalid) }
+            next.selected = fields[0].id
+            if !s.install(move next) { return .Some(.Invalid) }
+            s.live = Play.off()
+        }
+    }
+    .None
+}
+
+/// Stamps belong to a single open editor. Rejection preserves the source,
+/// live copy, selection, both history stacks and the caller's stamp.
+pub fn Editor.apply(mut s: Editor, command: Command) -> Option<Error> {
+    if command.at != s.stamp() || s.revision == MAX_EXACT { return .Some(.Stale) }
+    if s.dispatch(command.action) is .Some(error) { return .Some(error) }
+    s.revision += 1
+    .None
+}
+
+pub fn Editor.advance(mut s: Editor, nanos: u64, held: u8, pressed: u8) -> bool {
+    if s.live.status.mode != .Playing || held > 15 || pressed > 15 || s.revision == MAX_EXACT { return false }
+    s.live.advance(nanos,held,pressed)
+    s.revision += 1
+    true
+}

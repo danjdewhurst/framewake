@@ -1,0 +1,99 @@
+namespace projects
+
+// Use the same offline module as the run inspector. Editor handles have a
+// distinct Blood type, independent history, live world and simulation clock.
+@export("project_level_open")
+pub fn level_open(mode: u32, instance: u64, source: u64, data: [u8]) -> u64 {
+    if data.len() > levels.MAX_FILE { return 0 }
+    let text = std.text.from_utf8_slice(data) ?? return 0
+    let candidate = match mode {
+        0 | 1 => levels.Editor.open(text,instance,mode == 1)
+        2 => levels.Editor.new(text,instance)
+        3 => levels.Editor.example(instance)
+        4 => {
+            let .Some(e) = std.hot.try_box_take<levels.Editor>(source) else { return 0 }
+            defer std.hot.box_put(source,move e)
+            e.fork(text,instance)
+        }
+        _ => return 0
+    }
+    let .Some(editor) = move candidate else { return 0 }
+    std.hot.box_new(move editor)
+}
+
+@export("project_level_close")
+pub fn level_close(handle: u64) -> bool { std.hot.try_box_drop<levels.Editor>(handle) }
+
+@export("project_level_query")
+pub fn level_query(handle: u64, kind: u32, scene: u32, mut out: [u8]) -> i32 {
+    let .Some(e) = std.hot.try_box_take<levels.Editor>(handle) else { return -1 }
+    defer std.hot.box_put(handle,move e)
+    match kind {
+        0 => copy(e.report(),mut out)
+        1 => copy(e.project().encode() ?? return -1,mut out)
+        2 => {
+            if !e.editing() { return -1 }
+            let i = e.project().index(scene) ?? return -1
+            copy(e.project().scenes[i].encode() ?? return -1,mut out)
+        }
+        3 => copy(levels.catalogue(),mut out)
+        _ => -1
+    }
+}
+
+@export("project_level_command")
+pub fn level_command(handle: u64, data: [u8]) -> i32 {
+    if data.len() > levels.MAX_FILE { return -1 }
+    let text = std.text.from_utf8_slice(data) ?? return -1
+    let command = levels.Command.decode(text) ?? return -1
+    let .Some(e) = std.hot.try_box_take<levels.Editor>(handle) else { return -1 }
+    defer std.hot.box_put(handle,move e)
+    let .Some(error) = e.apply(command) else { return 0 }
+    match error { .Stale => 1, .Invalid => 2, .Limit => 3, .Spawn => 4, .Locked => 5, .Selection => 6 }
+}
+
+@export("project_level_advance")
+pub fn level_advance(handle: u64, nanos: u64, held: u32, pressed: u32, mut out: [u8]) -> i32 {
+    if held > 15 || pressed > 15 || out.len() < 1024 { return -1 }
+    let .Some(e) = std.hot.try_box_take<levels.Editor>(handle) else { return -1 }
+    defer std.hot.box_put(handle,move e)
+    if !e.advance(nanos,held.to_u8(),pressed.to_u8()) { return -1 }
+    copy(e.frame(),mut out)
+}
+
+@export("project_level_paint")
+pub fn level_paint(handle: u64, tools: bool, mut pixels: [u32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<levels.Editor>(handle) else { return false }
+    defer std.hot.box_put(handle,move e)
+    if tools { levels.palette(mut pixels) } else { e.paint(mut pixels) }
+}
+
+@export("project_level_preview")
+pub fn level_preview(handle: u64, data: [u8], mut out: [u8]) -> i32 {
+    if data.len() > 1024 { return -1 }
+    let text = std.text.from_utf8_slice(data) ?? return -1
+    let request = std.json.decode<levels.Preview>(text) ?? return -1
+    let .Some(e) = std.hot.try_box_take<levels.Editor>(handle) else { return -1 }
+    defer std.hot.box_put(handle,move e)
+    copy(std.json.encode(e.preview(request)),mut out)
+}
+
+@export("project_level_prepare")
+pub fn level_prepare(handle: u64, present: bool, data: [u8], mut out: [u8]) -> i32 {
+    if data.len() > levels.MAX_FILE { return -1 }
+    let prior: Option<str> = if present { .Some(std.text.from_utf8_slice(data) ?? return -1) } else { .None }
+    let .Some(e) = std.hot.try_box_take<levels.Editor>(handle) else { return -1 }
+    defer std.hot.box_put(handle,move e)
+    let .Some(bytes) = e.prepare(prior) else { return 0 }
+    copy(bytes,mut out)
+}
+
+@export("project_level_ack")
+pub fn level_ack(handle: u64, data: [u8]) -> bool {
+    if data.len() > 1024 { return false }
+    let text = std.text.from_utf8_slice(data) ?? return false
+    let stamp = std.json.decode<inspection.Stamp>(text) ?? return false
+    let .Some(e) = std.hot.try_box_take<levels.Editor>(handle) else { return false }
+    defer std.hot.box_put(handle,move e)
+    e.acknowledge(stamp)
+}

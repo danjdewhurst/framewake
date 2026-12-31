@@ -1,0 +1,130 @@
+namespace levels
+
+test "the example is playable and stopping restores the original bytes and selection" {
+    let .Some(s) = Editor.example(1) else { assert false; return }
+    assert act(mut s,.Select { id: 29 })
+    let source = s.project().encode()
+    assert act(mut s,.Play) && act(mut s,.Pause)
+    assert s.status().player == 33 && s.selected() == 33 && s.status().gate == .Locked
+    for leg in [(2u8,28u32), (4,28), (2,88), (8,28), (2,21)] {
+        let (input,length) = leg
+        for _ in 0u32..length { assert act(mut s,.Step { input }) }
+    }
+    assert s.status().mode == .Won && s.status().tick == 193 && s.status().collected == 3 && s.status().gate == .Open
+    assert !act(mut s,.Step { input: 1 }) && !act(mut s,.Resume)
+    assert s.project().encode() == source && s.prepare(.None) is .None
+    assert act(mut s,.Stop) && !s.dirty() && s.selected() == 29
+    assert s.project().encode() == source
+    assert act(mut s,.Scene { id: 34 }) && act(mut s,.Play)
+    assert s.status().player == 47 && s.status().total == 2 && s.status().tick == 0
+    assert !act(mut s,.Scene { id: 1 }) && !act(mut s,.Undo)
+    assert act(mut s,.Pause)
+    for leg in [(4u8,28u32), (2,32), (4,24), (2,44), (4,24), (2,61)] {
+        let (input,length) = leg
+        for _ in 0u32..length { assert act(mut s,.Step { input }) }
+    }
+    assert s.status().mode == .Won && s.status().tick == 213 && s.status().falls == 0
+    assert act(mut s,.Stop) && s.scene().id == 34 && s.project().encode() == source
+}
+
+test "a gate with no crystals is open and the last pickup unlocks it on the same tick" {
+    let .Some(s) = Editor.new("Finish", 19) else { assert false; return }
+    assert add(mut s,.Player,0,0) && act(mut s,.Play)
+    assert s.status().gate == .Absent && act(mut s,.Stop)
+    assert add(mut s,.Gate,16,0) && act(mut s,.Play) && s.status().gate == .Open
+    assert act(mut s,.Stop) && add(mut s,.Crystal,16,0) && act(mut s,.Play)
+    assert s.status().gate == .Locked && s.advance(16666667,2,0)
+    assert s.status().mode == .Won && s.status().tick == 1 && s.status().gate == .Open
+}
+
+test "select specific live fields across objects and undo the whole batch" {
+    let .Some(s) = Editor.new("Play", 1) else { assert false; return }
+    assert add(mut s,.Player,0,0) && add(mut s,.Crystal,16,0) && add(mut s,.Wall,80,40)
+    let bytes = s.project().encode()
+    assert act(mut s,.Play) && !edit(mut s,.Delete { id: 2 })
+    assert s.advance(1,0,2) && s.advance(16666666,0,0)
+    assert s.status().position.x == 2 && s.status().collected == 1
+    assert act(mut s,.Pause) && act(mut s,.Step { input: 8 })
+    let rect = Rect { x: 96, y: 56, width: 80, height: 24 }
+    assert edit(mut s,.Transform { id: 4, rect })
+    assert s.changes().len() == 6 && s.project().encode() == bytes
+    let x = Choice { id: 2, field: .X }
+    let w = Choice { id: 4, field: .Width }
+    let before = s.report()
+    assert !act(mut s,.Apply { fields: [] })
+    assert !act(mut s,.Apply { fields: [x,x] })
+    assert !act(mut s,.Apply { fields: [x,Choice { id: 99, field: .Y }] })
+    assert s.report() == before && s.project().encode() == bytes
+    assert act(mut s,.Apply { fields: [x,w] }) && s.editing() && s.selected() == x.id
+    let p = s.scene().entities[0].rect
+    let wall = s.scene().entities[2].rect
+    assert p.x == 2 && p.y == 0 && wall.width == 80 && wall.height == 16 && wall.x == 80 && wall.y == 40
+    let applied = s.project().encode()
+    assert act(mut s,.Undo) && s.project().encode() == bytes && s.selected() == 4
+    assert act(mut s,.Redo) && s.project().encode() == applied && s.selected() == x.id
+    assert act(mut s,.Play) && s.status().collected == 0
+    assert act(mut s,.Stop) && s.project().encode() == applied
+}
+
+test "a valid live rectangle can be invalid when only one change is applied" {
+    let .Some(s) = Editor.new("Partial", 1) else { assert false; return }
+    assert add(mut s,.Player,0,0) && add(mut s,.Wall,320,40)
+    assert act(mut s,.Play) && act(mut s,.Pause)
+    let rect = Rect { x: 256, y: 40, width: 128, height: 16 }
+    assert edit(mut s,.Transform { id: 3, rect })
+    let prior = s.report()
+    let w = Choice { id: 3, field: .Width }
+    assert !act(mut s,.Apply { fields: [w] }) && s.report() == prior
+    assert act(mut s,.Apply { fields: [w, Choice { id: 3, field: .X }] })
+    assert s.scene().entities[1].rect == rect
+}
+
+test "fixed-clock partitions, solid walls, thorns and held controls" {
+    let .Some(a) = Editor.new("Maze", 7) else { assert false; return }
+    assert add(mut a,.Player,8,8) && add(mut a,.Thorns,40,8) && add(mut a,.Wall,8,40)
+    let .Some(bytes) = a.project().encode() else { assert false; return }
+    let .Some(b) = Editor.open(bytes, 8, false) else { assert false; return }
+    assert act(mut a,.Play) && act(mut b,.Play)
+    for mask in [2u8,8,1,4] {
+        assert a.advance(200000000,mask,0)
+        assert a.advance(0,mask,0)
+        for _ in 0..10 { assert b.advance(20000000,mask,0) }
+        assert a.status() == b.status() && a.scene() == b.scene()
+        if mask == 2 { assert a.status().falls == 1 && a.status().position.x == 14 }
+        if mask == 8 { assert a.status().position.y == 24 }
+    }
+    assert a.status().tick == 48
+    assert a.advance(200000000,0,0) && a.status().tick == 56
+    assert act(mut a,.Pause) && !a.advance(1000000000,1,0)
+    assert act(mut a,.Resume) && a.advance(0,0,0) && a.status().tick == 60
+    assert act(mut a,.Stop)
+    assert add(mut a,.Player,0,0) && !act(mut a,.Play)
+    assert act(mut a,.Undo) && add(mut a,.Wall,8,8) && !act(mut a,.Play)
+}
+
+test "native play advances a reserved world without allocating or copying buffers" {
+    let .Some(s) = Editor.example(1) else { assert false; return }
+    assert act(mut s,.Play) && s.advance(16666667,0,0)
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    let ok = true
+    for i in 0u64..600 {
+        ok = ok && s.advance(16666667,if i%60 < 30 { 2 } else { 1 },0)
+    }
+    assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+    assert ok && s.status().tick == 601 && s.status().position.x == 40
+}
+
+test "paint uses the exact target, repeats without ticking and restores the authored frame" {
+    let .Some(s) = Editor.example(1) else { assert false; return }
+    let pixels = Vec.filled<u32>((WIDTH*HEIGHT).to_u64(),0)
+    assert !s.paint(mut pixels[0..1]) && pixels[0] == 0
+    assert s.paint(mut pixels)
+    let initial = pixels.clone()
+    assert act(mut s,.Play) && s.advance(16666667,2,0) && s.paint(mut pixels)
+    assert pixels != initial
+    let frame = pixels.clone()
+    assert s.paint(mut pixels) && frame == pixels && s.status().tick == 1
+    assert act(mut s,.Stop) && s.paint(mut pixels) && pixels == initial
+    assert palette(mut pixels) && pixels != initial
+}

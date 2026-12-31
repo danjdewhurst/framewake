@@ -1,0 +1,101 @@
+namespace levels
+
+@derive(std.Json)
+priv struct File { id: u32, name: str, count: u64 }
+
+@derive(std.Json)
+priv struct Node {
+    id: u32, parent: u32, name: str, kind: Kind, depth: u64
+    rect: Option<Rect>, sizable: bool, up: bool, down: bool, taken: bool
+}
+
+@derive(std.Json)
+priv struct View {
+    at: inspection.Stamp, name: str, start: u32, active: u32, files: Vec<File>
+    nodes: Vec<Node>, selected: u32, grid: i32, dirty: bool, stored: bool
+    parents: Vec<u32>, undo: bool, redo: bool, status: Status, changes: Vec<Difference>
+}
+
+@derive(std.Json)
+priv struct Frame { at: inspection.Stamp, status: Status }
+
+@derive(std.Json)
+priv struct Tool { kind: Kind, size: Rect, hint: str }
+
+@derive(std.Json)
+priv struct Catalogue { width: i32, height: i32, tools: Vec<Tool> }
+
+@derive(Copy, std.Json)
+pub enum Preview { Place { kind: Kind, x: i32, y: i32 }, Transform { id: u32, rect: Rect } }
+
+pub fn catalogue() -> str {
+    let tools: Vec<Tool> = []
+    for pair in [(Kind.Player,"Start here. Use arrows or WASD to move."),
+                 (Kind.Wall,"Blocks movement. Drag its corner to resize."),
+                 (Kind.Crystal,"Collect every crystal to open the gate."),
+                 (Kind.Gate,"Reach a lit gate to finish."),
+                 (Kind.Thorns,"Sends the player back to the start."),
+                 (Kind.Tree,"Scenery. The player can walk through it.")] {
+        let (kind,hint) = pair
+        tools.push(Tool { kind, size: kind.size(), hint: hint.clone() })
+    }
+    std.json.encode(Catalogue { width: WIDTH, height: HEIGHT, tools: move tools })
+}
+
+pub fn Editor.preview(s: Editor, request: Preview) -> Option<Rect> {
+    match request {
+        .Place { kind, x, y } => {
+            if !s.editing() || kind == .Group { return .None }
+            .Some(kind.place(x,y,s.grid))
+        }
+        .Transform { id, rect } => s.scene().target(s.scene().index(id)?, rect, s.grid)
+    }
+}
+
+pub fn Editor.changes(s: Editor) -> Vec<Difference> {
+    s.live.differences(s.draft.project.scenes[s.draft.active])
+}
+
+/// Small frame observation. The hierarchy and authored data stay out of the
+/// simulation loop. Ask for a full report when selecting, editing or pausing.
+pub fn Editor.frame(s: Editor) -> str { std.json.encode(Frame { at: s.stamp(), status: s.status() }) }
+
+pub fn Editor.report(s: Editor) -> str {
+    let files: Vec<File> = []
+    for scene in s.project().scenes {
+        files.push(File { id: scene.id, name: scene.name.clone(), count: scene.entities.len() })
+    }
+    let nodes: Vec<Node> = []
+    let scene = s.scene()
+    for i in 0u64..scene.entities.len() {
+        let e = scene.entities[i]
+        let ancestor = e.parent
+        let depth = 0u64
+        while ancestor != 0 {
+            let .Some(j) = scene.index(ancestor) else { break }
+            ancestor = scene.entities[j].parent
+            depth += 1
+        }
+        nodes.push(Node {
+            id: e.id, parent: e.parent, name: e.name.clone(), kind: e.kind, depth
+            rect: scene.bounds(i), sizable: e.kind.sizable(), up: scene.sibling(i,false) is .Some
+            down: scene.sibling(i,true) is .Some, taken: !s.editing() && s.live.taken[i]
+        })
+    }
+    let parents: Vec<u32> = []
+    if scene.index(s.selected()) is .Some(first) {
+        let after = scene.end(first)
+        for i in 0u64..scene.entities.len() {
+            if scene.entities[i].kind == .Group && (i < first || i >= after) {
+                parents.push(scene.entities[i].id)
+            }
+        }
+    }
+    std.json.encode(View {
+        parents: move parents,
+        at: s.stamp(), name: s.project().name.clone(), start: s.project().start, active: scene.id
+        files: move files, nodes: move nodes, selected: s.selected(), grid: s.grid
+        dirty: s.dirty(), stored: s.stored(), undo: s.editing() && !s.past.is_empty()
+        redo: s.editing() && !s.future.is_empty(), status: s.status(), changes: s.changes()
+    })
+}

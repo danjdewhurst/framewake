@@ -1,7 +1,7 @@
 Package {
     name: "projects"
     deps: [
-        Dep { name: "workbench" }, Dep { name: "inspection" }, Dep { name: "recording" }
+        Dep { name: "levels" }, Dep { name: "workbench" }, Dep { name: "inspection" }, Dep { name: "recording" }
         Dep { name: "framewake" }, Dep { name: "crossing", caps: [.Stdio] }
         Dep { name: "mote" }, Dep { name: "motescene" }, Dep { name: "motetape" }
     ]

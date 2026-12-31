@@ -1,0 +1,56 @@
+namespace levels
+
+// The built-in example is ordinary project data. Both scenes can be
+// rearranged, saved, played and reopened just like a new blank project.
+priv fn item(id: u32, parent: u32, kind: Kind, move name: str, x: i32, y: i32,
+             w: i32 = 0, h: i32 = 0) -> Entity {
+    let rect = kind.size()
+    rect.x = x
+    rect.y = y
+    if w != 0 { rect.width = w }
+    if h != 0 { rect.height = h }
+    Entity { id, parent, name: move name, kind, rect }
+}
+
+pub fn garden() -> Project {
+    let ruins = Scene { id: 1, name: "Moonlit ruins", entities: [
+        item(2,0,.Group,"Canopy",0,0)
+        item(3,2,.Tree,"Willow",8,16), item(4,2,.Tree,"Alder",32,8)
+        item(5,2,.Tree,"Aspen",72,24), item(6,2,.Tree,"Holly",144,0)
+        item(7,2,.Tree,"Ash",216,8), item(8,2,.Tree,"Pine",304,24)
+        item(9,2,.Tree,"Poplar",328,8), item(10,2,.Tree,"Hazel",352,16)
+        item(11,2,.Tree,"Rowan",24,168), item(12,2,.Tree,"Larch",64,152)
+        item(13,2,.Tree,"Oak",112,176), item(14,2,.Tree,"Birch",232,168)
+        item(15,2,.Tree,"Maple",296,152), item(16,2,.Tree,"Elm",336,168)
+        item(17,0,.Group,"Stone paths",0,0)
+        item(18,17,.Wall,"West column",136,80,16,72), item(19,17,.Wall,"East column",224,64,16,72)
+        item(20,17,.Wall,"North ledge",160,16,56,16), item(21,17,.Wall,"South ledge",160,168,56,16)
+        item(22,17,.Wall,"West arch",48,64,40,16), item(23,17,.Wall,"East arch",280,136,48,16)
+        item(24,0,.Group,"Bramble beds",0,0)
+        item(25,24,.Thorns,"Briars",168,96,40,16), item(26,24,.Thorns,"Hedge",88,136,32,16)
+        item(27,24,.Thorns,"Spines",288,72,32,16)
+        item(28,0,.Group,"Light trail",0,0)
+        item(29,28,.Crystal,"Dew",96,104), item(30,28,.Crystal,"Frost",184,48)
+        item(31,28,.Crystal,"Mist",272,104)
+        item(32,0,.Gate,"Sun gate",328,88), item(33,0,.Player,"Scout",40,104)
+    ] }
+    let steps = Scene { id: 34, name: "Sunken steps", entities: [
+        item(35,0,.Group,"Stairway",0,0)
+        item(36,35,.Wall,"Low shelf",48,152,88,16), item(37,35,.Wall,"Middle shelf",136,104,104,16)
+        item(38,35,.Wall,"High shelf",240,56,72,16)
+        item(39,0,.Tree,"Fir",16,88), item(40,0,.Tree,"Spruce",88,40)
+        item(41,0,.Tree,"Cedar",280,152), item(42,0,.Tree,"Pine",320,128)
+        item(43,0,.Crystal,"Glow",88,120), item(44,0,.Crystal,"Spark",176,72)
+        item(45,0,.Thorns,"Briar",152,136,64,16)
+        item(46,0,.Gate,"Moon gate",312,24), item(47,0,.Player,"Scout",24,176)
+    ] }
+    Project { framewake_project: FORMAT, name: "Glow garden", next_id: 48, start: 1,
+              scenes: [move ruins, move steps] }
+}
+
+pub fn Editor.example(instance: u64) -> Option<Editor> {
+    let editor = Editor.begin(garden(), instance)?
+    editor.clean = .Some(editor.draft.project.clone())
+    editor.draft.selected = 33
+    .Some(move editor)
+}

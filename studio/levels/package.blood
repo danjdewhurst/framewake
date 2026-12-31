@@ -1,0 +1,5 @@
+Package {
+    name: "levels"
+    deps: [Dep { name: "framewake" }, Dep { name: "draw" }, Dep { name: "inspection" }]
+    caps: []
+}
