@@ -236,3 +236,23 @@ test "touch arrows hit the full target and a disabled replay leaves a tap intact
     press(mut p, .Pointer, toolbar(1))
     assert p.advance(17) && p.state.pulse == 18 && !p.watching()
 }
+
+test "a controls import invalidates an outstanding binding choice only on success" {
+    let .Some(p) = Session.new() else { assert false; return }
+    let .Some(alt) = defaults() else { assert false; return }
+    assert alt.rebind(2, 79, true) == .Applied
+    let newer = alt.save()
+    for key in [41i32, 81, 40, 81, 40, 79] { tap(mut p, .Key, key) }
+    assert p.panel == .Swap && p.clash == 1
+    p.presented()
+    assert !p.configure(newer[..20]) && p.panel == .Swap && p.confirmation_shown
+    assert p.configure(newer)
+    assert p.panel == .Settings && !p.confirmation_shown && !p.dirty()
+    tap(mut p, .Key, 40)
+    assert p.panel == .Listen && p.settings() == newer
+    assert p.configure(newer) && p.panel == .Settings && !p.dirty()
+    press(mut p, .Pointer, field(9))
+    p.presented()
+    assert p.panel == .Defaults && p.configure(newer)
+    assert p.panel == .Settings && !p.confirmation_shown && p.settings() == newer
+}

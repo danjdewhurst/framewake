@@ -52,6 +52,14 @@ pub fn Session.ready(p: Session) -> bool { p.focused && p.panel == .Play }
 
 pub fn Session.configure(mut p: Session, bytes: [u8]) -> bool {
     if !p.controls.load(bytes, supported) { return false }
+    // A file can finish loading while the player is choosing a binding.
+    // The displayed conflict and reset decision belong to the old profile.
+    if p.panel == .Listen || p.panel == .Swap || p.panel == .Defaults {
+        p.panel = .Settings
+        p.pending = 0
+        p.clash = 0
+        p.confirmation_shown = false
+    }
     p.stored(true)
     neutral(mut p)
     true
@@ -62,6 +70,13 @@ pub fn Session.configure(mut p: Session, bytes: [u8]) -> bool {
 priv fn neutral(mut p: Session) {
     p.controls.reset()
     p.last = actionmap.Sample {}
+    // A finished run has no next tick to repaint its recorded input.
+    // Only the meter and button highlights use this sample.
+    if ended(p) {
+        if tape(p).at(p.state().tick) is .Some(b) {
+            p.last = unpack(b.inputs) ?? actionmap.Sample {}
+        }
+    }
     p.clock = framewake.Clock {}
     p.rebase = true
     p.contacts = [-1i32; 16]

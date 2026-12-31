@@ -156,7 +156,8 @@ test "the last signal freezes the tick and replay uses only recorded actions" {
     }
     assert p.state.won() && p.end() == 138
     let saved = p.save()
-    assert verify(saved) == .Some(138)
+    let final_input = p.last
+    assert verify(saved) == .Some(138) && final_input.y == 1000
     // Signal won the game while the mouse was still down. Release it
     // outside the play area, then reuse that mouse without changing focus.
     p.contact(.Pointer, 0, .Up, -1, -1)
@@ -165,9 +166,17 @@ test "the last signal freezes the tick and replay uses only recorded actions" {
     assert p.watching && p.advance(0)
     for _ in 0..46 { assert p.advance(50) }
     assert p.state() == p.state && p.save() == saved
+    p.focus(false)
+    p.focus(true)
+    assert p.last == final_input && p.save() == saved
     press(mut p, .Pointer, toolbar(2))
     assert p.watching && p.state().tick == 0 && p.save() == saved
+    assert p.last == actionmap.Sample {}
     press(mut p, .Pointer, toolbar(1))
+    assert !p.watching && p.last == final_input
+    press(mut p, .Pointer, toolbar(0))
+    tap(mut p, .Key, 41)
+    assert p.last == final_input && p.save() == saved
     press(mut p, .Pointer, toolbar(2))
     press(mut p, .Pointer, answer(0))
     assert p.save() == saved

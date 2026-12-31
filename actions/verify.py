@@ -211,6 +211,11 @@ class Browser:
         assert self.text("position") == "153 / 153 ticks"
         self.pixels(png)
         self.shot("replay")
+        self.page.evaluate("""dispatchEvent(new Event('blur'))
+            frame()
+            dispatchEvent(new Event('focus'))
+            frame()""")
+        self.pixels(png)
         compare("Chrome replay", self.download("save", "again.fwrn").read_bytes(), native.read_bytes())
         self.click(300, 365)
         self.page.evaluate("frame()")

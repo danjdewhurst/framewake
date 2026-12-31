@@ -121,6 +121,11 @@ After focus loss or a menu, each held axis re-arms inside its dead zone
 or within 5% of centre, whichever is wider. During play, the configured
 dead zone and sensitivity apply even to small movements.
 
+Importing controls cancels pending binding, swap and reset prompts.
+A rejected file leaves the prompt intact. At the end of a run, the
+highlights and axis indicator keep showing the final recorded sample,
+even after a focus change or a visit to Controls.
+
 ## Replay a run on the other host
 
 Choose **Replay** to watch. **Again** restarts playback. **Return** resumes
