@@ -73,7 +73,12 @@ export function transport(desk, refresh, failure, lost) {
         const node = context.createBufferSource()
         node.buffer = buffer
         node.connect(context.destination)
-        node.onended = () => { nodes.delete(node); node.disconnect() }
+        node.onended = () => {
+            if (!nodes.delete(node)) return
+            node.disconnect()
+            // The last callback can arrive after pause stopped the timer.
+            if (!running && !starting && !nodes.size) show()
+        }
         // A delayed task creates a gap in the host. Never replay an onset
         // or submit a burst of late blocks on top of one another.
         const now = context.currentTime
@@ -139,8 +144,14 @@ export function transport(desk, refresh, failure, lost) {
         if (token !== generation) return
         // Device loss starts the silent clock immediately. No file
         // range can block progress through an onset while disconnected.
-        if (!silent) await refill()
-        if (token !== generation) return
+        if (!silent) {
+            await refill()
+            if (token !== generation) return
+            // A refill begun before device loss may exhaust its five
+            // ranges on obsolete audio. Prime at the stationary cursor.
+            if (desk.state().queued < 4*block) await refill()
+            if (token !== generation) return
+        }
         starting = false
         running = true
         desk.pause(false)

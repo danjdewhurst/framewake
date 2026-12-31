@@ -163,6 +163,14 @@ assert(view.running && view.tail && view.at === 768000)
 device.currentTime += .1
 for (const fn of timers) fn()
 const tailAtEnd = view.tail
+await end.play()
+end.seek(767200)
+await update()
+device.currentTime += .1
+end.pause()
+assert(view.tail && !view.running)
+for (const node of device.pending) node.onended()
+const pausedTail = view.tail
 end.close()
 
 // A file can remain unavailable across a device change or paused seek.
@@ -189,6 +197,57 @@ const silentProgress = [view.running,view.silent,view.at >= 20000,view.starts]
 release()
 await update()
 pending.close()
+
+// A reconnect can await the fifth read in an old refill just as its
+// entire range expires. Prime again before submitting any device audio.
+const song = music(96000,2)
+const range = source(song)
+const load = range.slice
+const track = await open(range)
+const dry = JSON.parse(track.settings())
+dry.music.level = 100
+dry.voice.mute = dry.effects.mute = true
+assert(track.adjust(JSON.stringify(dry)))
+let send
+range.slice = (a,b) => ({arrayBuffer: () => new Promise(resolve => {
+    send = () => {
+        send = undefined
+        resolve(load(a,b).arrayBuffer())
+    }
+})})
+const resume = fresh(track)
+await resume.play()
+device.state = "closed"
+device.onstatechange()
+for (let i = 0; i < 4; ++i) {
+    await pass(3)
+    assert(send)
+    send()
+    await update()
+}
+await pass(20)
+const reconnect = view.at
+assert.equal(view.queued,0)
+resume.setSilent(false)
+await update()
+assert(view.starting && send)
+range.slice = load
+send()
+await update()
+await update()
+assert(view.running && !view.silent)
+const recovered = {missing:view.missing,gaps:view.underruns}
+const resumed = device.submitted
+resume.close()
+assert.deepEqual({tailAtEnd,pausedTail,recovered}, {
+    tailAtEnd:false, pausedTail:false, recovered:{missing:0,gaps:0}
+})
+assert(resumed.length > 0)
+let pos = reconnect
+for (const {buffer} of resumed) {
+    const channel = buffer.getChannelData(0)
+    for (const value of channel) assert.equal(value,song.readInt16LE(44+4*pos++)/32768)
+}
 
 const take = await open(file)
 const current = fresh(take)
@@ -237,8 +296,8 @@ for (let i = 0; i < 100; ++i) {
 const missing = view.missing
 const submitted = device.submitted
 check.close()
-assert.deepEqual({missing,silentProgress,afterPause,tailAtEnd}, {
-    missing:0, silentProgress:[true,true,true,1], afterPause:[12800,8192,8192], tailAtEnd:false
+assert.deepEqual({missing,silentProgress,afterPause}, {
+    missing:0, silentProgress:[true,true,true,1], afterPause:[12800,8192,8192]
 })
 let verified = 0
 for (const {buffer} of submitted) {
