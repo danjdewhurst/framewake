@@ -1,0 +1,9 @@
+Package {
+    name: "garden"
+    deps: [
+        Dep { name: "scenery3d" }, Dep { name: "camera3d" }
+        Dep { name: "effects3d", allow_ffi: true }
+    ]
+    caps: []
+    ffi: Ffi { symbols: ["garden_*"] }
+}

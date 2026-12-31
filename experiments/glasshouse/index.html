@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glasshouse · Framewake</title>
+<style>
+* { box-sizing:border-box }
+body {
+  color:#193f38; background:#f1f0e6; font:16px/1.45 system-ui,sans-serif;
+  margin:0 auto; padding:clamp(14px,4vw,40px) 16px; max-width:832px
+}
+header, footer, section, fieldset, label { display:flex; align-items:center; gap:12px }
+header, footer { justify-content:space-between; flex-wrap:wrap }
+header { border-bottom:1px solid #96a492; padding-bottom:12px }
+header strong { text-transform:uppercase; letter-spacing:.17em; font-size:13px }
+header span, output { font:14px ui-monospace,monospace }
+h1 { font:normal clamp(42px,9vw,69px)/1.05 Georgia,serif; margin:22px 0 15px; letter-spacing:-.045em }
+canvas { display:block; width:100%; height:auto; background:#153835; border-radius:4px }
+section { margin:12px 0 8px }
+label { flex:1; min-width:0 }
+input { flex:1; min-width:30px; height:40px; accent-color:#126958; cursor:pointer }
+button { font:inherit; padding:8px 13px; min-height:44px; border:1px solid #708a7f; border-radius:5px;
+         background:none; color:inherit; cursor:pointer }
+section button { font:23px/1 system-ui; min-width:48px }
+button[aria-pressed=true] { color:#fff; background:#155649; border-color:#155649 }
+button:disabled { cursor:default; opacity:.45 }
+button:enabled:hover { box-shadow:inset 0 0 0 2px #c8823d }
+:focus-visible { outline:3px solid #b05501; outline-offset:3px }
+footer { border-top:1px solid #96a492; padding-top:16px; font-size:14px }
+fieldset { margin:0; padding:0; border:0; gap:6px }
+fieldset span { margin-right:5px }
+#notice:not(:empty) { padding:12px 0; font-weight:600 }
+@media (max-width:480px) {
+  header strong { font-size:11px }
+  header span { font-size:12px }
+  section, label { gap:6px }
+  label span { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+  section button { padding:6px 9px; min-width:44px }
+  fieldset { flex-wrap:wrap }
+}
+</style>
+<header><strong>Framewake</strong><span>Blender / glTF 2.0</span></header>
+<main>
+  <h1>Glasshouse</h1>
+  <canvas width="800" height="450" aria-label="A tiled aisle between two rows of plants under suspended lamps"></canvas>
+  <div id="notice" role="status">Opening the scene…</div>
+  <section aria-label="Move the camera">
+    <button id="prev" aria-label="Previous position" disabled>←</button>
+    <label><span>Camera</span><input type="range" min="0" max="24" value="10" disabled></label>
+    <output aria-label="Camera position">11 / 25</output>
+    <button id="next" aria-label="Next position" disabled>→</button>
+  </section>
+  <footer>
+    <fieldset aria-label="Texture size" disabled>
+      <span>Texture size</span>
+      <button data-level="0" aria-pressed="true">64 × 64</button>
+      <button data-level="3" aria-pressed="false">8 × 8</button>
+    </fieldset>
+    <span>6 meshes · 201 instances · 39,916 triangles</span>
+  </footer>
+</main>

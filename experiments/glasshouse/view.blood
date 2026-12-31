@@ -1,0 +1,236 @@
+namespace garden
+
+// Draw a distant sky behind the imported building. Unproject a
+// full-screen triangle through the same eye-relative camera as the scene.
+priv fn background() -> effects3d.Draw {
+    effects3d.Draw {
+        name: "Dawn", depth: false, layout: .Stream
+        attributes: [effects3d.Attribute { name: "corner", field: .Position }]
+        uniforms: [effects3d.Uniform { name: "vp", binding: .Projection }]
+        vertex: r#"in vec3 corner;
+uniform mat4 vp;
+out vec3 ray;
+void main() {
+    gl_Position = vec4(corner,1.0);
+    ray = (inverse(vp) * gl_Position).xyz;
+}"#
+        fragment: r#"in vec3 ray;
+out vec4 pixel;
+void main() {
+    vec3 r = normalize(ray);
+    float x = atan(r.x,-r.z);
+    vec3 sky = mix(vec3(1.0,0.81,0.58),vec3(0.29,0.64,0.75),smoothstep(0.02,0.62,r.y));
+    float d = length(r-normalize(vec3(-0.32,0.23,-1.0)));
+    sky = mix(sky,vec3(1.0,0.98,0.78),0.65*exp(-5.0*d)+0.35*(1.0-smoothstep(0.063,0.068,d)));
+    float ridge = 0.075 + 0.043*cos(8.0*x+0.5) + 0.02*cos(15.0*x);
+    sky = mix(sky,vec3(0.56,0.63,0.66),1.0-smoothstep(ridge,ridge+0.005,r.y));
+    float shore = 0.015 + 0.042*sin(7.0*x) + 0.009*cos(27.0*x);
+    sky = mix(sky,vec3(0.24,0.46,0.49),1.0-smoothstep(shore,shore+0.004,r.y));
+    sky = mix(sky,vec3(0.19,0.40,0.43),1.0-smoothstep(-0.03,-0.01,r.y));
+    pixel = vec4(sky,1.0);
+}"#
+    }
+}
+
+// This sample uses one stream. The scene supplies UVs in the colour
+// attribute and a material slot for every submitted corner.
+priv const VERTEX: str = r#"layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec3 colour;
+layout(location=3) in float material;
+uniform mat4 uVP;
+uniform vec4 uData[4];
+out vec3 eye;
+out vec3 axis;
+out vec2 uv;
+flat out int slot;
+
+void main() {
+    eye = -position;
+    axis = normal;
+    uv = colour.xy;
+    slot = int(material);
+    gl_Position = uVP * vec4(position, 1.0);
+}"#
+
+priv const FRAGMENT: str = r#"uniform vec4 uData[4];
+uniform sampler2D paint;
+uniform sampler2D tile;
+uniform sampler2D grain;
+uniform sampler2D enamel;
+uniform sampler2D glow;
+in vec3 eye;
+in vec3 axis;
+in vec2 uv;
+flat in int slot;
+out vec4 pixel;
+
+vec3 light(vec3 c) {
+    return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThanEqual(c, vec3(0.04045)));
+}
+vec3 display(vec3 c) {
+    return mix(1.055 * pow(c, vec3(1.0/2.4)) - 0.055, 12.92*c, lessThanEqual(c, vec3(0.0031308)));
+}
+void main() {
+    vec3 n = normalize(axis);
+    vec3 world = uData[0].xyz - eye;
+    vec3 view = normalize(eye);
+    vec3 sun = normalize(vec3(-0.48, 0.80, 0.32));
+    vec4 material = texelFetch(paint, ivec2(slot,0), 0);
+    vec3 base = material.rgb;
+    vec3 emission = vec3(0.0);
+    float polish = texelFetch(paint, ivec2(slot,1), 0).g;
+    float metal = texelFetch(paint, ivec2(slot,1), 0).b;
+    vec3 dp1 = dFdx(-eye);
+    vec3 dp2 = dFdy(-eye);
+    vec2 du = dFdx(uv), dv = dFdy(uv);
+    if (material.a > 0.95) {
+        emission = light(textureLod(glow,uv,0.0).rgb) * 1.6;
+    } else if (material.a > 0.65) {
+        // Blender exports v=0 at the leaf tip. Vary the tint by bay.
+        if (!gl_FrontFacing) n = -n;
+        float vein = 1.0-smoothstep(0.0,0.045,abs(uv.x-0.5));
+        float warm = 0.5+0.5*sin(1.9*floor(world.z/2.0)+sign(world.x));
+        vec3 tip = mix(vec3(0.52,0.89,0.19),vec3(1.0,0.39,0.08),warm);
+        base = mix(base*0.09,base*1.23,smoothstep(0.12,0.95,1.0-uv.y));
+        base = mix(base,tip,1.0-smoothstep(0.0,0.42,uv.y));
+        base += vec3(0.08,0.16,0.035)*vein;
+    } else if (material.a > 0.55) {
+        // Surface of the soil inside the gold collar.
+        float radius = length(vec2(abs(world.x)-3.0,mod(world.z,2.0)-1.0));
+        if (n.y > 0.9 && radius < 0.585) {
+            base = vec3(0.085,0.031,0.019)*smoothstep(0.12,0.45,radius);
+            polish = 1.0;
+            metal = 0.0;
+        }
+    } else if (material.a > 0.25) {
+        vec2 at = fract(uv * vec2(12.0, 32.0));
+        base *= light(textureLod(tile,at,0.0).rgb);
+        vec3 detail = textureLod(grain,at,0.0).rgb * 2.0 - 1.0;
+        vec3 a = cross(dp2,n), b = cross(n,dp1);
+        vec3 tangent = normalize(a*du.x + b*dv.x);
+        vec3 bitangent = normalize(a*du.y + b*dv.y);
+        n = normalize(mat3(tangent,bitangent,n) * detail);
+        vec3 packedValues = textureLod(enamel,at,0.0).rgb;
+        polish *= packedValues.g;
+        metal *= packedValues.b;
+    }
+    float sky = 0.52 + 0.45*n.y;
+    float lambert = max(dot(n,sun),0.0);
+    vec3 fill = mix(vec3(0.23,0.14,0.09), vec3(0.35,0.52,0.58),sky);
+    float rim = pow(max(1.0-dot(n,view),0.0),3.0);
+    float highlight = pow(max(dot(n,normalize(sun+view)),0.0), mix(96.0,6.0,polish));
+    vec3 c = base * (fill + lambert * vec3(1.4,1.24,0.78));
+    c += mix(vec3(0.07),base,metal)*(0.8*rim+highlight);
+    // Soft contact under the repeating line of planters.
+    vec2 offset = vec2(abs(world.x)-3.0,mod(world.z,2.0)-1.0);
+    float contact = smoothstep(0.58,1.28,length(offset));
+    float beam = abs(mod(world.z-world.x*0.44,4.0)-2.0);
+    if (world.y < 0.02) c *= (0.29+0.71*contact)*(0.72+0.28*smoothstep(0.04,0.23,beam));
+    c *= 0.58 + 0.42*smoothstep(0.0,1.7,world.y);
+    c += emission;
+    float fog = smoothstep(3.0,42.0,length(eye)) * 0.52;
+    c = mix(c,vec3(0.62,0.67,0.64),fog);
+    // uData[3].w is the positive aspect of the selected camera.
+    pixel = vec4(display(clamp(c,0.0,1.0)), min(1.0,uData[3].w));
+}"#
+
+priv fn image(scene: scenery3d.Scene, index: u64, level: u64) -> Option<effects3d.Image> {
+    let t = scene.textures()[index]
+    if t.width != 64 || t.height != 64 { return .None }
+    let rgba = t.level(level)?
+    let data = std.bytes.Bytes.with_capacity(rgba.len())
+    data.push_bytes(rgba)
+    let side = (64u64 >> level).to_u32()
+    .Some(effects3d.Image { size: effects3d.Size { width: side, height: side }, pixels: data.into_vec() })
+}
+
+priv fn effect(scene: scenery3d.Scene, level: u64) -> Option<effects3d.Effect> {
+    let key = scene.summary().key
+    if key.project != 720 || key.id != 9000 || scene.materials().len() != 6 { return .None }
+    let paint: Vec<u8> = []
+    for m in scene.materials() {
+        for i in 0u64..3 { paint.push((255.0*m.base[i]+0.5).to_u8()) }
+        paint.push(if m.id == 101 { 128u8 } else if m.id == 103 { 155 } else if m.id == 105 { 192 } else if m.id == 106 { 255 } else { 0 })
+    }
+    for m in scene.materials() {
+        paint.push(255)
+        paint.push((m.rough*255.0+0.5).to_u8())
+        paint.push((m.metal*255.0+0.5).to_u8())
+        paint.push(255)
+    }
+    let surface = scene.materials()[scene.resolve(scenery3d.Reference {
+        project: 720, scene: 9000, kind: .Material, id: 101
+    })?]
+    let lamp = scene.materials()[scene.resolve(scenery3d.Reference {
+        project: 720, scene: 9000, kind: .Material, id: 106
+    })?]
+    // glTF v=0 samples the first stored row. Keep it first on upload.
+    let images: Vec<effects3d.Image> = [
+        effects3d.Image { size: effects3d.Size { width: 6, height: 2 }, pixels: move paint },
+        image(scene,surface.colour_map?,level)?, image(scene,surface.normal_map?,level)?,
+        image(scene,surface.metal_rough_map?,level)?, image(scene,lamp.light_map?,level)?
+    ]
+    let d = effects3d.scene("Glasshouse",VERTEX.clone(),FRAGMENT.clone())
+    let names = ["paint","tile","grain","enamel","glow"]
+    for i in 0u64..names.len() {
+        d.uniforms.push(effects3d.Uniform { name: names[i].clone(), binding: .Sample(.Image(i.to_u32())) })
+    }
+    .Some(effects3d.Effect { images: move images, passes: [effects3d.Pass { output: .Screen, draws: [background(),move d] }] })
+}
+
+struct Garden {
+    stage: scenery3d.Stage
+    scratch: Vec<f32>
+    renderer: effects3d.Renderer
+}
+
+@export("garden_open")
+pub fn open(pack: [u8], level: u32, mut error: [u8]) -> u64 needs { effects3d.GL } {
+    let .Ok(scene) = try scenery3d.load(pack) else { return 0 }
+    if scene.summary().triangles != 39916 { return 0 }
+    let stage = scene.stage(std.sync.next_unique_id(),.UV) ?? return 0
+    let pass = effect(scene,level.to_u64()) ?? return 0
+    let r = try { effects3d.Renderer.open(move pass,effects3d.Size { width: 800, height: 450 })? } catch {
+        effects3d.Error { message } => {
+            for i in 0u64..std.num.min(message.len(),error.len()) { error[i] = message.byte(i) }
+            return 0
+        }
+    }
+    let scratch = Vec.filled(stage.words(),0.0f32)
+    let .Ok(id) = std.hot.try_box_new(Garden { stage: move stage, scratch: move scratch, renderer: r }) else {
+        let _ = r.close()
+        return 0
+    }
+    id
+}
+
+@export("garden_draw")
+pub fn draw(id: u64, frame: u32) -> u64 needs { effects3d.GL } {
+    if frame > 24 { return 0 }
+    let g = std.hot.try_box_take<Garden>(id) ?? return 0
+    defer std.hot.box_put(id,move g)
+    let u = frame.to_f64()/24.0
+    let target = camera3d.vec(0.0,2.35,6.0-16.0*u)
+    let orbit = camera3d.Orbit { yaw: 1.46+0.25*u, pitch: 0.06, distance: 9.0 }
+    let lens = camera3d.Perspective { aspect: 16.0/9.0, scale: 1.42, near: 0.1, far: 90.0 }
+    let camera = camera3d.orbit(target,orbit,lens) ?? return 0
+    if g.stage.render(camera,mut g.scratch) != .Some(119748u64) { return 0 }
+    let batch = effects3d.Batch { geometry: .Stream(g.scratch.view_of()) }
+    let sky = [0.0f32;62]
+    for i in 0u64..16 { sky[i] = g.scratch[i] }
+    sky[32] = -1.0
+    sky[33] = -1.0
+    sky[42] = 3.0
+    sky[43] = -1.0
+    sky[52] = -1.0
+    sky[53] = 3.0
+    let behind = effects3d.Batch { geometry: .Stream(sky) }
+    g.renderer.draw([behind,batch]) ?? 0
+}
+
+@export("garden_close")
+pub fn close(id: u64) -> bool needs { effects3d.GL } {
+    let g = std.hot.try_box_into_inner<Garden>(id) ?? return false
+    g.renderer.close()
+}
