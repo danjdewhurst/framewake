@@ -46,6 +46,7 @@ bin="$work/bin"
 run_bounded cc -std=c11 -O2 -Wall -Wextra -Werror -isystem experiments/gantry -I"$work" \
     "$src/route.c" effects3d/gl.c "$work/garden.a" -l:libGL.so.1 -l:libSDL2-2.0.so.0 -lm -lpthread -ldl -o "$bin/route"
 run_bounded "$bin/scenery" build scenery3d/glasshouse.glb "$bin/garden.fws" zlib mips
+"$bin/scenery" inspect "$bin/garden.fws" > "$work/scene.json"
 variants=()
 if $verify; then
     run_bounded python3 -IB scenery3d/verify.py "$bin/scenery" "$work/probe"

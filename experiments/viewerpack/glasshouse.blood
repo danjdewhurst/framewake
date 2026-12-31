@@ -1,5 +1,19 @@
 namespace viewerpack
 
+priv fn credit(data: [u8]) -> Option<str> {
+    let .Ok(summary) = try std.json.Value.parse_bytes(data) else { return .None }
+    let source = summary.get_view("source")?.as_str_view()?
+    let author = summary.get_view("credit")?.as_str_view()?
+    let licence = summary.get_view("licence")?.as_str_view()?
+    .Some("$source\n$author · $licence\n\n")
+}
+
+test "a replacement scene supplies its own escaped source and credit" {
+    let .Some(text) = credit(b"{\"source\":\"Bay <1>\",\"credit\":\"A & B\",\"licence\":\"CC0\"}") else { assert false }
+    assert escape(text) == "Bay &lt;1&gt;\nA &amp; B · CC0\n\n"
+    assert credit(b"{}") is .None
+}
+
 // Both variants contain the same authored scene. The second file is
 // built only for comparing lossless texture storage in the device test.
 priv fn glasshouse(here: str, work: str, compiler: str, check: bool)
@@ -11,9 +25,9 @@ priv fn glasshouse(here: str, work: str, compiler: str, check: bool)
     }
     let wasm = bounded("$work/garden.wasm", 16777216)?
     if !wasm_sections(wasm.view_of()) { fail Problem { message: "invalid Glasshouse module" } }
-    let credits = "Glasshouse · original meshes and textures\nFramewake contributors · MIT\n\n"
+    let summary = bounded("$work/scene.json",32768)?
+    let .Some(credits) = credit(summary.view_of()) else { fail Problem { message: "invalid credit" } }
     credits.push(notices(here,"",compiler)?)
-    let base = template.replace("@@LICENSE@@",escape(credits))
     for name in ["garden","raw"] {
         if name == "raw" && !check { break }
         let scene = bounded("$bin/$name.fws",67108864)?
@@ -28,7 +42,8 @@ priv fn glasshouse(here: str, work: str, compiler: str, check: bool)
         code.push_str("\"\n")
         module(mut code,read("$here/../../effects3d/gl.mjs")?)
         module(mut code,read("$here/walk.mjs")?)
-        let html = base.replace("@@SCRIPT@@",checked_script(mut code)?)
+        let html = template.replace("@@SCRIPT@@",checked_script(mut code)?)
+            .replace("@@LICENSE@@",escape(credits))
         write("$bin/$name.html",html,0o666)?
     }
     write("$bin/NOTICES.txt",credits,0o666)?

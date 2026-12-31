@@ -199,6 +199,15 @@ def run(*args, reject=False):
     return json.loads(r.stdout)
 
 
+def png(width, height, pixel=b"\x00\x00\x00"):
+    def chunk(tag, body):
+        return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    rows = zlib.compress((b"\x00" + pixel * width) * height)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", rows) + chunk(b"IEND", b"")
+
+
 def rejected(tool, folder, active, doc, binary):
     saved = active.read_bytes()
     candidate = folder / "bad.glb"
@@ -279,19 +288,13 @@ def rejected(tool, folder, active, doc, binary):
     refuse(encode(changed, binary))
 
     def textured(last_width):
-        def chunk(tag, body):
-            return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag+body))
-
         changed = copy.deepcopy(doc)
         data = bytearray(binary)
         for i, image in enumerate(changed["images"]):
             width = last_width if i == 3 else 1024
-            height = 1024
-            header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-            rows = zlib.compress(bytes((3*width+1)*height))
-            png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", rows) + chunk(b"IEND", b"")
-            changed["bufferViews"][image["bufferView"]].update(byteOffset=len(data), byteLength=len(png))
-            data.extend(png)
+            raw = png(width, 1024)
+            changed["bufferViews"][image["bufferView"]].update(byteOffset=len(data), byteLength=len(raw))
+            data.extend(raw)
             data.extend(bytes(-len(data) % 4))
         changed["buffers"][0]["byteLength"] = len(data)
         return encode(changed, data)
@@ -433,6 +436,24 @@ def main(tool, probe, folder):
     alternate.write_bytes(encode(mapped, binary))
     combined_report = run(tool, "build", alternate, dest)["scene"]
     match(mapped, binary, combined_report, run(probe, dest), read_pack(dest.read_bytes(), mapped, binary, True, True))
+    # Exercise a distinct occlusion image with known RGBA bytes.
+    raw = png(1, 1, bytes([83, 0, 0]))
+    surface["occlusionTexture"]["index"] = len(mapped["textures"])
+    mapped["textures"].append({"source": len(mapped["images"])})
+    mapped["images"].append({"mimeType": "image/png", "bufferView": len(mapped["bufferViews"])})
+    mapped["bufferViews"].append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(raw)})
+    extra = binary + raw + bytes(-len(raw) % 4)
+    mapped["buffers"][0]["byteLength"] = len(extra)
+    alternate.write_bytes(encode(mapped, extra))
+    assert run(tool, "build", alternate, dest)["scene"]["textures"] == 5
+    paint = next(m for m in run(probe, dest)["paints"] if m["material"] == 101)
+    assert paint["maps"][4] == zlib.crc32(bytes([83, 0, 0, 255])) != paint["maps"][2]
+    for key, prop, value in [("normalTexture", "scale", 16.01), ("occlusionTexture", "strength", 1.01)]:
+        previous = surface[key][prop]
+        surface[key][prop] = value
+        alternate.write_bytes(encode(mapped, extra))
+        run(tool, "check", alternate, reject=True)
+        surface[key][prop] = previous
     reverse = permute(doc)
     alternate = folder / "reordered.glb"
     alternate.write_bytes(encode(reverse, binary))
