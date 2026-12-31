@@ -1,0 +1,257 @@
+namespace sound
+
+priv fn music(frames: u64) -> Track {
+    Track { asset: 94, revision: 1, channels: 1, frames }
+}
+
+priv fn score(cues: Vec<Start>, settings: Volumes) -> Option<BusMix> {
+    let clips: Vec<Vec<i16>> = [[1,2,3,4,5,6,7,8,9], [80,40,20,10]]
+    BusMix.new(music(1),4,move clips,cues.clone(),settings)
+}
+
+priv fn spot(frame: u64, id: u32) -> Start {
+    Start { frame, id, bus: .Effects, clip: 0 }
+}
+
+test "stream WAV headers without the payload and refuse the wrong frame count" {
+    let data: Vec<i16> = [-32768,32767,-40,14,-1,0]
+    let .Some(wave) = stereo_wav(data) else { assert false; return }
+    let .Some(track) = Track.wav(11,2,wave[..44],wave.len(),.Some(Loop { first: 1,end: 3 })) else {
+        assert false
+        return
+    }
+    assert track.frames == 3 && track.channels == 2
+    let .Some(m) = BusMix.new(track,5,[],[],Volumes {}) else { assert false; return }
+    let .Some(a) = m.request(8) else { assert false; return }
+    assert a.byte_start() == 44 && a.byte_count() == 12
+    assert !m.bytes(a,wave[44..55]) && m.bytes(a,wave[44..])
+    assert !m.bytes(a,wave[44..])
+    let .Some(b) = m.request(8) else { assert false; return }
+    assert b.byte_start() == 48 && b.byte_count() == 8 && b.at == 3
+    assert m.bytes(b,wave[48..])
+    assert m.request(8).is_none()
+    let out = Vec.filled<i16>(8,9)
+    assert m.render(mut out,true)
+    assert out == [-32768,32767,-40,14,-1,0,-40,14]
+    assert m.levels().left == 32768 && m.levels().right == 32767 && m.levels().queued == 1
+    let .Some(c) = m.request(1) else { assert false; return }
+    assert c.source == 1 && c.at == 5 && m.fill(c,[12,13])
+    assert m.render(mut out[..4],true) && out[..4] == [-1i16,0,12,13]
+    assert m.seek(3) && !m.bytes(b,wave[48..])
+    let .Some(seek) = m.request(8) else { assert false; return }
+    assert seek.at == b.at && seek.source == b.source && seek.epoch != b.epoch
+    assert Track.wav(1,1,wave[..43],wave.len(),.None).is_none()
+    assert Track.wav(1,1,wave[..44],wave.len()-1,.None).is_none()
+    for offset in [0u64,4,8,12,16,20,22,24,28,32,34,36,40] {
+        let invalid = wave.clone()
+        invalid[offset] ^= 1
+        assert Track.wav(1,1,invalid[..44],wave.len(),.None).is_none()
+    }
+    let .Some(mono) = mono_wav(data) else { assert false; return }
+    assert Track.wav(1,1,mono[..44],mono.len(),.None) == .Some(Track {
+        asset: 1, revision: 1, channels: 1, frames: 6
+    })
+}
+
+test "underruns count episodes across blocks and stale replies cannot delay cues" {
+    let .Some(m) = BusMix.new(music(10),5,[[11,22]],[spot(2,1)],Volumes {}) else { assert false; return }
+    let .Some(r) = m.request(8) else { assert false; return }
+    let block = Vec.filled<i16>(4,7)
+    assert m.render(mut block,true) && block == [0,0,0,0]
+    assert m.render(mut block,true) && block == [11,11,22,22]
+    assert !m.fill(r,[1,2,3,4,5])
+    assert m.levels().underruns == 1 && m.levels().missing == 4 && m.levels().starts == 1
+    let .Some(fresh) = m.request(1) else { assert false; return }
+    assert fresh.source == 4 && m.fill(fresh,[44])
+    assert m.render(mut block,true) && block == [44,44,0,0]
+    assert m.render(mut block,false) && m.render(mut block,false)
+    assert m.render(mut block,true) && block == [0,0,0,0]
+    let stats = m.levels()
+    assert stats.at == 12 && stats.missing == 5 && stats.silent == 4
+    assert stats.underruns == 2 && m.request(1).is_none()
+}
+
+test "branch, device loss and pause never replay a start" {
+    let .Some(m) = score([spot(0,1),spot(5,2),spot(9,3)],Volumes {}) else { assert false; return }
+    let block = Vec.filled<i16>(4,9)
+    assert m.render(mut block,false) && block == [0,0,0,0]
+    assert !m.branch([spot(1,4)]) && !m.branch([spot(3,1)])
+    assert m.branch([Start { frame: 2, id: 4, bus: .Voice, clip: 1 }])
+    assert !m.branch([]) && m.trying()
+    assert m.render(mut block,true) && block == [83,83,44,44]
+    m.pause(true)
+    assert m.render(mut block,true) && block == [0,0,0,0]
+    assert m.levels().at == 4 && m.levels().starts == 2
+    m.pause(false)
+    assert m.render(mut block,false)
+    assert m.discard() && !m.discard() && !m.trying()
+    assert m.render(mut block,true) && block == [9,9,11,11]
+    assert m.render(mut block,true) && block == [13,13,6,6]
+    assert m.levels().starts == 3 && m.levels().at == 10 && m.levels().silent == 4
+    assert m.seek(5) && m.render(mut block,true) && block == [7,7,9,9]
+    assert m.levels().starts == 1
+}
+
+test "positional gain follows the listener with full i32 coordinates" {
+    let c = spot(0,1)
+    c.emitter = .Some(Emitter { at: Point { x: 0, y: 0 }, radius: 10 })
+    let .Some(m) = BusMix.new(music(1),1,[Vec.filled<i16>(8,1600)],[c],Volumes {}) else {
+        assert false
+        return
+    }
+    let frame = Vec.filled<i16>(2,99)
+    assert m.render(mut frame,true) && frame == [1600,1600]
+    m.listen(Point { x: 5, y: 0 })
+    assert m.render(mut frame,true) && frame == [1200,600]
+    m.listen(Point { x: -5, y: 0 })
+    assert m.render(mut frame,true) && frame == [600,1200]
+    m.listen(Point { x: 0, y: -5 })
+    assert m.render(mut frame,true) && frame == [1200,1200]
+    m.listen(Point { x: 8, y: 6 })
+    assert m.render(mut frame,true) && frame == [0,0]
+    c.emitter = .Some(Emitter { at: Point { x: std.i32.MIN,y: std.i32.MAX }, radius: 1000000 })
+    let gain = c.weights(Point { x: std.i32.MAX, y: std.i32.MIN })
+    assert gain.left == 0 && gain.right == 0
+}
+
+test "controls persist and invalid settings preserve the existing mix and ramps" {
+    let .Some(m) = BusMix.new(music(10),10,[],[],Volumes {}) else { assert false; return }
+    let .Some(r) = m.request(10) else { assert false; return }
+    assert m.fill(r,Vec.filled<i16>(10,1600))
+    let settings = Volumes { music: Strip { level: 0 },voice: Strip { mute: true },
+                             effects: Strip { low_pass: 32 }, duck: 60 }
+    let .Some(json) = settings.save() else { assert false; return }
+    assert Volumes.open(json) == .Some(settings) && Volumes.open("{}").is_none()
+    assert Volumes.open("$json?").is_none() && Volumes.open(json.replace("32","101")).is_none()
+    assert m.adjust(settings,4)
+    let block = Vec.filled<i16>(4,0)
+    assert m.render(mut block,true) && block == [1200,1200,800,800]
+    assert !m.adjust(Volumes { version: 2 },1)
+    assert !m.adjust(Volumes { effects: Strip { level: 101 } },0)
+    assert !m.adjust(Volumes { duck: 101 },0)
+    assert !m.adjust(Volumes {},480001) && m.volumes() == settings
+    m.pause(true)
+    assert m.render(mut block,true) && block == [0,0,0,0]
+    m.pause(false)
+    assert m.render(mut block,true) && block == [400,400,0,0]
+    assert m.adjust(Volumes {},2) && m.render(mut block,true) && block == [800,800,1600,1600]
+    assert m.adjust(Volumes { music: Strip { mute: true } },0)
+    assert m.render(mut block,true) && block == [0,0,0,0]
+}
+
+test "silence after an impulse has a decaying filter tail until the bus is muted" {
+    let v = Volumes { effects: Strip { low_pass: 100 } }
+    let .Some(m) = BusMix.new(music(1),1,[[25600]],[spot(0,1)],v) else { assert false; return }
+    let block = Vec.filled<i16>(4,99)
+    assert m.render(mut block,true) && block == [600,600,585,585]
+    v.effects.mute = true
+    assert m.adjust(v,0) && m.render(mut block,true) && block == [0,0,0,0]
+    v.effects.mute = false
+    assert m.adjust(v,0) && m.render(mut block,true) && block == [0,0,0,0]
+}
+
+test "voice duck attack and release depend on sample time, not block size" {
+    let song = Vec.filled<i16>(640,16384)
+    let cue = Start { frame: 17, id: 1, bus: .Voice, clip: 0 }
+    let v = Volumes { duck: 50 }
+    let expected = Vec.filled<i16>(1280,0)
+    for size in [640u64,17,128,1] {
+        let .Some(m) = BusMix.new(music(640),640,[Vec.filled<i16>(192,100)],[cue],v) else {
+            assert false
+            return
+        }
+        let .Some(r) = m.request(640) else { assert false; return }
+        assert m.fill(r,song)
+        let out = Vec.filled<i16>(1280,0)
+        let i = 0u64
+        while i < 640 {
+            let end = std.num.min(640u64,i+size)
+            assert m.render(mut out[2*i..2*end],true)
+            i = end
+        }
+        assert m.levels().starts == 1 && m.levels().missing == 0
+        assert out[32] == 16384 && out[34] == 16420 && out[288] == 8292
+        assert out[416] == 8292 && out[418] == 8196 && out[1278] == 9916
+        if size == 640 { expected = move out }
+        else { assert out == expected }
+    }
+    v.voice.mute = true
+    let .Some(m) = BusMix.new(music(640),640,[Vec.filled<i16>(192,100)],[cue],v) else {
+        assert false
+        return
+    }
+    let .Some(r) = m.request(640) else { assert false; return }
+    assert m.fill(r,song) && m.render(mut expected,true)
+    for sample in expected { assert sample == 16384 }
+}
+
+test "reject invalid sheets, bad loops, stale revisions and partial buffers before moving" {
+    let track = music(1)
+    assert BusMix.new(track,0,[],[],Volumes {}).is_none()
+    assert BusMix.new(track,MAX_QUEUE+1,[],[],Volumes {}).is_none()
+    assert BusMix.new(track,1,[[]],[],Volumes {}).is_none()
+    for span in [Loop { first: 1,end: 1 }, Loop { first: 0,end: 2 }] {
+        let bad = track
+        bad.repeat = .Some(span)
+        assert BusMix.new(bad,1,[],[],Volumes {}).is_none()
+    }
+    assert score([spot(0,0)],Volumes {}).is_none()
+    assert score([spot(1,1),spot(0,2)],Volumes {}).is_none()
+    assert score([spot(0,1),spot(1,1)],Volumes {}).is_none()
+    assert score([spot(MAX_TIME,1)],Volumes {}).is_none()
+    let wrong = spot(0,1)
+    wrong.emitter = .Some(Emitter { at: Point { x: 0,y: 0 }, radius: 0 })
+    assert score([wrong],Volumes {}).is_none()
+    let .Some(m) = BusMix.new(track,MAX_QUEUE,[],[],Volumes {}) else { assert false; return }
+    let .Some(r) = m.request(1) else { assert false; return }
+    let old = r
+    old.revision = 2
+    assert !m.fill(old,[99]) && !m.fill(r,[99,98]) && m.fill(r,[99])
+    let huge = Vec.filled<i16>(2*MAX_BLOCK+2,71)
+    assert !m.render(mut huge,false) && !m.render(mut huge[..3],true)
+    assert huge[0] == 71 && m.levels().queued == 1
+    assert m.seek(MAX_TIME-1) && !m.seek(MAX_TIME+1)
+    assert !m.render(mut huge[..4],true) && m.render(mut huge[..2],true)
+    assert m.levels().at == MAX_TIME && !m.render(mut huge[..2],false)
+}
+
+test "permit 128 overlapping cues, sum widely and saturate only at the output" {
+    let list: Vec<Start> = []
+    for i in 1u32..=128 { list.push(spot(0,i)) }
+    assert valid_starts(list.view_of(),1)
+    list.push(spot(0,129))
+    assert !valid_starts(list.view_of(),1)
+    assert (list.pop() ?? spot(0,0)).id == 129
+    let .Some(m) = BusMix.new(music(1),1,[[32767,-32768]],move list,Volumes {}) else {
+        assert false
+        return
+    }
+    let out = Vec.filled<i16>(4,0)
+    assert m.render(mut out,true) && out == [32767,32767,-32768,-32768]
+    assert m.levels().starts == 128
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn stream_block(mut m: BusMix, data: [i16], mut out: [i16]) -> bool {
+    let .Some(r) = m.request(data.len()) else { return false }
+    m.fill(r,data) && m.render(mut out,true)
+}
+
+test "long music and simultaneous clips use reserved space after warmup" {
+    let data = Vec.filled<i16>(512,1200)
+    let out = Vec.filled<i16>(1024,0)
+    let track = music(MAX_TIME)
+    let v = Volumes { voice: Strip { low_pass: 40 }, duck: 35 }
+    let .Some(m) = BusMix.new(track,4096,[Vec.filled<i16>(52000,307)],[],v) else {
+        assert false
+        return
+    }
+    assert m.branch([Start { frame: 4,id: 1,bus: .Voice,clip: 0 },spot(300,2)])
+    assert stream_block(mut m,data,mut out)
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    for _ in 0..100 { assert stream_block(mut m,data,mut out) }
+    assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+    assert m.levels().at == 51712 && m.levels().starts == 2 && m.levels().underruns == 0
+    assert out[0] > 1389 && out[0] < 1396
+}
