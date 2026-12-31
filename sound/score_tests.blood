@@ -92,6 +92,28 @@ test "branch, device loss and pause never replay a start" {
     assert m.levels().starts == 1
 }
 
+test "discard during a call releases the music without a jump" {
+    let track = Track { project: 1, asset: 1, revision: 1, frames: 8192, channels: 1 }
+    let call = Start { frame: 0, id: 1, bus: .Voice, clip: 0 }
+    let bank: Vec<Vec<i16>> = [Vec.filled<i16>(1500,1)]
+    let .Some(m) = BusMix.new(track,8192,move bank,[call],Volumes { duck: 68 }) else { assert false; return }
+    let .Some(r) = m.request(8192) else { assert false; return }
+    assert m.fill(r,Vec.filled<i16>(8192,10000))
+    let block = Vec.filled<i16>(2048,0)
+    assert m.render(mut block,true) && m.branch([])
+    let last = block[2046].to_i32()
+    assert last < 3300 && m.discard()
+    for _ in 0u64..6 {
+        assert m.render(mut block,true)
+        for i in 0u64..1024 {
+            let next = block[i*2].to_i32()
+            assert std.i32.abs(next-last) <= 40
+            last = next
+        }
+    }
+    assert last == 10000
+}
+
 test "a trial cannot move a reused onset across the discard frame" {
     let .Some(m) = score([spot(5,7)],Volumes {}) else { assert false; return }
     assert !m.branch([spot(1,7)]) && !m.branch([spot(9,7)])

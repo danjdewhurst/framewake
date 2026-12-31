@@ -96,7 +96,8 @@ the simulation runs.
   the queue, meter totals and filter history and applies the target gains.
 - `branch` keeps earlier starts and replaces future ones. `discard`
   restores the original sheet at the same frame and clears the voice
-  and effects filter tails and ducking envelope. Music continues.
+  and effects filter tails. Music continues and any ducking releases
+  at its usual rate.
   The trial and listener are independent of saved volumes.
 
 ## Read the meters
