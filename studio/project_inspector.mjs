@@ -119,7 +119,7 @@ function projectEvents(scene, subjects, events) {
 
 // Each column describes one played transition. Leave unplayed steps out
 // of the table, including the final boundary of a shorter recording.
-function projectExplanation({scene, boundary, selection, original, trial, changed_pixels}, subjects, file) {
+function projectExplanation({scene, boundary, selection, original, trial, changed_pixels}, subjects) {
     const box = document.createDocumentFragment(), table = make("table")
     const current = selection.trial ? trial : original
     const side = selection.trial ? "Trial" : "Original"
@@ -196,8 +196,9 @@ function projectExplanation({scene, boundary, selection, original, trial, change
     if (changed_pixels !== null)
         box.append(make("p", "Boundary " + boundary + " · " + changed_pixels + " differing pixels before the step."))
     const save = current.state.summary ? "Choose Save trial." : "Download Original under Recordings."
-    box.append(make("p", save + " Run this in the download folder with a new output directory."),
-        make("code", "wake studio export " + file + " " + boundary + " NEW_DIR"))
+    box.append(make("p", save + " In the download folder, replace SAVED_FILE with the actual download name, " +
+        "including any added number. Choose a new directory for NEW_DIR."),
+        make("code", "wake studio export 'SAVED_FILE' " + boundary + " NEW_DIR"))
     return box
 }
 

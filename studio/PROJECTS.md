@@ -99,6 +99,8 @@ and their bookmarks. With only Original, download its `.fwrn` under
 **Recordings**. In a terminal with [`wake`](../docs/authoring.md#investigate-a-studio-game-project)
 on the path, use the downloaded filename and a new directory. For the
 Mote trial above, run these commands from the download directory.
+If the browser added a number, replace `mote.fwtrial` with the actual
+filename in quotes, for example `'mote (1).fwtrial'`.
 
 ```sh
 wake studio inspect mote.fwtrial

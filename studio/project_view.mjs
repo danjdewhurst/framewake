@@ -164,16 +164,13 @@ function setupGameProjects(player, beginOpen) {
     function stem() {
         return project.scene.game.toLowerCase().replace(/[^a-z0-9]+/g, "-")
     }
-    function replayFile() {
-        return stem() + (project.state.summary ? ".fwtrial" : "-original.fwrn")
-    }
     function showExplanation(open) {
         const {state} = project
         explain.disabled = state.input === null
         open &&= !explain.disabled
         if (open) {
             try {
-                explanation.replaceChildren(projectExplanation(project.evidence(), subjects, replayFile()))
+                explanation.replaceChildren(projectExplanation(project.evidence(), subjects))
             } catch (error) { open = false; failed(error) }
         }
         if (!open && !explanation.hidden) explanation.replaceChildren()
