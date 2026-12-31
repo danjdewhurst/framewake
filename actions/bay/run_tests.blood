@@ -1,0 +1,187 @@
+namespace bay
+
+// Two seconds of host events, with a short tap just before tick 30.
+// Start with a half-speed stick. The key then overrides the live axis.
+priv fn play(mut p: Session, hz: u64) {
+    p.hotplug(0, true)
+    p.axis(0, 0, 575)
+    for half in 0u64..4 {
+        if half == 1 {
+            p.button(.Key, 0, 79, true)
+            tap(mut p, .Key, 44)
+        }
+        if half == 2 {
+            p.hotplug(0, false)
+            p.button(.Key, 0, 79, false)
+            p.contact(.Touch, 0, .Down, 150, 302)
+        }
+        if half == 3 { p.contact(.Touch, 0, .Up, -1, -1) }
+        let last = 0u64
+        for i in 1u64..=hz/2 {
+            let now = i*1000/hz
+            assert p.advance((now-last).to_u32())
+            last = now
+        }
+        for _ in 0..8 { assert p.advance(0) }
+    }
+}
+
+test "whole recordings agree at 30, 60 and 144 Hz and after draining stalls" {
+    let .Some(base) = Session.new() else { assert false; return }
+    play(mut base, 60)
+    let bytes = base.save()
+    assert base.end() == 120 && verify(bytes) == .Some(120)
+    for hz in [2u64, 30, 144] {
+        let .Some(p) = Session.new() else { assert false; return }
+        play(mut p, hz)
+        assert p.save() == bytes && p.state == base.state
+    }
+    let .Some(other) = Session.new() else { assert false; return }
+    tap(mut other, .Key, 80)
+    assert other.advance(17)
+    let live = other.save()
+    // No pad or touch device is present in this session.
+    assert other.controls.rebind(0, 79, true) == .Applied
+    assert other.open(bytes) && other.advance(800)
+    for i in 0u64..=120 {
+        let s = other.state()
+        assert s.tick == i && s.x == START_X+std.num.min(30i32,i.to_i32())*500+
+            std.num.clamp(i.to_i32()-30,0,30)*1000
+        assert s.y == START_Y-std.num.clamp(i.to_i32()-60,0,30)*1000
+        if i == 120 { break }
+        tap(mut other, .Key, 44)
+        assert other.advance(if i%3 == 2 { 16 } else { 17 })
+    }
+    assert other.save() == bytes
+    press(mut other, .Pointer, toolbar(1))
+    assert !other.watching && other.save() == live
+}
+
+priv fn fix_crc(mut data: Vec<u8>) {
+    let end = data.len()-4
+    let crc = std.hash.crc32(data[..end])
+    data.put_u32_le(end, crc)
+}
+
+test "a divergent middle checkpoint, invalid action or bad envelope cannot replace a running replay" {
+    let .Some(p) = Session.new() else { assert false; return }
+    tap(mut p, .Key, 79)
+    assert p.advance(50)
+    let bytes = p.save()
+    assert p.open(bytes) && p.advance(0) && p.advance(17)
+    let before = p.state()
+    let first = 56u64+39+29
+    for position in [8u64, 32, 56+29, first, first+3, first+7, first+46+7, first+92+16] {
+        let bad = bytes.clone()
+        bad[position] ^= 32
+        fix_crc(mut bad)
+        assert !p.open(bad) && p.state() == before && p.save() == bytes
+    }
+    // These alter edges without changing a single state. Recompute the CRC.
+    for i in [0u64, 2] {
+        let bad = bytes.clone()
+        bad[first+46+i] |= 16
+        fix_crc(mut bad)
+        assert !p.open(bad) && p.state() == before && p.save() == bytes
+    }
+    for n in 0u64..bytes.len() { assert !p.open(bytes[..n]) }
+    let long = bytes.clone()
+    long.push(0)
+    assert !p.open(long)
+    assert p.advance(17) && p.state().tick == 2
+}
+
+test "recordings need complete edges from the previous tick or from a full reset" {
+    let .Some(p) = Session.new() else { assert false; return }
+    p.button(.Key, 0, 79, true)
+    p.button(.Key, 0, 44, true)
+    assert p.advance(17) && p.last.buttons.held == 18
+    p.button(.Key, 0, 44, false)
+    assert p.advance(17) && p.last.buttons == framewake.ActionFrame { held: 2, released: 16 }
+    let bytes = p.save()
+    assert verify(bytes) == .Some(2)
+    let second = 56u64+39+29+46
+    // Both changes leave every simulated state untouched. A reset cannot
+    // silently drop Signal while retaining Right, or invent a Signal release.
+    for i in [1u64, 2] {
+        let bad = bytes.clone()
+        bad[second+i] = if i == 1 { 2 } else { 0 }
+        fix_crc(mut bad)
+        assert !p.open(bad) && !p.watching() && p.save() == bytes
+    }
+    // A release and re-press in a single tick can end held.
+    p.button(.Key, 0, 79, false)
+    p.button(.Key, 0, 79, true)
+    assert p.advance(17) && p.last.buttons == framewake.ActionFrame { held: 2, pressed: 2, released: 2 }
+    p.focus(false)
+    p.focus(true)
+    tap(mut p, .Key, 44)
+    assert p.advance(0) && p.advance(17) && p.last.buttons == framewake.ActionFrame { pressed: 16, released: 16 }
+    assert verify(p.save()) == .Some(4)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn fill_run(mut p: Session) {
+    for _ in 0u64..LIMIT/3 {
+        p.axis(0, 0, 500)
+        tap(mut p, .Key, 44)
+        assert p.advance(50)
+    }
+}
+
+test "the whole two-minute recording fits, stops at capacity and can be opened offline" {
+    let .Some(p) = Session.new() else { assert false; return }
+    p.hotplug(0, true)
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    fill_run(mut p)
+    assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+    let bytes = p.save()
+    assert p.advance(1000) && p.end() == LIMIT && p.save() == bytes
+    assert bytes.len() == MAX_BYTES && verify(bytes) == .Some(LIMIT)
+}
+
+test "the last signal freezes the tick and replay uses only recorded actions" {
+    let .Some(p) = Session.new() else { assert false; return }
+    // Sail through all three beacons, switching direction on exact ticks.
+    p.button(.Key, 0, 79, true)
+    for i in 1u64..=168 {
+        if i == 40 { p.button(.Key, 0, 82, true) }
+        if i == 66 { p.button(.Key, 0, 82, false) }
+        if i == 93 { p.button(.Key, 0, 81, true) }
+        if i == 123 { p.button(.Key, 0, 79, false) }
+        if i == 39 || i == 92 { tap(mut p, .Key, 44) }
+        if i == 138 { p.contact(.Pointer, 0, .Down, 305, 300) }
+        assert p.advance(if i%3 == 0 { 16 } else { 17 })
+    }
+    assert p.state.won() && p.end() == 138
+    let saved = p.save()
+    let final_input = p.last
+    assert verify(saved) == .Some(138) && final_input.y == 1000
+    // Signal won the game while the mouse was still down. Release it
+    // outside the play area, then reuse that mouse without changing focus.
+    p.contact(.Pointer, 0, .Up, -1, -1)
+    assert p.controls.consume().buttons.released == SIGNAL && p.save() == saved
+    press(mut p, .Pointer, toolbar(1))
+    assert p.watching && p.advance(0)
+    for _ in 0..46 { assert p.advance(50) }
+    assert p.state() == p.state && p.save() == saved
+    p.focus(false)
+    p.focus(true)
+    assert p.last == final_input && p.save() == saved
+    press(mut p, .Pointer, toolbar(2))
+    assert p.watching && p.state().tick == 0 && p.save() == saved
+    assert p.last == actionmap.Sample {}
+    press(mut p, .Pointer, toolbar(1))
+    assert !p.watching && p.last == final_input
+    press(mut p, .Pointer, toolbar(0))
+    tap(mut p, .Key, 41)
+    assert p.last == final_input && p.save() == saved
+    press(mut p, .Pointer, toolbar(2))
+    press(mut p, .Pointer, answer(0))
+    assert p.save() == saved
+    press(mut p, .Pointer, option(3))
+    p.presented()
+    press(mut p, .Pointer, answer(1))
+    assert p.state() == State {} && p.end() == 0 && verify(p.save()) == .Some(0)
+}

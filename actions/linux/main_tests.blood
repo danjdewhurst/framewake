@@ -1,0 +1,171 @@
+namespace bayplay
+
+test "profile saves reopen, invalid data preserves controls and the run writer refuses replacement" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let .Some(p) = bay.Session.new() else { assert false; return }
+        assert load_profile(mut p, "/controls")
+        for scan in [41i32, 81, 40, 81, 40, 4, 41] {
+            p.button(.Key, 0, scan, true)
+            p.button(.Key, 0, scan, false)
+        }
+        assert p.dirty()
+        store_profile(mut p, "/controls")
+        assert !p.dirty() && std.sys.Stdio.Capture.stderr_text()? == ""
+        let .Some(fresh) = bay.Session.new() else { assert false; return }
+        assert load_profile(mut fresh, "/controls") && fresh.settings() == p.settings()
+        assert write_new("/bad", b"invalid") && !load_profile(mut fresh, "/bad")
+        assert fresh.settings() == p.settings() && fresh.advance(0)
+        fresh.button(.Key, 0, 4, true)
+        assert fresh.advance(17) && fresh.state().x < p.state().x
+        assert write_new("/run", fresh.save()) && !write_new("/run", p.save())
+        assert std.sys.Fs.read("/run")? == fresh.save()
+    }
+}
+
+test "save preflight rejects profile aliases and occupied names without leaving files" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let .Some(o) = parse(["--save", "./beacon-bay.fwam"]) else { assert false; return }
+        assert !can_save(o)
+        assert !can_save(Options { profile: "/x", save: "/x" })
+        assert !can_save(Options { profile: "/./x", save: "/x" })
+        assert !can_save(Options { save: "/missing/run" })
+        assert can_save(Options { profile: "/x" })
+        assert can_save(Options { profile: "/x", save: "/run" })
+        assert std.sys.Fs.list("/")?.is_empty()
+        // The target can become occupied after preflight.
+        std.sys.Fs.symlink("/missing", "/run")?
+        assert !can_save(Options { save: "/run" }) && !write_new("/run", b"late")
+        assert std.sys.Fs.read_link("/run")? == "/missing" && std.sys.Fs.list("/")?.len() == 1
+        assert write_new("/existing", b"keep")
+        assert !can_save(Options { save: "/existing" }) && !write_new("/existing", b"late")
+        assert std.sys.Fs.read("/existing")? == b"keep" && std.sys.Fs.list("/")?.len() == 2
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+priv layer ShortWrite: std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        std.sys.Fs.write_all(fd, bytes[..bytes.len/2])?
+        fail std.sys.IoError { kind: .Other { code: std.os.ENOSPC }, path: "/run" }
+    }
+    ..
+}
+
+test "a failed write leaves neither a partial run nor a staging file" {
+    provide { std.sys.MemFs, ShortWrite, std.sys.Stdio.Capture } {
+        assert !write_new("/run", b"partial")
+        assert std.sys.Fs.list("/")?.is_empty() && std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+priv layer FailedPublication: std.sys.Fs needs { std.sys.Fs } {
+    fn copy_file_with(source: str, path: str, options: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } {
+        assert options.overwrite is .FailIfExists
+        assert bay.verify(std.sys.Fs.read(source)?) == .Some(1)
+        fail std.sys.IoError { kind: .Other { code: std.os.ENOSPC }, path: path.clone() }
+    }
+    ..
+}
+
+test "a failure publishing a complete recording reports the error and cleans up the stage" {
+    provide { std.sys.MemFs, FailedPublication, std.sys.Stdio.Capture } {
+        let .Some(p) = bay.Session.new() else { assert false; return }
+        let o = Options { save: "/run" }
+        assert can_save(o)
+        p.button(.Key, 0, 79, true)
+        assert p.advance(17) && finish(p, o, []) == 1
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("Cannot save the recording to /run")
+        assert std.sys.Fs.list("/")?.is_empty()
+    }
+}
+
+test "SDL coordinates, axis limits and pad codes match the browser convention" {
+    assert coordinate(0.0f32.to_bits(), 360) == 0
+    assert coordinate(0.5f32.to_bits(), 360) == 180
+    assert coordinate(1.0f32.to_bits(), 360) == 359
+    assert coordinate(0x7f800000, 360) == -1
+    assert normalized(-32768) == -1000 && normalized(32767) == 1000
+    assert normalized(-16384) == -500 && normalized(18841) == 575
+    assert pad_button(6) == 9 && pad_button(9) == 4 && pad_button(14) == 15
+    assert pad_button(4) == -1 && pad_button(15) == -1
+    assert parse(["--smoke", "--open", "run", "--save", "out", "--png"]) is .Some
+    assert parse(["--png"]) is .None && parse(["--save"]) is .None
+    assert parse(["--smoke", "--profile", "file"]) is .None
+    assert parse(["--smoke", "--open", "run", "--profile", "file"]) is .Some
+    assert parse(["--profile", "file", "--profile", "other"]) is .None
+}
+
+priv extern service TestEnv {
+    @indirect fn set(f: u64, name: std.ffi.CStr, value: std.ffi.CStr, replace: i32) -> i32;
+}
+
+@tag("sdl2")
+@timeout(ms: 30000)
+test "SDL2 routes the virtual controller, simultaneous contacts, focus and tap edges to a complete voyage" {
+    provide { std.Unsafe } {
+        provide { std.sys.SystemStdio, desktop.Live, Controllers, Virtual, TestEnv } {
+            let lib = desktop.SDL.load(c"libSDL2-2.0.so.0", 2)
+            assert lib != 0
+            defer { let _ = desktop.SDL.unload(lib) }
+            let set = desktop.SDL.symbol(lib, c"SDL_setenv")
+            assert set != 0
+            assert TestEnv.set(set, c"SDL_VIDEODRIVER", c"dummy", 1) == 0
+            assert TestEnv.set(set, c"SDL_AUDIODRIVER", c"dummy", 1) == 0
+            assert desktop.Host.open(c"Bay test", bay.WIDTH, bay.HEIGHT) >= 0
+            defer desktop.Host.close()
+            let .Some(d) = devices(lib) else { assert false; return }
+            defer close_pads(d)
+            let .Some(p) = bay.Session.new() else { assert false; return }
+            let .Some(pad) = attach(lib) else { assert false; return }
+            assert drain(mut d, mut p) && find_pad(d, pad.id.to_i32()) is .Some
+            // Opening the device can queue initial axis events.
+            for _ in 0..8 {
+                assert drain(mut d, mut p)
+                if !d.redraw { break }
+            }
+            assert !d.redraw
+            assert send(pad, desktop.Event { kind: 0x200, state: 3 })
+            assert drain(mut d, mut p) && d.redraw && p.end() == 0
+            assert desktop.Host.key(79) == 1
+            assert send(pad, desktop.Event { kind: 0x200, state: 13 })
+            assert desktop.Host.key(44) == 1
+            assert send(pad, desktop.Event { kind: 0x200, state: 12 })
+            assert drain(mut d, mut p) && p.advance(500)
+            for t in 0u64..153 {
+                assert script(pad, t) && drain(mut d, mut p)
+                if t == 108 {
+                    assert find_pad(d, pad.id.to_i32()) is .None
+                    assert send(pad, desktop.Event { kind: 0x650, window: pad.id, scan: -32768 })
+                    assert drain(mut d, mut p)
+                }
+                assert p.advance(if t%3 == 2 { 16 } else { 17 })
+                if t == 0 { assert p.state().x == 29500 && p.state().pulse == 0 }
+            }
+            assert p.end() == 153 && p.state().won() && p.state().x == 151000 && p.state().y == 107500
+            assert bay.verify(p.save()) == .Some(153)
+
+            // Two controllers press A on New run. Queue Enter behind
+            // them too. None can confirm a dialog that has yet to appear.
+            let .Some(first) = attach(lib) else { assert false; return }
+            let .Some(second) = attach(lib) else { assert false; return }
+            assert drain(mut d, mut p)
+            assert find_pad(d, first.id.to_i32()) is .Some && find_pad(d, second.id.to_i32()) is .Some
+            let saved = p.save()
+            for scan in [41i32, -41, 82, -82] { assert desktop.Host.key(scan) == 1 }
+            for device in [first, second] {
+                assert send(device, desktop.Event { kind: 0x651, window: device.id })
+            }
+            assert desktop.Host.key(40) == 1 && desktop.Host.key(-40) == 1
+            assert drain(mut d, mut p) && d.redraw && p.advance(17)
+            assert p.help().starts_with("Start a new run?") && p.save() == saved
+            let pixels = Vec.filled<u32>((bay.WIDTH*bay.HEIGHT).to_u64(), 0)
+            assert present(mut p, mut pixels)
+            for device in [first, second] {
+                assert send(device, desktop.Event { kind: 0x652, window: device.id })
+            }
+            assert drain(mut d, mut p) && p.save() == saved
+            assert send(second, desktop.Event { kind: 0x651, window: second.id })
+            assert drain(mut d, mut p) && p.end() == 0 && p.ready()
+        }
+    }
+}

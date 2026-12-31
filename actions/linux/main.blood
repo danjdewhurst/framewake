@@ -1,0 +1,181 @@
+namespace bayplay
+
+priv struct Options {
+    profile: str = ""
+    open: str = ""
+    save: str = ""
+    smoke: bool = false
+    png: bool = false
+}
+
+priv fn parse(args: [str]) -> Option<Options> {
+    let o = Options {}
+    let i = 0u64
+    while i < args.len {
+        let flag = args[i]
+        i += 1
+        if flag == "--smoke" && !o.smoke { o.smoke = true; continue }
+        if flag == "--png" && !o.png { o.png = true; continue }
+        if i == args.len || args[i].is_empty() { return .None }
+        match flag {
+            "--profile" if o.profile.is_empty() => o.profile = args[i].clone()
+            "--open" if o.open.is_empty() => o.open = args[i].clone()
+            "--save" if o.save.is_empty() => o.save = args[i].clone()
+            _ => return .None
+        }
+        i += 1
+    }
+    if o.png && !o.smoke { return .None }
+    // The route generator uses fixed bindings. Playback may open a remap
+    // explicitly, but automated runs never read the user's default file.
+    if o.smoke && o.open.is_empty() && !o.profile.is_empty() { return .None }
+    if !o.smoke && o.profile.is_empty() { o.profile = "beacon-bay.fwam" }
+    .Some(move o)
+}
+
+priv fn error(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+    1
+}
+
+priv fn load_profile(mut p: bay.Session, path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.read_regular_bounded(path, actionmap.MAX_PROFILE) {
+        .Ok(bytes) => p.configure(bytes)
+        .Err(e) => e.kind == .NotFound
+    }
+}
+
+priv fn store_profile(mut p: bay.Session, path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    if !p.dirty() { return }
+    let ok = (try std.sys.Fs.write_atomic(path, p.settings())) is .Ok
+    if !ok { std.sys.Stdio.eprintln("Cannot save controls to $path. Changes last for this session.") }
+    p.stored(ok)
+}
+
+// A remap can create the profile during play. Compare resolved names even
+// when both files are absent, including the default profile and ./ aliases.
+priv fn can_save(o: Options) -> bool needs { std.sys.Fs } {
+    if o.save.is_empty() { return true }
+    if std.sys.Fs.exists(o.save) ?? true { return false }
+    let run = std.sys.Fs.resolve(o.save) ?? return false
+    if !o.profile.is_empty() {
+        let profile = std.sys.Fs.resolve(o.profile) ?? return false
+        if run == profile { return false }
+    }
+    // Also check the parent and write access without reserving the run name.
+    let .Ok(probe) = try std.sys.AtomicFile.create(o.save, 0o644) else { return false }
+    probe.abort()
+    true
+}
+
+// Close the complete recording before publishing it. A competing
+// writer after preflight keeps its file, even if it created a symlink.
+priv fn write_new(path: str, data: [u8]) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let .Ok(stage) = try std.sys.AtomicFile.create(path, 0o644) else { return false }
+    let (tmp, file) = std.sys.AtomicFile.into_parts(move stage)
+    defer {
+        if (try std.sys.Fs.remove_os(tmp)) is .Err(_) {
+            std.sys.Stdio.eprintln("Cannot remove temporary file ${tmp.display_safe()}")
+        }
+    }
+    let written = try std.sys.Fs.write_all(file, data)
+    let closed = try std.sys.Fs.close(move file)
+    if written is .Err(_) || closed is .Err(_) { return false }
+    let source = tmp.to_str() ?? return false
+    let options = std.sys.CopyOptions { overwrite: .FailIfExists }
+    let size = std.sys.Fs.copy_file_with(source, path, options) ?? return false
+    size == data.len
+}
+
+priv fn finish(p: bay.Session, o: Options, pixels: [u32]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if !o.save.is_empty() && !write_new(o.save, p.save()) {
+        return error("Cannot save the recording to ${o.save}. Choose a new file.")
+    }
+    if o.png {
+        let .Some(bytes) = draw.encode_png(bay.WIDTH, bay.HEIGHT, pixels) else { return 1 }
+        std.sys.Stdio.write_out(bytes) ?? return 1
+    } else if o.smoke {
+        std.sys.Stdio.write_out("Beacon Bay: ${p.end()} ticks, lights ${p.state().lit}\n") ?? return 1
+    }
+    0
+}
+
+priv fn present(mut p: bay.Session, mut pixels: [u32]) -> bool needs { desktop.Host } {
+    if !p.paint(mut pixels) || desktop.Host.present(pixels) != 0 { return false }
+    p.presented()
+    true
+}
+
+priv fn window(mut p: bay.Session, o: Options) -> u8
+    needs { desktop.Host, desktop.SDL, Controllers, Virtual, std.sys.Stdio, std.sys.Fs } {
+    if desktop.Host.open(c"Beacon Bay", bay.WIDTH, bay.HEIGHT) < 0 { return 1 }
+    defer desktop.Host.close()
+    let lib = desktop.SDL.load(c"libSDL2-2.0.so.0", 2)
+    if lib == 0 { return 1 }
+    defer { let _ = desktop.SDL.unload(lib) }
+    let .Some(d) = devices(lib) else { return error("Missing SDL2 input functions") }
+    defer close_pads(d)
+    let demo: Option<Demo> = .None
+    if o.smoke && o.open.is_empty() {
+        demo = attach(lib)
+        if demo is .None { return error("Cannot attach the virtual controller") }
+    }
+    let pixels = Vec.filled<u32>((bay.WIDTH*bay.HEIGHT).to_u64(), 0)
+    if !drain(mut d, mut p) || !p.advance(0) || !present(mut p, mut pixels) { return 1 }
+    let previous = desktop.Host.now()
+    let count = if demo is .Some(_) { 153u64 } else { p.end() }
+    let n = 0u64
+    loop {
+        if o.smoke && n == count { break }
+        if demo is .Some(device) && !script(device, n) { return error("SDL2 input injection failed") }
+        let before = p.state().tick
+        let running = drain(mut d, mut p)
+        if !o.smoke { store_profile(mut p, o.profile) }
+        if !running {
+            if o.smoke { return 1 }
+            break
+        }
+        let now = desktop.Host.now()
+        let ms = if o.smoke { if n%3 == 2 { 16u32 } else { 17 } } else { (now-previous).to_u32() }
+        previous = now
+        if !p.advance(ms) { return error("Cannot advance this run") }
+        if (d.redraw || p.state().tick != before) && !present(mut p, mut pixels) {
+            return error("Cannot draw this run")
+        }
+        if o.smoke {
+            if p.state().tick != before+1 { return error("Expected one tick at $n") }
+            n += 1
+        } else { desktop.Host.delay(8) }
+    }
+    if demo is .Some(_) && !p.state().won() { return error("Missed beacon at ${p.state().tick}, lights ${p.state().lit}") }
+    finish(p, o, pixels)
+}
+
+pub fn main() -> u8 {
+    provide { std.Unsafe } {
+        provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, desktop.Live, Controllers, Virtual } {
+            let args = std.os.args()
+            if args.len() == 2 && args[0] == "--verify" {
+                let bytes = std.sys.Fs.read_regular_bounded(args[1], bay.MAX_BYTES) ?? return error("Cannot read recording")
+                let .Some(n) = bay.verify(bytes) else { return error("Invalid Beacon Bay recording") }
+                std.sys.Stdio.write_out("Verified all boundaries 0..${n}\n") ?? return 1
+                return 0
+            }
+            let .Some(o) = parse(args) else {
+                return error("usage: bayplay [--profile FILE] [--open RUN] [--save NEW] [--smoke [--png]] | --verify RUN")
+            }
+            if !can_save(o) {
+                return error("Cannot use --save ${o.save}. Choose a new writable path separate from the controls file.")
+            }
+            let .Some(p) = bay.Session.new() else { return 1 }
+            if !o.profile.is_empty() && !load_profile(mut p, o.profile) {
+                return error("Cannot load ${o.profile}. Keep it and use --profile with a new path.")
+            }
+            if !o.open.is_empty() {
+                let bytes = std.sys.Fs.read_regular_bounded(o.open, bay.MAX_BYTES) ?? return error("Cannot read recording")
+                if !p.open(bytes) { return error("Invalid Beacon Bay recording") }
+            }
+            return window(mut p, o)
+        }
+    }
+}

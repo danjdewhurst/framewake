@@ -1,0 +1,184 @@
+namespace actionmap
+
+@derive(Copy, Eq)
+pub enum Device { Key, Pointer, Touch, Pad }
+
+/// The action is an index into the game's ordered list of digital names.
+/// Codes are local to each device class. Slots identify live instances only.
+@derive(Copy, Eq)
+pub struct Button {
+    pub device: Device
+    pub code: i32
+    pub action: u64
+}
+
+/// Digital actions override a stick on this axis. Opposite actions cancel.
+pub struct Axis {
+    pub name: str
+    pub negative: u64
+    pub positive: u64
+}
+
+@derive(Copy, Eq)
+pub struct Response {
+    pub dead_zone: i32 = 15
+    pub sensitivity: i32 = 100
+    pub right_stick: bool = false
+}
+
+priv fn valid_response(r: Response) -> bool {
+    r.dead_zone >= 0 && r.dead_zone <= 95 && r.sensitivity >= 25 && r.sensitivity <= 200
+}
+
+/// Both input and output use thousandths of full travel. Remove the
+/// inclusive dead zone, restore the remaining range, apply gain, round once.
+pub fn Response.scale(r: Response, raw: i32) -> i32 {
+    if !valid_response(r) { return 0 }
+    let magnitude = std.i32.abs(std.num.clamp(raw, -1000, 1000))
+    let dead = r.dead_zone * 10
+    if magnitude <= dead { return 0 }
+    let range = (1000 - dead) * 100
+    let value = std.num.min(1000, ((magnitude - dead) * 1000 * r.sensitivity + range / 2) / range)
+    if raw < 0 { -value } else { value }
+}
+
+/// The entire resolved input for a 2D tick. No device IDs or settings.
+@derive(Copy, Eq)
+pub struct Sample {
+    pub buttons: framewake.ActionFrame = framewake.ActionFrame {}
+    pub x: i32 = 0
+    pub y: i32 = 0
+}
+
+pub const SLOTS: u64 = 8
+
+pub struct Controls {
+    priv schema: u32
+    priv names: Vec<str>
+    priv horizontal: Axis
+    priv vertical: Axis
+    priv rows: Vec<Button>
+    priv bindings: Vec<framewake.Binding>
+    priv owners: Vec<u64>
+    priv actions: framewake.Actions = framewake.Actions.new()
+    priv x: [i32; 8] = [0i32; 8]
+    priv y: [i32; 8] = [0i32; 8]
+    priv response: Response = Response {}
+}
+
+priv fn valid_axis(a: Axis, names: [str]) -> bool {
+    !a.name.is_empty() && a.negative < names.len && a.positive < names.len && a.negative != a.positive
+}
+
+priv fn binding_index(rows: [Button], device: Device, code: i32) -> Option<u64> {
+    for i in 0u64..rows.len {
+        if rows[i].device == device && rows[i].code == code { return .Some(i) }
+    }
+    .None
+}
+
+/// Change the schema when changing action order, row meaning or host codes.
+/// Use one row per physical button. Multiple rows can drive one action.
+pub fn Controls.new(schema: u32, names: [str], rows: [Button], move horizontal: Axis,
+                    move vertical: Axis) -> Option<Controls> {
+    if names.len > 64 || rows.len > 64 || !valid_axis(horizontal, names) ||
+        !valid_axis(vertical, names) || horizontal.name == vertical.name { return .None }
+    for i in 0u64..names.len {
+        if names[i].is_empty() || names[i] == horizontal.name || names[i] == vertical.name { return .None }
+        for j in 0u64..i { if names[i] == names[j] { return .None } }
+    }
+    let bindings: Vec<framewake.Binding> = Vec.with_capacity(rows.len)
+    for i in 0u64..rows.len {
+        let row = rows[i]
+        if row.action >= names.len || row.code < 0 ||
+            binding_index(rows[..i], row.device, row.code) is .Some(_) { return .None }
+        // Actions uses positive, unique source IDs. They identify stable rows,
+        // so two devices can use the same physical code without aliasing.
+        bindings.push(framewake.Binding { source: i.to_i32()+1, mask: 1u64 << row.action })
+    }
+    .Some(Controls {
+        schema, names: names.to_vec(), horizontal: move horizontal, vertical: move vertical,
+        rows: rows.to_vec(), bindings: move bindings, owners: Vec.filled<u64>(rows.len, 0)
+    })
+}
+
+pub fn Controls.rows(c: Controls) -> [Button] { c.rows.view_of() }
+pub fn Controls.names(c: Controls) -> [str] { c.names.view_of() }
+pub fn Controls.response(c: Controls) -> Response { c.response }
+
+pub fn Controls.mask(c: Controls, name: str) -> Option<u64> {
+    for i in 0u64..c.names.len() { if c.names[i] == name { return .Some(1u64 << i) } }
+    .None
+}
+
+pub fn Controls.axis_value(c: Controls, s: Sample, name: str) -> Option<i32> {
+    if name == c.horizontal.name { return .Some(s.x) }
+    if name == c.vertical.name { return .Some(s.y) }
+    .None
+}
+
+/// Forget all held sources and unconsumed edges. Use on focus loss.
+pub fn Controls.reset(mut c: Controls) {
+    c.actions.reset()
+    std.slice.fill(mut c.owners, 0)
+    c.x = [0i32; 8]
+    c.y = [0i32; 8]
+}
+
+priv fn edge(mut c: Controls, i: u64, slot: u64, down: bool) {
+    let bit = 1u64 << slot
+    let old = c.owners[i]
+    if ((old & bit) != 0) == down { return }
+    c.owners[i] = old ^ bit
+    if old == 0 || c.owners[i] == 0 {
+        c.actions.event(c.bindings, i.to_i32()+1, down)
+    }
+}
+
+pub fn Controls.button(mut c: Controls, device: Device, slot: u64, code: i32, down: bool) -> bool {
+    if slot >= SLOTS { return false }
+    let .Some(i) = binding_index(c.rows, device, code) else { return false }
+    edge(mut c, i, slot, down)
+    true
+}
+
+/// Axes 0/1 are left stick X/Y, 2/3 right stick X/Y. Positive Y is down.
+/// Return true for meaningful activity on the selected stick, for prompts.
+pub fn Controls.stick(mut c: Controls, slot: u64, axis: i32, raw: i32) -> bool {
+    if slot >= SLOTS || axis < 0 || axis > 3 || (axis >= 2) != c.response.right_stick { return false }
+    let scaled = c.response.scale(raw)
+    if axis % 2 == 0 { c.x[slot] = scaled } else { c.y[slot] = scaled }
+    scaled != 0
+}
+
+/// Disconnect only this instance. A different pad, key or contact may
+/// still hold the same action. Keep any tap that arrived before removal.
+pub fn Controls.disconnect(mut c: Controls, device: Device, slot: u64) {
+    if slot >= SLOTS { return }
+    for i in 0u64..c.rows.len() {
+        if c.rows[i].device == device { edge(mut c, i, slot, false) }
+    }
+    if device == .Pad { c.x[slot] = 0; c.y[slot] = 0 }
+}
+
+// Choose the largest magnitude on each axis. Equal opposing sticks cancel
+// independently of the order in which the host discovered its controllers.
+priv fn resolve(a: Axis, buttons: u64, analog: [i32]) -> i32 {
+    let neg = (buttons & (1u64 << a.negative)) != 0
+    let pos = (buttons & (1u64 << a.positive)) != 0
+    if neg && pos { return 0 }
+    if neg { return -1000 }
+    if pos { return 1000 }
+    let lo = 0i32
+    let hi = 0i32
+    for v in analog { lo = std.num.min(lo, v); hi = std.num.max(hi, v) }
+    if -lo == hi { 0 } else if -lo > hi { lo } else { hi }
+}
+
+pub fn Controls.consume(mut c: Controls) -> Sample {
+    let buttons = c.actions.consume()
+    let active = buttons.held | buttons.pressed
+    Sample {
+        buttons, x: resolve(c.horizontal, active, c.x), y: resolve(c.vertical, active, c.y)
+    }
+}

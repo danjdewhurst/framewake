@@ -1,0 +1,5 @@
+Package {
+    name: "actionmap"
+    deps: [Dep { name: "framewake" }]
+    caps: []
+}

@@ -1,0 +1,67 @@
+namespace actionmap
+
+@derive(Copy, Eq)
+pub enum Change { Invalid, Conflict { row: u64 }, Applied }
+
+/// Refuse a conflict unless the player confirmed a swap. A rejection
+/// preserves held sources and pending edges as well as the row table.
+pub fn Controls.rebind(mut c: Controls, row: u64, code: i32, swap: bool) -> Change {
+    if row >= c.rows.len() || code < 0 { return .Invalid }
+    if c.rows[row].code == code { return .Applied }
+    if binding_index(c.rows, c.rows[row].device, code) is .Some(other) {
+        if !swap { return .Conflict { row: other } }
+        c.rows[other].code = c.rows[row].code
+    }
+    c.rows[row].code = code
+    c.reset()
+    .Applied
+}
+
+pub fn Controls.tune(mut c: Controls, response: Response) -> bool {
+    if !valid_response(response) { return false }
+    c.response = response
+    c.reset()
+    true
+}
+
+pub const MAX_PROFILE: u64 = 16 + 64 * 4
+
+/// FWAM v1. The game supplies the fixed layout. Persist only the chosen
+/// codes, stick and response. Device instance IDs belong to the host.
+pub fn Controls.save(c: Controls) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(16 + c.rows.len()*4)
+    out.append_copy(b"FWAM")
+    out.push_u32_le(1)
+    out.push_u32_le(c.schema)
+    out.push(c.response.dead_zone.to_u8())
+    out.push(c.response.sensitivity.to_u8())
+    out.push(if c.response.right_stick { 1 } else { 0 })
+    out.push(c.rows.len().to_u8())
+    for row in c.rows { out.push_u32_le(row.code.to_u32()) }
+    move out
+}
+
+/// The same host policy used during capture must accept every saved code.
+/// Validate the entire candidate, including collisions, before publication.
+pub fn Controls.load(mut c: Controls, data: [u8], allowed: (Device, i32) -> bool) -> bool {
+    if data.len != 16 + 4*c.rows.len() || data[..4] != b"FWAM" ||
+        std.bytes.load_u32_le(data, 4) != 1 || std.bytes.load_u32_le(data, 8) != c.schema ||
+        data[14] > 1 || data[15].to_u64() != c.rows.len() { return false }
+    let r = Response {
+        dead_zone: data[12].to_i32(), sensitivity: data[13].to_i32(), right_stick: data[14] == 1
+    }
+    if !valid_response(r) { return false }
+    let rows = c.rows.clone()
+    for i in 0u64..rows.len() {
+        let code = std.bytes.load_u32_le(data, 16+i*4).to_i32()
+        let device = rows[i].device
+        if code < 0 || !allowed(device, code) || binding_index(rows[..i], device, code) is .Some(_) {
+            return false
+        }
+        rows[i].code = code
+    }
+    c.rows = move rows
+    c.response = r
+    c.reset()
+    true
+}

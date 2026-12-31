@@ -1,0 +1,158 @@
+namespace bay
+
+pub fn Session.hotplug(mut p: Session, slot: u64, connected: bool) {
+    if slot >= actionmap.SLOTS { return }
+    let bit = 1u64 << slot
+    if ((p.pads & bit) != 0) == connected { return }
+    p.pads ^= bit
+    if connected { return }
+    p.controls.disconnect(.Pad, slot)
+    for i in slot*4..slot*4+4 {
+        p.sticks[i] = 0
+        p.gated &= (std.u64.MAX ^ (1u64 << i))
+    }
+    if p.pads == 0 {
+        if p.device == .Pad { p.device = .Key }
+        if p.panel == .Listen && p.editing == .Pad { p.panel = .Settings }
+    }
+}
+
+// Allow 5% drift when re-arming after a pause, even at zero dead zone.
+// Only the gate uses this floor. Gameplay still applies the full response.
+priv fn centered_stick(p: Session, raw: i32) -> bool {
+    let centre = if p.panel == .Play { std.num.max(50, p.controls.response().dead_zone * 10) } else { 300 }
+    std.i32.abs(raw) <= centre
+}
+
+pub fn Session.axis(mut p: Session, slot: u64, axis: i32, value: i32) {
+    if slot >= actionmap.SLOTS || axis < 0 || axis > 3 || p.pads & (1u64 << slot) == 0 { return }
+    let index = slot*4+axis.to_u64()
+    let raw = std.num.clamp(value, -1000, 1000)
+    let previous = p.sticks[index]
+    p.sticks[index] = raw
+    let bit = 1u64 << index
+    if !p.focused || p.refresh_settings || p.gated & bit != 0 {
+        if centered_stick(p, raw) { p.gated &= (std.u64.MAX ^ bit) }
+        else { p.gated |= bit }
+        return
+    }
+    if p.panel != .Play {
+        if p.panel == .Listen || axis > 1 || std.i32.abs(raw) < 650 ||
+            std.i32.abs(previous) >= 650 { return }
+        // One movement per deflection, even when analog values jitter.
+        p.gated |= bit
+        p.device = .Pad
+        if axis == 0 { navigate(mut p, if raw < 0 { .Less } else { .More }) }
+        else { navigate(mut p, if raw < 0 { .Prev } else { .Next }) }
+    } else if !p.watching && !ended(p) && p.controls.stick(slot, axis, raw) {
+        p.started = true
+        p.device = .Pad
+    }
+}
+
+/// Send ordered keyboard scancodes or standard gamepad button edges.
+/// Only a fresh down can navigate. The hosts discard auto-repeats.
+pub fn Session.button(mut p: Session, d: actionmap.Device, slot: u64, code: i32, down: bool) {
+    if !p.focused || p.refresh_settings || slot >= actionmap.SLOTS || (d != .Pad && d != .Key) ||
+        (d == .Pad && p.pads & (1u64 << slot) == 0) { return }
+    let menu_key = (d == .Key && (code == 40 || code == 41)) || (d == .Pad && code == 9)
+    if p.panel != .Play || menu_key {
+        if !down { return }
+        p.device = d
+        if p.panel == .Listen {
+            if menu_key { navigate(mut p, .Back) }
+            else if d == p.editing { capture(mut p, code, false) }
+            else if nav(d, code) == .Back { navigate(mut p, .Back) }
+            return
+        }
+        navigate(mut p, nav(d, code))
+    } else if !p.watching && !ended(p) && p.controls.button(d, slot, code, down) && down {
+        p.device = d
+        p.started = true
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Contact { Down, Move, Up }
+
+@derive(Copy)
+priv struct Box { x: i32, y: i32, w: i32, h: i32 }
+
+priv fn inside(rect: Box, x: i32, y: i32) -> bool {
+    x >= rect.x && x < rect.x+rect.w && y >= rect.y && y < rect.y+rect.h
+}
+
+// Paint and hit-testing share the same logical coordinates at every scale.
+priv fn pad(i: i32) -> Box {
+    Box { x: 10+i*64, y: 277, w: if i < 4 { 59 } else { 84 }, h: 62 }
+}
+
+priv fn toolbar(i: i32) -> Box { Box { x: 10+i*115, y: 346, w: 110, h: 38 } }
+priv fn option(i: i32) -> Box { Box { x: 48, y: 105+i*45, w: 264, h: 39 } }
+priv fn field(i: i32) -> Box { Box { x: 12, y: 37+i*30, w: 336, h: 28 } }
+priv fn answer(i: i32) -> Box { Box { x: 28+i*156, y: 217, w: 148, h: 40 } }
+
+priv fn zone(x: i32, y: i32) -> i32 {
+    for i in 0i32..5 { if inside(pad(i), x, y) { return i } }
+    -1
+}
+
+priv fn click(mut p: Session, d: actionmap.Device, x: i32, y: i32) {
+    p.device = d
+    match p.panel {
+        .Play => {
+            for i in 0i32..3 {
+                if inside(toolbar(i), x, y) { menu(mut p, i+1); return }
+            }
+        }
+        .Menu => {
+            for i in 0i32..4 {
+                if inside(option(i), x, y) { menu(mut p, i); return }
+            }
+        }
+        .Settings => {
+            for i in 0i32..11 {
+                if inside(field(i), x, y) {
+                    p.cursor = i
+                    edit(mut p, if x < 255 { -1 } else { 1 })
+                    return
+                }
+            }
+        }
+        .Listen => {
+            let code = zone(x, y)
+            if code >= 0 && (p.editing == .Pointer || p.editing == .Touch) {
+                capture(mut p, code, false)
+            } else if inside(answer(0), x, y) { navigate(mut p, .Back) }
+        }
+        .Swap | .Defaults | .Restart => {
+            if inside(answer(0), x, y) { navigate(mut p, .Back) }
+            if inside(answer(1), x, y) { navigate(mut p, .Accept) }
+        }
+    }
+}
+
+/// Capture each press by instance, not by its final pixel. Releasing
+/// outside the canvas or cancelling one contact cannot strand another.
+pub fn Session.contact(mut p: Session, d: actionmap.Device, slot: u64, phase: Contact, x: i32, y: i32) {
+    if !p.focused || p.refresh_settings || slot >= actionmap.SLOTS || (d != .Pointer && d != .Touch) { return }
+    let index = if d == .Touch { slot+actionmap.SLOTS } else { slot }
+    let prior = p.contacts[index]
+    if phase != .Down && prior == -1 { return }
+    if phase == .Down && prior != -1 { return }
+    let code = if phase == .Up { -1 } else { zone(x, y) }
+    if phase == .Down && (p.panel != .Play || code == -1) {
+        click(mut p, d, x, y)
+        return
+    }
+    // A press can win the game or outlast the clock. Its release still
+    // frees the slot for the toolbar without changing the final tick.
+    if phase != .Up && (p.watching || ended(p)) { return }
+    if prior >= 0 && prior != code { let _ = p.controls.button(d, slot, prior, false) }
+    if code >= 0 && prior != code && p.controls.button(d, slot, code, true) {
+        p.device = d
+        p.started = true
+    }
+    // -2 is an active drag between buttons. -1 is a released contact.
+    p.contacts[index] = if phase != .Up && code < 0 { -2 } else { code }
+}

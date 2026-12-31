@@ -1,0 +1,184 @@
+namespace bay
+
+// Arrow scancodes and Space, standard Gamepad d-pad and south button,
+// then five on-screen zones for each pointing device. Row order is part
+// of the game schema. Instance IDs never enter the profile.
+priv fn defaults() -> Option<actionmap.Controls> {
+    let keys = [80i32, 79, 82, 81, 44]
+    let pad = [14i32, 15, 12, 13, 0]
+    let rows: Vec<actionmap.Button> = []
+    for device in [actionmap.Device.Key, .Pad, .Pointer, .Touch] {
+        for action in 0u64..5 {
+            let code = match device {
+                .Key => keys[action], .Pad => pad[action], _ => action.to_i32()
+            }
+            rows.push(actionmap.Button { device, code, action })
+        }
+    }
+    actionmap.Controls.new(0x42415901, ["Left", "Right", "Up", "Down", "Signal"], rows,
+        actionmap.Axis { name: "Sail X", negative: 0, positive: 1 },
+        actionmap.Axis { name: "Sail Y", negative: 2, positive: 3 })
+}
+
+priv fn supported(device: actionmap.Device, code: i32) -> bool {
+    match device {
+        .Key => (code >= 4 && code <= 29) || code == 44 || (code >= 79 && code <= 82)
+        .Pad => (code >= 0 && code <= 5) || (code >= 12 && code <= 15)
+        .Pointer | .Touch => code >= 0 && code < 5
+    }
+}
+
+priv fn group(d: actionmap.Device) -> u64 {
+    match d { .Key => 0, .Pad => 1, .Pointer => 2, .Touch => 3 }
+}
+
+priv fn device_name(d: actionmap.Device) -> str {
+    match d { .Key => "Keyboard", .Pad => "Gamepad", .Pointer => "Mouse", .Touch => "Touch" }
+}
+
+priv fn label(d: actionmap.Device, code: i32) -> str {
+    match d {
+        .Key => match code {
+            80 => "Left", 79 => "Right", 82 => "Up", 81 => "Down", 44 => "Space",
+            _ => {
+                if code < 4 || code > 29 { return "?" }
+                let i = (code-4).to_u64()
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i..i+1].clone()
+            }
+        }
+        .Pad => match code {
+            0 => "A", 1 => "B", 2 => "X", 3 => "Y", 4 => "LB", 5 => "RB",
+            12 => "D-up", 13 => "D-down", 14 => "D-left", 15 => "D-right", _ => "?"
+        }
+        .Pointer | .Touch => "Zone ${code+1}"
+    }
+}
+
+priv fn binding(p: Session, d: actionmap.Device, action: u64) -> i32 {
+    p.controls.rows()[group(d)*5+action].code
+}
+
+priv fn selected(p: Session) -> u64 { group(p.editing)*5+(p.cursor-1).to_u64() }
+
+priv fn confirmation(panel: Panel) -> bool {
+    panel == .Swap || panel == .Defaults || panel == .Restart
+}
+
+priv fn ask(mut p: Session, panel: Panel) {
+    p.panel = panel
+    p.confirmation_shown = false
+}
+
+/// Call after the host presents the current frame. Presses queued with
+/// the one that opened a dialog cannot accept it, even on another device.
+pub fn Session.presented(mut p: Session) {
+    p.refresh_settings = false
+    p.confirmation_shown = p.focused && confirmation(p.panel)
+}
+
+priv fn capture(mut p: Session, code: i32, swap: bool) {
+    if !supported(p.editing, code) { return }
+    let row = selected(p)
+    match p.controls.rebind(row, code, swap) {
+        .Invalid => {}
+        .Conflict { row: other } => { p.pending = code; p.clash = other; ask(mut p, .Swap) }
+        .Applied => { p.panel = .Settings; p.dirty = true }
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Nav { Prev, Next, Less, More, Accept, Back, None }
+
+// Keep navigation stable when a player changes a gameplay binding.
+priv fn nav(d: actionmap.Device, code: i32) -> Nav {
+    if d == .Pad {
+        return match code {
+            12 => .Prev, 13 => .Next, 14 => .Less, 15 => .More,
+            0 => .Accept, 1 | 9 => .Back, _ => .None
+        }
+    }
+    match code {
+        82 => .Prev, 81 => .Next, 80 => .Less, 79 => .More,
+        40 | 44 => .Accept, 41 => .Back, _ => .None
+    }
+}
+
+priv fn menu(mut p: Session, row: i32) {
+    match row {
+        0 => p.panel = .Play
+        1 => {
+            p.editing = p.device
+            p.panel = .Settings
+            p.cursor = 0
+        }
+        2 => {
+            if p.watching { back_to_live(mut p) }
+            else if p.end() > 0 { watch(mut p) }
+            else { return }
+        }
+        3 => {
+            if p.watching { watch(mut p) }
+            else { ask(mut p, .Restart) }
+        }
+        _ => {}
+    }
+    neutral(mut p)
+}
+
+priv fn edit(mut p: Session, dir: i32) {
+    if p.cursor == 0 {
+        let all = [actionmap.Device.Key, .Pad, .Pointer, .Touch]
+        let i = group(p.editing).to_i32()
+        p.editing = all[((i+dir+4)%4).to_u64()]
+    } else if p.cursor <= 5 {
+        p.panel = .Listen
+    } else if p.cursor <= 8 {
+        let r = p.controls.response()
+        if p.cursor == 6 { r.right_stick = !r.right_stick }
+        if p.cursor == 7 { r.dead_zone = std.num.clamp(r.dead_zone+5*dir, 0, 95) }
+        if p.cursor == 8 { r.sensitivity = std.num.clamp(r.sensitivity+25*dir, 25, 200) }
+        if p.controls.tune(r) { p.dirty = true }
+    } else if p.cursor == 9 { ask(mut p, .Defaults) }
+    else { menu(mut p, 0) }
+}
+
+priv fn navigate(mut p: Session, op: Nav) {
+    if op == .None { return }
+    if p.panel == .Play {
+        p.panel = .Menu
+        p.cursor = 0
+        neutral(mut p)
+        return
+    }
+    if p.panel == .Listen || confirmation(p.panel) {
+        if op == .Back {
+            if p.panel == .Restart { p.panel = .Menu; p.cursor = 3 }
+            else { p.panel = .Settings }
+        } else if op == .Accept && p.confirmation_shown {
+            if p.panel == .Swap { capture(mut p, p.pending, true) }
+            else if p.panel == .Restart { restart(mut p) }
+            else if p.panel == .Defaults {
+                let .Some(fresh) = defaults() else { return }
+                p.controls = move fresh
+                p.dirty = true
+                p.panel = .Settings
+            }
+        }
+        return
+    }
+    if op == .Back { menu(mut p, 0); return }
+    let n = if p.panel == .Menu { 4 } else { 11 }
+    if op == .Prev || op == .Next {
+        let delta = if op == .Prev { n-1 } else { 1 }
+        p.cursor = (p.cursor+delta)%n
+        if p.panel == .Menu && p.cursor == 2 && !p.watching && p.end() == 0 {
+            p.cursor = (p.cursor+delta)%n
+        }
+        return
+    }
+    if p.panel == .Menu {
+        if op == .Accept { menu(mut p, p.cursor) }
+    } else if op == .Accept || p.cursor == 0 || (p.cursor >= 6 && p.cursor <= 8) {
+        edit(mut p, if op == .Less { -1 } else { 1 })
+    }
+}
