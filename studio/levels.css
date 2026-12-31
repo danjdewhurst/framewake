@@ -2,7 +2,10 @@
 @media (max-width: 1180px) { #browseLevels { display: none } }
 @media (min-width: 1181px) { #menuLevels { display: none } }
 @media (min-width: 1101px) and (max-width: 1180px) { #files #menuProjects + hr { display: block } }
-@media (min-width: 1181px) and (max-width: 1270px) { #name { max-width: 17vw } }
+/* Let the project title truncate before the buttons for opening files shrink. */
+.top .dropdown:has(> #projectMenu) { min-width: 0 }
+#projectMenu { max-width: 100% }
+.top .file, #browseLevels, #browseProjects, #projectMenu svg, #unsaved { flex: none }
 html:has(#levelDesk[open]) { overflow: hidden }
 #levelDesk {
     --gap: clamp(12px,1.25vw,21px);

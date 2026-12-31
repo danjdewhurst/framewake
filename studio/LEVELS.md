@@ -102,4 +102,5 @@ To compare an earlier local Studio build, keep its HTML separately and run `node
 | Scene builder entry | Before | After |
 | --- | --- | --- |
 | Desktop toolbar, 1440 × 900 | [Before](../docs/studio-levels-editor-before.png) | [After](../docs/studio-levels-editor-after.png) |
+| Long project name, 691 × 600 | [Before](../docs/studio-levels-compact-before.png) | [After](../docs/studio-levels-compact-after.png) |
 | Phone menu, 390 × 844 | [Before](../docs/studio-levels-menu-before.png) | [After](../docs/studio-levels-menu-after.png) |

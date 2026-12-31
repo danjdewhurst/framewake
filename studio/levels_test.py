@@ -110,6 +110,32 @@ def change(page, key, value):
     field.press("Enter")
 
 
+def project_toolbar(page):
+    page.click("#projectMenu")
+    page.click("#rename")
+    page.fill("#nameInput","Moonlit ruins and the sunken orchard")
+    page.press("#nameInput","Enter")
+    expect(page.locator("#unsaved")).to_be_visible()
+    for width in [320,691,800,930,1101,1181,1271,1440]:
+        page.set_viewport_size({"width":width,"height":600})
+        for button in page.locator('body > header .file, #browseLevels:visible, #browseProjects:visible').all():
+            assert button.evaluate("""n=>{
+                const r = n.getBoundingClientRect()
+                return r.width >= 30 && n.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+            }"""), (width,button.get_attribute("id"))
+        if width == 691:
+            assert page.locator("#unsaved").bounding_box()["width"] == 6
+            capture(page,"After-compact")
+            with page.expect_file_chooser() as picker:
+                page.click("#open")
+            picker.value.set_files([])
+            assert json.loads(download(page,"#save"))
+    page.set_viewport_size({"width":1440,"height":900})
+    page.reload()
+    expect(page.locator("#tick")).to_have_value("38")
+    expect(page.locator("#unsaved")).to_be_hidden()
+
+
 def lazy_load(page):
     # Two rapid requests share one module. Only the last request may open
     # its dialog, even if the first request started compiling the module.
@@ -534,6 +560,7 @@ def main():
                 if t:
                     touch(page,width,height)
                 else:
+                    project_toolbar(page)
                     lazy_load(page)
                     original = author(page)
                     saves(page,errors)
