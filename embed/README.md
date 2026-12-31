@@ -25,7 +25,10 @@ A or B. Each **Source** link opens a local copy of that game's Blood
 code. **Open file** accepts a Mote or Crossing project recording
 (`.fwrn`) or a saved trial (`.fwtrial`). The catalogue shows the trial
 side for that extension. A failed replacement leaves the active player
-in place. File contents stay in this browser.
+in place. Pending players stay hidden and cannot receive input. A slow
+load leaves focus on a newer selection. If WebGL 2 is unavailable at
+startup, choose **Load Mote in 2D** in the [empty slot](unavailable-after.png).
+File contents stay in this browser.
 
 Choose **Compare a jump**. Both pictures show boundary 30.
 The courier is at Y 177 on the left and 190 on the right. Open
@@ -89,9 +92,12 @@ pending mount per container. A second mount can use any other container.
 | `player.dispose()` | Stop playback and release listeners, observer, session, GPU resources and the owned child. Repeated disposal is safe. Other operations then throw. |
 
 A context loss pauses only that 3D viewer. Recovery redraws the recorded
-boundary from its retained CPU state. Playback stays paused. The orbit
+boundary from its retained CPU state, even if a frame was due before
+the loss event arrived. Playback stays paused. The orbit
 and the display size never change the recording. Dispose a viewer before
-removing its host from a long-lived page.
+removing its host from a long-lived page. The player keeps handled canvas
+shortcuts and native control keys from bubbling to the page. If the
+site intercepts keys during capture, exclude the player in that handler.
 
 ## Compare one boundary
 
@@ -146,8 +152,11 @@ passes. Browser compositing and display were outside the interval.
 
 | Scene | Standalone | Embedded |
 | --- | ---: | ---: |
-| Gantry | 3.95 | 3.84 |
-| Blood Rush | 8.05 | 8.78 |
+| Gantry | 3.03 | 2.94 |
+| Blood Rush | 6.52 | 6.73 |
 
-Software rendering varied with host load. These numbers cover a single
-viewer. Test the intended number and size of viewers on the target GPU.
+Each row measures one viewer. With both embedded viewers in the same
+document, the median for one pair of seeks, draws and readbacks was
+8.99 ms. The paired test alternated which viewer went first and checked
+the same 12 images against Lookout. Software rendering varied with host
+load. Test the intended number and size of viewers on the target GPU.

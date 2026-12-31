@@ -61,6 +61,30 @@ def isolated(page):
     page.keyboard.press("ArrowRight")
     page.keyboard.press("Space")
     assert page.evaluate("!a.state.playing && a.state.tick === 120")
+    # A delegated host shortcut sees a retargeted shadow host. Keep native
+    # slider and button defaults, including Tab into the second player.
+    page.evaluate("""() => {
+        window.stolen = []
+        const shortcuts = e => {
+            if (["ArrowRight","Enter"," "].includes(e.key)) {
+                stolen.push(e.key)
+                e.preventDefault()
+            }
+        }
+        document.addEventListener("keydown",shortcuts)
+        document.addEventListener("keyup",shortcuts)
+    }""")
+    page.locator("#first input").focus()
+    page.keyboard.press("ArrowRight")
+    page.locator("#first .next").focus()
+    page.keyboard.press("Enter")
+    page.keyboard.press("Space")
+    assert page.evaluate("[stolen,a.state.tick,b.state.tick]") == [[], 123, 150]
+    page.keyboard.press("Tab")
+    expect(page.locator("#first input")).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(page.locator("#second canvas")).to_be_focused()
+    page.evaluate("a.seek(120)")
     page.evaluate("() => { window.beforeLoss = photo(); gpu.loseContext() }")
     page.wait_for_function("a.state.lost && !a.state.playing")
     page.evaluate("() => { b.seek(151); gpu.restoreContext() }")
@@ -170,6 +194,83 @@ def catalogue(page):
     print("Catalogue, replacement, search, source links, keyboard, touch and 320–1440 px layout passed.")
 
 
+def hold(page, nth):
+    page.evaluate("""n => {
+        const instantiate = WebAssembly.instantiate
+        const gate = Promise.withResolvers()
+        window.finishLoad = gate.resolve
+        WebAssembly.instantiate = async (...args) => {
+            if (--n === 0) {
+                WebAssembly.instantiate = instantiate
+                await gate.promise
+            }
+            return instantiate(...args)
+        }
+    }""", nth)
+
+
+def delayed(page):
+    page.goto((SITE / "index.html").as_uri())
+    expect(page.locator("article img")).to_have_count(4)
+    page.get_by_label("Load Mote in A").click()
+    expect(page.locator("#a h2")).to_have_text("Mote")
+    hold(page, 2)
+    page.click("#jump")
+    expect(page.locator("#a .pending framewake-player")).to_have_count(1)
+    snap(page, "pending")
+    pending = page.locator("#a .pending").evaluate("""node => {
+        const child = node.querySelector("framewake-player")
+        return [node.inert,getComputedStyle(child).visibility,getComputedStyle(child).pointerEvents]
+    }""")
+    assert pending == [True, "hidden", "none"]
+    page.locator("#a .screen > div:not(.pending) .prev").click()
+    expect(page.locator("#a .screen > div:not(.pending) output b")).to_have_text("71")
+    page.evaluate("finishLoad()")
+    expect(page.locator("#difference")).to_contain_text("A 177  /  B 190")
+    hold(page, 1)
+    page.get_by_label("Load Mote in A").click()
+    expect(page.locator("#a .pending")).to_have_count(1)
+    search = page.get_by_role("searchbox")
+    search.fill("pond")
+    page.evaluate("finishLoad()")
+    expect(page.locator("#a h2")).to_have_text("Mote")
+    expect(search).to_be_focused()
+    search.clear()
+    hold(page, 1)
+    page.get_by_label("Load Gantry in A").click()
+    expect(page.locator("#a .pending")).to_have_count(1)
+    page.get_by_label("Load Mote in B").click()
+    expect(page.locator("#b canvas")).to_be_focused()
+    page.evaluate("finishLoad()")
+    expect(page.locator("#a h2")).to_have_text("Gantry")
+    expect(page.locator("#b canvas")).to_be_focused()
+    print("Paired replacements stayed hidden and later navigation kept focus.")
+
+
+def unavailable(page):
+    page.add_init_script("""{
+        const get = HTMLCanvasElement.prototype.getContext
+        HTMLCanvasElement.prototype.getContext = function(type,...args) {
+            return type === "webgl2" ? null : get.call(this,type,...args)
+        }
+    }""")
+    page.goto((SITE / "index.html").as_uri())
+    expect(page.locator("article img")).to_have_count(2)
+    expect(page.locator("#b")).not_to_have_attribute("aria-busy","true")
+    page.get_by_label("Load Mote in A").click()
+    expect(page.locator("#a h2")).to_have_text("Mote")
+    snap(page, "unavailable")
+    expect(page.locator("#b h2")).to_have_text("Unavailable")
+    expect(page.locator("#b .unavailable")).to_contain_text("requires WebGL 2")
+    page.set_viewport_size({"width": 320, "height": 800})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.get_by_role("button", name="Load Mote in 2D").tap()
+    expect(page.locator("#b h2")).to_have_text("Mote")
+    expect(page.locator("#b .unavailable")).to_have_count(0)
+    expect(page.locator("#difference")).to_contain_text("match at tick 72")
+    print("A failed 3D mount retained its 2D alternative through a peer edit.")
+
+
 def projects(page):
     page.goto(ORIGIN)
     adapter = (HERE.parent / "studio/project_engine.mjs").read_text()
@@ -245,6 +346,7 @@ def scenes(page):
     reference = page.context.new_page()
     reference.goto((SITE / "lookout.html").as_uri())
     page.goto(ORIGIN)
+    sequences, references = [], []
     for game, source, ticks in [(1, "gantry", [0, 455, 1286, 1, 632, 1078]),
                                 (2, "blood-rush", [0, 144, 409, 1, 208, 298])]:
         reference.select_option("#game", str(game))
@@ -255,6 +357,8 @@ def scenes(page):
         original = reference.evaluate(sample, [ticks, False, True])
         actual = page.evaluate(sample, [ticks, True, True])
         assert len(set(original)) > 2 and actual == original, source
+        sequences.append(ticks)
+        references.append(original)
         if game == 1:
             print(reference.evaluate("""() => {
                 const gl = document.querySelector("canvas").getContext("webgl2")
@@ -272,6 +376,37 @@ def scenes(page):
               *(round(median(series), 3) for series in costs))
         page.evaluate("viewer.dispose()")
     reference.close()
+    # Run both clients in one document with two independent WebGL contexts.
+    pair = page.evaluate("""async sequences => {
+        const {mount} = await import("./framewake.mjs")
+        const a = await mount(first,{source:"gantry"})
+        const b = await mount(second,{source:"blood-rush"})
+        const clients = [a,b].map((player,i) => {
+            const root = [first,second][i].querySelector("framewake-player").shadowRoot
+            const canvas = root.querySelector("canvas"), gl = canvas.getContext("webgl2")
+            const point = new Uint8Array(4)
+            return (j,capture) => {
+                player.seek(sequences[i][j])
+                if (capture) return canvas.toDataURL()
+                gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,point)
+            }
+        })
+        const images = clients.map(draw => sequences[0].map((_,j) => draw(j,true)))
+        const times = []
+        for (let i=0; i<12; i++) {
+            const start = performance.now()
+            for (let j=0; j<sequences[0].length; j++) {
+                clients[i%2](j,false)
+                clients[1-i%2](j,false)
+            }
+            if (i >= 2) times.push((performance.now()-start)/sequences[0].length)
+        }
+        a.dispose()
+        b.dispose()
+        return {images,times}
+    }""", sequences)
+    assert pair["images"] == references
+    print("Both 3D clients matched Lookout, median ms per pair", round(median(pair["times"]), 3))
 
 
 def minimal(page):
@@ -300,6 +435,9 @@ with sync_playwright() as driver:
     scenes(page)
     isolated(page)
     catalogue(page)
+    page.set_viewport_size({"width": 1360, "height": 900})
+    delayed(page)
+    unavailable(page)
     assert not failures, failures
     print("Verified offline in Chrome", browser.version)
     browser.close()

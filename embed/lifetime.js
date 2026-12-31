@@ -100,6 +100,30 @@ async () => {
     check(second.state.tick === 455 && first.compare(second).equal === null,"Cross-player mutation")
     first.seek(455)
     check(!frames.size && first.compare(second).equal,"Seek or compare failed")
+    const loss = canvas.getContext("webgl2").getExtension("WEBGL_lose_context")
+    const once = name => new Promise((resolve,reject) => {
+        const timeout = setTimeout(() => reject(Error("Missing "+name)),5000)
+        add.call(canvas,name,() => {
+            clearTimeout(timeout)
+            // Allow the cancelable loss event to finish dispatching before
+            // asking the device to restore the context.
+            setTimeout(resolve,0)
+        },{once:true})
+    })
+    const paused = once("webglcontextlost")
+    first.play()
+    second.play()
+    loss.loseContext()
+    frame(now+100)
+    check(first.state.tick === 455 && second.state.tick === 461,"Advanced after context loss or paused peer")
+    second.pause()
+    await paused
+    check(first.state.lost && !first.state.playing,"Context loss was not reported")
+    const back = once("webglcontextrestored")
+    loss.restoreContext()
+    await back
+    check(!first.state.lost && first.state.tick === 455 && !first.state.playing,"Failed to recover at original tick")
+    second.seek(455)
     first.play()
     const gpu = canvas.framewakeMemory
     first.dispose()
