@@ -459,7 +459,22 @@ def player_clock_and_hold(browser, out):
         document.getElementById("next").click()
         document.getElementById("play").click()
     }""")
-    assert ticks([200]) == [40]
+    # Three ticks are owed. Cancel a scheduled load while its worker is
+    # pending, then retry a broken read and finally drain at zero elapsed.
+    page.evaluate("""() => {
+        present(200)
+        document.getElementById("cancel").click()
+    }""")
+    expect(page.locator("#notice")).to_contain_text("cancelled")
+    bundle = page.locator('[id="mote-2.fwlb"]')
+    original = bundle.text_content()
+    bundle.evaluate("node => node.textContent = 'AAAA'")
+    press("play")
+    assert ticks([100]) == [40]
+    expect(page.locator("#notice")).to_contain_text("damaged")
+    bundle.evaluate("(node, text) => node.textContent = text", original)
+    press("play")
+    assert ticks([100]) == [40]
     expect(page.locator("#at")).to_have_text("Boundary 41 / 137")
     assert ticks([90, 100, 125]) == [42, 43, 43]
     press("take")

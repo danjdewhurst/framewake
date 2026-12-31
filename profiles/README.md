@@ -183,8 +183,10 @@ worker to decode the selected embedded level or read a chosen file.
 Cancellation terminates the worker.
 
 Both players clear held buttons and unsampled taps on pause. A pause
-keeps ticks already owed and progress towards the next tick. Pauses
-and load waits add no simulation time. Taking control starts a new
+keeps ticks already owed and progress towards the next tick. Cancelling
+or failing a load leaves its tick available for retry. A successful step
+or transition spends one owed tick. Pauses and load waits add no simulation
+time. Taking control starts a new
 clock, as does opening a fresh recording. Recorded playback runs at
 30 ticks/s and live play at 60 ticks/s, up to one tick per presentation.
 Batch tests run without pacing.

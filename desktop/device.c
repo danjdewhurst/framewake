@@ -194,6 +194,8 @@ int SDL_PollEvent(Event *event) {
     if (sscanf(events, "%d:%d,%n", &at, &scan, &n) != 2 || at != (int)frame) return 0;
     assert(n > 0);
     events += n;
+    // Separate event batches when the host polls again before the next delay.
+    if (scan == 0) return 0;
     if (scan == 515) {
         resized = 1;
         *event = (Event){.win = {.type = 0x200, .event = 6}};

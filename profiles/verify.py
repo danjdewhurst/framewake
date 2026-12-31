@@ -256,6 +256,9 @@ def desktop(out, captures):
         check("0:17,0:15,1:515,1:41,", 56, TRACE_FLIGHTS="1") # Redraw while ready
         check("0:17,0:23,0:8,0:-79,0:6,1:41,", 56)   # Release then cancel, same batch
         check("0:17,0:23,0:8,0:-79,0:513,1:41,", 56) # Release then focus loss
+        # At 29 Hz the first frame owes one tick. Cancel the automatic
+        # load in the second event batch, resume and spend it with no new time.
+        check("0:17,0:44,1:0,1:6,2:44,3:41,", 57, HZ="29")
         check("0:17,0:44,6:41,", 58, HZ="59")   # Two due ticks across the door in 84 ms
         check("0:17,0:44,3:41,", 58, BURST="1") # Same ticks with a 75 + 9 ms burst
         check("0:17,1:44,2:41,", 56, BURST="1") # Resume after a paused 75 ms

@@ -127,8 +127,10 @@ priv fn play(mut p: tour.Player, mut pixels: [u32]) -> bool
                 if result == .DisplayFailed { return false }
                 running = result == .Activated && !confirm
                 if !display(p, mut pixels, false) { return false }
-                if result == .Failed { desktop.Host.title(c"Framewake | Load refused | Old level kept | L retry") }
-                else { caption(p, running) }
+                if result == .Failed {
+                    if operation == .Some(2) { desktop.Host.title(c"Framewake | Restart refused | Old level kept | R retry") }
+                    else { desktop.Host.title(c"Framewake | Load refused | Old level kept | L retry") }
+                } else { caption(p, running) }
                 last = desktop.Host.now()
             }
         } else if due > 0 {

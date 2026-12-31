@@ -51,6 +51,28 @@ test "both hosts reject foreign manifests and cancelled tickets before changing 
     assert receive(replacement, opening, a) && finish(replacement, opening, true) && close(replacement)
 }
 
+test "a cancelled or failed door load leaves its tick available to retry" {
+    let .Some(r) = doors.demo(doors.MOTE, false) else { assert false; return }
+    let route = r.encode()
+    let .Some(a) = doors.bundle(doors.MOTE, 1) else { assert false; return }
+    let .Some(b) = doors.bundle(doors.MOTE, 2) else { assert false; return }
+    let .Some(p) = Player.new(manifest(route, a, b), "html", 0, 1, route) else { assert false; return }
+    let .Some(first) = p.begin(0) else { assert false; return }
+    assert p.receive(first, a) && p.finish(first, true)
+    for _ in 0u64..39 { assert p.advance() }
+    assert p.due_ticks(100_000_000) == 1 && p.advance()
+    assert p.due_ticks(0) == 1 && p.required()
+    let .Some(cancelled) = p.begin(0) else { assert false; return }
+    assert p.finish(cancelled, false) && p.due_ticks(-1) == 0 && p.due_ticks(0) == 1
+    let .Some(failed) = p.begin(0) else { assert false; return }
+    assert !p.receive(failed, a) && p.boundary() == 40
+    assert p.due_ticks(-1) == 0 && p.due_ticks(0) == 1
+    let .Some(ok) = p.begin(0) else { assert false; return }
+    assert p.receive(ok, b) && p.finish(ok, true)
+    assert p.boundary() == 41 && p.due_ticks(0) == 1 && p.advance()
+    assert p.boundary() == 42 && p.due_ticks(0) == 0
+}
+
 test "Crossing samples a jump edge once while Mote holds Up" {
     let pad = Pad {}
     press(mut pad, 4, true)
