@@ -4,6 +4,176 @@ Start with a saved input and one observation that failed. A tick consumes
 the state at its starting boundary. Tick 12 produces boundary 13. Record
 both numbers when reporting a movement error.
 
+## Investigate a Studio game project
+
+Use `wake studio` for the **Game projects** view of a
+[local Studio build](../studio/PROJECTS.md). A standalone recording is
+a `.fwrn`. A `.fwtrial` holds both recordings and the saved selections.
+Both tools use the [same Blood sessions](../studio/session/session.blood).
+They replay from spawn through the last played tick and check the recording
+bytes before accepting a file. Neither tool requires an account, model
+or network. For the earlier Crossing editor's JSON files, use
+[review](#review-a-studio-problem-report).
+
+Run these examples from the repository root with Blood 0.0.25 and Clang.
+The executable can then run outside the checkout. Choose new output paths.
+The shell can truncate an existing file before a redirected command runs.
+
+```sh
+set -e
+export BLOOD_OFFLINE=1
+out=$(mktemp -d)
+printf '%s\n' "$out"
+blood build wake.main --release -o "$out/wake"
+"$out/wake" studio help
+```
+
+### Turn away from a lantern in Mote
+
+```sh
+"$out/wake" studio record mote "$out/pond.fwrn"
+"$out/wake" studio inspect "$out/pond.fwrn" 71
+"$out/wake" studio explain "$out/pond.fwrn" 71
+cat > "$out/turn.json" <<'JSON'
+{
+  "version": 1,
+  "target": {"game": 1, "build": 1, "schema": 2, "content": 1},
+  "boundary": 71,
+  "change": {"Input": {"mask": 1}}
+}
+JSON
+"$out/wake" studio edit "$out/pond.fwrn" "$out/turn.json" "$out/turn.fwtrial"
+"$out/wake" studio compare "$out/turn.fwtrial"
+"$out/wake" studio explain "$out/turn.fwtrial" 71 trial
+"$out/wake" studio export "$out/turn.fwtrial" 72 "$out/lantern"
+cmp "$out/pond.fwrn" "$out/lantern/original.fwrn"
+```
+
+Tick 71 normally moves the spirit right. Lantern 2 lights exactly at
+the eight-pixel limit. Replacing the whole input with Left moves the
+spirit to X 164 instead of 168 at boundary 72. The squared distance
+rises from 64 to 144. The lantern stays dark. Fields differ at 53 of
+125 shared boundaries. Open `turn.fwtrial` in Studio to see both flights.
+
+### Remove jump grace in Crossing
+
+```sh
+"$out/wake" studio record crossing "$out/harbour.fwrn"
+"$out/wake" studio inspect "$out/harbour.fwrn" 29
+cat > "$out/grace.json" <<'JSON'
+{
+  "version": 1,
+  "target": {"game": 2, "build": 1, "schema": 2, "content": 1},
+  "boundary": 29,
+  "change": {"Fields": {"rows": [
+    {"entity": {"birth_run": 1, "serial": 1}, "field": 11, "value": {"U32": {"0": 0}}}
+  ]}}
+}
+JSON
+"$out/wake" studio edit "$out/harbour.fwrn" "$out/grace.json" "$out/fall.fwtrial"
+"$out/wake" studio explain "$out/fall.fwtrial" 29 original
+"$out/wake" studio explain "$out/fall.fwtrial" 29 trial
+"$out/wake" studio compare "$out/fall.fwtrial"
+"$out/wake" studio export "$out/fall.fwtrial" 30 "$out/jump"
+"$out/wake" studio compare "$out/jump/original.fwrn" "$out/jump/trial.fwrn"
+cmp "$out/harbour.fwrn" "$out/jump/original.fwrn"
+```
+
+The courier's grace first differs at boundary 28. Tick 29 consumes the
+same press in each run. Only Original has support and jumps. The first
+event difference is at 30. The trial falls at 39. Fields differ at 12
+of 40 shared boundaries. The remaining 302 original boundaries are
+unknown on the trial side. Export at 39 to see a terminal trial state
+with no outgoing tick. Export at 40 to see a missing trial state.
+
+### Command and JSON contract
+
+Each invocation writes one UTF-8 JSON object and a newline to stdout.
+Version 1 always has `version`, `ok`, `code`, `message` and `data`. Success
+sets `ok` to true, `code` to `ok` and `message` to an empty string. On
+failure `ok` is false and `data` is null. Branch on the exit status and
+`code`. The diagnostic text can change.
+
+| Exit | Codes | Meaning |
+| --- | --- | --- |
+| 0 | `ok` | The operation completed. A valid comparison can find differences. |
+| 1 | `usage`, `game`, `read`, `request`, `incompatible` | Bad arguments, unsupported game, unreadable or oversized file, malformed request, or damaged or incompatible data. |
+| 1 | `boundary`, `unplayed`, `no_trial`, `read_only`, `no_change`, `rejected`, `invalid`, `stale`, `incomplete` | Missing observation or trial, refused action or evidence that could not be reproduced. |
+| 2 | `create`, `write` | The output could not be created or completed. A stdout write failure can also exit 2 with no usable reply. |
+
+For example, `wake studio explain fall.fwtrial 39 trial` exits 1.
+The trial reached boundary 39. It never played tick 39.
+
+```json
+{"version":1,"ok":false,"code":"unplayed","message":"A terminal boundary has no outgoing tick.","data":null}
+```
+
+Run `wake studio help` for the game list and exact argument order.
+Each command reads regular files. Projects are limited to 4 MiB.
+Input and patch JSON files are limited to 64 KiB. Use integer values,
+the exact keys shown and one occurrence of each key.
+
+- **record** takes a game name and a new recording path. Omit the third
+  argument for the built-in flight or route. For your own run pass the
+  path to a file such as `{"version":1,"inputs":[2,2,6,2]}`. Each number
+  is one button mask. Bit `i` corresponds to `scene.buttons[i]`. Use 0 for
+  a neutral tick. Supply 0 to 1,024 masks. The file keeps the full input
+  stream even when the game ends early.
+- **inspect** returns `data.scene` and `data.state`, as do **record** and
+  **edit**. The scene declares versions, subjects, field IDs, types,
+  units, ranges, permissions, buttons and event names. The state includes
+  the selection, last played boundary `end`, input count `inputs`, rows,
+  incoming events, next input, counterpart rows and comparison. Event kind
+  1 means `scene.events[0]`. A null `other` means no counterpart. With no
+  boundary, inspect restores the saved selection or opens a standalone
+  recording at zero. Record shows the built-in bookmark for demos and
+  zero for custom inputs. An explicit boundary can be followed by
+  `original` or `trial`. Otherwise the saved side is used. The run and
+  revision in `state.at` belong to this invocation only.
+- **explain** adds `data.explanation` for the selected tick. It reports
+  the played mask, resulting boundary, changed fields, ordered events,
+  status and a game decision checked against the next pose. For Mote,
+  `decision.lamps` gives zero-based lamp IDs, centres, squared distances,
+  thresholds and lighting transitions. For Crossing, `decision` includes
+  the jump support, accepted source and requested and resolved motion.
+  Staged buttons never substitute for the recorded input.
+- **edit** takes a project, a patch file and a new trial path. Copy
+  `scene.version` into `target`. Supply either one `Input` replacement for
+  the tick starting at `boundary` or a nonempty `Fields` batch of up to
+  256 typed rows. To move Lantern 2, use serial 12, field 1 and
+  `{"I32":{"0":220}}` in the Mote project. Rule and level settings apply
+  before spawn. All edits replay the whole run. A trial builds on the
+  selected side. Original is locked while a trial exists. If you saved
+  a pair while viewing Original, append `trial` after the new path to
+  continue editing Trial. A rejected batch publishes nothing. Reopen the
+  input file to discard a change.
+- **compare** takes one trial or two standalone recordings. It returns
+  `data.scene` and `data.summary`. Read `settings`, `first_input` and
+  `changed_inputs` for authored differences, including unused buttons.
+  These compare the common input prefix. Check `original_inputs` and
+  `trial_inputs` for unequal lengths. `observed` covers played ticks for
+  inputs and boundaries including zero for fields, facts, lifecycle and
+  snapshots. Each domain counts same, changed and unknown observations
+  and gives the first and last difference or null. Missing snapshots and
+  unmatched tails stay unknown. `first` and `first_events` give details
+  of the earliest field and event differences.
+- **export** takes a file, a boundary and a new directory. Its reply is
+  also written to `report.json`. `data.original` and `data.trial` each
+  contain `state` and `explanation`, or are null for an absent side or
+  boundary. Each available side has its own Studio camera and PNG.
+  When both are present, `data.changed_pixels` counts differing RGBA pixels
+  and `difference.png` marks them white. The comparison includes camera
+  motion. With only one frame the count is null and there is no mask.
+  The export retains `original.fwrn` and, for a pair, `trial.fwrn` and
+  `project.fwtrial` with the saved bookmarks. It omits sound and editor
+  overlays. Check the complete recordings before sharing them.
+
+Output files and directories must be new. A failed write can leave
+partial output at the new path. Discard it. The source stays unchanged.
+See [the Studio file limits](../studio/PROJECTS.md#data-and-limits) for
+the exact game schemas and [the offline checks](../studio/README.md#check-the-build)
+for the native CLI and packaged Wasm comparison.
+
 ## Review a Studio problem report
 
 In the [offline Studio](../studio/README.md#build), select **Jump pressed**
@@ -90,17 +260,23 @@ blood run author -- search "catch-up"
 blood run author -- show framewake.Clock.advance_hz
 blood run author -- recipe clock
 blood run author -- --json search Replay
+blood run author -- --json search "wake studio"
+blood run author -- show "wake studio explain"
+blood run author -- recipe studio-mote
+blood run author -- recipe studio-crossing
 ```
 
-Search matches names, signatures, compiler comment summaries and examples. It ignores
+Search matches names, signatures, compiler comment summaries, Studio
+commands, arguments, descriptions and examples. It ignores
 ASCII case and lists exact symbol names first. Omit the query to list
-everything. Use `show` with an exact, qualified name. For the full declaration,
-run `blood show framewake.Clock`.
+everything. Use `show` with the exact command name or qualified symbol
+name. For the full declaration, run `blood show framewake.Clock`.
 
-The four recipes are executable Blood tests. Try `branch` to change a replay
+The six recipes are executable Blood tests. Try `branch` to change a replay
 without losing its original input, `handles` to reject a recycled slot or
-`draw` to clip a platform at the edge of a camera. Run the examples with
-`blood test author --engine native`.
+`draw` to clip a platform at the edge of a camera. The two Studio recipes run the
+actual command handlers with an in-memory filesystem. Run the examples
+with `blood test author --engine native`.
 
 For scripts, build the command once and check its exit status.
 
@@ -112,8 +288,9 @@ python3 -IB author/verify.py "$out/author"
 ```
 
 With `--json`, the command writes one version 1 reply with `ok`, `code`,
-`message`, `symbols` and `recipes`. A symbol includes the compiler signature
-and file. A recipe includes the test source. Success returns 0. A bad request
+`message`, `symbols`, `operations` and `recipes`. A symbol includes the compiler
+signature and file. An operation includes its full name, usage and description.
+A recipe includes the test source. Success returns 0. A bad request
 or failed lookup returns 1 with empty results and one of four codes.
 
 | Code | What to check |
@@ -121,7 +298,7 @@ or failed lookup returns 1 with empty results and one of four codes.
 | `usage` | Supply a command and quote a query that contains spaces. |
 | `not_found` | Check the spelling or try a shorter search. |
 | `index` | Check the compiler and run `blood check` at the repository root. The signature and documentation maps must agree. |
-| `recipes` | Check the four test blocks and their IDs in `author/examples.blood`. |
+| `recipes` | Check the six test blocks and their IDs in `author/examples.blood`. |
 
 The verifier requires Python 3.10 or newer. It compares each entry with
 the public API inventory, checks the recipe text against the tests and
@@ -166,9 +343,14 @@ until a repeatable test and its result are available.
   field and the landing. Check package capabilities and both build targets
   before introducing a new runtime dependency.
 - [x] Search the five public 2D packages by symbol and task. The
-  [catalogue check](#search-the-2d-api) matched 362 declarations. The four
-  examples passed in native development, release and guarded release.
+  [catalogue check](#search-the-2d-api) matched 366 symbols and six Studio
+  operations. The six examples passed in native development, release and guarded release.
   Invalid arguments, missing symbols and incomplete maps have JSON errors.
+- [x] [Run both Studio games from the terminal](#investigate-a-studio-game-project).
+  The [packaged Wasm comparison](../tools/studio_test.mjs) matched 467
+  boundaries and 465 tick explanations. It checked input, rule and level
+  edits, rejected changes, incompatible files and the unmatched tails of
+  shorter trials. The original recordings stayed byte-identical.
 - [x] [Replay a Blood Rush encounter](../experiments/bloodrush/README.md#check-the-recording)
   offline. The original dies at 409. A retry from 229 survives.
   The tests check input and tuning changes across frame schedules.

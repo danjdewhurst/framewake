@@ -93,6 +93,11 @@ editing. The [Pond recording example](../docs/game-runs.md) uses a
 different schema with a random stream and pulse births and removals.
 Use its reader for those files. Both examples use the same FWRN envelope.
 
+Use [`wake studio` from a terminal](../docs/authoring.md#investigate-a-studio-game-project)
+to record either project, inspect a saved selection, explain a tick,
+edit a trial, compare both runs or export recordings, JSON and images.
+Open the new trial in **Game projects** to continue editing.
+
 ## Add a game
 
 The reusable [workbench package](session/game.blood) depends on
@@ -137,6 +142,10 @@ simulation or editing rules.
    temporary difference and a restored future. See the
    [native reference tests](projects/reference_tests.blood) and
    [packaged module tests](projects_test.mjs).
+6. For tick explanations, implement [`workbench.Trace`](session/report.blood).
+   Use the production diagnostic step with the recorded input. Check its
+   result against the next pose before returning the decision as JSON.
+   Add the game to `Project.explain` in the registry.
 
 ### Use the same operations without a browser
 
@@ -156,12 +165,16 @@ fn missed_jump() -> Option<Vec<u8>> {
 ```
 
 Use `Project.open(bytes, instance)` to read a standalone recording or a
-pair. `describe()` returns the stable scene declaration. `report()` gives
-the selection, current stamp, rows, events, bounds, pending and recorded
+pair. Pass `.Some(masks)` as a third argument to `Project.new` to record a
+custom input stream from spawn. `describe()` returns the stable scene
+declaration. `report()` gives the selection, current stamp, rows, events,
+bounds, pending and recorded
 buttons, undo state and comparison as JSON. `comparison()` returns typed
-results. `recording(false)` and `recording(true)` return original and trial
-bytes. A [session](session/session.blood) also exposes `run(trial)` for
-direct access to the shared evidence.
+results. `compare_originals(other)` checks two standalone recordings.
+`explain()` reports the recorded transition from the selected boundary,
+including the game's decision. `recording(false)` and `recording(true)`
+return original and trial bytes. A [session](session/session.blood) also
+exposes `run(trial)` for direct access to the shared evidence.
 
 Submit a typed `Command` or use `workbench.Command.decode(text)` for the
 same request from a tool. An accepted command consumes its stamp, including
@@ -174,8 +187,9 @@ observation the edit was based on.
 
 The [Wasm wrapper](project_engine.mjs) exposes the same operations in
 JavaScript. `createProjects(bytes)` returns `games` and `open(idOrBytes)`.
-A handle provides `scene`, `state`, `query()`, `send(action, at)`, `recording(trial)`,
+A handle provides `scene`, `state`, `query()`, `explain()`, `send(action, at)`, `recording(trial)`,
 `save()`, `paint(rgba)` and `close()`. Use `query()` for a fresh report from Blood.
+`explain()` returns null at the end of a take.
 The wrapper checks exact integer representation. Release closed handles. A fresh session has a distinct
 stamp even when its recording bytes match another session.
 
