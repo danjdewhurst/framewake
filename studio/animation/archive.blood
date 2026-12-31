@@ -8,8 +8,10 @@ priv const BUDGET: recording.Limits = recording.Limits {
 
 priv fn archive(text: str, take: u32, content: u32, shots: [Shot]) -> Option<Vec<u8>> {
     let version = inspection.Version { game: 7, build: 1, schema: 1, content }
-    let header = recording.Header { version, run: take.to_u64(), interval: END+1 }
-    let id = inspection.Entity { birth_run: header.run, serial: 1 }
+    // Each project starts with the same authored Tern. Fork after birth
+    // so a new take number never changes the subject of an observation.
+    let origin = recording.Header { version, run: 1, interval: END+1 }
+    let id = inspection.Entity { birth_run: origin.run, serial: 1 }
     let run: Option<recording.Run> = .None
     for i in 0u64..shots.len() {
         let s = shots[i]
@@ -35,7 +37,9 @@ priv fn archive(text: str, take: u32, content: u32, shots: [Shot]) -> Option<Vec
         let o = recording.Observation { coverage: recording.Coverage { fields: true, events: true },
             facts: facts[from..to], fields: fields[..], snapshot }
         if i == 0 {
-            run = recording.Run.start(header,[],BUDGET,o)
+            let root = recording.Run.start(origin,[],BUDGET,o)?
+            run = if take == 1 { .Some(move root) }
+                  else { root.copy_prefix(0,take.to_u64(),version.build,BUDGET) }
         } else {
             let .Some(r) = move run else { return .None }
             if !r.record(i-1,[s.signal.to_u8()],o) { return .None }

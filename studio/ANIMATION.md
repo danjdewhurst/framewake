@@ -90,6 +90,13 @@ including when you preview a clip alone. **Open** accepts either format.
 Opening a take makes it the new original. It does not import undo history.
 Use different names for downloads from independent projects.
 
+Each take has its own recording header. Tern is born at boundary zero
+with the same identity in every take. For the removed Hit,
+`recording.Run.compare` reports a matching lifecycle at all 181 boundaries.
+The input differs at tick 40. Fields and events first differ at boundary
+41. The initial snapshot differs because it includes the edited project
+and take number. There are no later snapshots.
+
 ```sh
 blood build poses.main --release -o target/poses
 target/poses demo > target/tern.json

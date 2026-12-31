@@ -27,18 +27,31 @@ test "damage interrupts the blend before its strike and never replays from a hel
     assert reopened.report() == t.report() && reopened.file == t.file
 }
 
-test "one input branch changes the marker ledger only from that boundary" {
+test "removing Hit keeps Tern's identity and first changes fields and events at 41" {
     let p = demo()
     let .Some(original) = open(std.json.encode(p),.None) else { assert false; return }
     let saved = original.file.view_of().to_vec()
     p.take = 2
-    p.cues[2].signal = 4
+    let removed = p.cues.remove(2)?
+    assert removed == Cue { at: 41, signal: 3 }
     let .Some(trial) = open(std.json.encode(p),.None) else { assert false; return }
     for i in 0u64..41 { assert std.json.encode(trial.shots[i]) == std.json.encode(original.shots[i]) }
     assert trial.shots[41].decision.state == 2 && trial.shots[41].score.health == 100
     assert trial.shots[42].decision.event == 2 && trial.shots[42].score.strikes == 1
     assert trial.shots[180].score.strikes == 2 && original.shots[180].score.strikes == 1
     assert saved == original.file && saved != trial.file
+    let .Some(a) = recording.Run.decode(original.file.view_of(),BUDGET) else { assert false; return }
+    let .Some(b) = recording.Run.decode(trial.file.view_of(),BUDGET) else { assert false; return }
+    assert a.header().run == 1 && b.header().run == 2
+    let .Some(diff) = a.compare(b) else { assert false; return }
+    assert diff.common_through == 180
+    assert diff.inputs.changed == 1 && diff.inputs.first == .Some(40)
+    assert diff.lifecycle == recording.Counts { same: 181 }
+    assert diff.fields.first == .Some(41) && diff.fields.unknown == 0
+    assert diff.facts.first == .Some(41) && diff.facts.unknown == 0
+    assert diff.snapshots.first == .Some(0) && diff.snapshots.unknown == 180
+    let .Some(reopened) = open(trial.file.view_of(),.None) else { assert false; return }
+    assert reopened.file == trial.file && reopened.report() == trial.report()
 }
 
 test "solo preview includes every key of a clip without following its completion edge" {
