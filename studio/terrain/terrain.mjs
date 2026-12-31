@@ -14,7 +14,7 @@ const image = ctx.createImageData(scene.width,scene.height)
 const wasm = Uint8Array.from(atob($("terrainWasm").textContent), c => c.charCodeAt(0))
 const engine = await createTerrain(wasm)
 let editor, report, sample, manifest, packed, saved, selected = 1, layer = 1, visible = 7, tool = "Paint"
-let grid = false, collisions = false, zoom = false, pan = false, dirty = false, reading = false
+let grid = false, collisions = false, zoom = false, pan = false, dirty = false, openRequest = 0
 let noticeTimer, running = false, lastTime = 0, raf = 0
 const live = () => sample.mode === "Play"
 const editing = () => sample.mode === "Edit"
@@ -74,19 +74,20 @@ function replace(next, name) {
 async function openLevel() {
     const file = $("file").files[0]
     $("file").value = ""
-    if (!file || reading) return
-    reading = true
+    if (!file) return
+    const request = ++openRequest
     try {
         if (file.size > TERRAIN_LIMIT) throw new Error("Use a level of at most 1 MiB.")
-        const next = engine.open(new Uint8Array(await file.arrayBuffer()))
-        if (!editing() || (dirty && !confirm("Replace this level? Edits since the last download will be lost."))) {
+        const data = await file.arrayBuffer()
+        if (request !== openRequest || !editing() || drag || document.querySelector("dialog[open]")) return
+        const next = engine.open(new Uint8Array(data))
+        if (dirty && !confirm("Replace this level? Edits since the last download will be lost.")) {
             next.close()
             return
         }
         replace(next,file.name.replace(/\.fwterrain$/i,"") || "Untitled")
         message("Level opened. Replay uses the saved inputs.")
-    } catch (err) { fail(err) }
-    finally { reading = false }
+    } catch (err) { if (request === openRequest) fail(err) }
 }
 
 function draw(brush = null) {
@@ -177,6 +178,8 @@ function layers() {
     }
 }
 function refresh(art = false) {
+    // A delayed read cannot overwrite a new level or a more recent edit.
+    ++openRequest
     report = editor.report()
     sample = report.status
     if (art) palette()
@@ -254,10 +257,11 @@ function pause() {
 function playFrame(now) {
     if (!running) return
     try {
-        const time = Math.round(now*1e6)
+        // The frame timestamp may precede Play or Resume.
+        const time = Math.max(lastTime,Math.round(now*1e6))
         let mask = jump ? 4 : 0
         for (const bits of buttons.values()) mask |= bits & 3
-        editor.advance(Math.max(0,time-lastTime),mask)
+        editor.advance(time-lastTime,mask)
         lastTime = time
         jump = false
         sample = editor.sample()

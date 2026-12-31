@@ -452,10 +452,58 @@ def touch(page, width):
     layout(page, True)
 
 
+def delayed_events(browser, errors):
+    page = open_page(browser, 1440, 900, errors)
+    # A frame timestamp can precede the event which started playback.
+    timeline = page.evaluate("""() => {
+        const now = performance.now.bind(performance), raf = window.requestAnimationFrame
+        let frame
+        try {
+            performance.now = () => 100
+            window.requestAnimationFrame = fn => {frame = fn; return 1}
+            document.getElementById("replay").click()
+            return [65,100,116,117].map(time => {
+                frame(time)
+                return Number(document.getElementById("timeline").value)
+            })
+        } finally {
+            document.getElementById("stop").click()
+            performance.now = now
+            window.requestAnimationFrame = raf
+        }
+    }""")
+    assert timeline == [0, 0, 0, 1], timeline
+    # A slow level read belongs to the editor that requested it. It
+    # must not replace a new map or a more recent file selection.
+    page.evaluate("""() => {
+        const read = File.prototype.arrayBuffer
+        File.prototype.arrayBuffer = function () {
+            if (this.name !== "pass.fwterrain") return read.call(this)
+            return new Promise(resolve => {window.finishRead = async () => resolve(await read.call(this))})
+        }
+    }""")
+    for action in ["blank", "open"]:
+        upload(page, native("example"))
+        page.wait_for_function("typeof window.finishRead === 'function'")
+        if action == "blank":
+            page.click("#new")
+            page.click("#blank")
+            expected = "Untitled"
+        else:
+            page.locator("#file").set_input_files({"name": "untouched.fwterrain",
+                "mimeType": "application/octet-stream", "buffer": native("blank")})
+            expected = "untouched"
+        page.evaluate("async () => {await window.finishRead(); delete window.finishRead}")
+        expect(page.locator("#title")).to_have_text(expected)
+        assert count(page) == 0
+    page.context.close()
+
+
 def main():
     errors = []
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        delayed_events(browser, errors)
         page = open_page(browser, 1440, 900, errors)
         capture(page, "map")
         brushes(page)
