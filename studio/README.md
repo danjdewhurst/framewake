@@ -59,7 +59,8 @@ blood test studio/session studio/projects --engine native
 blood build demo.main --release -o target/mote
 BLOOD_WASM_LD="$(command -v wasm-ld)" blood build inspector --target wasm32-unknown-unknown --emit cdylib --release -o target/inspector.wasm
 node studio/projects_test.mjs target/wake target/mote target/inspector.wasm
-python3 studio/projects_test.py
+node tools/studio_test.mjs target/wake
+python3 studio/projects_test.py --wake target/wake
 python3 studio/player_test.py
 python3 studio/editor_test.py
 # Also round-trip an offline report through a live trial and native frame comparison.
@@ -94,6 +95,16 @@ boundary. Pass an optional output directory to
 `studio/projects_test.py` for synthetic desktop and touch captures. See
 [the game interface](PROJECTS.md#add-a-game) to add a project or run the
 same operations in a headless tool.
+
+The [`wake studio` check](../tools/studio_test.mjs) runs the native tool
+without an environment and loads the projects module embedded in
+`target/framewake.html`. It checks every demo boundary and tick explanation,
+compares input, rule and level trials, verifies exported pixels and rejects
+bad edits and incompatible content. It checks that a shorter run leaves
+the unmatched tail unknown and that existing files and links survive.
+With `--wake`, the Chrome test edits a browser download through both the
+command line and the form. It compares the saved bytes and reopens the
+trial in Studio for each game.
 
 | Where to find Game projects | Before | After |
 | --- | --- | --- |

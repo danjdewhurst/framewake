@@ -508,6 +508,35 @@ See [Compare game recordings](../docs/compare.md) for the fields each game check
 and [Edits](../docs/edits.md) describe the file formats. Their build instructions
 refer to the source tree. Here, use `./wake` and the supplied `harbour.json`.
 
+## Investigate Studio game projects
+
+Use `./wake studio` for Mote and Crossing recordings from **Game projects**.
+Try a different direction on the tick when Lantern 2 would light.
+
+```sh
+out=$(mktemp -d)
+./wake studio help
+./wake studio record mote "$out/pond.fwrn"
+./wake studio inspect "$out/pond.fwrn" 71
+./wake studio explain "$out/pond.fwrn" 71
+cat > "$out/turn.json" <<'JSON'
+{"version":1,"target":{"game":1,"build":1,"schema":2,"content":1},
+ "boundary":71,"change":{"Input":{"mask":1}}}
+JSON
+./wake studio edit "$out/pond.fwrn" "$out/turn.json" "$out/turn.fwtrial"
+./wake studio compare "$out/turn.fwtrial"
+./wake studio export "$out/turn.fwtrial" 72 "$out/lantern"
+./wake studio record crossing "$out/harbour.fwrn"
+./wake studio explain "$out/harbour.fwrn" 29
+```
+
+Open `turn.fwtrial` in Studio. At boundary 72 only Original lights the
+lantern. The export includes both recordings, the frames and a JSON
+report. Output paths must be new. Each version 1 reply has `ok`, `code`,
+`message` and `data`. Exit 0 means success, including a comparison with
+differences. Exit 1 means a refused request or input. Exit 2 means an
+output failure. Discard incomplete output.
+
 ## Export the sound of a replay
 
 These commands need no sound device. Choose a new directory to keep the

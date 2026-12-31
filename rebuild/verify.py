@@ -11,7 +11,9 @@ from tempfile import TemporaryDirectory
 
 def exercise(binary, root):
     # Preserve the same package names and compiler pin as the actual game.
-    members = ["engine", "draw", "sound", "crossing", "tools", "example", "ledges/model", "live"]
+    members = ["engine", "draw", "sound", "crossing", "tools", "example", "ledges/model", "live",
+               "inspection", "recording", "studio/session", "studio/projects",
+               "minimal/game", "minimal/scene", "minimal/recording"]
     for folder in members:
         dest = root / folder
         dest.mkdir(parents=True)

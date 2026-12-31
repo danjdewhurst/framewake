@@ -1,15 +1,18 @@
-"""Use the shipped, offline Studio page. Optionally pass a directory for synthetic captures."""
+"""Use the shipped, offline Studio page. Optionally compare the native CLI and capture synthetic frames."""
 
-import sys
+import argparse
+import json
 from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 
 
-def capture(page, name):
-    if len(sys.argv) > 1:
+def capture(page, name, directory):
+    if directory:
         size = page.viewport_size
-        page.screenshot(path=Path(sys.argv[1]) / f"After-{name}-{size['width']}x{size['height']}.png")
+        page.screenshot(path=directory / f"After-{name}-{size['width']}x{size['height']}.png")
 
 
 def number(page, field, value):
@@ -76,7 +79,44 @@ def pick(page, x, y, touch):
     (page.touchscreen.tap if touch else page.mouse.click)(xx, yy)
 
 
-def keyboard(page):
+def command_line(page, wake):
+    """Start with the browser download. Apply the same field edit through both hosts."""
+    visit(page, False)
+    with TemporaryDirectory(prefix="studio-cli-") as directory:
+        def run(*args):
+            output = subprocess.check_output([wake, "studio", *args], cwd=directory, env={}, timeout=10)
+            reply = json.loads(output)
+            assert reply["version"] == 1 and reply["ok"], reply
+            return reply["data"]
+
+        games = page.locator("#deskGames")
+        for index, game, kind, value in [(1, "mote", "I32", 1), (2, "crossing", "U32", 0)]:
+            games.select_option(str(index))
+            source = Path(directory) / (game + ".fwrn")
+            original = recording(page, "DownloadOriginal")
+            source.write_bytes(original)
+            at = int(page.locator("#deskAt").input_value())
+            data = run("inspect", source, str(at))
+            row = {"entity": data["state"]["selection"]["entity"], "field": 11, "value": {kind: {"0": value}}}
+            patch = Path(directory) / (game + ".json")
+            patch.write_text(json.dumps({"version": 1, "target": data["scene"]["version"], "boundary": at,
+                                         "change": {"Fields": {"rows": [row]}}}))
+            trial = source.with_suffix(".fwtrial")
+            result = run("edit", source, patch, trial)
+            number(page, "Field11", value)
+            pair = recording(page, "Save")
+            assert pair == trial.read_bytes()
+            page.locator("#deskDiscard").click()
+            upload(page, pair)
+            expect(games).to_have_value(f"file{index}")
+            first = result["state"]["summary"]["observed"]["fields"]["first"]
+            expect(page.locator("#deskDiff .focus")).to_contain_text(f"Boundary {first}")
+            assert recording(page, "Save") == pair
+            assert source.read_bytes() == recording(page, "DownloadOriginal") == original
+            print(game, "browser and command-line trial bytes match", flush=True)
+
+
+def keyboard(page, captures):
     visit(page, False)
     find = page.locator
     at, play, scrub = (find("#desk" + control) for control in ("At", "Play", "Scrub"))
@@ -106,7 +146,7 @@ def keyboard(page):
     expect(find("#deskEvent")).to_contain_text("Breakpoint at 26 · Lantern lit · Lantern 1")
     find("#deskRun").press("Enter")
     expect(at).to_have_value("72")
-    capture(page, "Breakpoint")
+    capture(page, "Breakpoint", captures)
     watch.select_option(label="Spirit · Position X")
     find("#deskRun").click()
     expect(at).to_have_value("73")
@@ -315,10 +355,10 @@ def harbour(page):
     expect(find("#tick")).to_have_value("38")
 
 
-def touch_controls(page):
+def touch_controls(page, captures):
     visit(page, True)
     find = page.locator
-    capture(page, "Mote")
+    capture(page, "Mote", captures)
     at = find("#deskAt")
     pick(page, 176, 136, True)
     expect(find("#deskEntity")).to_have_text("Lantern 2")
@@ -390,11 +430,11 @@ def touch_controls(page):
     expect(find("#deskValues")).to_contain_text("3 → 0 ticks")
     layout(page)
     find("#projectDesk").evaluate("d => d.scrollTop = 0")
-    capture(page, "Crossing")
+    capture(page, "Crossing", captures)
     panel("Inspector")
-    capture(page, "Inspector")
+    capture(page, "Inspector", captures)
     panel("Compare")
-    capture(page, "Compare")
+    capture(page, "Compare", captures)
     find("#deskUndo").tap()
     expect(find("#deskSave")).to_be_disabled()
     find("#deskRedo").tap()
@@ -490,6 +530,10 @@ def delayed_open(browser):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("captures", type=Path, nargs="?")
+    parser.add_argument("--wake", type=Path)
+    args = parser.parse_args()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
         print("Offline Chrome", browser.version, flush=True)
@@ -509,15 +553,18 @@ def main():
                     page.add_init_script("delete Uint8Array.fromBase64")
                 page.goto(Path("target/framewake.html").resolve().as_uri())
                 if touch:
-                    touch_controls(page)
+                    touch_controls(page, args.captures)
                 else:
+                    if args.wake and width == 1440:
+                        command_line(page, args.wake.resolve())
+                        page.reload()
                     # Leave a dirty edit behind the modal. Shortcuts in either
                     # game must not save or undo the existing editor project.
                     grace = page.locator("#rule-grace")
                     grace.fill("4")
                     grace.press("Enter")
                     expect(page.locator("#unsaved")).to_be_visible()
-                    keyboard(page)
+                    keyboard(page, args.captures)
                     harbour(page)
                     expect(grace).to_have_value("4")
                     expect(page.locator("#unsaved")).to_be_visible()
