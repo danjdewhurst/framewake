@@ -152,6 +152,9 @@ named arguments. The stream header and triangles are common to all views.
 The renderer validates every argument before the first clear. It uploads
 the vertices once, then reuses that buffer and program for the remaining
 targets. Use `views.len()` as the pass count for `draw_after`.
+The bundled GL adapters implement `fwfx_redraw(vertices)` with a
+non-indexed triangle draw from the bound vertex array. Custom adapters
+using this path must implement the same call without replacing its data.
 
 Repeat the capture when its inputs change. Repeat it after a successful
 replacement, size change, full draw or context restore. A missing capture
