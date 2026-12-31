@@ -84,12 +84,17 @@ priv fn unpack(data: [u8]) -> Option<actionmap.Sample> {
     let active = buttons.held | buttons.pressed
     let x = std.bytes.load_u16_le(data, 3).to_i16().to_i32()
     let y = std.bytes.load_u16_le(data, 5).to_i16().to_i32()
-    // No unknown action bits, and both edges are present for a complete tap.
     if (active | buttons.released) > 31 ||
-        (buttons.pressed & (buttons.held | buttons.released)) != buttons.pressed ||
-        (buttons.released & buttons.held & buttons.pressed) != (buttons.released & buttons.held) ||
         !valid_motion(x, active) || !valid_motion(y, active >> 2) { return .None }
     .Some(actionmap.Sample { buttons, x, y })
+}
+
+// Both edges can end either up or down. Every other bit must carry
+// exactly the transition between the two held masks.
+priv fn follows(previous: u64, b: framewake.ActionFrame) -> bool {
+    let both = b.pressed & b.released
+    let changed = previous ^ b.held
+    b.pressed == (both | (changed & b.held)) && b.released == (both | (changed & previous))
 }
 
 @derive(Copy)
@@ -147,11 +152,10 @@ impl recording.Game for Voyage {
     }
     fn advance(mut g: Self, at: inspection.Stamp, inputs: [u8], save: bool) -> bool {
         let .Some(input) = unpack(inputs) else { return false }
-        // Focus loss may silently drop an old hold. A new hold or
-        // release still needs a press if the last boundary was up.
+        // A pause can clear all sources and pending edges together.
+        // It cannot silently drop just one of several held actions.
         let b = input.buttons
-        let possible = g.previous | b.pressed
-        if ((b.held | b.released) & possible) != (b.held | b.released) { return false }
+        if !follows(g.previous, b) && !follows(0, b) { return false }
         if !save || at.boundary != g.state.tick+1 || !step(mut g.state, input) { return false }
         g.previous = b.held
         g.saved = snapshot(g.state)

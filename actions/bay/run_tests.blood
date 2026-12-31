@@ -91,6 +91,35 @@ test "a divergent middle checkpoint, invalid action or bad envelope cannot repla
     assert p.advance(17) && p.state().tick == 2
 }
 
+test "recordings need complete edges from the previous tick or from a full reset" {
+    let .Some(p) = Session.new() else { assert false; return }
+    p.button(.Key, 0, 79, true)
+    p.button(.Key, 0, 44, true)
+    assert p.advance(17) && p.last.buttons.held == 18
+    p.button(.Key, 0, 44, false)
+    assert p.advance(17) && p.last.buttons == framewake.ActionFrame { held: 2, released: 16 }
+    let bytes = p.save()
+    assert verify(bytes) == .Some(2)
+    let second = 56u64+39+29+46
+    // Both changes leave every simulated state untouched. A reset cannot
+    // silently drop Signal while retaining Right, or invent a Signal release.
+    for i in [1u64, 2] {
+        let bad = bytes.clone()
+        bad[second+i] = if i == 1 { 2 } else { 0 }
+        fix_crc(mut bad)
+        assert !p.open(bad) && !p.watching() && p.save() == bytes
+    }
+    // A release and re-press in a single tick can end held.
+    p.button(.Key, 0, 79, false)
+    p.button(.Key, 0, 79, true)
+    assert p.advance(17) && p.last.buttons == framewake.ActionFrame { held: 2, pressed: 2, released: 2 }
+    p.focus(false)
+    p.focus(true)
+    tap(mut p, .Key, 44)
+    assert p.advance(0) && p.advance(17) && p.last.buttons == framewake.ActionFrame { pressed: 16, released: 16 }
+    assert verify(p.save()) == .Some(4)
+}
+
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 priv fn fill_run(mut p: Session) {
     for _ in 0u64..LIMIT/3 {

@@ -153,10 +153,12 @@ zero, the game saves both positions in 1/500 pixel units, the lit mask
 and pulse timer. A full 7,200-tick run is 331,299 bytes.
 
 Opening a run checks its envelope, schema, input ranges and each saved
-state against a fresh simulation before switching the viewer. The first
-invalid input or divergent checkpoint rejects the file. This verifies
-the recorded actions and game state. It cannot recover the original
-devices, event ordering within a sample or unobserved activity.
+state against a fresh simulation before switching the viewer. The button
+edges must account for the entire change from the previous held mask or
+from a full input reset. The first invalid input or divergent checkpoint
+rejects the file. This verifies the recorded actions and game state.
+It cannot recover the original devices, the cause of a reset, event
+ordering within a sample or unobserved activity.
 
 ## Repeat the checks
 
