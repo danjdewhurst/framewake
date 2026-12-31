@@ -12,6 +12,9 @@ export function levelStore() {
             request.onsuccess = () => {
                 const db = request.result
                 db.onversionchange = () => { db.close(); opening = null }
+                // Clearing site data closes the connection without a version
+                // change. Open a new one for the next read or save.
+                db.onclose = () => { opening = null }
                 resolve(db)
             }
         }).catch(() => {
@@ -44,7 +47,9 @@ export function levelStore() {
                     prepared = editor.prepare(prior.result)
                     store.put(prepared.text, name)
                 } catch (error) {
-                    problem = error
+                    problem = prior.result === undefined && editor.state.stored
+                        ? new Error("The earlier save is gone from this browser. Save a copy under a new name.")
+                        : error
                     tx.abort()
                 }
             }

@@ -301,6 +301,34 @@ class Browser:
                            (16, 16, 0, 0, 0), (0, 0, 16, 0, 0), (0, 0, 0, 0, 0),
                            (16, 16, 0, 0, 0), (16, 0, 0, 0, 0), (0, 0, 16, 0, 0)], samples
 
+    def overlapping_reads(self, older, newer):
+        # Finish an older read after a newer choice has loaded. Neither its
+        # contents nor its error may replace the newer run.
+        p = self.page
+        loaded = "Verified every boundary from 0 to 9."
+        for fail in (False, True):
+            self.open()
+            p.evaluate("""() => {
+                const read = File.prototype.arrayBuffer
+                File.prototype.arrayBuffer = function() {
+                    File.prototype.arrayBuffer = read
+                    return new Promise((resolve, reject) => {
+                        window.finish = async fail => fail ? reject(Error("Unreadable")) : resolve(await read.call(this))
+                        document.body.dataset.reading = "yes"
+                    })
+                }
+            }""")
+            with p.expect_file_chooser() as event:
+                p.locator("#open").click()
+            event.value.set_files(older)
+            expect(p.locator("body")).to_have_attribute("data-reading", "yes")
+            self.upload("open", newer, loaded)
+            p.evaluate("async fail => { await finish(fail); await new Promise(resolve => setTimeout(resolve)) }", fail)
+            p.evaluate("frame()")
+            assert self.text("notice") == loaded, (fail, self.text("notice"))
+            compare("newer run", self.download("save", "newer.fwrn").read_bytes(), newer.read_bytes())
+        print("A late read and a late read error left the newer run in place")
+
     def profile(self):
         encoded = self.page.evaluate("localStorage.getItem('framewake.beacon-bay.controls.1')")
         assert encoded
@@ -559,6 +587,7 @@ def verify(app, exe, html, work, shots):
         browser.handoff()
         browser.mouse_buttons()
         print("Two-pad handoffs, opposing axes and mouse chords in both button orders passed")
+        browser.overlapping_reads(path, work / "mouse.fwrn")
         browser.confirmations()
         browser.remaps()
         # Load the browser's swapped directions, X action and right-stick

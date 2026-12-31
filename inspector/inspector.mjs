@@ -251,7 +251,7 @@ byId("save").onclick = () => {
     link.href = url
     link.download = report.game.toLowerCase() + "-boundary-" + report.at.boundary + ".json"
     link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
 }
 
 try {

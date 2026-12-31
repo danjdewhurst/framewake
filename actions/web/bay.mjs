@@ -228,13 +228,14 @@ function start(api) {
 
     function files(profile, saveButton, openButton, picker) {
         const field = item(picker)
+        let revision = 0
         item(saveButton).onclick = () => {
             const url = URL.createObjectURL(new Blob([save(profile)], {type: "application/octet-stream"}))
             const a = document.createElement("a")
             a.href = url
             a.download = profile ? "beacon-bay.fwam" : "beacon-bay.fwrn"
             a.click()
-            setTimeout(() => URL.revokeObjectURL(url), 1000)
+            setTimeout(() => URL.revokeObjectURL(url), 30000)
             canvas.focus({preventScroll: true})
         }
         item(openButton).onclick = () => field.click()
@@ -243,9 +244,13 @@ function start(api) {
             const file = field.files[0]
             field.value = ""
             if (!file) return
+            // Only the latest choice may load or report a problem.
+            const epoch = ++revision
             try {
-                if (file.size > (profile ? maxProfile : maxRun) || !load(profile, new Uint8Array(await file.arrayBuffer())))
-                    throw Error("Invalid file")
+                if (file.size > (profile ? maxProfile : maxRun)) throw Error("Invalid file")
+                const data = new Uint8Array(await file.arrayBuffer())
+                if (epoch !== revision) return
+                if (!load(profile, data)) throw Error("Invalid file")
                 if (profile) {
                     persist()
                     message("Controls loaded.")
@@ -253,6 +258,7 @@ function start(api) {
                     message("Verified every boundary from 0 to " + read()[5] + ".")
                 }
             } catch {
+                if (epoch !== revision) return
                 message(profile ? "Invalid controls. Current bindings kept." : "Invalid run. Current recording kept.", true)
             }
             canvas.focus({preventScroll: true})

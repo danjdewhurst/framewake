@@ -202,7 +202,7 @@ function download(name,blob) {
     link.href=URL.createObjectURL(blob)
     link.download=name
     link.click()
-    setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000)
 }
 // Package the applied level only. The static template contains no DOM
 // state, input history, project names or code from the selected file.
