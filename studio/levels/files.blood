@@ -1,0 +1,200 @@
+namespace levels
+
+pub const WIDTH: i32 = 384
+pub const HEIGHT: i32 = 216
+pub const MAX_FILE: u64 = 1048576
+pub const MAX_SCENES: u64 = 16
+pub const MAX_ENTITIES: u64 = 128
+pub const FORMAT: u32 = 2
+
+@derive(Copy, Eq, std.Json, Show)
+pub enum Kind { Player, Wall, Crystal, Gate, Thorns, Tree, Group }
+
+@derive(Copy, Eq, std.Json)
+pub struct Rect { pub x: i32, pub y: i32, pub width: i32, pub height: i32 }
+
+@derive(Eq, std.Json)
+pub struct Entity {
+    pub id: u32
+    pub parent: u32
+    pub name: str
+    pub kind: Kind
+    pub rect: Rect
+}
+
+@derive(Eq, std.Json)
+pub struct Scene { pub id: u32, pub name: str, pub entities: Vec<Entity> }
+
+/// One portable file. Keys are unique across all scenes and never depend on
+/// the name, tree position or current view. Zero denotes the scene root.
+@derive(Eq, std.Json)
+pub struct Project {
+    pub framewake_project: u32
+    pub name: str
+    pub next_id: u32
+    pub start: u32
+    pub scenes: Vec<Scene>
+}
+
+@derive(std.Json)
+struct SceneFile { framewake_scene: u32, scene: Scene }
+
+pub fn Project.empty(name: str) -> Option<Project> {
+    if !valid_name(name) { return .None }
+    .Some(Project {
+        framewake_project: FORMAT, name: name.clone(), next_id: 2, start: 1
+        scenes: [Scene { id: 1, name: "Scene 1", entities: [] }]
+    })
+}
+
+pub fn valid_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 120 || name.trim() != name { return false }
+    let count = 0u32
+    for c in name.chars() {
+        if c < 32 || (c >= 127 && c <= 159) { return false }
+        count += 1
+    }
+    count <= 40
+}
+
+pub fn Kind.size(k: Kind) -> Rect {
+    let w = match k { .Wall => 64, .Thorns => 32, .Gate | .Tree => 24, .Group => 0, _ => 16 }
+    let h = match k { .Gate | .Tree => 32, .Group => 0, _ => 16 }
+    Rect { x: 0, y: 0, width: w, height: h }
+}
+
+pub fn Kind.sizable(k: Kind) -> bool { k == .Wall || k == .Thorns }
+
+fn Entity.valid(e: Entity) -> bool {
+    if !valid_name(e.name) { return false }
+    let r = e.rect
+    let size = e.kind.size()
+    if e.kind == .Group { return r == size }
+    if !e.kind.sizable() && (r.width != size.width || r.height != size.height) { return false }
+    r.width >= 8 && r.width <= WIDTH && r.height >= 8 && r.height <= HEIGHT &&
+        r.x >= 0 && r.y >= 0 && r.x <= WIDTH-r.width && r.y <= HEIGHT-r.height
+}
+
+pub fn Project.index(p: Project, id: u32) -> Option<u64> {
+    for i in 0u64..p.scenes.len() { if p.scenes[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Scene.index(s: Scene, id: u32) -> Option<u64> {
+    for i in 0u64..s.entities.len() { if s.entities[i].id == id { return .Some(i) } }
+    .None
+}
+
+// The file is in paint order, with a group's descendants contiguous. Only
+// an open ancestor can be a parent. This also rejects cycles, child-before-
+// parent, cross-scene references and pointers to ordinary objects.
+fn Scene.valid(s: Scene, mut used: Set<u32>, limit: u32) -> bool {
+    if !valid_name(s.name) || s.id == 0 || s.id >= limit || !used.insert(s.id) ||
+       s.entities.len() > MAX_ENTITIES { return false }
+    let path: Vec<u32> = [0]
+    for e in s.entities {
+        if !e.valid() || e.id == 0 || e.id >= limit || !used.insert(e.id) { return false }
+        while !path.is_empty() && path[path.len()-1] != e.parent { path.truncate(path.len()-1) }
+        if path.is_empty() { return false }
+        if e.kind == .Group {
+            if path.len() > 8 { return false }
+            path.push(e.id)
+        }
+    }
+    true
+}
+
+pub fn Project.valid(p: Project) -> bool {
+    if p.framewake_project != FORMAT || !valid_name(p.name) || p.scenes.len() > MAX_SCENES ||
+       p.index(p.start) is .None { return false }
+    let used = Set.new<u32>()
+    for scene in p.scenes { if !scene.valid(mut used, p.next_id) { return false } }
+    true
+}
+
+// The typed decoder ignores extra members. Count only structural colons,
+// including those in unrecognised objects, never punctuation in a name.
+// Bound nesting before sending a document to the JSON decoder.
+fn members(text: str) -> Option<u64> {
+    if text.len() > MAX_FILE { return .None }
+    let count = 0u64
+    let depth = 0i32
+    let quoted = false
+    let escaped = false
+    let bytes: [u8] = text
+    for b in bytes {
+        if escaped { escaped = false; continue }
+        if quoted && b == '\\' { escaped = true; continue }
+        if b == '"' { quoted = !quoted; continue }
+        if quoted { continue }
+        if b == '{' || b == '[' { depth += 1 }
+        if b == '}' || b == ']' { depth -= 1 }
+        if depth < 0 || depth > 16 { return .None }
+        if b == ':' { count += 1 }
+    }
+    .Some(count)
+}
+
+fn pretty(data: str) -> Option<str> {
+    let text = std.json.format_pretty(data) ?? return .None
+    text.push("\n")
+    if text.len() > MAX_FILE { return .None }
+    .Some(move text)
+}
+
+pub fn Project.encode(p: Project) -> Option<str> {
+    if !p.valid() { return .None }
+    pretty(std.json.encode(p))
+}
+
+pub fn Scene.encode(s: Scene) -> Option<str> {
+    let used = Set.new<u32>()
+    if !s.valid(mut used, std.u32.MAX) { return .None }
+    pretty(std.json.encode(SceneFile { framewake_scene: FORMAT, scene: s.clone() }))
+}
+
+pub fn Scene.decode(text: str) -> Option<Scene> {
+    let count = members(text)?
+    let .Ok(file) = try std.json.decode<SceneFile>(text) else { return .None }
+    let used = Set.new<u32>()
+    if file.framewake_scene != FORMAT || !file.scene.valid(mut used, std.u32.MAX) ||
+        members(std.json.encode(file))? != count { return .None }
+    .Some(move file.scene)
+}
+
+// Version 1 had a single, flat scene. Keep every object ID and issue the
+// scene a new key above the highest one. Never modify the source file.
+@derive(std.Json)
+priv struct Object { id: u32, name: str, kind: Kind, rect: Rect }
+
+@derive(std.Json)
+priv struct Flat { framewake_project: u32, name: str, entities: Vec<Object> }
+
+priv fn migrate(text: str, count: u64) -> Option<Project> {
+    let .Ok(file) = try std.json.decode<Flat>(text) else { return .None }
+    if file.framewake_project != 1 || file.entities.len() > MAX_ENTITIES ||
+        members(std.json.encode(file))? != count { return .None }
+    let next = 1u32
+    let objects: Vec<Entity> = []
+    for e in file.entities {
+        if e.id >= std.u32.MAX-1 || e.kind == .Group { return .None }
+        next = std.num.max(next, e.id+1)
+        objects.push(Entity { id: e.id, parent: 0, name: e.name.clone(), kind: e.kind, rect: e.rect })
+    }
+    .Some(Project {
+        framewake_project: FORMAT, name: file.name.clone(), start: next, next_id: next+1
+        scenes: [Scene { id: next, name: "Scene 1", entities: move objects }]
+    })
+}
+
+pub fn Project.decode(text: str) -> Option<Project> {
+    let count = members(text)?
+    let version = std.json.Cursor.new(text).field("framewake_project") ?? return .None
+    let p = if (version.as_u64() ?? 0) == 1 { migrate(text, count)? } else {
+        let .Ok(doc) = try std.json.decode<Project>(text) else { return .None }
+        if members(std.json.encode(doc))? != count { return .None }
+        move doc
+    }
+    if !p.valid() { return .None }
+    .Some(move p)
+}

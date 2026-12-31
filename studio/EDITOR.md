@@ -4,6 +4,8 @@ Open [the offline editor](../docs/play.md#try-framewake-studio) in a browser or 
 
 In a local build, choose **Game projects** to [inspect Mote and Crossing](PROJECTS.md) in the same view. On a phone, open the project menu first. Each game supplies its scene hierarchy, components and breakpoints. Return with **Editor** or **Esc** to continue the Crossing project below.
 
+To build a new 2D level, choose [**Scene builder → New project**](LEVELS.md). This opens a separate workspace. **New scene** on the Crossing menu still starts a flat pier.
+
 ## Find the missed jump
 
 Open the project menu next to the Framewake logo and choose **Load harbour demo**. The original falls. The trial uses the same buttons with three extra ticks of jump grace. Turn on **Ghost** to draw the other actor at the same boundary. The ghost disappears when the other run has no sample.

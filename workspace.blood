@@ -14,6 +14,6 @@ Workspace {
         "assetindex", "assettool",
         "scaffold/builder", "author", "webexport", "live", "rebuild",
         "inspection", "inspector", "inspector/cli",
-        "studio/session", "studio/projects"
+        "studio/session", "studio/levels", "studio/projects"
     ]
 }

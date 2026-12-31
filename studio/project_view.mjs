@@ -1,4 +1,4 @@
-function setupGameProjects(player, beginOpen) {
+function setupGameProjects(player, beginOpen, projectsEngine) {
     const desk = el("projectDesk"), picker = el("deskGames"), watch = el("deskWatch")
     const frame = el("deskFrame")
     const explain = el("deskExplain"), explanation = el("deskExplanation")
@@ -274,7 +274,7 @@ function setupGameProjects(player, beginOpen) {
     }
     let previousTitle
     async function loadEngine() {
-        const instance = await createProjects(studioBytes(el("projectWasm").textContent))
+        const instance = await projectsEngine()
         for (const item of instance.games) picker.append(new Option(item.game + " · " + item.name, item.id))
         engine = instance
     }

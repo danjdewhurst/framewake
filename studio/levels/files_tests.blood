@@ -1,0 +1,39 @@
+namespace levels
+
+const LEGACY: str = r#"{"framewake_project":1,"name":"Fire: \"fly\"","entities":[{"id":9,"name":"Leaf","kind":"Tree","rect":{"x":24,"y":16,"width":24,"height":32}}]}"#
+
+test "migrate a flat project without changing its IDs or source" {
+    let .Some(p) = Project.decode(LEGACY) else { assert false; return }
+    assert p.start == 10 && p.next_id == 11 && p.scenes[0].entities[0].id == 9
+    assert p.name == "Fire: \"fly\"" && p.scenes[0].entities[0].parent == 0
+    let .Some(bytes) = p.encode() else { assert false; return }
+    assert bytes.contains("\n  \"framewake_project\": 2") && bytes.ends_with("\n")
+    assert Project.decode(bytes) == .Some(p.clone())
+    let .Some(scene) = p.scenes[0].encode() else { assert false; return }
+    assert Scene.decode(scene) == .Some(p.scenes[0].clone())
+    assert Project.decode(LEGACY) == .Some(p.clone())
+    assert Project.decode(LEGACY.replace(":9,", ":4294967295,")) is .None
+    let .Some(local) = Editor.open(LEGACY, 9, true) else { assert false; return }
+    assert local.prepare(.Some(bytes.clone())) is .None
+    assert local.prepare(.Some(LEGACY.clone())) == .Some(bytes.clone())
+    assert local.acknowledge(local.stamp())
+    assert local.prepare(.Some(LEGACY.clone())) is .None
+    assert local.prepare(.Some(bytes.clone())) == .Some(bytes.clone())
+}
+
+test "refuse broken project and scene references, invalid sizes and accidental data loss" {
+    let .Some(p) = Project.decode(LEGACY) else { assert false; return }
+    let text = std.json.encode(p)
+    for pair in [("\"start\":10", "\"start\":9"), ("\"parent\":0", "\"parent\":9"),
+                 ("\"parent\":0", "\"parent\":32"), ("\"id\":9", "\"id\":10"),
+                 ("\"x\":24", "\"x\":2147483647"), ("\"width\":24", "\"width\":23"),
+                 ("\"next_id\":11", "\"next_id\":10"), ("\"x\":24", "\"x\":20,\"x\":24"),
+                 ("\"x\":24", "\"other\":{},\"x\":24"), ("\"framewake_project\":2", "\"framewake_project\":3")] {
+        let (a,b) = pair
+        assert text.contains(a)
+        assert Project.decode(text.replace(a,b)) is .None
+    }
+    assert Project.decode(text[..text.len()-1]) is .None
+    assert Project.decode("[]") is .None
+    assert Project.empty(" bad") is .None && Project.empty("") is .None
+}

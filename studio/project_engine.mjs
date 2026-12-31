@@ -1,6 +1,7 @@
 // The adapter module is loaded only on entering the project view. No game
 // code, scripts or URLs are read from a project file.
 export const PROJECT_FILE_LIMIT = 4194304
+export const LEVEL_FILE_LIMIT = 1048576
 
 // Commands carry the run number. Never reuse it when a host replaces a wrapper.
 let nextProjectRun = 1
@@ -70,8 +71,104 @@ export async function createProjects(wasm) {
             throw error
         }
     }
+    // Use disjoint halves of the existing scratch area when a request
+    // needs input and output at once. Always refresh views after Wasm calls.
+    const input = scratch + LEVEL_FILE_LIMIT
+    function writeLevel(value) {
+        const data = value instanceof Uint8Array ? value : encoder.encode(value)
+        if (data.length > LEVEL_FILE_LIMIT) throw new RangeError("Choose a project up to 1 MiB.")
+        new Uint8Array(api.memory.buffer, input, data.length).set(data)
+        return data.length
+    }
+    const encode = request => writeLevel(JSON.stringify(request, exact))
+    function level(mode, data, source = 0n) {
+        const id = api.project_level_open(mode, BigInt(nextProjectRun++), source, input, writeLevel(data))
+        if (!id) throw new Error(mode === 2 || mode === 4 ? "Use a project name of 1 to 40 characters." :
+            "Cannot open this project. Check the format, scene IDs, parent links and bounds.")
+        const close = () => Boolean(api.project_level_close(id))
+        const query = (kind, scene = 0) => api.project_level_query(id, kind, scene, scratch, LEVEL_FILE_LIMIT)
+        try {
+            const catalogue = json(query(3))
+            let state = json(query(0))
+            function refresh() { return state = json(query(0)) }
+            function send(action, at = state.at) {
+                const error = api.project_level_command(id, input, encode({at, action}))
+                if (error) throw new Error([
+                    "", "The scene changed. Select the object again.",
+                    "No change made. Check the name, dimensions, group and player position.",
+                    "This project can hold 16 scenes and 128 objects per scene.",
+                    "Place one player clear of walls and thorns to play this scene.",
+                    "Pause or stop play before making this change.", "That object or scene is no longer here."
+                ][error] || "Invalid scene command.")
+                return refresh()
+            }
+            return {
+                catalogue, close, send, query: () => json(query(0)),
+                get state() { return state },
+                edit: (op, at) => send({Edit: {0: op}}, at),
+                fork: name => level(4, name, id),
+                projectFile: () => read(query(1)).slice(),
+                sceneFile(scene = state.active) {
+                    if (!state.files.some(item => item.id === scene)) throw new Error("Unknown scene.")
+                    return read(query(2, scene)).slice()
+                },
+                prepare(previous) {
+                    const n = api.project_level_prepare(id, previous !== undefined, input,
+                        writeLevel(previous ?? ""), scratch, LEVEL_FILE_LIMIT)
+                    if (!n) throw new Error("Another save exists or changed. Open it or save a copy under a new name.")
+                    return {at: state.at, text: decoder.decode(read(n))}
+                },
+                acknowledge(at) {
+                    if (!api.project_level_ack(id, input, encode(at)))
+                        throw new Error("A different version was saved. Reopen it or save a copy.")
+                    return refresh()
+                },
+                preview(request) {
+                    return json(api.project_level_preview(id, input, encode(request), scratch, LEVEL_FILE_LIMIT))
+                },
+                advance(ns, held, pressed = 0) {
+                    if (!Number.isSafeInteger(ns) || ns < 0 ||
+                        ![held, pressed].every(n => Number.isInteger(n) && n >= 0 && n <= 15))
+                        throw new RangeError("Invalid time or game input.")
+                    const size = api.project_level_advance(id, BigInt(ns), held, pressed, scratch, LEVEL_FILE_LIMIT)
+                    const {at, status, groups} = json(size)
+                    if (status.mode !== "Playing") return refresh()
+                    // Leave the full hierarchy in place. A pickup can affect
+                    // several rows, so ask Blood which crystals were collected.
+                    const taken = status.collected !== state.status.collected ? new Set(json(query(4))) : null
+                    const before = state.status.position
+                    let {nodes} = state
+                    if (taken || status.position.x !== before.x || status.position.y !== before.y) {
+                        nodes = nodes.map(n => {
+                            if (n.id === status.player) return {...n, rect: status.position}
+                            if (taken && n.kind === "Crystal") return {...n, taken: taken.has(n.id)}
+                            if (!groups.length || n.kind !== "Group") return n
+                            const group = groups.find(g => g.id === n.id)
+                            return group ? {...n, rect: group.rect} : n
+                        })
+                    }
+                    state = {...state, at, status, nodes}
+                    return state
+                },
+                paint(target, tools = false) {
+                    const count = catalogue.width * catalogue.height
+                    if (target.length !== count * 4 || !api.project_level_paint(id, tools, scratch, count))
+                        throw new Error("Cannot draw this scene.")
+                    target.set(bytes(count * 4))
+                }
+            }
+        } catch (error) {
+            close()
+            throw error
+        }
+    }
     return {
         games, open,
+        levels: {
+            create: name => level(2, name),
+            example: () => level(3, ""),
+            open: (file, local = false) => level(local ? 1 : 0, file)
+        },
         resetClock() { new Uint8Array(api.memory.buffer, carry, 16).fill(0) },
         ticks(ns) {
             if (!Number.isSafeInteger(ns) || ns < 0) throw new RangeError("Invalid replay time.")

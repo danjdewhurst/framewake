@@ -128,7 +128,7 @@ def lower_jump(controller):
 def exercise(binary, root):
     # Preserve the same package names and compiler pin as the actual game.
     members = ["engine", "draw", "sound", "crossing", "tools", "example", "ledges/model", "live",
-               "inspection", "recording", "studio/session", "studio/projects",
+               "inspection", "recording", "studio/session", "studio/projects", "studio/levels",
                "minimal/game", "minimal/scene", "minimal/recording"]
     for folder in members:
         dest = root / folder

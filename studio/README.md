@@ -22,7 +22,7 @@ BLOOD_WASM_LD="$(command -v wasm-ld)" blood build studio --target wasm32-unknown
 blood run webexport.main -- studio
 ```
 
-Open `target/framewake.html` for [Studio](EDITOR.md) or `target/crossing.html` to play. Both need a browser with WebAssembly support. In Studio, choose **Game projects** to [inspect and edit Mote and Crossing](PROJECTS.md). The builder embeds a second Blood module for those projects. Studio loads it on first use. The exported Crossing player omits it.
+Open `target/framewake.html` for [Studio](EDITOR.md) or `target/crossing.html` to play. Both need a browser with WebAssembly support. In Studio, choose **Scene builder** to [build and play a new level](LEVELS.md) or **Game projects** to [inspect and edit Mote and Crossing](PROJECTS.md). These two views share a second Blood module. Studio loads it on first use. The exported Crossing player omits it.
 
 To share your own level, pass a valid recording and a new destination to the same builder. This builds only the game. The scene and its inputs will be visible to anyone who receives the file.
 
@@ -55,7 +55,9 @@ node studio/test.mjs target/studio.wasm target/wake
 node studio/build_test.mjs
 node studio/project_test.mjs
 node --test studio/frames_test.mjs
-blood test studio/session studio/projects --engine native
+blood test studio/session studio/projects studio/levels --engine native
+node studio/levels_test.mjs
+python3 studio/levels_test.py
 blood build demo.main --release -o target/mote
 BLOOD_WASM_LD="$(command -v wasm-ld)" blood build inspector --target wasm32-unknown-unknown --emit cdylib --release -o target/inspector.wasm
 node studio/projects_test.mjs target/wake target/mote target/inspector.wasm
@@ -69,6 +71,8 @@ python3 studio/editor_test.py target/live target/wake
 ```
 
 The Node tests check the compiled module, live and recorded poses, the fixed clock, effects, native PNG equality, safe file creation and project history. The second command also compares [movement reports](../docs/movement.md) with the native `wake` executable built above. It checks native `wake observe` against Wasm live input and replay at each boundary of the harbour, fall and buffered jump fixtures. It checks the played input, position, velocity, contacts, jump state, counters and outcome. It prints the inclusive interval or stops at the first difference. Native observations exclude camera and sound. The optional Python tests need Playwright and installed Chrome. They open the two HTML files with the network disabled and exercise keyboard, touch, recording, edits, undo, save and export.
+
+See [Scene builder checks](LEVELS.md#check-the-editor) for the native and Wasm comparison, save recovery tests and before and after captures.
 
 After building the browser versions of [Windpost](../windpost/web/README.md) and [Firefly](../starter/README.md) as well, run `python3 studio/effects_test.py`. It drives all four offline pages in Chrome with a controlled Web Audio clock. It checks start times, cancellation, replay speed and mute clicks during device startup.
 

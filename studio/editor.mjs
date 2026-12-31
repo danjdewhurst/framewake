@@ -54,7 +54,15 @@ async function startStudio() {
         pendingOpen = request
         return () => request === pendingOpen
     }
-    const gameProjects = setupGameProjects(player, beginOpen)
+    let projects
+    function projectsEngine() {
+        return projects ??= createProjects(studioBytes(el("projectWasm").textContent)).catch(error => {
+            projects = null
+            throw error
+        })
+    }
+    const gameProjects = setupGameProjects(player, beginOpen, projectsEngine)
+    const levels = setupLevels(player, beginOpen, projectsEngine)
     const tracks = setupTracks(editor), inspector = setupInspector(editor, engine)
     const inputs = setupInputs(editor), scene = setupScene(editor)
     function draw() {
@@ -78,7 +86,7 @@ async function startStudio() {
         el("unsaved").hidden = !project.dirty
         el("undo").disabled = player.live || !project.canUndo
         el("redo").disabled = player.live || !project.canRedo
-        for (const id of ["projectMenu", "browseProjects", "open", "save", "exportMenu", "original", "trial", "take", "sceneTab", "inputTab", "audioTab"])
+        for (const id of ["projectMenu", "browseProjects", "browseLevels", "open", "save", "exportMenu", "original", "trial", "take", "sceneTab", "inputTab", "audioTab"])
             el(id).disabled = player.live
         for (const id of ["original", "trial"]) setPressed(id, side === id)
         for (const id of ["inspect", "scene", "input", "audio"]) {
@@ -247,13 +255,25 @@ async function startStudio() {
             const current = beginOpen()
             try {
                 const binary = !asTrial && /\.(fwrn|fwtrial)$/i.test(item.name)
-                const limit = asTrial ? BYTES : binary ? PROJECT_FILE_LIMIT : PROJECT_BYTES
+                const limit = asTrial ? BYTES : binary ? PROJECT_FILE_LIMIT : Math.max(LEVEL_FILE_LIMIT, PROJECT_BYTES)
                 if (item.size > limit) throw new Error("File exceeds the size limit.")
                 const data = new Uint8Array(await item.arrayBuffer())
                 if (!current()) return
                 if (player.live) throw new Error("Finish the take before opening a file.")
                 if (el("clipDialog").open) throw new Error("Close the clip before opening a file.")
                 if (binary) return await gameProjects(data)
+                if (!asTrial) {
+                    // Names can change when downloading a second copy. Use
+                    // the marker only to route the untouched bytes to Blood.
+                    let level = false
+                    try {
+                        const document = JSON.parse(new TextDecoder().decode(data))
+                        level = document !== null && Object.hasOwn(document, "framewake_project")
+                    } catch { /* The format reader reports malformed input. */ }
+                    if (data.length > (level ? LEVEL_FILE_LIMIT : PROJECT_BYTES))
+                        throw new Error("File exceeds the size limit.")
+                    if (level) return await levels(data)
+                }
                 if (asTrial) {
                     const doc = engine.open(data)
                     project.keep(doc)
@@ -357,7 +377,7 @@ async function startStudio() {
     on("discard", () => finish(false))
 
     bindGameKeys(player, el("pad"), code => {
-        if (el("projectDesk").open) return false
+        if (el("projectDesk").open || el("levelDesk").open) return false
         if (code === "Escape") { closeMenus(); finish(false) }
         else if (code === "KeyP") toggle()
         else if (player.live) return false
@@ -372,7 +392,7 @@ async function startStudio() {
         return true
     })
     window.addEventListener("keydown", event => {
-        if (!(event.metaKey || event.ctrlKey) || player.live || el("projectDesk").open || event.target.closest("dialog")) return
+        if (!(event.metaKey || event.ctrlKey) || player.live || el("projectDesk").open || el("levelDesk").open || event.target.closest("dialog")) return
         if (event.code === "KeyS") { event.preventDefault(); save() }
         if (event.code === "KeyZ" && !event.target.closest("input,textarea")) {
             event.preventDefault()

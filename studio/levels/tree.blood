@@ -1,0 +1,206 @@
+namespace levels
+
+fn Scene.label(s: Scene, kind: Kind) -> str {
+    let label = match kind {
+        .Player => "Player", .Wall => "Wall", .Crystal => "Crystal", .Gate => "Gate"
+        .Thorns => "Thorns", .Tree => "Tree", .Group => "Group"
+    }
+    let name = label.clone()
+    let n = 2u32
+    while (s.entities.any { e => e.name == name }) {
+        name = "$label $n"
+        n += 1
+    }
+    move name
+}
+
+// These operations only run on validated, depth-limited trees. A subtree
+// occupies [first, end), regardless of which ids the file assigned it.
+fn Scene.end(s: Scene, first: u64) -> u64 {
+    let after = first+1
+    while after < s.entities.len() && s.entities[after].parent == s.entities[first].id {
+        after = s.end(after)
+    }
+    after
+}
+
+fn Scene.destination(s: Scene, parent: u32) -> Option<u64> {
+    if parent == 0 { return .Some(s.entities.len()) }
+    let i = s.index(parent)?
+    if s.entities[i].kind != .Group { return .None }
+    .Some(s.end(i))
+}
+
+fn Scene.sibling(s: Scene, i: u64, down: bool) -> Option<u64> {
+    let parent = s.entities[i].parent
+    if down {
+        let j = s.end(i)
+        if j < s.entities.len() && s.entities[j].parent == parent { return .Some(j) }
+    } else {
+        let j = i
+        while j > 0 {
+            j -= 1
+            if s.entities[j].parent == parent { return .Some(j) }
+        }
+    }
+    .None
+}
+
+fn Scene.cut(mut s: Scene, first: u64, end: u64) {
+    for _ in first..end { let _ = s.entities.remove(first) ?? return }
+}
+
+// Reparent or move a whole branch, including nested children. Compute all
+// endpoints in the old tree before changing its parent or removing any rows.
+fn Scene.relocate(mut s: Scene, i: u64, parent: u32, destination: u64) -> bool {
+    let end = s.end(i)
+    if destination > i && destination < end { return false }
+    let at = if destination >= end { destination-(end-i) } else { destination }
+    let block = s.entities.slice(i, end)
+    s.cut(i, end)
+    block[0].parent = parent
+    for j in 0u64..block.len() { s.entities.insert(at+j, block[j].clone()) ?? return false }
+    true
+}
+
+fn Scene.reparent(mut s: Scene, i: u64, parent: u32) -> bool {
+    if s.entities[i].parent == parent { return false }
+    let dest = s.destination(parent) ?? return false
+    if parent != 0 {
+        let j = s.index(parent) ?? return false
+        if j >= i && j < s.end(i) { return false }
+    }
+    s.relocate(i, parent, dest)
+}
+
+fn Scene.reorder(mut s: Scene, i: u64, down: bool) -> bool {
+    let j = s.sibling(i, down) ?? return false
+    let dest = if down { s.end(j) } else { j }
+    let parent = s.entities[i].parent
+    s.relocate(i, parent, dest)
+}
+
+fn Rect.union(a: Rect, b: Rect) -> Rect {
+    let x = std.num.min(a.x, b.x)
+    let y = std.num.min(a.y, b.y)
+    Rect { x, y, width: std.num.max(a.x+a.width,b.x+b.width)-x,
+           height: std.num.max(a.y+a.height,b.y+b.height)-y }
+}
+
+// Group boxes are derived. Moving a group translates its leaves once.
+// Empty groups have no world transform to pick, resize or save.
+fn Scene.bounds(s: Scene, i: u64) -> Option<Rect> {
+    let result: Option<Rect> = .None
+    for j in i..s.end(i) {
+        let e = s.entities[j]
+        if e.kind == .Group { continue }
+        if result is .Some(r) { result = .Some(r.union(e.rect)) }
+        else { result = .Some(e.rect) }
+    }
+    result
+}
+
+fn Rect.contains(r: Rect, x: i32, y: i32) -> bool {
+    x >= r.x && x < r.x+r.width && y >= r.y && y < r.y+r.height
+}
+
+// Walk the visible objects in reverse paint order. The hierarchy still
+// addresses every object by id, including crystals collected in this run.
+fn Editor.pick(s: Editor, x: i32, y: i32) -> u32 {
+    let scene = s.scene()
+    let i = scene.entities.len()
+    while i > 0 {
+        i -= 1
+        if !s.taken(i) && scene.entities[i].rect.contains(x,y) { return scene.entities[i].id }
+    }
+    0
+}
+
+fn grid_ok(grid: i32) -> bool { grid == 1 || grid == 4 || grid == 8 || grid == 16 }
+
+priv fn snapped(value: i32, limit: i32, grid: i32) -> i32 {
+    let n = std.num.clamp(value, 0, limit)
+    std.num.min((n+grid/2)/grid*grid, limit)
+}
+
+fn Kind.place(k: Kind, x: i32, y: i32, grid: i32) -> Rect {
+    let r = k.size()
+    if k != .Group {
+        r.x = snapped(x, WIDTH-r.width, grid)
+        r.y = snapped(y, HEIGHT-r.height, grid)
+    }
+    r
+}
+
+fn Scene.target(s: Scene, i: u64, requested: Rect, grid: i32) -> Option<Rect> {
+    let before = s.bounds(i)?
+    let r = requested
+    if r.width != before.width || r.height != before.height {
+        if !s.entities[i].kind.sizable() || r.width < 8 || r.width > WIDTH ||
+           r.height < 8 || r.height > HEIGHT { return .None }
+        if r.width != before.width { r.width = snapped(r.width, WIDTH, grid) }
+        if r.height != before.height { r.height = snapped(r.height, HEIGHT, grid) }
+    }
+    if r.x != before.x { r.x = snapped(r.x, WIDTH-r.width, grid) }
+    if r.y != before.y { r.y = snapped(r.y, HEIGHT-r.height, grid) }
+    if r.x > WIDTH-r.width || r.y > HEIGHT-r.height { return .None }
+    .Some(r)
+}
+
+fn Scene.transform(mut s: Scene, i: u64, requested: Rect, grid: i32) -> bool {
+    let before = s.bounds(i) ?? return false
+    let r = s.target(i, requested, grid) ?? return false
+    // Snapping back to the old position is valid inside an inspector edit
+    // that also changes the name or group. The caller checks the whole edit.
+    if r == before { return true }
+    if s.entities[i].kind != .Group { s.entities[i].rect = r; return true }
+    let end = s.end(i)
+    for j in i+1..end {
+        if s.entities[j].kind == .Group { continue }
+        s.entities[j].rect.x += r.x-before.x
+        s.entities[j].rect.y += r.y-before.y
+    }
+    true
+}
+
+fn issue(mut next: u32) -> Option<u32> {
+    if next == std.u32.MAX { return .None }
+    let id = next
+    next += 1
+    .Some(id)
+}
+
+// A copy never inherits the identity of a removed object. Import uses the
+// same remap for scene files, whose ids are private to another project.
+fn remap(mut objects: Vec<Entity>, mut next: u32, root: u32) -> bool {
+    let ids = Map.new<u32,u32>()
+    for i in 0u64..objects.len() {
+        let id = issue(mut next) ?? return false
+        let parent = objects[i].parent
+        ids.insert(objects[i].id, id)
+        objects[i].id = id
+        if parent != root { objects[i].parent = ids.lookup(parent) ?? return false }
+    }
+    true
+}
+
+fn Scene.duplicate(mut s: Scene, i: u64, mut next: u32, grid: i32) -> Option<u32> {
+    let after = s.end(i)
+    if s.entities.len()+after-i > MAX_ENTITIES { return .None }
+    let block = s.entities.slice(i, after)
+    if !remap(mut block, mut next, s.entities[i].parent) { return .None }
+    let id = block[0].id
+    let title = "${block[0].name} copy"
+    block[0].name = if valid_name(title) { title.clone() } else { "Copy $id" }
+    for j in 0u64..block.len() { s.entities.insert(after+j, block[j].clone()) ?? return .None }
+    if s.bounds(after) is .Some(original) {
+        let r = original
+        let step = std.num.max(8,grid)
+        let x = if r.x+r.width+step <= WIDTH { step } else if r.x >= step { -step } else { 0 }
+        let y = if r.y+r.height+step <= HEIGHT { step } else if r.y >= step { -step } else { 0 }
+        r.x += x
+        r.y += y
+        let _ = s.transform(after, r, 1)
+    }
+    .Some(id)
+}

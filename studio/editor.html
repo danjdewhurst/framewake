@@ -6,7 +6,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
 <title>Framewake Studio</title>
 <style>@@CSS@@
-@@PROJECT_CSS@@</style>
+@@PROJECT_CSS@@
+@@LEVEL_CSS@@</style>
 </head>
 <body>
 <svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -34,6 +35,9 @@
     <symbol id="resetIcon" viewBox="0 0 24 24"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 .6 6"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h18m-8-8 8 8-8 8"/></symbol>
     <symbol id="camera" viewBox="0 0 24 24"><path d="m8 7 2-3h4l2 3h4a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></symbol>
+    <symbol id="levelIcon" viewBox="0 0 24 24"><path d="M3 20V4h18v16zM3 15l5-6 6 7 3-3 4 4"/><circle cx="16" cy="9" r="1.5"/></symbol>
+    <symbol id="copyIcon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="stopIcon" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" stroke="none"/></symbol>
     <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
     <symbol id="ok" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
     <symbol id="cross" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
@@ -47,6 +51,7 @@
                 <span id="name">Harbour crossing</span><i id="unsaved" title="Unsaved changes" hidden></i><svg><use href="#down"/></svg>
             </button>
             <div id="files" class="menu" hidden>
+                <button id="menuLevels"><svg><use href="#levelIcon"/></svg>Scene builder</button>
                 <button id="menuProjects"><svg><use href="#layers"/></svg>Game projects</button>
                 <hr>
                 <button id="rename">Rename project</button>
@@ -61,6 +66,7 @@
                 <button id="mobileHelp">Help and shortcuts</button>
             </div>
         </div>
+        <button id="browseLevels" class="flat"><svg><use href="#levelIcon"/></svg>Scene builder</button>
         <button id="browseProjects" class="flat"><svg><use href="#layers"/></svg>Game projects</button>
         <div class="space"></div>
         <div class="bar history">
@@ -339,6 +345,7 @@
     </form>
 </dialog>
 @@PROJECT_VIEW@@
+@@LEVEL_VIEW@@
 <script type="application/octet-stream" id="projectWasm">@@PROJECTS@@</script>
 <script type="application/octet-stream" id="causeEngine">@@CAUSES@@</script>
 <script type="application/octet-stream" id="wasm">@@ENGINE@@</script>

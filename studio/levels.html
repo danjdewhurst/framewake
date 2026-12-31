@@ -1,0 +1,190 @@
+<dialog id="levelDesk" aria-labelledby="lvTitle">
+    <header>
+        <div class="bar top">
+            <button id="lvBack" class="flat flip" aria-label="Return to Studio" title="Return to Studio (Esc)"><svg><use href="#arrow"/></svg><span>Studio</span></button>
+            <span class="separator"></span>
+            <h2 id="lvTitle"><svg><use href="#levelIcon"/></svg>Scene builder</h2>
+            <span id="lvName"></span>
+            <span id="lvSaved"></span>
+            <div class="space"></div>
+            <div class="bar lvStorage">
+                <button class="flat" id="lvNew"><svg><use href="#plus"/></svg>New project</button>
+                <button class="flat" id="lvOpen"><svg><use href="#folder"/></svg>Open</button>
+                <button id="lvSave" title="Save to this browser (Ctrl S)"><svg><use href="#disk"/></svg>Save here</button>
+                <button id="lvCopy" class="flat" title="Save a copy under another name (Ctrl Shift S)" aria-label="Save a copy"><svg><use href="#copyIcon"/></svg><span>Save a copy</span></button>
+                <button id="lvDownload" class="flat" title="Download a portable .fwproject.json file" aria-label="Download project"><svg><use href="#export"/></svg><span>Download</span></button>
+            </div>
+        </div>
+    </header>
+    <div id="lvLayout">
+        <div id="lvLeft">
+            <section class="lvPanel" id="lvFiles" tabindex="-1" aria-labelledby="lvFileTitle">
+                <div class="bar lvHeading">
+                    <h2 id="lvFileTitle"><svg><use href="#folder"/></svg>Project files</h2>
+                    <button class="small flat" id="lvSource" aria-label="Browse source files" title="Inspect the project and scene files">Source</button>
+                </div>
+                <div id="lvScenes"></div>
+                <button id="lvAddScene" class="flat"><svg><use href="#plus"/></svg>Add scene</button>
+                <details id="lvFileActions">
+                    <summary>Scene options</summary>
+                    <button id="lvRenameScene">Rename scene</button>
+                    <button id="lvSetStart">Set as start scene</button>
+                    <button id="lvGetScene">Download scene</button>
+                    <button id="lvImport">Import a scene</button>
+                    <button id="lvDeleteScene">Delete scene</button>
+                </details>
+            </section>
+            <section class="lvPanel" id="lvTree" tabindex="-1" aria-labelledby="lvTreeTitle">
+                <div class="bar lvHeading">
+                    <h2 id="lvTreeTitle"><svg><use href="#layers"/></svg>Objects <span id="lvCount"></span></h2>
+                    <button id="lvGroup" class="small flat" title="Create an empty group. Move objects into it from the inspector."><svg><use href="#plus"/></svg>Group</button>
+                </div>
+                <div id="lvNodes"></div>
+                <p id="lvOrderHint">Lower objects draw in front.</p>
+            </section>
+        </div>
+        <div id="lvCentre">
+            <div id="lvMonitor">
+                <div class="bar lvTools">
+                    <h2 id="lvScene"></h2>
+                    <div class="space"></div>
+                    <div class="bar history">
+                        <button class="flat icon" id="lvUndo" aria-label="Undo" title="Undo (Ctrl Z)"><svg><use href="#undoIcon"/></svg></button>
+                        <button class="flat icon flip" id="lvRedo" aria-label="Redo" title="Redo (Ctrl Shift Z)"><svg><use href="#undoIcon"/></svg></button>
+                    </div>
+                    <label for="lvGrid">Snap</label>
+                    <select id="lvGrid" aria-label="Snap to grid"><option value="1">Off</option><option value="4">4 px</option><option value="8" selected>8 px</option><option value="16">16 px</option></select>
+                    <button id="lvStep" class="icon flat flip" hidden title="Run one tick" aria-label="Step one tick"><svg><use href="#step"/></svg></button>
+                    <button class="accent" id="lvPlay" title="Play or pause (P)"><svg><use href="#playIcon"/></svg><span>Play</span></button>
+                    <button id="lvStop" hidden title="Discard the live copy (Esc)"><svg><use href="#stopIcon"/></svg>Stop</button>
+                </div>
+                <div class="screen" id="lvScreen">
+                    <canvas id="lvFrame" tabindex="0" aria-label="Scene canvas. Pick or drag objects. Use arrows to move the selection."></canvas>
+                    <div id="lvGuide" aria-hidden="true" hidden></div>
+                    <div id="lvOutline" aria-hidden="true" hidden><i></i></div>
+                    <div id="lvGhost" aria-hidden="true" hidden></div>
+                    <div id="lvWin" hidden><strong>Gate reached!</strong><span id="lvTime"></span></div>
+                </div>
+                <div class="bar" id="lvCaption">
+                    <span id="lvMode"></span><span id="lvHint"></span><span id="lvPointer"></span>
+                </div>
+                <div class="bar" id="lvPad" role="group" aria-label="Move player" hidden>
+                    <button data-key="ArrowLeft" aria-label="Move left" class="flip"><svg><use href="#arrow"/></svg></button>
+                    <button data-key="ArrowUp" aria-label="Move up"><svg><use href="#arrow"/></svg></button>
+                    <button data-key="ArrowDown" aria-label="Move down"><svg><use href="#arrow"/></svg></button>
+                    <button data-key="ArrowRight" aria-label="Move right"><svg><use href="#arrow"/></svg></button>
+                </div>
+                <nav class="bar" id="lvJump" aria-label="Go to scene tools">
+                    <button aria-controls="lvFiles">Files</button>
+                    <button aria-controls="lvTree">Objects</button>
+                    <button aria-controls="lvStream">Inspector</button>
+                    <button aria-controls="lvTray">Tools</button>
+                </nav>
+            </div>
+            <section class="lvPanel" id="lvTray" tabindex="-1" aria-labelledby="lvPaletteTitle">
+                <div class="bar lvHeading">
+                    <h2 id="lvPaletteTitle">Place an object</h2>
+                    <span id="lvTarget"></span>
+                    <button id="lvPlace" class="small" hidden>Place here</button>
+                    <button id="lvCancel" class="flat small" hidden>Cancel</button>
+                </div>
+                <div id="lvPalette"></div>
+                <p id="lvHelp"></p>
+            </section>
+            <section class="lvPanel" id="lvRun" hidden aria-labelledby="lvRunTitle">
+                <div class="bar lvHeading">
+                    <h2 id="lvRunTitle"><svg><use href="#padIcon"/></svg>Playtest</h2>
+                    <span id="lvTick"></span>
+                </div>
+                <div class="bar" id="lvCounters">
+                    <span id="lvScore"></span><span id="lvFalls"></span><span id="lvGate"></span>
+                </div>
+                <p>Move with the arrow keys or WASD. Collect the crystals and reach a gate. Thorns return you to the start.</p>
+                <p>Pause to try a transform. Stop discards the live copy.</p>
+            </section>
+        </div>
+        <div id="lvRight">
+            <section class="lvPanel" id="lvStream" tabindex="-1" aria-labelledby="lvInspectorTitle">
+                <div class="bar lvHeading">
+                    <h2 id="lvInspectorTitle"><svg><use href="#sliders"/></svg>Inspector</h2>
+                    <span id="lvId"></span>
+                </div>
+                <p id="lvEmpty"></p>
+                <form id="lvInspect" hidden>
+                    <div class="bar lvSubject"><canvas width="48" height="48" aria-hidden="true" id="lvIcon"></canvas><strong id="lvKind"></strong><span id="lvLive"></span></div>
+                    <label class="lvField">Name<input type="text" id="lvLabel" required maxlength="40" autocomplete="off"></label>
+                    <label class="lvField" id="lvParentField">Group<select id="lvParent"></select></label>
+                    <fieldset id="lvTransform">
+                        <legend>Transform <small>px</small></legend>
+                        <div class="lvCoords">
+                            <label><span>X</span><input type="number" id="lvX" step="1" required></label>
+                            <label><span>Y</span><input type="number" id="lvY" step="1" required></label>
+                            <label><span>W</span><input type="number" id="lvWidth" aria-label="Width" min="8" step="1" required></label>
+                            <label><span>H</span><input type="number" id="lvHeight" aria-label="Height" min="8" step="1" required></label>
+                        </div>
+                    </fieldset>
+                    <div class="bar lvSubmit"><button type="reset" id="lvReset" class="flat">Reset</button><button id="lvUpdate">Update object</button></div>
+                </form>
+                <p id="lvInspectorHint"></p>
+                <div id="lvActions">
+                    <div class="bar">
+                        <button id="lvUp" title="Move back one layer"><svg><use href="#arrow"/></svg>Move up</button>
+                        <button id="lvDown" title="Move forward one layer"><svg><use href="#arrow"/></svg>Move down</button>
+                    </div>
+                    <div class="bar">
+                        <button id="lvDuplicate" title="Duplicate (Ctrl D)"><svg><use href="#copyIcon"/></svg>Duplicate</button>
+                        <button id="lvDelete" title="Delete (Del)"><svg><use href="#trash"/></svg>Delete</button>
+                    </div>
+                </div>
+            </section>
+            <section class="lvPanel" id="lvKeep" tabindex="-1" aria-labelledby="lvKeepTitle" hidden>
+                <div class="bar lvHeading"><h2 id="lvKeepTitle"><svg><use href="#branch"/></svg>Live changes</h2></div>
+                <p id="lvKeepHint"></p>
+                <div id="lvChoices"></div>
+                <button class="mintButton" id="lvApply" disabled>Apply selected &amp; stop</button>
+            </section>
+            <details class="lvPanel" id="lvTips">
+                <summary>Controls &amp; saving</summary>
+                <p>Choose a tool, then click the scene. Drag to move. Drag a wall or thorns by the corner to resize.</p>
+                <p>Use arrows to move the selection. Press Enter to place. Esc cancels. P plays or pauses.</p>
+                <p>Ctrl D duplicates. Delete removes a branch. Use Ctrl Z to undo and Ctrl Shift Z to redo.</p>
+                <p>Ctrl S saves in this browser. Ctrl Shift S saves a copy. Download a portable project for a backup or source control.</p>
+            </details>
+        </div>
+    </div>
+    <div id="lvNotice" role="status" hidden></div>
+    <input type="file" id="lvFile" accept=".json,application/json" hidden>
+</dialog>
+<dialog id="lvPrompt" aria-labelledby="lvPromptTitle">
+    <form id="lvPromptForm">
+        <h2 id="lvPromptTitle"></h2>
+        <p id="lvPromptNote"></p>
+        <label id="lvPromptLabel">Name<input id="lvPromptText" maxlength="40" required autocomplete="off"></label>
+        <div class="bar"><button type="button" class="flat" id="lvPromptCancel">Cancel</button><button class="accent" id="lvConfirm">Create</button></div>
+    </form>
+</dialog>
+<dialog id="lvPicker" aria-labelledby="lvPickerTitle">
+    <div class="bar lvHeading">
+        <h2 id="lvPickerTitle">Open a project</h2>
+        <button class="icon flat" id="lvPickerClose" aria-label="Close"><svg><use href="#cross"/></svg></button>
+    </div>
+    <button id="lvBrowse"><svg><use href="#folder"/></svg>Open a project file</button>
+    <h3>Saved in this browser</h3>
+    <div id="lvLocal"></div>
+    <hr>
+    <button class="flat" id="lvExample"><svg><use href="#levelIcon"/></svg>Try Glow garden</button>
+</dialog>
+<dialog id="lvSourceDialog" aria-labelledby="lvSourceTitle">
+    <div class="bar lvHeading">
+        <h2 id="lvSourceTitle">Project source</h2>
+        <button id="lvSourceClose" class="icon flat" aria-label="Close"><svg><use href="#cross"/></svg></button>
+    </div>
+    <p>The project includes every scene. Importing a separate scene gives its objects new IDs.</p>
+    <label for="lvPaths">File</label>
+    <select id="lvPaths"></select>
+    <pre id="lvText" tabindex="0" aria-label="Read-only file contents"></pre>
+    <div class="bar">
+        <span id="lvSize"></span>
+        <button id="lvSourceDownload"><svg><use href="#export"/></svg>Download file</button>
+    </div>
+</dialog>
