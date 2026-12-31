@@ -43,6 +43,40 @@ test "restore two active couriers and dispatch a queued jump once after the hand
     assert !step_pair(mut p, 0) && !step_pair(mut p, std.u64.MAX) && p.selected == 30 && p.run.encode() == data
 }
 
+test "Crossing rejects impossible contacts and beacon outcomes even with a repaired checksum" {
+    let .Some(p) = paired_crossing() else { assert false; return }
+    let original = p.run.encode()
+    // A false floor under the airborne leader at 30 would grant grace at 31.
+    // Check earlier and later observations too, including both actors at the beacon.
+    for (at, byte, mask) in [
+        (30u64, 24u64, 1u8), (30, 26+24, 1), (10, 24, 2), (31, 26+24, 4),
+        (341, 25, 2), (341, 26+25, 2)
+    ] {
+        let .Some(b) = p.run.at(at) else { assert false; return }
+        let saved = b.observed.snapshot
+        let pos = std.bytes.find(original, 0, original.len(), saved)
+        assert pos < original.len() && std.bytes.find(original, pos+1, original.len(), saved) == original.len()
+        let bad = original.clone()
+        bad[pos+byte] ^= mask
+        bad.put_u32_le(bad.len()-4, std.hash.crc32(bad[..bad.len()-4]))
+        assert recording.Run.decode(bad, p.run.used()) is .Some(_)
+        assert resume_pair(bad, 30, 2) is .None
+    }
+    assert p.selected == 30 && step_pair(mut p, 311) && p.run.encode() == original
+}
+
+test "Crossing waits for a played tick before checking arrival at spawn" {
+    let .Some(doc) = crossing.Document.demo() else { assert false; return }
+    doc.course.beacon = framewake.Vec2 { x: doc.course.spawn.x, y: 200 }
+    let right = framewake.Buttons { right: true }
+    let left = framewake.Buttons { left: true }
+    doc.inputs = [right, right, right, left, left, left]
+    let .Some(game) = Take.play(move doc) else { assert false; return }
+    let .Some(p) = open_pair(.Crossing(move game), 2) else { assert false; return }
+    let .Some((trial, report)) = resume_pair(p.run.encode(), 2, 2) else { assert false; return }
+    assert report.checked_through == 6 && report.first_difference is .None && check_suffix(mut trial, p.run)
+}
+
 test "Motion retains opposing buttons, neutral deliveries and the controller's buffered edge" {
     let .Some(m) = fixture(10) else { assert false; return }
     let rules = m.rules()

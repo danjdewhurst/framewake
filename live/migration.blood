@@ -27,8 +27,12 @@ priv fn state(p: framewake.Vec2, c: framewake.Controller, outcome: u8) -> State 
     }
 }
 
+priv fn outcome_code(outcome: crossing.Outcome) -> u8 {
+    match outcome { .Playing => 0, .Fell => 1, .Arrived => 2 }
+}
+
 priv fn crossing_state(s: crossing.Sample) -> State {
-    state(s.position, s.controller, match s.outcome { .Playing => 0, .Fell => 1, .Arrived => 2 })
+    state(s.position, s.controller, outcome_code(s.outcome))
 }
 
 priv fn sample(r: Recording, at: u64) -> State {

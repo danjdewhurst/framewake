@@ -104,27 +104,28 @@ priv fn record_pair(mut run: recording.Run, tick: u64, after: Runners, due: u8, 
     })
 }
 
-priv fn compatible_actor(scene: Scene, s: State) -> bool {
+priv fn compatible_step(scene: Scene, before: State, s: State) -> bool {
+    let from = framewake.Vec2 { x: before.x, y: before.y }
+    let to = framewake.Vec2 { x: s.x, y: s.y }
+    let motion = controller_of(s).motion
+    if from.plus(motion.velocity) != to { return false }
     let rules = match scene {
         .Motion { rules, .. } => {
             if s.outcome != 0 { return false }
             rules
         }
         .Crossing(doc) => {
-            if (s.y >= doc.course.fall_y) != (s.outcome == 1) || (s.outcome == 2 && !s.grounded) {
-                return false
-            }
+            // Recheck the resolved displacement against the course, without
+            // asking the new controller to reproduce the old movement rule.
+            let c = doc.course
+            if framewake.platform_motion(from, c.size, motion.velocity, c.solids) != .Some(motion) ||
+                outcome_code(c.outcome(to, motion.grounded)) != s.outcome { return false }
             doc.rules
         }
     }
     s.grace <= rules.grace && s.pending <= rules.buffer &&
         (!s.jumped || (s.grace == 0 && s.pending == 0)) &&
         (s.grace == 0 || (s.pending == 0 && !s.grounded))
-}
-
-priv fn moved(a: State, b: State) -> bool {
-    let p = framewake.Vec2 { x: a.x, y: a.y }
-    p.plus(framewake.Vec2 { x: b.vx, y: b.vy }) == (framewake.Vec2 { x: b.x, y: b.y })
 }
 
 // These are private transfers from an already verified game. Validate the
@@ -163,7 +164,6 @@ priv fn valid_history(r: recording.Run, scene: Scene) -> bool {
         let .Some(b) = r.at(i) else { return false }
         let .Some(s) = runners(r, i) else { return false }
         if b.at.run != b.at.version.build.to_u64() || b.observed.coverage != coverage() ||
-            !compatible_actor(scene, s.leader) || !compatible_actor(scene, s.follower) ||
             (i < r.end() && ended(s)) { return false }
         if i == 0 {
             if s != initial { return false }
@@ -173,8 +173,11 @@ priv fn valid_history(r: recording.Run, scene: Scene) -> bool {
             let n = if i <= 3 { 2u64 } else { 3 }
             if b.inputs != [input] || b.observed.facts != facts[..n] ||
                 s.queue != [before.queue[1], before.queue[2], input] ||
-                !moved(before.leader, s.leader) || !moved(before.follower, s.follower) ||
-                (i <= 3 && s.follower != initial.follower) { return false }
+                !compatible_step(scene, before.leader, s.leader) { return false }
+            // Waiting at spawn is not a played tick, even on the beacon.
+            if i <= 3 {
+                if s.follower != initial.follower { return false }
+            } else if !compatible_step(scene, before.follower, s.follower) { return false }
         }
         before = move s
     }

@@ -156,7 +156,10 @@ Event 2 schedules one. Keep this order and meaning when editing a
 movement rule. Changing the event protocol requires a new schema.
 
 The candidate checks the schema, source, identities, input order, queue,
-event targets and state constraints before replay. The supervisor checks
+event targets and state constraints before replay. In Crossing it sweeps
+each saved displacement against the course and checks the contacts, fall
+threshold and beacon result. A runner waiting at spawn has no arrival
+until it plays a tick. The supervisor checks
 the archive checksum, both restored actors and all three queue slots.
 The earlier steps belong to the original build. Their observations are
 copied without asking the new rule to reproduce them. The candidate
