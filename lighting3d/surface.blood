@@ -179,14 +179,22 @@ void main() {
         vec3 fill = -fillDelta.xyz-ray;
         float metal = map.x;
         float rough = map.y;
-        vec3 diffuse = base*(1.0-metal)*environment(n);
+        vec3 hemisphere = environment(n);
         vec3 bounce = reflect(-v,n);
         vec3 reflection = environment(bounce);
+        float gain = sky.w;
 #ifdef ENVIRONMENT
-        if (surface == 3 || surface == 4) reflection = reflected(bounce);
+        if (surface == 3 || surface == 4) {
+            // Captures already contain lit diffuse and unscaled emission.
+            // Apply ambient gain only to the hemisphere and sky fallback.
+            hemisphere *= gain;
+            reflection = reflected(bounce,gain);
+            gain = 1.0;
+        }
 #endif
-        vec3 specular = mix(vec3(0.04),base,metal)*mix(reflection,environment(n),rough);
-        result = base*tint.w + (diffuse+specular)*sky.w;
+        vec3 diffuse = base*(1.0-metal)*hemisphere;
+        vec3 specular = mix(vec3(0.04),base,metal)*mix(reflection,hemisphere,rough);
+        result = base*tint.w + (diffuse+specular)*gain;
         result += illuminate(base,n,v,spot,keyLight,metal,rough) * visibility(plane);
         result += illuminate(base,n,v,fill,fillLight,metal,rough);
 #ifdef ENVIRONMENT

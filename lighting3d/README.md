@@ -133,7 +133,8 @@ uses the same [environment](environment.blood) on both devices.
    and render target payloads.
 4. Capture again when the static geometry, hemisphere colours or ambient
    gain change. For new bounds, images, quality or drawable size, prepare
-   and capture a replacement before closing the old environment. On
+   a replacement. Test its capture and first presentation before closing
+   the old environment. Redraw the old view if the new draw fails. On
    context loss call `e.lost()?` and forget the old device names. With
    the new context current, call `e.restore(size)?` and capture again.
    A missing capture or a driver failure partway through one blocks
@@ -182,13 +183,16 @@ outside both boxes or when `weather.local` is false. All reflective
 surfaces share the camera's weights. There is no per-object parallax
 correction or history to reset on a seek.
 
-The capture shades linear vertex colours with the rig's hemisphere and
-tag 2 emission. It omits lamps, shadows, fog, tag 1 and the reflective
-tags 3 and 4. A clear texel uses the current sky. Opaque black starts at
-code 1 so it can occlude the sky. The remaining range stores compressed
-linear radiance with `x/(1+x)`. Only tags 3 and 4 use the result in their
-specular term. Roughness blends towards the hemisphere. This approximation
-does not prefilter the captures for different roughness values.
+The capture multiplies the hemisphere by the rig's ambient gain once,
+then adds tag 2 emission. Reflected emission remains visible at 0% ambient
+gain. Clear texels and missing probe weight use the current sky or
+hemisphere with the same gain. The visible sky uses its own brightness.
+Captures omit lamps, shadows, fog, tag 1 and the reflective tags 3 and 4.
+Opaque black starts at code 1 so it can occlude the sky. The remaining
+range stores compressed linear radiance with `x/(1+x)`. Only tags 3 and 4
+use the result in their specular term. Roughness blends towards the
+hemisphere. This approximation does not prefilter the captures for
+different roughness values.
 
 Direct uses only the sky or hemisphere. Standard uses 80 × 80 faces
 and High uses 128 × 128. Each face has RGBA8 colour and depth24.

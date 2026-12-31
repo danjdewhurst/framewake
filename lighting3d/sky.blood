@@ -112,7 +112,7 @@ fn add_sky(mut draw: effects3d.Draw, probes: Probes) {
     for name in ["fogTint","zones","skyControl"] { draw.uniforms.push(uniform(name,.Vector)) }
     draw.uniforms.push(uniform("skyBox",.Sample(.Image(2))))
     let code = SKY_SAMPLE.clone()
-    let body = "vec3 reflected(vec3 d) {\n    vec3 sky = skyLight(d);\n    vec3 c = sky;\n"
+    let body = "vec3 reflected(vec3 d, float gain) {\n    vec3 sky = skyLight(d)*gain;\n    vec3 c = sky;\n"
     let at = 0u32
     for i in 0u64..2 {
         if probes.slot(i) is .None { continue }
