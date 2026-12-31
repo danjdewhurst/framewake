@@ -1,0 +1,73 @@
+namespace controller3d
+
+priv fn zone(id: u32, x: i32) -> Body {
+    Body { trigger: true, ..slab(id, x) }
+}
+
+test "platform carry, deletion, masking and a seek retain ordered zone events" {
+    let rider = State { bounds: Bounds { lo: V3 {}, hi: point(2,2,2) } }
+    let lift = Body { delta: point(5,0,0), ..block(5, point(-2,-1,-1), point(8,0,3)) }
+    let bodies = [zone(12, 5), lift, zone(8, 6)]
+    let rules = Rules {}
+    let .Some(row) = tick(rider, rules, Input {}, bodies) else { assert false; return }
+    let .Some(entered) = (TriggerTrack {}).advance(rules.filter, bodies, row.motion) else { assert false; return }
+    assert entered.count == 2
+    assert entered.events[0] == TriggerEvent { id: 8, change: .Enter }
+    assert entered.events[1] == TriggerEvent { id: 12, change: .Enter }
+    let bookmark = entered.next
+    let .Some(top) = lift.bounds.shift(lift.delta) else { assert false; return }
+    let stay = [Body { id: 5, bounds: top }, bodies[2], bodies[0]]
+    let .Some(idle) = tick(row.next, rules, Input {}, stay) else { assert false; return }
+    let .Some(held) = bookmark.advance(rules.filter, stay, idle.motion) else { assert false; return }
+    assert held.next == bookmark && held.count == 2
+    assert held.events[0] == TriggerEvent { id: 8, change: .Stay }
+    assert held.events[1] == TriggerEvent { id: 12, change: .Stay }
+    let masked = Body { filter: Filter { mask: 0 }, ..bodies[2] }
+    let changed = [stay[0], zone(17, 5), masked]
+    let .Some(next) = tick(idle.next, rules, Input {}, changed) else { assert false; return }
+    let .Some(events) = held.next.advance(rules.filter, changed, next.motion) else { assert false; return }
+    assert events.count == 3 && events.next.inside == [17u32,0,0,0]
+    assert events.events[0] == TriggerEvent { id: 8, change: .Exit }
+    assert events.events[1] == TriggerEvent { id: 12, change: .Exit }
+    assert events.events[2] == TriggerEvent { id: 17, change: .Enter }
+    let .Some(repeated) = bookmark.advance(rules.filter, stay, idle.motion) else { assert false; return }
+    assert repeated == held
+    let .Some(after) = repeated.next.advance(rules.filter, changed, next.motion) else { assert false; return }
+    assert after == events
+}
+
+test "four removed volumes and four thin crossings fill the event buffer" {
+    let a = Bounds { lo: V3 {}, hi: point(1,1,1) }
+    let old = TriggerTrack { inside: [1u32,3,5,7] }
+    let path = [zone(2,10),zone(6,5),zone(4,8),zone(8,2),zone(9,3)]
+    let f = Filter {}
+    let d = point(20,0,0)
+    assert solve(a, f, path, d) is .None
+    let .Some(m) = solve(a, f, path[..4], d) else { assert false; return }
+    let .Some(step) = old.advance(f, path[..4], m) else { assert false; return }
+    assert step.count == 12 && step.next == TriggerTrack {}
+    for i in 0u64..4 {
+        let id = i.to_u32()*2 + 1
+        assert step.events[i*3] == TriggerEvent { id, change: .Exit }
+        assert step.events[i*3+1] == TriggerEvent { id: id+1, change: .Enter }
+        assert step.events[i*3+2] == TriggerEvent { id: id+1, change: .Exit }
+    }
+}
+
+test "moving zone overlaps at its translated boundary and then exits" {
+    let a = Bounds { lo: V3 {}, hi: point(2,2,2) }
+    let outside = Body { delta: point(-4,0,0), ..zone(3, 4) }
+    let f = Filter {}
+    let .Some(m) = solve(a, f, [outside], V3 {}) else { assert false; return }
+    let .Some(step) = (TriggerTrack {}).advance(f, [outside], m) else { assert false; return }
+    assert step.next.inside[0] == 3
+    let next = Body { delta: point(-1,0,0), ..zone(3, 0) }
+    let .Some(n) = solve(a, f, [next], V3 {}) else { assert false; return }
+    let .Some(exit) = step.next.advance(f, [next], n) else { assert false; return }
+    assert exit.next == TriggerTrack {} && exit.count == 1
+    assert exit.events[0] == TriggerEvent { id: 3, change: .Exit }
+    let broken = TriggerTrack { inside: [3u32,0,4,0] }
+    assert broken.advance(f, [next], n) is .None
+    assert step.next.advance(f, [], n) is .None
+    assert step.next.advance(f, [zone(3,0)], Motion { bounds: a }) is .None
+}

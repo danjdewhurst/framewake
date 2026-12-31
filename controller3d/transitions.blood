@@ -1,0 +1,90 @@
+namespace controller3d
+
+@derive(Copy, Eq)
+pub enum Transition { Enter, Stay, Exit }
+
+@derive(Copy, Eq)
+pub struct TriggerEvent { pub id: u32, pub change: Transition }
+
+/// Include these four words in the actor checkpoint for the next tick.
+/// IDs increase strictly and unused slots are zero at the end.
+@derive(Copy, Eq)
+pub struct TriggerTrack { pub inside: [u32; 4] = [0u32; 4] }
+
+/// At most four prior exits plus four complete pass-throughs.
+@derive(Eq)
+pub struct TriggerStep {
+    pub next: TriggerTrack = TriggerTrack {}
+    pub count: u64 = 0
+    pub events: [TriggerEvent; 12] = [TriggerEvent { id: 0, change: .Exit }; 12]
+}
+
+priv fn ordered_ids(ids: [u32]) -> bool {
+    let previous = 0u32
+    for i in 0u64..ids.len() {
+        let id = ids[i]
+        if id != 0 && (id <= previous || (i != 0 && previous == 0)) { return false }
+        previous = id
+    }
+    true
+}
+
+priv fn TriggerStep.emit(mut step: TriggerStep, id: u32, change: Transition) {
+    step.events[step.count] = TriggerEvent { id, change }
+    step.count += 1
+}
+
+/// Pair a successful controller motion with the same start-of-tick bodies
+/// and filter. Use fresh IDs on replacement. Exits retain removed IDs.
+pub fn TriggerTrack.advance(track: TriggerTrack, filter: Filter, scene: [Body],
+                           motion: Motion) -> Option<TriggerStep> {
+    if !valid_scene(scene) || !motion.bounds.valid() ||
+        !ordered_ids(track.inside) || !ordered_ids(motion.triggers) { return .None }
+
+    // A crossing can end outside. Only positive overlap at the translated
+    // boundary survives a seek. Refuse a missing or unrecognised trigger.
+    let present = [false; 4]
+    let touched = [false; 4]
+    for body in scene {
+        if !body.trigger || !filter.accepts(body.filter) { continue }
+        let ends_inside = motion.bounds.overlaps(body.bounds.shift(body.delta)?)
+        let found = for i in 0u64..4 {
+            if motion.triggers[i] == body.id {
+                present[i] = ends_inside
+                touched[i] = true
+                break true
+            }
+        } else { false }
+        if ends_inside && !found { return .None }
+    }
+
+    // Merge two small sorted sets. Emit enter then exit for a thin trigger
+    // crossed in one tick, even if no boundary lies inside it.
+    let step = TriggerStep {}
+    let old = 0u64
+    let kept = 0u64
+    for i in 0u64..4 {
+        let id = motion.triggers[i]
+        if id == 0 { break }
+        if !touched[i] { return .None }
+        while old < 4 && track.inside[old] != 0 && track.inside[old] < id {
+            step.emit(track.inside[old], .Exit)
+            old += 1
+        }
+        if old < 4 && track.inside[old] == id {
+            old += 1
+            if present[i] { step.emit(id, .Stay) }
+        } else {
+            step.emit(id, .Enter)
+        }
+        if present[i] {
+            step.next.inside[kept] = id
+            kept += 1
+        } else { step.emit(id, .Exit) }
+    }
+    while old < 4 && track.inside[old] != 0 {
+        step.emit(track.inside[old], .Exit)
+        old += 1
+    }
+    .Some(move step)
+}

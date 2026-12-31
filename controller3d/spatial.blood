@@ -1,0 +1,151 @@
+namespace controller3d
+
+/// Probe a scene at one boundary. A sweep translates a box on a straight
+/// segment. The character solver instead resolves three legs over a tick.
+@derive(Copy, Eq)
+pub enum ShapeQuery {
+    Ray { start: V3, end: V3 }
+    Sweep { bounds: Bounds, delta: V3 }
+    Overlap { bounds: Bounds }
+}
+
+@derive(Copy, Eq)
+pub struct Probe {
+    pub filter: Filter = Filter {}
+    pub exclude: u32 = 0
+    pub solids: bool = true
+    pub triggers: bool = true
+}
+
+@derive(Copy, Eq)
+pub enum Decision { Accepted, Excluded, Masked, IgnoredKind }
+
+pub fn Probe.decide(probe: Probe, body: Body) -> Decision {
+    if body.id == probe.exclude { .Excluded }
+    else if !probe.filter.accepts(body.filter) { .Masked }
+    else if (body.trigger && !probe.triggers) || (!body.trigger && !probe.solids) { .IgnoredKind }
+    else { .Accepted }
+}
+
+/// Fraction of the path in [0,1]. No rounding before the ID tie break.
+@derive(Copy, Eq)
+pub struct Fraction {
+    pub numerator: u32 = 0
+    pub denominator: u32 = 1
+}
+
+priv fn Fraction.product(a: Fraction, b: Fraction) -> u64 {
+    a.numerator.to_u64() * b.denominator.to_u64()
+}
+
+@derive(Copy, Eq)
+pub struct Hit {
+    pub id: u32 = 0
+    pub at: Fraction = Fraction {}
+    pub decision: Decision = .Accepted
+    pub trigger: bool = false
+}
+
+priv fn Hit.precedes(a: Hit, b: Hit) -> bool {
+    let x = a.at.product(b.at)
+    let y = b.at.product(a.at)
+    x < y || (x == y && a.id < b.id)
+}
+
+/// Totals include any tail omitted from the caller's independent buffers.
+@derive(Copy, Eq)
+pub struct Results {
+    pub accepted: u64 = 0
+    pub rejected: u64 = 0
+    pub dropped: u64 = 0
+}
+
+@derive(Copy)
+priv struct Path { bounds: Bounds, end: V3, overlap: bool = false }
+
+priv fn ShapeQuery.path(q: ShapeQuery) -> Option<Path> {
+    match q {
+        .Ray { start, end } => {
+            let _ = start.shift(V3 {})?
+            let _ = end.shift(V3 {})?
+            .Some(Path { bounds: Bounds { lo: start, hi: start }, end })
+        },
+        .Overlap { bounds } => {
+            if !bounds.valid() { return .None }
+            .Some(Path { bounds, end: bounds.lo, overlap: true })
+        },
+        .Sweep { bounds, delta } => {
+            if !bounds.valid() { return .None }
+            let goal = bounds.shift(delta)?
+            .Some(Path { bounds, end: goal.lo })
+        }
+    }
+}
+
+fn Bounds.overlaps(a: Bounds, b: Bounds) -> bool {
+    a.crosses(b, .Y) && a.lo.y < b.hi.y && a.hi.y > b.lo.y
+}
+
+priv fn Path.contact(path: Path, target: Bounds) -> Option<Fraction> {
+    let a = path.bounds
+    if path.overlap {
+        return if a.overlaps(target) { .Some(Fraction {}) } else { .None }
+    }
+    let enter = Fraction {}
+    let leave = Fraction { numerator: 1 }
+    for axis in [Axis.X, Axis.Z, Axis.Y] {
+        let velocity = path.end.at(axis) - a.lo.at(axis)
+        let low = target.lo.at(axis) - a.hi.at(axis)
+        let high = target.hi.at(axis) - a.lo.at(axis)
+        if velocity == 0 {
+            if low > 0 || high < 0 { return .None }
+            continue
+        }
+        // Each distance is at most 3,600,000,000. Clip to this segment
+        // before narrowing. Cross-products fit u64 even at both extremes.
+        let first = if velocity > 0 { low } else { -high }
+        let last = if velocity > 0 { high } else { -low }
+        let travel = if velocity > 0 { velocity } else { -velocity }
+        if first > travel || last < 0 { return .None }
+        let l = Fraction { numerator: std.num.max(first, 0).to_u32(), denominator: travel.to_u32() }
+        let h = Fraction { numerator: std.num.min(last, travel).to_u32(), denominator: travel.to_u32() }
+        if enter.product(l) < l.product(enter) { enter = l }
+        if leave.product(h) > h.product(leave) { leave = h }
+        if enter.product(leave) > leave.product(enter) { return .None }
+    }
+    .Some(enter)
+}
+
+// Even with a short buffer, retain the first k ordered hits across the
+// entire scene. Traversal order must not select the survivors.
+priv fn insert_hit(mut out: [Hit], count: u64, hit: Hit) {
+    let pos = std.num.min(count, out.len())
+    while pos > 0 && hit.precedes(out[pos-1]) {
+        if pos < out.len() { out[pos] = out[pos-1] }
+        pos -= 1
+    }
+    if pos < out.len() { out[pos] = hit }
+}
+
+/// Return every intersection count. Write at most the capacity of each
+/// slice, in path order, then ID order. Invalid input changes neither slice.
+pub fn Probe.query(probe: Probe, shape: ShapeQuery, scene: [Body],
+                   mut hits: [Hit], mut rejected: [Hit]) -> Option<Results> {
+    let path = shape.path()?
+    if !valid_scene(scene) { return .None }
+    let result = Results {}
+    for b in scene {
+        let .Some(at) = path.contact(b.bounds) else { continue }
+        let hit = Hit { id: b.id, at, decision: probe.decide(b), trigger: b.trigger }
+        if hit.decision == .Accepted {
+            insert_hit(mut hits, result.accepted, hit)
+            result.accepted += 1
+            if result.accepted > hits.len() { result.dropped += 1 }
+        } else {
+            insert_hit(mut rejected, result.rejected, hit)
+            result.rejected += 1
+            if result.rejected > rejected.len() { result.dropped += 1 }
+        }
+    }
+    .Some(result)
+}
