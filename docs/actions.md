@@ -1,5 +1,9 @@
 # Digital actions
 
+For keyboard, gamepad, pointer and touch mappings, see [named buttons and
+analogue axes](#named-buttons-and-analogue-axes). [Play Beacon Bay](../actions/README.md)
+to remap controls and replay a Linux run in an offline browser.
+
 Give each game action a bit in a `u64`. Map physical inputs to those bits
 once at setup. This Blood test maps Left Arrow and A to move left, and
 Space to jump. Add it to a package that depends on `framewake`.
@@ -83,7 +87,7 @@ test "a pad and a key can both signal" {
     assert c.button(.Pad, 0, 0, true)
     assert c.button(.Key, 0, 44, false)
     c.disconnect(.Pad, 0)
-    assert c.stick(0, 0, 575)
+    assert c.stick(1, 0, 575)
     let tick = c.consume()
     assert c.mask("Signal") == .Some(tick.buttons.pressed)
     assert tick.buttons.released == tick.buttons.pressed && tick.buttons.held == 0

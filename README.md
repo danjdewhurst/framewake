@@ -98,6 +98,8 @@ Run `blood run patrol.main --release -- inspect 3` to [inspect two guards at a c
 
 ## Go further
 
+[Play Beacon Bay offline](actions/README.md) on Linux or in a browser. Remap a controller, light three buoys and replay the run on the other device.
+
 [Take a player through a door and back](docs/scenes.md) in Mote and Crossing. Build the offline page from this checkout, try a different route and return to the original recording.
 
 See the [development roadmap](docs/README.md#roadmap) for the shared 3D renderer, editor plans and 2D release checks.
