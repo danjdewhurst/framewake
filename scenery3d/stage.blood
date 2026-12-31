@@ -21,6 +21,8 @@ priv fn tint(material: Material) -> u32 {
 @derive(Copy, Eq)
 pub enum Payload { BaseColour, UV }
 
+priv struct PlacementOrder { id: u32, row: u64 }
+
 /// Supply a fresh nonzero session. Each instance references the same
 /// indexed mesh as every other instance of that primitive.
 pub fn Scene.stage(s: Scene, session: u64, payload: Payload = .BaseColour) -> Option<Stage> {
@@ -36,7 +38,16 @@ pub fn Scene.stage(s: Scene, session: u64, payload: Payload = .BaseColour) -> Op
         parts.push(scene3d.Part { parent: node.parent_address+1, local: node.local.clone() })
         owners.push(node.id)
     }
+    // Transform parents must precede their children. Draw addresses break
+    // depth and pick ties, so assign those independently by authored ID.
+    let order: Vec<PlacementOrder> = Vec.with_capacity(s.nodes.len())
     for i in 0u64..s.nodes.len() {
+        let node = s.nodes[i]
+        if node.count > 0 { order.push(PlacementOrder { id: node.id, row: i }) }
+    }
+    order.sort_by(|a,b| a.id.cmp(b.id))
+    for item in order {
+        let i = item.row
         let node = s.nodes[i]
         for slot in node.first..node.first+node.count {
             parts.push(scene3d.Part { parent: (2+i).to_u32(), mesh: .Some(slot.to_u32()) })

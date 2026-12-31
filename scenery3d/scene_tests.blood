@@ -3,14 +3,18 @@ namespace scenery3d
 // One triangle has two surface slots, shared by the parent and its
 // reflected child. No DCC tool, filesystem or graphics device is needed.
 priv fn pair() -> Vec<u8> {
-    let json = r#"{
-        "asset":{"version":"2.0"}, "scene":0,
-        "scenes":[{"nodes":[0],"extras":{"fw_project":1,"fw_id":2,
-           "fw_source":"test","fw_licence":"CC0-1.0","fw_credit":"Framewake"}}],
-        "nodes":[
+    fixture("[0]",r#"[
             {"extras":{"fw_id":3},"mesh":0,"translation":[2,0,0],"children":[1]},
             {"extras":{"fw_id":4},"mesh":0,"translation":[3,1,0],"scale":[-2,1,1]}
-        ],
+        ]"#)
+}
+
+priv fn fixture(roots: str, nodes: str) -> Vec<u8> {
+    let json = r#"{
+        "asset":{"version":"2.0"}, "scene":0,
+        "scenes":[{"nodes":@@ROOTS@@,"extras":{"fw_project":1,"fw_id":2,
+           "fw_source":"test","fw_licence":"CC0-1.0","fw_credit":"Framewake"}}],
+        "nodes":@@NODES@@,
         "meshes":[{"extras":{"fw_id":5},"primitives":[
             {"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TANGENT":3},"indices":4,"material":0},
             {"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TANGENT":3},"indices":4,"material":1}
@@ -29,7 +33,7 @@ priv fn pair() -> Vec<u8> {
             {"buffer":0,"byteOffset":144,"byteLength":3}
         ],
         "buffers":[{"byteLength":147}]
-    }"#
+    }"#.replace("@@ROOTS@@",roots).replace("@@NODES@@",nodes)
     while json.len()%4 != 0 { json.push(" ") }
     let out = std.bytes.Bytes.new()
     out.push_bytes(b"glTF")
@@ -78,4 +82,23 @@ test "source padding, exact size, flags and checksum are checked independently" 
     assert (try load(pack)) is .Err(_)
     assert (try convert([],Options {})) is .Err(_)
     assert (try load([])) is .Err(_)
+}
+
+test "coincident siblings and roots use the same authored pick after reordering" {
+    let .Some(camera) = camera3d.orbit(camera3d.vec(0.25,0.25,0.0),
+        camera3d.Orbit { yaw: 1.5707963267948966, pitch: 0.0, distance: 2.0 },
+        camera3d.Perspective { aspect: 1.0, scale: 1.0, near: 0.1, far: 4.0 })
+        else { assert false; return }
+    for nested in [false,true] {
+        for order in ["[0,1]","[1,0]"] {
+            let nodes = r#"[{"extras":{"fw_id":3},"mesh":0},{"extras":{"fw_id":4},"mesh":0}"#
+            if nested { nodes.push(r#",{"extras":{"fw_id":5},"children":"#); nodes.push(order); nodes.push("}") }
+            nodes.push("]")
+            let source = fixture(if nested { "[2]" } else { order },nodes)
+            let .Ok(pack) = try convert(source,Options {}) else { assert false; return }
+            let .Ok(scene) = try load(pack) else { assert false; return }
+            let .Some(binding) = scene.stage(std.sync.next_unique_id()) else { assert false; return }
+            assert binding.pick(camera,0.0,0.0) == .Some(.Some(3))
+        }
+    }
 }
