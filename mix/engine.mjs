@@ -22,6 +22,10 @@ export async function createMix(wasm) {
         if (voice && (!Number.isSafeInteger(voice.size) || voice.size < 1 || voice.size > voiceLimit))
             throw new RangeError("Choose a voice file up to 512 KiB.")
         const header = track ? await read(track, 0, 44) : new Uint8Array()
+        // A short loop can otherwise request only a few samples at
+        // every seam and fall permanently behind an adequate source.
+        // Keep at most one 16 KiB read outside Wasm for this case.
+        const loop = track && track.size <= 44 + 16384 ? await read(track,44,track.size-44) : null
         const call = voice ? await read(voice, 0, voice.size) : new Uint8Array()
         const data = input(64 + call.length)
         data.set(header)
@@ -46,12 +50,15 @@ export async function createMix(wasm) {
                 if (code < 0) throw new Error("Cannot request audio.")
                 if (!code) return
                 const [epoch, at, offset, count, frames] = words(5)
-                const block = await read(track, Number(offset), Number(count))
+                const block = loop ? loop.subarray(Number(offset)-44,Number(offset+count)-44) :
+                    await read(track, Number(offset), Number(count))
                 if (!id) return
                 input(block.length).set(block)
                 // Only an unplayed suffix at the same seek epoch and
                 // source position can survive a delayed read.
-                if (!api.mix_fill(id, epoch, at, frames, scratch, block.length)) return
+                // Retry an expired range immediately within the same
+                // five-read limit. A different seek owns its own refill.
+                if (!api.mix_fill(id, epoch, at, frames, scratch, block.length) && started !== revision) return
             }
         }
         function refill() {

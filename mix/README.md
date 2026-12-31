@@ -87,7 +87,8 @@ the simulation runs.
   advancing the queue. The [browser adapter](bridge.blood) can match
   the unplayed end of a delayed read against a fresh request at the
   current destination. The ferry holds 8,192 frames (32 KiB) and reads
-  up to 4,096 at a time (16 KiB stereo).
+  up to 4,096 at a time (16 KiB stereo). The browser keeps loops of
+  at most 16 KiB in one host buffer to avoid repeated short reads.
 - Call `render` with space for up to 2,048 interleaved stereo frames.
   Keep file access outside it. Missing music becomes silence while effects
   stay on schedule. `pause` holds the clock, fades and read cursor.
@@ -112,7 +113,8 @@ ahead with at most six buffers. A late submission means Web Audio's clock
 has passed the end of the previous scheduled block. It starts a fresh
 queue without replaying old blocks. Pause suspends queued sound. A seek
 or device change drops it. If audio fails, the preview continues silently.
-Clear **Silent playback** to retry from the current position.
+A pending file read cannot stall the silent clock. Clear **Silent
+playback** to refill the queue and retry from the current position.
 These measurements stop at sample generation and scheduling. They
 cannot measure when a speaker plays the sound.
 
@@ -137,8 +139,8 @@ score, a short mono loop and a stereo loop with a replacement call and
 changed settings. One delayed read skips 1,512 frames in a single gap.
 A longer stall followed by repeated 30 ms reads checks sample continuity
 after recovery. A simulated device tests interrupted startup, late
-submission, loss, recovery and
-a rejected buffer. Chrome also closes a real Web Audio context. The
+submission, loss during a range read, recovery and a rejected buffer.
+A 48 ms loop checks both stereo channels with delayed file access. Chrome also closes a real Web Audio context. The
 [allocation test](../sound/score_tests.blood) measures the calling thread
 over 100 warmed 512-frame fills and renders with two simultaneous clips.
 It requires zero managed heap allocations and zero buffer copies.

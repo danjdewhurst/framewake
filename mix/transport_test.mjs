@@ -2,6 +2,7 @@
 // separately from physical latency, including an interrupted startup.
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
+import {music, source} from "./fixture.mjs"
 import {createMix} from "./engine.mjs"
 import {transport} from "./transport.mjs"
 
@@ -48,11 +49,11 @@ globalThis.AudioContext = class {
     }
 }
 const update = async () => { await new Promise(resolve => setImmediate(resolve)) }
-async function pass(t) {
+async function pass(t, seconds = .01) {
     for (let i = 0; i < t; ++i) {
-        now += .01
+        now += seconds
         if (device?.state === "running") {
-            device.currentTime += .01
+            device.currentTime += seconds
             for (const node of device.pending) if (node.until <= device.currentTime) node.onended()
         }
         for (const fn of [...timers]) fn()
@@ -150,3 +151,103 @@ player.pause()
 player.close()
 assert.equal(device.state,"closed")
 console.log("Startup cancellation, scheduled times, pause, loss, silent advancement, discard and seek passed.")
+
+// A clock tick can run before onended fires for the last buffer.
+const fresh = (session) => transport(session, snapshot => { view = snapshot },
+    e => { throw e }, () => {})
+failStart = false
+const end = fresh(await open())
+end.seek(767200)
+await end.play()
+assert(view.running && view.tail && view.at === 768000)
+device.currentTime += .1
+for (const fn of timers) fn()
+const tailAtEnd = view.tail
+end.close()
+
+// A file can remain unavailable across a device change or paused seek.
+// Gate a range independently of both the device and the timer.
+const file = source(music(96000,2))
+const slice = file.slice
+function hold() {
+    file.slice = (a,b) => ({arrayBuffer: () => new Promise(resolve => {
+        release = () => {
+            file.slice = slice
+            resolve(slice(a,b).arrayBuffer())
+        }
+    })})
+    release = undefined
+}
+const pending = fresh(await open(file))
+hold()
+await pending.play()
+assert(release)
+device.state = "closed"
+device.onstatechange()
+await pass(35)
+const silentProgress = [view.running,view.silent,view.at >= 20000,view.starts]
+release()
+await update()
+pending.close()
+
+const take = await open(file)
+const current = fresh(take)
+await current.play()
+await take.refill()
+await update()
+hold()
+current.seek(12800)
+await update()
+assert(view.starting && release)
+current.pause()
+release()
+await take.refill()
+await update()
+const afterPause = [view.at,view.queued,take.state().queued]
+current.close()
+
+// A 48 ms loop can starve forever on 40 ms range reads if every
+// request is cut short at the seam. Keep a loop that fits in one read.
+const short = music(2304,2)
+const loop = source(short)
+const session = await open(loop)
+const levels = JSON.parse(session.settings())
+levels.voice.mute = levels.effects.mute = true
+levels.music.level = 100
+assert(session.adjust(JSON.stringify(levels)))
+const check = fresh(session)
+let delay = 185, clock = 0, ready
+loop.slice = (a,b) => ({arrayBuffer: () => new Promise(resolve => {
+    ready = {at:clock + delay, done:() => resolve(short.subarray(a,b))}
+    delay = 40
+})})
+await check.play()
+for (let i = 0; i < 100; ++i) {
+    clock += 12
+    while (ready && ready.at <= clock) {
+        const task = ready, tick = clock
+        clock = task.at
+        ready = undefined
+        task.done()
+        await update()
+        clock = tick
+    }
+    await pass(1,.012)
+}
+const missing = view.missing
+const submitted = device.submitted
+check.close()
+assert.deepEqual({missing,silentProgress,afterPause,tailAtEnd}, {
+    missing:0, silentProgress:[true,true,true,1], afterPause:[12800,8192,8192], tailAtEnd:false
+})
+let verified = 0
+for (const {buffer} of submitted) {
+    const left = buffer.getChannelData(0), right = buffer.getChannelData(1)
+    for (let i = 0; i < left.length; ++i, ++verified) {
+        const offset = 44 + (verified % 2304)*4
+        assert.equal(left[i],short.readInt16LE(offset)/32768)
+        assert.equal(right[i],short.readInt16LE(offset+2)/32768)
+    }
+}
+assert(verified > 55000 && !timers.size)
+console.log("Short-loop PCM, delayed callbacks, startup seeks and loss during a pending read passed.")

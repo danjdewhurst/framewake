@@ -4,8 +4,7 @@ export function transport(desk, refresh, failure, lost) {
     const rate = 48000, block = 1024
     const nodes = new Set()
     let context, timer, running = false, silent = false, starting = false
-    let next = 0, anchor = 0, generation = 0, filling = false, late = 0
-    let refused = 0, seekNumber = 0
+    let next = 0, anchor = 0, generation = 0, filling, late = 0, refused = 0
     const state = () => {
         const {silent: silentFrames, ...meters} = desk.state()
         return {...meters, running, starting, silent, silentFrames: silentFrames + refused, late, tail: nodes.size > 0}
@@ -49,23 +48,21 @@ export function transport(desk, refresh, failure, lost) {
         else show()
     }
     function refill() {
-        if (filling) return
-        const active = desk, position = seekNumber
-        filling = true
-        active.refill().catch(error => {
-            if (active !== desk) return
-            pause()
-            failure(error)
-        }).finally(() => {
-            if (active !== desk) return
-            filling = false
-            // Paused playback has no timer to repaint or retry a seek
-            // that superseded the in-flight range.
-            if (!running && !starting) {
-                if (position !== seekNumber) refill()
-                show()
+        if (filling) return filling
+        // Startup, timer and paused seeks share a single read. A seek
+        // or replacement invalidates its meter update and error handler.
+        const request = desk.refill().catch(error => {
+            if (request === filling && !silent) {
+                pause()
+                failure(error)
             }
+        }).finally(() => {
+            if (request !== filling) return
+            filling = undefined
+            if (!running && !starting) show()
         })
+        filling = request
+        return request
     }
     function submit(pcm, frames) {
         const buffer = context.createBuffer(2, frames, rate)
@@ -103,11 +100,11 @@ export function transport(desk, refresh, failure, lost) {
             at += n
         }
         if (at === length && (silent || context.currentTime >= next)) {
-            pause()
             clear()
+            pause()
             return
         }
-        if (at < length && desk.state().queued <= 4096) refill()
+        if (!silent && at < length && desk.state().queued <= 4096) refill()
         show()
     }
     function tick() {
@@ -120,7 +117,7 @@ export function transport(desk, refresh, failure, lost) {
         if (desk.state().at === desk.state().length && !nodes.size) {
             clear()
             desk.seek(0)
-            ++seekNumber
+            filling = undefined
             late = refused = 0
         }
         show()
@@ -140,15 +137,9 @@ export function transport(desk, refresh, failure, lost) {
             }
         }
         if (token !== generation) return
-        try {
-            // The first promise might still refer to a pre-seek read.
-            await desk.refill()
-            if (token !== generation) return
-            if (!desk.state().queued) await desk.refill()
-        } catch (error) {
-            if (token === generation) { pause(); failure(error) }
-            return
-        }
+        // Device loss starts the silent clock immediately. No file
+        // range can block progress through an onset while disconnected.
+        if (!silent) await refill()
         if (token !== generation) return
         starting = false
         running = true
@@ -162,7 +153,7 @@ export function transport(desk, refresh, failure, lost) {
         pause()
         clear()
         desk.seek(frame)
-        ++seekNumber
+        filling = undefined
         late = refused = 0
         if (resume && frame < desk.state().length) play()
         else { refill(); show() }
@@ -181,7 +172,7 @@ export function transport(desk, refresh, failure, lost) {
         desk.close()
         desk = value
         late = refused = 0
-        filling = false
+        filling = undefined
         desk.pause(true)
         show()
     }
@@ -194,6 +185,7 @@ export function transport(desk, refresh, failure, lost) {
             context.close().catch(() => {})
             context = undefined
         }
+        filling = undefined
         desk.close()
         desk = null
     }
