@@ -573,13 +573,21 @@ def bloom_failure(page, originals):
     page.goto(URL+"?bloom")
     standard(1, originals[2, 7, 44][1])
     selected = web(page, 192, flags=2, yaw=35)
+    page.evaluate("""() => {
+        const gl = document.querySelector("canvas").getContext("webgl2")
+        const display = gl.getParameter(gl.CURRENT_PROGRAM)
+        window.standardIsLive = () => gl.isProgram(display)
+    }""")
     page.select_option("#quality", "3")
     standard(2, selected.rgba, kept=True)
-    assert web(page).facts == selected.facts
+    assert page.evaluate("standardIsLive()") and web(page).facts == selected.facts
     # A working High renderer can start failing after installation.
     # Retry must include its first screen frame in the fallback decision.
     page.evaluate("failBloom = false")
     select(page, 3, 7)
+    assert not page.evaluate("standardIsLive()")
+    page.click("#prev")
+    assert page.input_value("#tick") == "191"
     page.evaluate("failBloom = true")
     page.click('[data-tick="192"]')
     expect(page.locator("#notice")).to_contain_text("Bright regions draw failed")
