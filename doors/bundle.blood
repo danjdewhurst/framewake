@@ -1,0 +1,93 @@
+namespace doors
+
+// One versioned layout and its entire RGBA dependency. These are the
+// stable inspection.Asset keys used by recorded scene commands. Do not
+// persist native handles or rely on the order of file completions.
+pub const BUNDLE_LIMIT: u64 = 8192
+pub const LEVEL_BYTES: u64 = ARCH_PIXELS*4 + 8*16
+pub const REPLACEMENT_BYTES: u64 = 2*LEVEL_BYTES + BUNDLE_LIMIT
+
+priv fn put_point(mut out: Vec<u8>, p: framewake.Vec2) {
+    out.push_u32_le(p.x.to_u32())
+    out.push_u32_le(p.y.to_u32())
+}
+
+priv fn point(mut src: std.bytes.Reader) -> Option<framewake.Vec2> {
+    .Some(framewake.Vec2 { x: src.u32_le()?.to_i32(), y: src.u32_le()?.to_i32() })
+}
+
+/// Build FWLB from exactly the content used by the embedded reference.
+pub fn bundle(game: u32, id: u64) -> Option<Vec<u8>> {
+    let k = asset(game, id)
+    if !known(k) { return .None }
+    let .Layout(level) = fetch(k)? else { return .None }
+    let art = artwork(k)
+    let .Arch { pixels, .. } = fetch(art)? else { return .None }
+    let out: Vec<u8> = Vec.with_capacity(BUNDLE_LIMIT)
+    out.push_bytes(b"FWLB")
+    out.push_u32_le(1)
+    for word in [k.project, k.id, k.revision, art.id, art.revision] { out.push_u64_le(word) }
+    put_point(mut out, level.door)
+    match level.map {
+        .Pond(change) => {
+            if change is .Some(m) {
+                out.push(1)
+                put_point(mut out, mote.lamp_with(m.id(), change)?)
+            } else { out.push(0) }
+        }
+        .Harbour(c) => {
+            for p in [c.spawn, c.size, c.beacon] { put_point(mut out, p) }
+            out.push_u32_le(c.fall_y.to_u32())
+            if c.solids.len() > 8 { return .None }
+            out.push(c.solids.len().to_u8())
+            for s in c.solids {
+                put_point(mut out, s.position)
+                put_point(mut out, s.size)
+            }
+        }
+    }
+    for pixel in pixels { out.push_u32_le(pixel) }
+    let crc = std.hash.crc32(out.view_of())
+    out.push_u32_le(crc)
+    .Some(move out)
+}
+
+priv fn read_map(mut src: std.bytes.Reader, k: inspection.Asset) -> Option<Map> {
+    if k.project == 1 {
+        let tag = src.u8()?
+        if tag == 0 { return .Some(.Pond(.None)) }
+        if tag != 1 { return .None }
+        let p = point(mut src)?
+        return .Some(.Pond(.Some(mote.LanternMove.new(1, p.x, p.y)?)))
+    }
+    let spawn_at = point(mut src)?
+    let size = point(mut src)?
+    let beacon = point(mut src)?
+    let fall_y = src.u32_le()?.to_i32()
+    let count = src.u8()?.to_u64()
+    if count == 0 || count > 8 { return .None }
+    let solids: Vec<framewake.Solid> = Vec.with_capacity(count)
+    for _ in 0u64..count {
+        solids.push(framewake.Solid { position: point(mut src)?, size: point(mut src)? })
+    }
+    .Some(.Harbour(crossing.Course { spawn: spawn_at, size, beacon, fall_y, solids: move solids }))
+}
+
+priv struct Payload { layout: Part, art: Part }
+
+priv fn unpack(k: inspection.Asset, bytes: [u8]) -> Option<Payload> {
+    if !known(k) || bytes.len() > BUNDLE_LIMIT || bytes.len() < 4 { return .None }
+    let end = bytes.len()-4
+    if std.hash.crc32(bytes[..end]) != std.bytes.load_u32_le(bytes, end) { return .None }
+    let src = std.bytes.Reader.new(bytes[..end])
+    if src.take(4)? != b"FWLB" || src.u32_le()? != 1 { return .None }
+    let key = artwork(k)
+    for word in [k.project, k.id, k.revision, key.id, key.revision] {
+        if src.u64_le()? != word { return .None }
+    }
+    let level = Level { key: k, door: point(mut src)?, map: read_map(mut src, k)? }
+    if src.remaining() != ARCH_PIXELS*4 { return .None }
+    let pixels: Vec<u32> = Vec.with_capacity(ARCH_PIXELS)
+    for _ in 0u64..ARCH_PIXELS { pixels.push(src.u32_le()?) }
+    .Some(Payload { layout: .Layout(move level), art: .Arch { key, pixels: move pixels } })
+}

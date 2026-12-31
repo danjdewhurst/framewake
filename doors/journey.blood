@@ -1,0 +1,227 @@
+namespace doors
+
+/// A caller owns the I/O. Reserve room before reading, deliver bytes once
+/// and explicitly activate on the simulation thread. No fallback to fetch.
+@derive(Copy, Eq)
+pub struct Delivery {
+    pub scene: inspection.Asset
+    pub tick: u64
+    priv handle: scenes.Handle
+}
+
+priv enum Stage { Opening(scenes.Runtime<Part>), Running(Game) }
+
+pub struct Journey {
+    priv recording: recording.Run
+    priv stage: Stage
+    priv budget: u64
+    priv manual: bool = false
+}
+
+/// Read the recording envelope only. Compare the actual external levels
+/// and their transitions against every observation during playback.
+pub fn Journey.new(game: u32, owner: u64, bytes: [u8], budget: u64) -> Option<Journey> {
+    if (game != MOTE && game != CROSSING) || bytes.len() > MAX_BYTES { return .None }
+    let run = recording.Run.decode(bytes, limits(duration(game)))?
+    let expected = recording.Header { version: version(game), run: 1, interval: INTERVAL }
+    if run.header() != expected || run.seeds().len() != 0 || run.end() != duration(game) { return .None }
+    for i in 0u64..=run.end() {
+        let b = run.at(i)?
+        if b.at.version != expected.version || b.at.run != 1 || !b.observed.coverage.fields ||
+            !b.observed.coverage.events { return .None }
+    }
+    let r = scenes.Runtime.new<Part>(game.to_u64(), owner)?
+    .Some(Journey { recording: move run, stage: .Opening(move r), budget })
+}
+
+pub fn Journey.boundary(j: Journey) -> u64 {
+    if j.stage is .Running(g) { return g.state.tick }
+    0
+}
+
+pub fn Journey.level(j: Journey) -> u64 {
+    if j.stage is .Running(g) { return g.state.scene.id }
+    0
+}
+
+pub fn Journey.finished(j: Journey) -> bool {
+    j.boundary() == if j.manual { LIMIT } else { j.recording.end() }
+}
+
+pub fn Journey.can_enter(j: Journey) -> bool {
+    let .Running(g) = j.stage else { return false }
+    let .Some(h) = g.resources.active() else { return false }
+    let .Some(level) = layout(g.resources, h) else { return false }
+    at_door(g.state, level)
+}
+
+pub fn Journey.paint(j: Journey, mut pixels: [u32]) -> bool {
+    let .Running(g) = j.stage else { return false }
+    paint(g.state, g.resources, mut pixels)
+}
+
+pub fn Journey.coordinates(j: Journey) -> Option<framewake.Vec2> {
+    let .Running(g) = j.stage else { return .None }
+    .Some(position(g.state))
+}
+
+priv fn runtime(j: Journey) -> view scenes.Runtime<Part> {
+    match j.stage { .Opening(r) => r, .Running(g) => g.resources }
+}
+
+pub fn Journey.reserved(j: Journey) -> u64 {
+    let r = runtime(j)
+    let bytes = if r.active() is .Some { LEVEL_BYTES } else { 0u64 }
+    if r.pending() is .Some { bytes += BUNDLE_LIMIT+LEVEL_BYTES }
+    bytes
+}
+
+// Read a future transition without applying it. The input and the tick
+// live in FWRN. A slow disk cannot change either one.
+priv fn upcoming(j: Journey, lookahead: u64) -> Option<scenes.Request> {
+    let game = j.recording.header().version.game
+    let .Running(g) = j.stage else {
+        return .Some(scenes.Request { kind: .Open, tick: 0, scene: asset(game, 1) })
+    }
+    if j.manual { return .None }
+    let at = g.state.tick
+    let last = std.num.min(j.recording.end(), at+std.num.min(lookahead, LIMIT)+1)
+    for i in at..last {
+        let inputs = j.recording.at(i+1)?.inputs
+        if inputs.len() != 1 {
+            if inputs.len() != 3 { return .None }
+            let q = request(g.state, inputs[0], i)?
+            if command(q) != inputs { return .None }
+            return .Some(q)
+        }
+    }
+    .None
+}
+
+pub fn Journey.needs_level(j: Journey) -> bool { upcoming(j, 0) is .Some }
+
+priv fn update<T>(mut stage: Stage, f: (mut scenes.Runtime<Part>) -> T) -> T {
+    match move stage {
+        .Opening(r) => { let v = f(mut r); stage = .Opening(move r); move v }
+        .Running(g) => { let v = f(mut g.resources); stage = .Running(move g); move v }
+    }
+}
+
+priv fn reserve(mut j: Journey, q: scenes.Request) -> Option<Delivery> {
+    if j.reserved()+BUNDLE_LIMIT+LEVEL_BYTES > j.budget { return .None }
+    let art = artwork(q.scene)
+    let h = update(mut j.stage) { mut r =>
+        let active = r.active()
+        r.load(active, q, [art])
+    } ?? return .None
+    .Some(Delivery { scene: q.scene, tick: q.tick, handle: h })
+}
+
+pub fn Journey.prepare(mut j: Journey, lookahead: u64) -> Option<Delivery> {
+    let q = upcoming(j, lookahead)?
+    reserve(mut j, q)
+}
+
+pub fn Journey.take_control(mut j: Journey) -> bool {
+    if j.manual || j.level() == 0 || runtime(j).pending() is .Some { return false }
+    j.manual = true
+    true
+}
+
+pub fn Journey.travel(mut j: Journey, restart: bool) -> Option<Delivery> {
+    if !j.manual || (!restart && !j.can_enter()) { return .None }
+    let .Running(g) = j.stage else { return .None }
+    let q = request(g.state, if restart { RESTART } else { ENTER }, g.state.tick)?
+    reserve(mut j, q)
+}
+
+pub fn Journey.cancel(mut j: Journey, d: Delivery) -> bool {
+    if pending(j, d) is .None { return false }
+    update(mut j.stage) { mut r => r.cancel(d.handle) }
+}
+
+priv fn pending(j: Journey, d: Delivery) -> Option<scenes.Request> {
+    let r = runtime(j)
+    if r.pending() != .Some(d.handle) { return .None }
+    let q = r.request(d.handle)?
+    if q.scene != d.scene || q.tick != d.tick { return .None }
+    .Some(q)
+}
+
+priv fn parts(mut r: scenes.Runtime<Part>, d: Delivery, move value: Payload) -> bool {
+    r.complete(d.handle, d.scene, move value.layout) &&
+        r.complete(d.handle, artwork(d.scene), move value.art)
+}
+
+/// A failed delivery cancels only its own slot. Stale or duplicate callbacks
+/// cannot release a newer reservation or evict already validated resources.
+pub fn Journey.receive(mut j: Journey, d: Delivery, bytes: [u8]) -> bool {
+    if pending(j, d) is .None || runtime(j).ready(d.handle) { return false }
+    let ok = update(mut j.stage) { mut r =>
+        let .Some(value) = unpack(d.scene, bytes) else { return false }
+        parts(mut r, d, move value)
+    }
+    if ok { return true }
+    let _ = j.cancel(d)
+    false
+}
+
+priv fn equal_observation(a: recording.Observation, b: recording.Observation) -> bool {
+    a.coverage == b.coverage && a.fields == b.fields && a.facts == b.facts && a.snapshot == b.snapshot
+}
+
+priv fn replay_one(mut g: Game, run: recording.Run, staged: Option<scenes.Handle>) -> bool {
+    let .Some(b) = run.at(g.state.tick+1) else { return false }
+    if (b.inputs.len() == 1) != (staged is .None) { return false }
+    let expected = b.observed
+    apply(mut g, b.at.run, b.inputs, expected.snapshot.len() != 0, staged) { actual =>
+        equal_observation(actual, expected)
+    }
+}
+
+/// While prefetching, the old level may keep running up to the recorded door.
+pub fn Journey.advance(mut j: Journey, mask: u8) -> bool {
+    match move j.stage {
+        .Opening(r) => { j.stage = .Opening(move r); false }
+        .Running(g) => {
+            let ok = if j.manual {
+                g.resources.pending() is .None && apply(mut g, 2, [mask], false, .None, { _ => true })
+            } else { mask == 0 && replay_one(mut g, j.recording, .None) }
+            j.stage = .Running(move g)
+            ok
+        }
+    }
+}
+
+priv fn opening(mut r: scenes.Runtime<Part>, d: Delivery, run: recording.Run) -> Option<(State, inspection.Schema, Evidence)> {
+    let level = layout(r, d.handle)?
+    let s = spawn(level, 0, 1, .None)?
+    let roster = schema(s, level, 1)?
+    let live = Evidence { incoming: true }
+    created(mut live, s, roster)
+    let b = run.at(0)?
+    if !capture(mut live, s, level, roster, true) || !equal_observation(observed(live), b.observed) ||
+        !r.activate(d.handle, 0, { => true }) { return .None }
+    .Some((move s, move roster, move live))
+}
+
+pub fn Journey.activate(mut j: Journey, d: Delivery) -> bool {
+    let .Some(q) = pending(j, d) else { return false }
+    if q.tick != j.boundary() || !runtime(j).ready(d.handle) { return false }
+    match move j.stage {
+        .Running(g) => {
+            let ok = if j.manual { apply(mut g, 2, command(q), false, .Some(d.handle), { _ => true }) }
+                     else { replay_one(mut g, j.recording, .Some(d.handle)) }
+            j.stage = .Running(move g)
+            ok
+        }
+        .Opening(r) => {
+            let .Some((s, roster, live)) = opening(mut r, d, j.recording) else {
+                j.stage = .Opening(move r)
+                return false
+            }
+            j.stage = .Running(Game { state: move s, resources: move r, roster: move roster, live: move live })
+            true
+        }
+    }
+}

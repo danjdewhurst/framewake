@@ -1,0 +1,114 @@
+namespace doors
+
+priv fn same_level(j: Journey, s: Session, mut pixels: [u32], mut reference: [u32]) -> bool {
+    let .Running(g) = j.stage else { return false }
+    g.state == s.current.state && agrees(g, s.run()) && j.paint(mut pixels) &&
+        s.paint(mut reference) && pixels == reference
+}
+
+test "external levels and all recorded transitions match embedded state, facts and pixels" {
+    for game in [MOTE, CROSSING] {
+        let .Some(s) = Session.new(game, 1) else { assert false; return }
+        let .Some(j) = Journey.new(game, 2, s.run().encode(), REPLACEMENT_BYTES) else { assert false; return }
+        let n = if game == MOTE { 320u64*180 } else { 480u64*270 }
+        let pixels = Vec.filled<u32>(n, 0)
+        let reference = Vec.filled<u32>(n, 0)
+        let changes = 0u64
+        while !j.finished() {
+            if j.prepare(8) is .Some(d) {
+                let old = j.level()
+                assert j.reserved() <= REPLACEMENT_BYTES && !j.activate(d)
+                let .Some(bytes) = bundle(game, d.scene.id) else { assert false; return }
+                assert j.receive(d, bytes) && !j.receive(d, bytes)
+                assert j.level() == old && !j.take_control()
+                while j.boundary() < d.tick {
+                    assert !j.activate(d) && s.step() && j.advance(0)
+                    assert same_level(j, s, mut pixels, mut reference)
+                }
+                assert !j.advance(0) && j.activate(d) && !j.activate(d) && !j.cancel(d)
+                assert j.reserved() == LEVEL_BYTES
+                if old != 0 { assert s.step() }
+                changes += 1
+            } else { assert s.step() && j.advance(0) }
+            assert same_level(j, s, mut pixels, mut reference)
+        }
+        assert changes == 4 && !j.advance(0) && j.boundary() == duration(game)
+    }
+}
+
+test "missing, stale, incompatible and oversized levels leave the current scene playable" {
+    for game in [MOTE, CROSSING] {
+        let .Some(a) = demo(game, false) else { assert false; return }
+        let run = a.encode()
+        let .Some(first) = bundle(game, 1) else { assert false; return }
+        let .Some(next) = bundle(game, 2) else { assert false; return }
+        let .Some(j) = Journey.new(game, 5, run, REPLACEMENT_BYTES) else { assert false; return }
+        let .Some(small) = Journey.new(game, 6, run, REPLACEMENT_BYTES-1) else { assert false; return }
+        let .Some(initial_file) = j.prepare(0) else { assert false; return }
+        let .Some(smaller) = small.prepare(0) else { assert false; return }
+        assert !j.receive(smaller, first) && !j.cancel(smaller)
+        assert j.receive(initial_file, first) && j.activate(initial_file)
+        assert small.receive(smaller, first) && small.activate(smaller)
+        assert small.prepare(LIMIT) is .None && small.advance(0) && small.reserved() == LEVEL_BYTES
+        let .Some(late) = j.prepare(LIMIT) else { assert false; return }
+        assert j.cancel(late) && j.reserved() == LEVEL_BYTES
+        for mode in 0u64..9 {
+            let .Some(d) = j.prepare(LIMIT) else { assert false; return }
+            let invalid = next.clone()
+            match mode {
+                0 => invalid.clear()
+                1 => invalid = first.clone()
+                2 => invalid = Vec.filled<u8>(BUNDLE_LIMIT+1, 0)
+                3 => invalid[100] ^= 1
+                _ => {
+                    let offset = match mode { 4 => 4u64, 5 => 8, 6 => 24, 7 => 40, _ => 48 }
+                    invalid[offset] ^= 1
+                    let crc = std.hash.crc32(invalid[..invalid.len()-4])
+                    invalid.put_u32_le(invalid.len()-4, crc)
+                }
+            }
+            assert !j.receive(late, next) && !j.cancel(late)
+            assert !j.receive(d, invalid) && !j.activate(d)
+            assert j.reserved() == LEVEL_BYTES && j.boundary() == mode && j.level() == 1
+            assert j.advance(0)
+        }
+        while !j.needs_level() { assert j.advance(0) }
+        assert j.can_enter() && j.take_control() && !j.take_control()
+        let .Some(p) = j.travel(false) else { assert false; return }
+        assert j.receive(p, next) && j.cancel(p) && j.level() == 1
+        let .Some(q) = j.travel(false) else { assert false; return }
+        assert j.receive(q, next) && !j.advance(0) && j.activate(q)
+        assert j.level() == 2 && j.advance(1) && j.boundary() == departure(game)+2
+    }
+}
+
+test "a fully loaded replacement rolls back if the recorded destination disagrees" {
+    let .Some(run) = demo(MOTE, false) else { assert false; return }
+    let .Some(origin) = run.at(0) else { assert false; return }
+    let .Some(bad) = recording.Run.start(run.header(), [], run.used(), origin.observed) else { assert false; return }
+    for i in 1u64..=run.end() {
+        let .Some(b) = run.at(i) else { assert false; return }
+        if i == departure(MOTE)+1 {
+            let rows = b.observed.fields.to_vec()
+            rows[0].value = .I32(777)
+            assert bad.record(i-1, b.inputs, recording.Observation { fields: rows.view_of(), ..b.observed })
+        } else { assert bad.record(i-1, b.inputs, b.observed) }
+    }
+    let .Some(j) = Journey.new(MOTE, 1, bad.encode(), REPLACEMENT_BYTES) else { assert false; return }
+    let .Some(opening_file) = j.prepare(0) else { assert false; return }
+    let .Some(a) = bundle(MOTE, 1) else { assert false; return }
+    let .Some(b) = bundle(MOTE, 2) else { assert false; return }
+    assert j.receive(opening_file, a) && j.activate(opening_file)
+    assert j.advance(0)
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    for _ in 1u64..departure(MOTE) { assert j.advance(0) }
+    assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+    let old = runtime(j).active()
+    let before = j.coordinates()
+    let .Some(d) = j.prepare(0) else { assert false; return }
+    assert j.receive(d, b) && !j.activate(d) && j.cancel(d)
+    assert runtime(j).active() == old && j.coordinates() == before && j.level() == 1
+    assert j.boundary() == departure(MOTE) && j.can_enter() && j.reserved() == LEVEL_BYTES
+    assert j.take_control() && j.advance(1)
+}
