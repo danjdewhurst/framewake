@@ -1,0 +1,64 @@
+namespace scenery
+
+@derive(std.Json)
+struct Publication { state: str, backup: str = "" }
+
+priv fn existing(path: str) -> Option<std.bytes.Bytes> needs { std.sys.Fs } fails { std.sys.IoError } {
+    match try std.sys.Fs.read_regular_bounded_nofollow(path,scenery3d.PACK_LIMIT) {
+        .Ok(file) => .Some(move file)
+        .Err(error) => {
+            if error.kind == .NotFound { return .None }
+            fail error
+        }
+    }
+}
+
+priv fn write(path: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stage = std.sys.AtomicFile.create(path,384u32)?
+    match try stage.write_all(data) {
+        .Err(error) => { stage.abort(); fail error }
+        .Ok(_) => {}
+    }
+    stage.commit()?
+}
+
+priv fn distinct(a: str, b: str) needs { std.sys.Fs } fails { std.sys.IoError, scenery3d.Invalid } {
+    let left = std.sys.Fs.lstat(a)?
+    let right = std.sys.Fs.lstat(b)?
+    let bad = scenery3d.Invalid { reason: "Use separate regular files for source, active pack and backup." }
+    if left.kind != .File || right.kind != .File { fail bad }
+    let first = left.file_id() ?? fail bad
+    let second = right.file_id() ?? fail bad
+    if first == second { fail bad }
+}
+
+// Use an independent byte copy in a private directory with a single
+// publisher. Keep a successful backup even if the final rename fails.
+fn publish(source: str, path: str, data: [u8], summary: scenery3d.Summary)
+    -> Publication needs { std.sys.Fs } fails { std.sys.IoError, scenery3d.Invalid } {
+    if path == "" || path == "." || path == ".." || path.ends_with("/") ||
+       path.ends_with("/.") || path.ends_with("/..") {
+        fail scenery3d.Invalid { reason: "Expected a pack filename." }
+    }
+    let .Some(old) = existing(path)? else {
+        write(path,data)?
+        return Publication { state: "created" }
+    }
+    distinct(source,path)?
+    if old.view_of() == data { return Publication { state: "unchanged" } }
+    let previous = scenery3d.load(old.view_of())?
+    if previous.summary().key.project != summary.key.project || previous.summary().key.id != summary.key.id {
+        fail scenery3d.Invalid { reason: "Refusing to replace a different project or scene." }
+    }
+    let backup = "$path.previous.${std.enc.hex_32(std.hash.blake3(old.view_of()))}"
+    if existing(backup)? is .Some(found) {
+        distinct(path,backup)?
+        if found.view_of() != old.view_of() {
+            fail scenery3d.Invalid { reason: "Different data at the backup path." }
+        }
+    } else {
+        write(backup,old.view_of())?
+    }
+    write(path,data)?
+    Publication { state: "updated", backup: move backup }
+}

@@ -1,0 +1,83 @@
+namespace scenery3d
+
+/// A rigid preview binding for the shared scene renderer. Extra PBR data,
+/// textures and tangents remain accessible on the scene for custom shaders.
+pub struct Stage {
+    priv forest: scene3d.Forest
+    priv meshes: Vec<geometry3d.Mesh>
+    priv models: Vec<renderer3d.Model>
+    priv owners: Vec<u32>
+    priv words: u64
+}
+
+priv fn tint(material: Material) -> u32 {
+    let value = 0u32
+    for k in 0u64..3 { value = (value << 8) | (255.0*material.base[k]+0.5).to_u32() }
+    value
+}
+
+/// Geometry3D streams have one RGB attribute and a material number.
+/// Use UV for a shader that reads texture coordinates from RGB.xy.
+@derive(Copy, Eq)
+pub enum Payload { BaseColour, UV }
+
+/// Supply a fresh nonzero session. Each instance references the same
+/// indexed mesh as every other instance of that primitive.
+pub fn Scene.stage(s: Scene, session: u64, payload: Payload = .BaseColour) -> Option<Stage> {
+    if session == 0 { return .None }
+    let capacity = 1+s.nodes.len()+s.report.draws
+    let forest = scene3d.Forest.create(session,capacity.to_u32())
+    let world = scene3d.World.new(session,0)
+    let parts: Vec<scene3d.Part> = Vec.with_capacity(capacity)
+    let owners: Vec<u32> = Vec.with_capacity(capacity)
+    parts.push(scene3d.Part {})
+    owners.push(0)
+    for node in s.nodes {
+        parts.push(scene3d.Part { parent: node.parent_address+1, local: node.local.clone() })
+        owners.push(node.id)
+    }
+    for i in 0u64..s.nodes.len() {
+        let node = s.nodes[i]
+        for slot in node.first..node.first+node.count {
+            parts.push(scene3d.Part { parent: (2+i).to_u32(), mesh: .Some(slot.to_u32()) })
+            owners.push(node.id)
+        }
+    }
+    let place = scene3d.Placement { first: 1 }
+    if forest.instantiate(world,place,parts) is .None { return .None }
+    let _ = forest.sync(world,false)
+    if !forest.ready() { return .None }
+    let meshes: Vec<geometry3d.Mesh> = Vec.with_capacity(s.parts.len())
+    let models: Vec<renderer3d.Model> = Vec.with_capacity(s.parts.len())
+    for i in 0u64..s.parts.len() {
+        let p = s.parts[i]
+        let mesh = geometry3d.Mesh.new(std.sync.next_unique_id(),p.vertices.len(),p.indices.len())?
+        let key = if payload == .UV {
+            let vertices = p.vertices.clone()
+            for k in 0u64..vertices.len() {
+                let uv = vertices[k].uv
+                vertices[k].colour = camera3d.vec(uv[0].to_f64(),uv[1].to_f64(),1.0)
+            }
+            mesh.publish(vertices,p.indices)?
+        } else { mesh.publish(p.vertices,p.indices)? }
+        let rgb = if payload == .UV { 0xffffffu32 } else { tint(s.surfaces[p.material]) }
+        models.push(renderer3d.Model { slot: i, key, tint: rgb, surface: p.material.to_i32() })
+        meshes.push(move mesh)
+    }
+    .Some(Stage { forest: move forest, meshes: move meshes, models: move models, owners: move owners,
+                  words: geometry3d.HEADER+3*geometry3d.STRIDE*s.report.triangles })
+}
+
+pub fn Stage.words(b: Stage) -> u64 { b.words }
+
+pub fn Stage.render(b: Stage, camera: camera3d.Camera, mut out: [f32]) -> Option<u64> {
+    renderer3d.render(b.forest,camera,b.meshes,b.models,mut out)
+}
+
+/// The inner option is empty on a valid miss. Return an authored node
+/// ID so callers can resolve the hit even after rebuilding this stage.
+pub fn Stage.pick(b: Stage, camera: camera3d.Camera, x: f64, y: f64) -> Option<Option<u32>> {
+    let hit = renderer3d.pick(b.forest,camera,b.meshes,b.models,x,y)?
+    if hit.hit is .Some(v) { return .Some(.Some(b.owners[v.instance.address().to_u64()-1])) }
+    .Some(.None)
+}

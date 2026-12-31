@@ -1,0 +1,81 @@
+namespace scenery3d
+
+// One triangle has two surface slots, shared by the parent and its
+// reflected child. No DCC tool, filesystem or graphics device is needed.
+priv fn pair() -> Vec<u8> {
+    let json = r#"{
+        "asset":{"version":"2.0"}, "scene":0,
+        "scenes":[{"nodes":[0],"extras":{"fw_project":1,"fw_id":2,
+           "fw_source":"test","fw_licence":"CC0-1.0","fw_credit":"Framewake"}}],
+        "nodes":[
+            {"extras":{"fw_id":3},"mesh":0,"translation":[2,0,0],"children":[1]},
+            {"extras":{"fw_id":4},"mesh":0,"translation":[3,1,0],"scale":[-2,1,1]}
+        ],
+        "meshes":[{"extras":{"fw_id":5},"primitives":[
+            {"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TANGENT":3},"indices":4,"material":0},
+            {"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TANGENT":3},"indices":4,"material":1}
+        ]}],
+        "materials":[{"extras":{"fw_id":6}},{"extras":{"fw_id":7}}],
+        "accessors":[
+            {"bufferView":0,"componentType":5126,"type":"VEC3","count":3,"min":[0,0,0],"max":[1,1,0]},
+            {"bufferView":1,"componentType":5126,"type":"VEC3","count":3},
+            {"bufferView":2,"componentType":5126,"type":"VEC2","count":3},
+            {"bufferView":3,"componentType":5126,"type":"VEC4","count":3},
+            {"bufferView":4,"componentType":5121,"type":"SCALAR","count":3}
+        ],
+        "bufferViews":[
+            {"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},
+            {"buffer":0,"byteOffset":72,"byteLength":24},{"buffer":0,"byteOffset":96,"byteLength":48},
+            {"buffer":0,"byteOffset":144,"byteLength":3}
+        ],
+        "buffers":[{"byteLength":147}]
+    }"#
+    while json.len()%4 != 0 { json.push(" ") }
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b"glTF")
+    out.push_u32_le(2)
+    out.push_u32_le(json.len().to_u32()+176)
+    out.push_u32_le(json.len().to_u32())
+    out.push_bytes(b"JSON")
+    out.push_bytes(json)
+    out.push_u32_le(148)
+    out.push_u32_le(0x004e4942)
+    for f in [0.0f32,0.0,0.0, 1.0,0.0,0.0, 0.0,1.0,0.0,
+              0.0,0.0,1.0, 0.0,0.0,1.0, 0.0,0.0,1.0,
+              0.0,0.0, 1.0,0.0, 0.0,1.0,
+              1.0,0.0,0.0,1.0, 1.0,0.0,0.0,1.0, 1.0,0.0,0.0,1.0] {
+        out.push_u32_le(f.to_bits())
+    }
+    out.push_bytes([0u8,1,2,0])
+    out.into_vec()
+}
+
+test "a two-material mesh survives reflection and shares a parent transform" {
+    let source = pair()
+    let .Ok(pack) = try convert(source,Options {}) else { assert false; return }
+    let .Ok(scene) = try load(pack) else { assert false; return }
+    let s = scene.summary()
+    assert s.meshes == 1 && s.nodes == 2 && s.textures == 0
+    assert s.primitives == 2 && s.draws == 4 && s.triangles == 4 && s.stored == 2
+    assert s.bounds.min.x == 2.0 && s.bounds.max.x == 5.0 && s.bounds.max.y == 2.0
+    assert scene.nodes()[1].parent == 3 && scene.nodes()[1].world.x.x == -2.0
+    let child = Reference { project: 1, scene: 2, kind: .Node, id: 4 }
+    assert scene.resolve(child) == .Some(1)
+    child.kind = .Mesh
+    assert scene.resolve(child) is .None
+    let .Some(binding) = scene.stage(7) else { assert false; return }
+    assert binding.words() == geometry3d.HEADER+12*geometry3d.STRIDE
+}
+
+test "source padding, exact size, flags and checksum are checked independently" {
+    let source = pair()
+    let .Ok(pack) = try convert(source,Options {}) else { assert false; return }
+    assert (try convert(source[..source.len()-1],Options {})) is .Err(_)
+    source[source.len()-1] = 7
+    assert (try convert(source,Options {})) is .Err(_)
+    assert (try load(pack[..pack.len()-1])) is .Err(_)
+    pack[4] = 0
+    assert (try load(pack)) is .Err(_)
+    assert (try convert([],Options {})) is .Err(_)
+    assert (try load([])) is .Err(_)
+}

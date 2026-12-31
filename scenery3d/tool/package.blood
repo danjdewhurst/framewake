@@ -1,0 +1,6 @@
+Package {
+    name: "scenery"
+    entry: "scenery.main"
+    deps: [Dep { name: "scenery3d" }]
+    caps: [.Env, .Stdio, .Fs]
+}

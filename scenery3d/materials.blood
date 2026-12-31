@@ -1,0 +1,143 @@
+namespace scenery3d
+
+/// Texture indices are local to a loaded scene. Keep the material ID
+/// and the channel name to find a texture again after reimport.
+pub struct Material {
+    pub id: u32
+    pub double_sided: bool = false
+    pub base: [f64; 4] = [1.0; 4]
+    pub emissive: [f64; 3] = [0.0; 3]
+    pub metal: f64 = 1.0
+    pub rough: f64 = 1.0
+    pub normal_scale: f64 = 1.0
+    pub strength: f64 = 1.0
+    pub colour_map: Option<u64> = .None
+    pub light_map: Option<u64> = .None
+    pub metal_rough_map: Option<u64> = .None
+    pub normal_map: Option<u64> = .None
+    pub occlusion_map: Option<u64> = .None
+}
+
+priv struct Images {
+    sources: Vec<u64> = []
+    channels: Vec<Option<Channel>> = []
+    used: Vec<bool> = []
+}
+
+priv fn images(root: std.json.Value) -> Option<Images> {
+    let result = Images {}
+    let .Some(textures) = root.get_view("textures") else {
+        if root.get_view("images") is .Some(_) || root.get_view("samplers") is .Some(_) { return .None }
+        return .Some(move result)
+    }
+    let list = root.get_view("images")?
+    if !array(textures,MAX_IMAGES) || !array(list,MAX_IMAGES) { return .None }
+    // All supported images share a repeating, linear sampler. The host
+    // uses LINEAR when asked for a base-only pack.
+    let count = 0u64
+    if root.get_view("samplers") is .Some(samplers) {
+        if !array(samplers,MAX_IMAGES) { return .None }
+        count = samplers.len()
+        for i in 0u64..count {
+            let s = samplers.at_view(i)?
+            if !only(s,["magFilter","minFilter","wrapS","wrapT","name"]) { return .None }
+            for field in ["wrapS","wrapT","magFilter","minFilter"] {
+                if s.get_view(field) is .Some(x) {
+                    let expected = if field == "magFilter" { 9729i64 }
+                        else if field == "minFilter" { 9987 } else { 10497 }
+                    if x.as_i64()? != expected { return .None }
+                }
+            }
+        }
+    }
+    for _ in 0u64..list.len() { result.channels.push(.None) }
+    for i in 0u64..textures.len() {
+        let t = textures.at_view(i)?
+        if !only(t,["name","source","sampler"]) { return .None }
+        if t.get_view("sampler") is .Some(ref) && index(ref,count) is .None { return .None }
+        result.sources.push(index(t.get_view("source")?,list.len())?)
+        result.used.push(false)
+    }
+    .Some(move result)
+}
+
+priv fn fraction(v: std.json.Value) -> Option<f64> {
+    let x = v.as_f64()?
+    if !x.is_finite() || x < 0.0 || x > 1.0 { return .None }
+    .Some(x)
+}
+
+priv fn bind(mut table: Images, v: std.json.Value, channel: Channel, extra: str) -> Option<u64> {
+    if !only(v,["index","texCoord","scale","strength"]) { return .None }
+    for k in ["scale","strength"] {
+        if k != extra && v.get_view(k) is .Some(_) { return .None }
+    }
+    if v.get_view("texCoord") is .Some(t) && t.as_i64()? != 0 { return .None }
+    let i = index(v.get_view("index")?,table.sources.len())?
+    let image = table.sources[i]
+    if table.channels[image] is .Some(existing) && existing != channel { return .None }
+    table.channels[image] = .Some(channel)
+    table.used[i] = true
+    .Some(image)
+}
+
+priv fn material(v: std.json.Value, mut table: Images) -> Option<Material> {
+    if !only(v,["name","extras","doubleSided","alphaMode","pbrMetallicRoughness","emissiveFactor",
+        "normalTexture","emissiveTexture","occlusionTexture"]) { return .None }
+    let m = Material { id: id(v)? }
+    if v.get_view("doubleSided") is .Some(t) { m.double_sided = t.as_bool()? }
+    if v.get_view("alphaMode") is .Some(t) && t.as_str_view()? != "OPAQUE" { return .None }
+    if v.get_view("emissiveFactor") is .Some(t) && !vector(t,0.0,1.0,mut m.emissive) { return .None }
+    if v.get_view("emissiveTexture") is .Some(t) { m.light_map = .Some(bind(mut table,t,.Colour,"")?) }
+    if v.get_view("normalTexture") is .Some(t) {
+        m.normal_map = .Some(bind(mut table,t,.Normal,"scale")?)
+        if t.get_view("scale") is .Some(s) {
+            m.normal_scale = s.as_f64()?
+            if !m.normal_scale.is_finite() || m.normal_scale.abs() > 16.0 { return .None }
+        }
+    }
+    if v.get_view("occlusionTexture") is .Some(t) {
+        m.occlusion_map = .Some(bind(mut table,t,.Parameters,"strength")?)
+        if t.get_view("strength") is .Some(s) { m.strength = fraction(s)? }
+    }
+    if v.get_view("pbrMetallicRoughness") is .Some(p) {
+        if !only(p,["baseColorFactor","metallicFactor","roughnessFactor",
+                    "baseColorTexture","metallicRoughnessTexture"]) { return .None }
+        if p.get_view("baseColorFactor") is .Some(b) && !vector(b,0.0,1.0,mut m.base) { return .None }
+        if p.get_view("metallicFactor") is .Some(s) { m.metal = fraction(s)? }
+        if p.get_view("roughnessFactor") is .Some(s) { m.rough = fraction(s)? }
+        if p.get_view("baseColorTexture") is .Some(t) { m.colour_map = .Some(bind(mut table,t,.Colour,"")?) }
+        if p.get_view("metallicRoughnessTexture") is .Some(t) {
+            m.metal_rough_map = .Some(bind(mut table,t,.Parameters,"")?)
+        }
+    }
+    .Some(move m)
+}
+
+fn surfaces(h: Header, data: [u8], mut spans: [Block]) -> Option<(Vec<Material>,Vec<Texture>)> {
+    let list = h.json.get_view("materials")?
+    if !array(list,256) { return .None }
+    let ids = Set.new<u32>()
+    let table = images(h.json)?
+    let materials: Vec<Material> = Vec.with_capacity(list.len())
+    for i in 0u64..list.len() {
+        let m = material(list.at_view(i)?,mut table)?
+        if !ids.insert(m.id) { return .None }
+        materials.push(move m)
+    }
+    for used in table.used { if !used { return .None } }
+    let budget = MAX_PIXELS
+    let textures: Vec<Texture> = Vec.with_capacity(table.channels.len())
+    for i in 0u64..table.channels.len() {
+        let v = h.json.get_view("images")?.at_view(i)?
+        if !only(v,["name","mimeType","bufferView"]) ||
+           v.get_view("mimeType")?.as_str_view()? != "image/png" { return .None }
+        let slot = index(v.get_view("bufferView")?,spans.len())?
+        let b = spans[slot]
+        if b.used != 0 || b.target != 0 { return .None }
+        textures.push(texture(data[b.start..b.end], h.baked, h.options, table.channels[i]?, mut budget)?)
+        spans[slot].used = 1
+        spans[slot].image = .Some(i)
+    }
+    .Some((move materials,move textures))
+}

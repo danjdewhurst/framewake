@@ -1,0 +1,138 @@
+namespace scenery3d
+
+// The aggregate budget includes repeated decodes. A texture can serve
+// multiple materials, but it may not be both a normal map and a colour map.
+const MAX_IMAGES: u64 = 128
+const MAX_PIXELS: u64 = 4194304
+
+pub struct Texture {
+    pub channel: Channel
+    pub width: u64
+    pub height: u64
+    pub levels: u64
+    pub rgba: Vec<u8>
+}
+
+/// Top-to-bottom straight RGBA8 at level n. Level zero is the original.
+pub fn Texture.level(t: Texture, n: u64) -> Option<[u8]> {
+    if n >= t.levels || !dimension(t.width) || !dimension(t.height) { return .None }
+    let (levels,total) = layout(t.width,t.height,t.levels > 1)
+    if levels != t.levels || total != t.rgba.len() { return .None }
+    let w = t.width
+    let h = t.height
+    let start = 0u64
+    for _ in 0u64..n {
+        start += w*h*4
+        w = half(w)
+        h = half(h)
+    }
+    .Some(t.rgba[start..start+w*h*4])
+}
+
+priv fn dimension(n: u64) -> bool { n > 0 && n <= 2048 && (n & (n-1)) == 0 }
+
+priv fn layout(w: u64, h: u64, mips: bool) -> (u64,u64) {
+    let x = w
+    let y = h
+    let levels = 1u64
+    let size = w*h*4
+    while mips && (x>1 || y>1) {
+        x = half(x)
+        y = half(y)
+        levels += 1
+        size += x*y*4
+    }
+    (levels,size)
+}
+
+priv fn pixels(data: [u8], w: u64, h: u64, channel: Channel, levels: u64, size: u64) -> Option<Vec<u8>> {
+    let image = draw.decode_png(data,w*h)?
+    if image.width.to_u64() != w || image.height.to_u64() != h { return .None }
+    let result: Vec<u8> = Vec.with_capacity(size)
+    for pixel in image.pixels { result.push_u32_le(pixel) }
+    let start = 0u64
+    let x = w
+    let y = h
+    for _ in 1u64..levels {
+        let smaller = reduce(result[start..], x, y, channel)
+        start = result.len()
+        result.append_copy(smaller)
+        x = half(x)
+        y = half(y)
+    }
+    .Some(move result)
+}
+
+fn texture(data: [u8], baked: bool, options: Options, channel: Channel, mut budget: u64) -> Option<Texture> {
+    if data.len() < (if baked { 9u64 } else { 24 }) { return .None }
+    let w = if baked { std.bytes.load_u32_le(data,0) } else { std.bytes.load_u32_be(data,16) }
+    let h = if baked { std.bytes.load_u32_le(data,4) } else { std.bytes.load_u32_be(data,20) }
+    let width = w.to_u64()
+    let height = h.to_u64()
+    if !dimension(width) || !dimension(height) || width*height > budget { return .None }
+    budget -= width*height
+    let (levels,size) = layout(width,height,options.mipmaps)
+    let rgba = if !baked {
+        pixels(data,width,height,channel,levels,size)?
+    } else if options.compress {
+        let limits = std.compress.deflate.Options { max_out: size }
+        let .Ok(raw) = try std.compress.deflate.inflate_zlib(data[8..],limits) else { return .None }
+        move raw
+    } else {
+        if data.len() != size+8 { return .None }
+        let raw = std.bytes.Bytes.with_capacity(size)
+        raw.push_bytes(data[8..])
+        raw.into_vec()
+    }
+    if rgba.len() != size { return .None }
+    .Some(Texture { channel, width, height, levels, rgba: move rgba })
+}
+
+fn write_texture(mut bytes: std.bytes.Bytes, t: Texture, compress: bool) {
+    let encoded = if compress { std.compress.deflate.deflate_zlib(t.rgba) } else { [] }
+    let n = if compress { encoded.len() } else { t.rgba.len() }
+    bytes.push_u32_le((8+n).to_u32())
+    bytes.push_u32_le(t.width.to_u32())
+    bytes.push_u32_le(t.height.to_u32())
+    if compress { bytes.push_bytes(encoded) } else { bytes.push_bytes(t.rgba) }
+}
+
+test "one-dimensional, square and maximum mip chains have exact byte budgets" {
+    assert layout(8,1,true) == (4u64,60u64)
+    assert layout(8,8,false) == (1u64,256u64)
+    assert layout(1,1,true) == (1u64,4u64)
+    assert layout(2048,2048,true) == (12u64,22369620u64)
+    assert !dimension(0) && !dimension(3) && !dimension(4096)
+    assert dimension(1) && dimension(2048)
+}
+
+test "raw and compressed mip chains decode exactly and charge before inflation" {
+    let .Some(image) = draw.encode_png(2,1,[0xff000000u32,0xffffffff]) else { assert false }
+    let budget = 2u64
+    let .Some(t) = texture(image,false,Options {},.Colour,mut budget) else { assert false }
+    assert budget == 0
+    assert t.level(1) is .Some(last) && last == [188u8,188,188,255]
+    assert t.level(2) is .None
+    for compressed in [false,true] {
+        let bytes = std.bytes.Bytes.new()
+        write_texture(mut bytes,t,compressed)
+        let opts = Options { compress: compressed }
+        assert texture(bytes.view_of()[4..],true,opts,.Colour,mut budget) is .None
+        budget = 2
+        assert texture(bytes.view_of()[4..],true,opts,.Colour,mut budget) is .Some(copy) && copy.rgba == t.rgba
+        budget = 2
+        assert texture(bytes.view_of()[4..bytes.len()-1],true,opts,.Colour,mut budget) is .None
+    }
+}
+
+test "a caller cannot read an incomplete or impossible mip chain" {
+    let t = Texture { channel: .Parameters, width: 1, height: 1, levels: 1, rgba: [1,2,3] }
+    assert t.level(0) is .None
+    t.rgba.push(4)
+    assert t.level(0) is .Some(bytes) && bytes.len() == 4
+    t.levels = std.u64.MAX
+    assert t.level(27) is .None
+    t.width = std.u64.MAX
+    assert t.level(0) is .None
+    assert reduce([],0,2,.Normal).is_empty()
+}

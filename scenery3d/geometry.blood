@@ -1,0 +1,194 @@
+namespace scenery3d
+
+const VERTICES: u64 = 262144
+const INDICES: u64 = 1572864
+const PRIMITIVES: u64 = 1024
+
+/// A primitive has a single material. The fourth tangent component is
+/// handedness. Bitangent = cross(normal, tangent.xyz) * tangent.w.
+pub struct Primitive {
+    pub material: u64
+    pub vertices: Vec<geometry3d.Vertex>
+    pub tangents: Vec<[f32; 4]>
+    pub indices: Vec<u32>
+}
+
+@derive(Copy, std.Json)
+pub struct Mesh {
+    pub id: u32
+    pub first: u64
+    pub count: u64
+}
+
+priv struct Stream {
+    at: u64
+    count: u64
+    stride: u64
+    min: [f64; 3] = [0.0; 3]
+    max: [f64; 3] = [0.0; 3]
+}
+
+priv struct Access {
+    used: Vec<bool>
+    vertices: u64 = 0
+    indices: u64 = 0
+}
+
+// One tightly packed accessor per view. Blender may share an index
+// accessor across primitives. Count its decoded cost on every reference.
+priv fn stream(list: std.json.Value, key: std.json.Value, field: str,
+               mut spans: [Block], mut table: Access) -> Option<Stream> {
+    let i = index(key,list.len())?
+    let a = list.at_view(i)?
+    if !only(a,["name","bufferView","byteOffset","type","componentType","count","min","max"]) { return .None }
+    if a.get_view("byteOffset") is .Some(s) && s.as_i64()? != 0 { return .None }
+    let slot = index(a.get_view("bufferView")?,spans.len())?
+    let b = spans[slot]
+    if b.used != 0 && b.used != i+2 { return .None }
+    let scalar = field == "indices"
+    let kind = if scalar { "SCALAR" } else if field == "TANGENT" { "VEC4" }
+        else if field == "TEXCOORD_0" { "VEC2" } else { "VEC3" }
+    if a.get_view("type")?.as_str_view()? != kind { return .None }
+    let c = a.get_view("componentType")?.as_i64()?
+    let stride = if scalar {
+        if b.target == 34962 { return .None }
+        if c == 5121 { 1u64 } else if c == 5123 { 2 } else if c == 5125 { 4 } else { return .None }
+    } else {
+        if c != 5126 || b.target == 34963 { return .None }
+        if kind == "VEC4" { 16u64 } else if kind == "VEC2" { 8 } else { 12 }
+    }
+    let count = index(a.get_view("count")?,if scalar { INDICES+1 } else { VERTICES+1 })?
+    if count < 3 || stride*count != b.source_size || b.end-b.start != b.source_size ||
+       (scalar && count%3 != 0) { return .None }
+    let result = Stream { at: b.start, count, stride }
+    if field == "POSITION" {
+        if !vector(a.get_view("min")?,-1e6,1e6,mut result.min) ||
+           !vector(a.get_view("max")?,-1e6,1e6,mut result.max) { return .None }
+    } else if a.get_view("min") is .Some(_) || a.get_view("max") is .Some(_) { return .None }
+    spans[slot].used = i+2
+    table.used[i] = true
+    .Some(move result)
+}
+
+priv fn component(data: [u8], p: u64) -> f32 {
+    std.f32.from_bits(std.bytes.load_u32_le(data,p))
+}
+
+priv fn triple(data: [u8], p: u64) -> camera3d.Vec3 {
+    camera3d.vec(component(data,p).to_f64(),component(data,p+4).to_f64(),component(data,p+8).to_f64())
+}
+
+priv fn points(data: [u8], pos: Stream, normal: Stream, uv: Stream, tangent: Stream,
+               mut result: Primitive) -> bool {
+    let lo = [1e6f64; 3]
+    let hi = [-1e6f64; 3]
+    for i in 0u64..pos.count {
+        let p = triple(data,pos.at+12*i)
+        let n = triple(data,normal.at+12*i)
+        let u = component(data,uv.at+8*i)
+        let v = component(data,uv.at+8*i+4)
+        let t = triple(data,tangent.at+16*i)
+        let w = component(data,tangent.at+16*i+12)
+        if !p.finite() || !n.finite() || !t.finite() || !u.is_finite() || !v.is_finite() ||
+           u.abs() > 65536.0 || v.abs() > 65536.0 || w.abs() != 1.0 ||
+           (n.dot(n)-1.0).abs() > 0.002 || (t.dot(t)-1.0).abs() > 0.002 ||
+           n.dot(t).abs() > 0.002 { return false }
+        let xyz = [p.x,p.y,p.z]
+        for k in 0u64..3 {
+            if xyz[k].abs() > 1e6 { return false }
+            lo[k] = std.num.min(lo[k],xyz[k])
+            hi[k] = std.num.max(hi[k],xyz[k])
+        }
+        result.vertices.push(geometry3d.Vertex { position: p, normal: n, uv: [u,v] })
+        result.tangents.push([t.x.to_f32(),t.y.to_f32(),t.z.to_f32(),w])
+    }
+    for k in 0u64..3 {
+        if pos.min[k].to_f32() != lo[k].to_f32() || pos.max[k].to_f32() != hi[k].to_f32() { return false }
+    }
+    true
+}
+
+priv fn elements(data: [u8], indices: Stream, mut result: Primitive) -> bool {
+    // glTF reserves the all-ones index for primitive restart, even if
+    // that value would address an existing vertex.
+    let restart = if indices.stride == 1 { 255u32 } else if indices.stride == 2 { 65535 } else { std.u32.MAX }
+    for i in 0u64..indices.count {
+        let at = indices.at+i*indices.stride
+        let k = if indices.stride == 1 { data[at].to_u32() }
+            else if indices.stride == 2 { std.bytes.load_u16_le(data,at).to_u32() }
+            else { std.bytes.load_u32_le(data,at) }
+        if k == restart || k.to_u64() >= result.vertices.len() { return false }
+        result.indices.push(k)
+        if i%3 == 2 {
+            let a = result.vertices[result.indices[i-2].to_u64()].position
+            let b = result.vertices[result.indices[i-1].to_u64()].position
+            let c = result.vertices[k.to_u64()].position
+            let area = b.sub(a).cross(c.sub(a))
+            if area.dot(area) == 0.0 { return false }
+        }
+    }
+    true
+}
+
+priv fn primitive(data: [u8], p: std.json.Value, list: std.json.Value, materials: u64,
+                  mut spans: [Block], mut table: Access) -> Option<Primitive> {
+    if !only(p,["attributes","indices","material","mode"]) { return .None }
+    if p.get_view("mode") is .Some(mode) && mode.as_i64()? != 4 { return .None }
+    let material = index(p.get_view("material")?,materials)?
+    let a = p.get_view("attributes")?
+    if !only(a,["POSITION","NORMAL","TEXCOORD_0","TANGENT"]) { return .None }
+    let pos = stream(list,a.get_view("POSITION")?,"POSITION",mut spans,mut table)?
+    let n = stream(list,a.get_view("NORMAL")?,"NORMAL",mut spans,mut table)?
+    let uv = stream(list,a.get_view("TEXCOORD_0")?,"TEXCOORD_0",mut spans,mut table)?
+    let t = stream(list,a.get_view("TANGENT")?,"TANGENT",mut spans,mut table)?
+    let sequence = stream(list,p.get_view("indices")?,"indices",mut spans,mut table)?
+    table.vertices += pos.count
+    table.indices += sequence.count
+    if table.vertices > VERTICES || table.indices > INDICES ||
+       n.count != pos.count || uv.count != pos.count || t.count != pos.count { return .None }
+    let result = Primitive { material, vertices: Vec.with_capacity(pos.count),
+        tangents: Vec.with_capacity(pos.count), indices: Vec.with_capacity(sequence.count) }
+    if !points(data,pos,n,uv,t,mut result) || !elements(data,sequence,mut result) { return .None }
+    .Some(move result)
+}
+
+fn geometry(root: std.json.Value, data: [u8], materials: u64, mut spans: [Block]) -> Option<(Vec<Mesh>,Vec<Primitive>)> {
+    let list = root.get_view("accessors")?
+    let meshes = root.get_view("meshes")?
+    if !array(list,MAX_VIEWS) || !array(meshes,512) { return .None }
+    let ids = Set.new<u32>()
+    let shapes: Vec<Mesh> = Vec.with_capacity(meshes.len())
+    let parts: Vec<Primitive> = []
+    let table = Access { used: Vec.filled(list.len(),false) }
+    let used = Vec.filled(materials,false)
+    for i in 0u64..meshes.len() {
+        let mesh = meshes.at_view(i)?
+        if !only(mesh,["name","extras","primitives"]) { return .None }
+        let key = id(mesh)?
+        let prims = mesh.get_view("primitives")?
+        if !ids.insert(key) || !array(prims,PRIMITIVES-parts.len()) { return .None }
+        shapes.push(Mesh { id: key, first: parts.len(), count: prims.len() })
+        for j in 0u64..prims.len() {
+            let part = primitive(data,prims.at_view(j)?,list,materials,mut spans,mut table)?
+            used[part.material] = true
+            parts.push(move part)
+        }
+    }
+    for ok in table.used { if !ok { return .None } }
+    for ok in used { if !ok { return .None } }
+    for b in spans { if b.used == 0 { return .None } }
+    .Some((move shapes,move parts))
+}
+
+test "a valid vertex address can still be a forbidden primitive restart index" {
+    let part = Primitive { material: 0, vertices: [], tangents: [], indices: [] }
+    for _ in 0u64..256 {
+        part.vertices.push(geometry3d.Vertex { position: camera3d.vec(0.0,1.0,0.0) })
+    }
+    part.vertices[0].position = camera3d.vec(0.0,0.0,0.0)
+    part.vertices[1].position = camera3d.vec(1.0,0.0,0.0)
+    let stream = Stream { at: 0, count: 3, stride: 1 }
+    assert elements([0u8,1,254],stream,mut part)
+    part.indices.clear()
+    assert !elements([0u8,1,255],stream,mut part)
+}

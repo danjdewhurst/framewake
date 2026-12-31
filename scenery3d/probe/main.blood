@@ -1,0 +1,105 @@
+namespace glasshouse
+
+@derive(std.Json)
+priv struct Placement { id: u32, parent: u32, mesh: u32, columns: Vec<f64> }
+
+@derive(Copy, std.Json)
+priv struct Shape { mesh: u32, material: u32, crc: u32 }
+
+@derive(std.Json)
+priv struct Paint {
+    material: u32
+    base: Vec<f64>
+    emission: Vec<f64>
+    double_sided: bool
+    maps: Vec<u32>
+}
+
+@derive(std.Json)
+priv struct Frame {
+    vertices: u64
+    hit: Option<u32>
+    nodes: Vec<Placement>
+    shapes: Vec<Shape>
+    paints: Vec<Paint>
+}
+
+priv fn geometry(p: scenery3d.Primitive) -> u32 {
+    let out = std.bytes.Bytes.new()
+    for i in 0u64..p.vertices.len() {
+        let v = p.vertices[i]
+        for a in [v.position,v.normal] {
+            for x in [a.x,a.y,a.z] { out.push_u32_le(x.to_f32().to_bits()) }
+        }
+        for x in v.uv { out.push_u32_le(x.to_bits()) }
+        for x in p.tangents[i] { out.push_u32_le(x.to_bits()) }
+    }
+    for k in p.indices { out.push_u32_le(k) }
+    std.hash.crc32(out.view_of())
+}
+
+priv fn frame(scene: scenery3d.Scene) -> Option<Frame> {
+    let nodes: Vec<Placement> = []
+    for n in scene.nodes() {
+        let v = scene.resolve(scenery3d.Reference {
+            project: 720, scene: 9000, kind: .Node, id: n.id
+        })?
+        if scene.nodes()[v].id != n.id { return .None }
+        let columns: Vec<f64> = []
+        for c in [n.world.x,n.world.y,n.world.z,n.world.t] {
+            columns.push(c.x)
+            columns.push(c.y)
+            columns.push(c.z)
+        }
+        nodes.push(Placement { id: n.id, parent: n.parent, mesh: n.mesh, columns: move columns })
+    }
+    let shapes: Vec<Shape> = []
+    let paints: Vec<Paint> = []
+    for m in scene.meshes() {
+        for j in m.first..m.first+m.count {
+            let primitive = scene.primitives()[j]
+            let material = scene.materials()[primitive.material].id
+            shapes.push(Shape { mesh: m.id, material, crc: geometry(primitive) })
+        }
+        let i = scene.resolve(scenery3d.Reference { project: 720, scene: 9000, kind: .Mesh, id: m.id })?
+        if scene.meshes()[i].id != m.id { return .None }
+    }
+    for m in scene.materials() {
+        let maps: Vec<u32> = []
+        for key in [m.colour_map,m.normal_map,m.metal_rough_map,m.light_map,m.occlusion_map] {
+            let crc = if key is .Some(index) { std.hash.crc32(scene.textures()[index].rgba) } else { 0u32 }
+            maps.push(crc)
+        }
+        paints.push(Paint {
+            material: m.id, double_sided: m.double_sided, maps: move maps
+            base: [m.base[0],m.base[1],m.base[2],m.base[3],m.metal,m.rough,m.normal_scale,m.strength]
+            emission: [m.emissive[0],m.emissive[1],m.emissive[2]]
+        })
+        let i = scene.resolve(scenery3d.Reference { project: 720, scene: 9000, kind: .Material, id: m.id })?
+        if scene.materials()[i].id != m.id { return .None }
+    }
+    if scene.resolve(scenery3d.Reference { project: 721, scene: 9000, kind: .Mesh, id: 301 }) is .Some(_) ||
+       scene.resolve(scenery3d.Reference { project: 720, scene: 9001, kind: .Mesh, id: 301 }) is .Some(_) ||
+       scene.resolve(scenery3d.Reference { project: 720, scene: 9000, kind: .Node, id: 301 }) is .Some(_) ||
+       scene.stage(0) is .Some(_) { return .None }
+    let binding = scene.stage(8)?
+    let orbit = camera3d.Orbit { yaw: 0.0, pitch: 0.36, distance: 12.0 }
+    let lens = camera3d.Perspective { aspect: 1.6, scale: 1.6, near: 0.1, far: 60.0 }
+    let camera = camera3d.orbit(camera3d.vec(0.0,0.0,0.0),orbit,lens)?
+    let out = Vec.filled(binding.words(),0.0f32)
+    if binding.render(camera,mut out[..binding.words()-1]) is .Some(_) { return .None }
+    let vertices = binding.render(camera,mut out)?
+    let hit = binding.pick(camera,0.0,0.0)?
+    .Some(Frame { vertices, hit, nodes: move nodes, shapes: move shapes, paints: move paints })
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args_bytes()
+    if args.len() != 1 { return 1 }
+    let .Ok(path) = try args[0].to_str() else { return 1 }
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded_nofollow(path,scenery3d.PACK_LIMIT) else { return 1 }
+    let .Ok(scene) = try scenery3d.load(data.view_of()) else { return 1 }
+    let .Some(f) = frame(scene) else { return 2 }
+    if (try std.sys.Stdio.write_out(std.json.encode(f))) is .Err(_) { return 3 }
+    0
+}
