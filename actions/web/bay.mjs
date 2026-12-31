@@ -121,7 +121,7 @@ function start(api) {
     function contact(event) {
         const pointer = event.pointerId
         let entry = contacts.get(pointer)
-        const phase = event.type === "pointerdown" ? 0 : event.type === "pointermove" ? 1 : 2
+        let phase = event.type === "pointerdown" ? 0 : event.type === "pointermove" ? 1 : 2
         if (phase === 0) {
             if (entry || event.button !== 0) return
             canvas.focus({preventScroll: true})
@@ -133,6 +133,8 @@ function start(api) {
             canvas.setPointerCapture(pointer)
         }
         if (!entry) return
+        // With another mouse button down, releasing primary sends a move.
+        if (phase === 1 && !entry.touch && !(event.buttons & 1)) phase = 2
         if (phase === 2) contacts.delete(pointer)
         const rect = canvas.getBoundingClientRect()
         const x = Math.floor((event.clientX - rect.left) * width / rect.width)

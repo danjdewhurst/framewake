@@ -260,6 +260,26 @@ class Browser:
                            (16, 0, 0, -500, 0), (16, 0, 0, -500, 0), (16, 0, 0, -500, 0),
                            (0, 0, 16, 0, 0)], samples
 
+    def mouse_buttons(self):
+        self.open()
+        p = self.page
+        left, signal = self.points((35, 300), (305, 300))
+        p.mouse.move(left["x"], left["y"])
+        p.mouse.down()
+        p.mouse.down(button="right")
+        p.evaluate("frame(17)")
+        # While another button stays down, the primary release is a move.
+        p.mouse.up()
+        p.evaluate("frame(17)")
+        p.mouse.move(signal["x"], signal["y"])
+        p.evaluate("frame(16)")
+        p.mouse.up(button="right")
+        p.evaluate("frame(17)")
+        actual = self.download("save", "mouse.fwrn").read_bytes()
+        samples = recorded_samples(actual)
+        assert samples == [(1, 1, 0, -1000, 0), (0, 0, 1, 0, 0),
+                           (0, 0, 0, 0, 0), (0, 0, 0, 0, 0)], samples
+
     def profile(self):
         encoded = self.page.evaluate("localStorage.getItem('framewake.beacon-bay.controls.1')")
         assert encoded
@@ -451,6 +471,8 @@ def verify(app, exe, html, work, shots):
         print(f"Chrome {app.version} offline and SDL matched all 153 samples, 154 states, "
               f"{len(expected)} bytes and both final RGBA frames")
         browser.handoff()
+        browser.mouse_buttons()
+        print("Two-pad handoffs, opposing axes and primary mouse release passed")
         browser.remaps()
         # Load the browser's swapped directions, X action and right-stick
         # profile in SDL. Playback never consults it to resolve an input.
