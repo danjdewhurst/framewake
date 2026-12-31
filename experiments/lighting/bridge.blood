@@ -32,6 +32,12 @@ priv fn Studio.configure(mut s: Studio, move next: Project) needs { effects3d.GL
     // Replacement creates the complete new bank before it releases the
     // old bank. Only commit the recipe once a usable tier is installed.
     loop {
+        // A failed upgrade may land back on a working tier. Its images
+        // are unchanged, so keep that bank even under memory pressure.
+        if s.device is .Some(_) && q == s.quality {
+            s.project = move next
+            return
+        }
         let e = lighting3d.effect(q,normals(false),normals(true))
         if s.device is .Some(r) {
             if (try r.replace(move e)) is .Err(err) {

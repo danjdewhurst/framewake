@@ -17,6 +17,7 @@ bash experiments/lighting/build.sh target/lamps
 
 Open `target/lamps/lighting.html` in a WebGL 2 browser. This standalone
 Studio page contains its own Wasm module, both games, shaders and notices.
+It needs an 800 × 450 drawing buffer with RGB8 colour and 24-bit depth.
 
 1. In **Gantry**, move to tick 9. Under **Surfaces**, select **Smooth**
    for the deck. Compare the result with **Tiles**. Change the metallic
@@ -88,6 +89,7 @@ billboards and its original procedural deck shader are omitted here.
   normal maps in world space and combines hemispherical environment light
   with a metallic and roughness BRDF. The key and fill use distance
   attenuation. Shadow tests average nine comparisons against the key depth.
+  The offset accounts for surface slope, depth and the texel footprint.
   Environment lighting here uses two colours. There are no reflection probes.
 - [The display pass](finish.blood) smooths high-contrast diagonal edges,
   combines the optional blurred quarter-resolution bright regions, applies
@@ -103,10 +105,11 @@ billboards and its original procedural deck shader are omitted here.
 
 The [Studio bridge](../experiments/lighting/bridge.blood) tries the requested
 tier and then each lower tier if installation fails. It keeps the existing
-renderer if all replacements fail. After context loss the browser forgets
-old object names, pauses and restores the requested recipe at the same
-tick. Runtime draw errors are reported. Turning off a feature within a tier
-keeps that tier's render targets. Change tier to release them.
+renderer when it reaches the installed tier or if all replacements fail.
+After context loss the browser forgets old object names and pauses. It
+restores the recipe at the same tick. If that fails, use **Retry graphics**
+or save the lighting. Disabling shadows or bloom skips drawing that pass.
+The targets stay ready for the next edit. Change tier to release them.
 
 ## Verify both projects
 
@@ -123,8 +126,10 @@ per frame. It requires a mean absolute error below two RGB levels and fewer
 than 900 channels differing by more than 24. Repeated samples at the same
 tick must be identical on each host. It tests material changes, environment,
 light placement, moving shadows, unchanged upper rows and the effect of
-each post-process. It also checks the controls, saved files, context loss
-and fallback on refused allocations.
+each post-process. At a fixed camera it isolates the deck and cargo, then
+checks each caster with the key at 4.2 m and 30 m and at two azimuths.
+It also checks the controls, saved files, context loss and recovery,
+including refused allocations, insufficient depth and a failed draw.
 
 ### Frame cost
 
@@ -139,16 +144,26 @@ milliseconds for 15 frames. The VM was shared with other builds.
 
 | Game | Tier | Linux median / max | Chrome median / max |
 | --- | --- | ---: | ---: |
-| Gantry | Direct | 34.64 / 55.88 | 108.0 / 147.4 |
-| Gantry | Standard | 30.61 / 45.54 | 108.0 / 148.2 |
-| Gantry | High | 42.12 / 53.15 | 149.2 / 184.1 |
-| Skyhook | Direct | 13.87 / 16.84 | 29.7 / 46.5 |
-| Skyhook | Standard | 16.19 / 20.60 | 44.3 / 47.3 |
-| Skyhook | High | 29.10 / 36.09 | 66.3 / 74.2 |
+| Gantry | Direct | 16.80 / 21.63 | 63.0 / 72.3 |
+| Gantry | Standard | 25.19 / 28.35 | 87.3 / 97.4 |
+| Gantry | High | 35.33 / 46.86 | 92.0 / 108.1 |
+| Skyhook | Direct | 10.20 / 12.78 | 25.5 / 30.3 |
+| Skyhook | Standard | 14.46 / 17.12 | 36.3 / 44.2 |
+| Skyhook | High | 22.53 / 28.09 | 43.8 / 47.0 |
 
-The largest mean RGB difference on these paths was 0.059 levels. At ticks
-0, 60 and 120, disabling Cargo A's shadow brightened 243, 134 and 243
-sampled pixels in Gantry and 107, 123 and 112 in Skyhook on each host.
-With shadows disabled the caster flag changed no sampled pixel. The high
-tier exceeded 16.67 ms on both software renderers. Physical GPU and touch
-performance remain unmeasured.
+The largest mean RGB difference on these paths was 0.085 levels. At ticks
+0, 60 and 120, disabling Cargo A's shadow brightened 306, 142 and 306
+sampled pixels in Gantry. The counts in Skyhook were 116, 134 and 117
+on Linux and 117, 133 and 117 in Chrome. With shadows disabled the caster
+flag changed no sampled pixel. High exceeded 16.67 ms on both software
+renderers. Physical GPU and touch performance remain unmeasured.
+
+With shadows off and bloom at zero the original High implementation still
+drew both passes. At tick 0, skipping their geometry reduced uploaded bytes
+from 1,727,760 to 863,880 in Gantry and from 575,280 to 287,640 in Skyhook.
+A separate comparison warmed at 0, 60 and 120, then used the same 15 measured
+ticks twice per version in forward and reverse build order. All Linux frames
+and all Chrome samples matched their respective originals exactly. Median
+times in ms changed from 29.14 to 24.82 and 29.98 to 17.72 on Linux, and
+from 95.1 to 93.3 and 50.5 to 48.35 in Chrome, in game order. Individual
+runs varied more than the browser differences.

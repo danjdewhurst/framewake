@@ -62,6 +62,7 @@ li span { display: block; background: #23373d; color: #92e7ce; padding: 5px 10px
 #notice { color: var(--mint); padding: 12px 18px 0; font-size: 13px; overflow-wrap: anywhere }
 #notice:empty { display: none }
 #notice.warn { color: #ffc08c }
+#retry { margin: 14px 18px }
 fieldset { margin: 0; min-width: 0; border: 0; padding: 17px 18px }
 fieldset+fieldset { border-top: 1px solid var(--line) }
 legend { font-size: 15px; font-weight: 640; padding: 0; float: left; width: 100%; margin-bottom: 9px }

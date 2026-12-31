@@ -128,8 +128,14 @@ float visibility(vec3 n, vec3 delta) {
 #ifdef SHADOW
     if (cone == 0.0 || keyDelta.w < 0.5) return cone;
     vec3 uv = p*0.5+0.5;
-    float bias = 0.00013 + 0.00065*(1.0-clamp(dot(n,unitOrUp(delta)),0.0,1.0));
+    // The radius of a shadow texel in world space grows with distance.
+    // Perspective depth changes as near/z², so the corresponding depth
+    // offset decreases as near/z. A fixed offset erases distant casters.
     vec2 stepUV = 1.0/vec2(textureSize(shadowMap,0));
+    float cosine = clamp(dot(n,unitOrUp(delta)),0.05,1.0);
+    float slope = sqrt(1.0-cosine*cosine)/cosine;
+    float footprint = 2.25*max(stepUV.x,stepUV.y)*min(slope,2.5);
+    float bias = (0.15/projected.w)*(0.0007+footprint)+2.0/16777216.0;
     float lit = 0.0;
     for (int y=-1; y<=1; y++) for (int x=-1; x<=1; x++) {
         float z = textureLod(shadowMap,uv.xy+vec2(float(x),float(y))*stepUV,0.0).r;

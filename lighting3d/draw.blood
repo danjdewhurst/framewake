@@ -53,7 +53,10 @@ pub fn draw(r: effects3d.Renderer, q: Quality, rig: Rig, words: [f32],
     if q == .Direct {
         return r.draw([effects3d.Batch { geometry, arguments: args }])?
     }
-    let depth = effects3d.Batch { geometry, arguments: args[..2] }
+    // A header alone describes an empty stream. Keep targets ready for
+    // interactive toggles without uploading or shading the disabled pass.
+    let empty = effects3d.Geometry.Stream(words[..geometry3d.HEADER])
+    let depth = effects3d.Batch { geometry: if rig.shadows { geometry } else { empty }, arguments: args[..2] }
     let lit = effects3d.Batch { geometry, arguments: args[..11] }
     // One clipped triangle covers the whole viewport without a diagonal seam.
     let tri = [0.0f32;62]
@@ -65,6 +68,9 @@ pub fn draw(r: effects3d.Renderer, q: Quality, rig: Rig, words: [f32],
     tri[53] = 3.0
     let screen = effects3d.Geometry.Stream(tri)
     let display = effects3d.Batch { geometry: screen, arguments: args[11..] }
-    if q == .High { return r.draw([depth,lit,effects3d.Batch { geometry: screen },display])? }
+    if q == .High {
+        let bright = effects3d.Batch { geometry: if rig.bloom > 0 { screen } else { empty } }
+        return r.draw([depth,lit,bright,display])?
+    }
     r.draw([depth,lit,display])?
 }

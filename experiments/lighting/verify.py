@@ -168,6 +168,46 @@ def variations(page, game):
             assert diffs >= 9, (game,field,diffs)
             if field.startswith(("rig.deck", "rig.paint", "left", "right")):
                 assert before[-1600:] == after[-1600:], (game,field,"upper rows changed")
+    # Keep the pose and view fixed. Change one receiver without changing
+    # any of the other surfaces. Coordinates use a top-left origin.
+    flat = changed(changed(first,"rig.smooth",False),"rig.bloom",0)
+    original = frame(flat,0)
+    deck,paint = ((358,349),(262,251)) if game == 0 else ((281,372),(227,320))
+
+    def square(point):
+        x,y = point
+        for row in range(113):
+            if abs(449-4*row-y) < 13:
+                for col in range(200):
+                    if abs(4*col+row%4-x) < 13:
+                        yield 4*(200*row+col)
+
+    for key,affected,other in (("deck",deck,paint),("paint",paint,deck)):
+        result = frame(changed(flat,"rig."+key+".colour",0xf01830),0)
+        for a,b in zip(original,result):
+            assert sum(a[i:i+3]!=b[i:i+3] for i in square(affected)) > 15
+            assert all(a[i:i+3]==b[i:i+3] for i in square(other))
+
+    def isolated(distance,yaw):
+        obj = json.loads(flat)
+        obj["rig"]["swing"] = 0
+        obj["rig"]["key"].update(yaw=yaw,elevation=60,distance=distance,power=109 if distance<100 else 2000)
+        file = encode(obj)
+        both = frame(file,0)
+        results = []
+        for name in ("left","right"):
+            off = frame(changed(file,name+".cast",False),0)
+            for a,b in zip(both,off):
+                mask = {i//4 for i,(x,y) in enumerate(zip(a,b)) if y>x+2}
+                assert len(mask) >= 3, (game,name,distance,yaw,len(mask))
+                results.append(mask)
+        return results
+
+    near = isolated(42,-92)
+    far = isolated(300,-92)
+    moved = isolated(300,-55)
+    assert all(len(a^b)>3 for a,b in zip(far,moved)), "no movement at fixed camera"
+    print("caster samples",game,"near / far / moved",*[list(map(len,v)) for v in (near,far,moved)],flush=True)
     # Isolate one caster by switching only that object's shadow contribution.
     # With shadows off the tag must have no effect on the visible geometry.
     masks = []
@@ -181,6 +221,11 @@ def variations(page, game):
     assert all(a != b for a,b in zip(masks,masks[2:]))
     dark = changed(first,"rig.shadows",False)
     assert frame(dark,0) == frame(changed(dark,"left.cast",False),0)
+    # Empty passes still clear their targets. Only the scene and one
+    # full-screen triangle should reach the vertex buffer.
+    frame(changed(dark,"rig.bloom",0),0)
+    counts = list(map(int,page.locator("canvas").get_attribute("data-frame").split()))
+    assert counts[7] == 40*(counts[5]+3)
     assert frame(first,0) == start
     print("variants",game,"visible shadow samples per tick",list(map(len,masks)),flush=True)
 
@@ -267,22 +312,84 @@ def failures(page):
     assert json.loads(download(page))["rig"]["quality"] == "High"
     page.evaluate("() => window.refuse = 9")
     page.select_option("#quality","Standard")
+    assert web(page,40)[0].split()[1]=="2" and page.evaluate("window.refuse")==9
+    page.select_option("#quality","Direct")
+    page.select_option("#quality","Standard")
     expect(page.locator("#notice")).to_contain_text("Using Direct")
     page.get_by_role("button",name="Finish",exact=True).click()
     expect(page.locator("#rig-bloom")).to_be_disabled()
     expect(page.locator("#rig-smooth")).to_be_disabled()
+    assert web(page,40)[0].split()[1] == "1"
+    page.evaluate("() => window.refuse = 0")
+    page.select_option("#quality","High")
     old = download(page)
     before = web(page,40)
-    assert before[0].split()[1] == "1"
-    # Refuse every tier. The Direct renderer already installed must survive.
+    assert before[0].split()[1] == "3"
+    # Refuse every lower tier. The working High renderer must survive.
     page.evaluate("""() => {
         const gl = document.querySelector("canvas").getContext("webgl2")
         gl.createProgram = () => null
     }""")
-    page.select_option("#quality","High")
+    page.select_option("#quality","Standard")
     expect(page.locator("#notice")).to_have_class("warn")
     assert download(page) == old and web(page,40)[2] == before[2]
-    print("High to Standard, Direct fallback and total failure passed",flush=True)
+    print("High to Standard, reuse, Direct fallback and total failure passed",flush=True)
+
+
+def recovery(browser):
+    page = browser.new_page(offline=True)
+    page.on("pageerror",lambda e: errors.append(str(e)))
+    # Lose the display while WebAssembly is loading, before opening a session.
+    page.add_init_script("""(() => {
+        const install = WebAssembly.instantiate
+        WebAssembly.instantiate = async (...args) => {
+            window.gl = document.querySelector("canvas").getContext("webgl2")
+            window.loss = window.gl.getExtension("WEBGL_lose_context")
+            window.loss.loseContext()
+            return await install(...args)
+        }
+    })()""")
+    page.goto(PAGE)
+    expect(page.locator("#notice")).to_contain_text("Waiting for WebGL")
+    page.evaluate("() => window.loss.restoreContext()")
+    expect(page.locator("canvas")).to_have_attribute("data-frame",re.compile("0 3 .*"))
+    page.locator("#rig-deck-metal").press("ArrowRight")
+    before = web(page,77)
+    saved = download(page)
+    page.evaluate("""() => {
+        const read = gl.getParameter.bind(gl)
+        gl.getParameter = key => key === gl.DEPTH_BITS ? 16 : read(key)
+        window.loss = gl.getExtension("WEBGL_lose_context")
+        window.loss.loseContext()
+    }""")
+    expect(page.locator("#notice")).to_contain_text("Graphics paused")
+    page.evaluate("() => window.loss.restoreContext()")
+    expect(page.locator("#notice")).to_contain_text("24-bit depth")
+    assert download(page) == saved
+    page.evaluate("() => {delete gl.getParameter; gl.createProgram = () => null}")
+    page.locator("#retry").click()
+    expect(page.locator("#notice")).to_contain_text("allocate program")
+    # The device can install and then fail on the first draw.
+    page.evaluate("""() => {
+        delete gl.createProgram
+        const draw = gl.drawArrays.bind(gl)
+        gl.drawArrays = (...args) => {
+            delete gl.drawArrays
+            draw(...args)
+            gl.getError = () => {delete gl.getError; return gl.INVALID_OPERATION}
+        }
+    }""")
+    page.locator("#retry").click()
+    expect(page.locator("#notice")).to_contain_text("draw failed")
+    assert download(page) == saved
+    page.locator("#retry").click()
+    expect(page.locator("#notice")).to_contain_text("Graphics restored")
+    assert page.locator("#tick").input_value() == "77"
+    assert download(page) == saved and web(page,77)[2] == before[2]
+    page.locator("#undo").click()
+    assert download(page) == recipe(0)
+    page.close()
+    print("Loss during startup, low depth, failed restoration and retry passed",flush=True)
 
 
 def layout(browser,width,height,touch):
@@ -326,6 +433,7 @@ def layout(browser,width,height,touch):
 
 
 def interactions(browser):
+    recovery(browser)
     page = open_page(browser)
     editor(page)
     failures(page)

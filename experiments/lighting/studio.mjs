@@ -13,9 +13,7 @@ function report(text = "", warn = false) {
 
 // Blood returns the canonical file and the tier actually installed. Copy
 // results before calling into Wasm again, as the memory may have grown.
-async function device() {
-    const gl = canvas.getContext("webgl2", {alpha:false, antialias:false, preserveDrawingBuffer:true})
-    if (!gl) throw Error("This editor needs WebGL 2.")
+async function device(gl) {
     let api
     const driver = webGL(gl, () => api.memory)
     const binary = Uint8Array.from(atob(wasmData), ch => ch.charCodeAt(0))
@@ -35,6 +33,7 @@ async function device() {
         return result
     }
     return {
+        forget() { driver.lost() },
         open(game) {
             const id = api.light_open(game)
             if (!id) throw Error("Cannot open the recording.")
@@ -55,7 +54,7 @@ async function device() {
                     return [...new Int32Array(api.memory.buffer, facts, 5), sent]
                 },
                 close() { api.light_close(id) },
-                lost() { api.light_lost(id); driver.lost() }
+                lost() { api.light_lost(id) }
             }
         }
     }
@@ -100,11 +99,11 @@ const section = (recipe, key) => key.split(".").reduce((obj, part) => obj[part],
 const hex = n => "#" + n.toString(16).padStart(6, "0")
 
 async function start() {
-    const gpu = await device()
+    let gpu
     const records = [{name:"Gantry", scene:"Freight yard"}, {name:"Skyhook", scene:"Harbour lift"}]
     for (const item of records) Object.assign(item, {history:[], tick:0})
     let game, session, record, active = "Surfaces", effective, paused = true, revision = 0
-    let lost = false, raf = 0, startTime, first
+    let lost = true, raf = 0, startTime, first
     const tick = byId("tick"), play = byId("play"), quality = byId("quality")
     const tabs = byId("tabs"), controls = byId("controls")
     const panel = () => JSON.parse(record.file)
@@ -283,7 +282,6 @@ async function start() {
         tab.onclick = () => select(name)
         tabs.append(tab)
     }
-    switchGame(0)
     byId("game").onchange = e => {
         try { switchGame(e.target.selectedIndex) }
         catch (err) { e.target.selectedIndex = game; report(err.message,true) }
@@ -328,26 +326,56 @@ async function start() {
         event.preventDefault()
     })
     document.addEventListener("visibilitychange", () => { if (document.hidden) pause() })
-    canvas.addEventListener("webglcontextlost", event => {
-        event.preventDefault()
-        revision++
+    // Keep save available with a lost device. A transient failure during
+    // restoration should never force the user to reload and lose edits.
+    const retry = byId("retry")
+    function suspend() {
         pause()
         lost = true
-        session.lost()
+        revision++
         for (const item of document.querySelectorAll("#stage, .bar, #controls, #tabs")) item.inert = true
         byId("game").disabled = byId("load").disabled = true
-        report("Graphics paused. You can still save your lighting.", true)
-    })
-    canvas.addEventListener("webglcontextrestored", () => {
+        byId("save").disabled = !session
+        retry.hidden = true
+    }
+    suspend()
+    const gl = canvas.getContext("webgl2", {alpha:false, antialias:false, preserveDrawingBuffer:true})
+    if (!gl) throw Error("This editor needs WebGL 2.")
+    function recover() {
+        if (!gpu || gl.isContextLost()) return
         try {
-            effective = session.apply(record.file)
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+            if (gl.drawingBufferWidth !== 800 || gl.drawingBufferHeight !== 450 ||
+                gl.getParameter(gl.DEPTH_BITS) < 24 ||
+                [gl.RED_BITS,gl.GREEN_BITS,gl.BLUE_BITS].some(key => gl.getParameter(key) < 8))
+                throw Error("Lighting needs an 800 × 450 RGB8 canvas with 24-bit depth.")
             lost = false
-            draw(record.tick)
+            if (session) {
+                effective = session.apply(record.file)
+                draw(record.tick)
+                refresh()
+                status("Graphics restored.")
+            } else switchGame(0)
             for (const item of document.querySelectorAll("#stage, .bar, #controls, #tabs")) item.inert = false
-            byId("game").disabled = byId("load").disabled = false
-            refresh()
-            status("Graphics restored.")
-        } catch (err) { report(err.message,true) }
+            byId("game").disabled = byId("load").disabled = byId("save").disabled = false
+            retry.hidden = true
+        } catch (err) {
+            suspend()
+            retry.hidden = gl.isContextLost()
+            report(err.message, true)
+        }
+    }
+    retry.onclick = recover
+    // Install these before the asynchronous Wasm load and first draw.
+    canvas.addEventListener("webglcontextlost", event => {
+        event.preventDefault()
+        suspend()
+        session?.lost()
+        gpu?.forget()
+        report(session ? "Graphics paused. You can still save your lighting." : "Waiting for WebGL to return.", true)
     })
+    canvas.addEventListener("webglcontextrestored", recover)
+    gpu = await device(gl)
+    recover()
 }
 start().catch(err => report(err.message,true))

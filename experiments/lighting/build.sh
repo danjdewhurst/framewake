@@ -21,7 +21,7 @@ work=$(mktemp -d "$(dirname "$out")/.lighting.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work"/{bin,src}
 members=
-for p in engine controller3d scene3d stage3d camera3d geometry3d renderer3d effects3d lighting3d \
+for p in engine controller3d scene3d stage3d camera3d geometry3d effects3d lighting3d \
          experiments/{gantry,gantryart,skyhook,skyview,lighting}; do
     name=${p##*/}
     mkdir "$work/src/$name"
