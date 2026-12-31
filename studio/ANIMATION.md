@@ -107,6 +107,11 @@ The input differs at tick 40. Fields and events first differ at boundary
 41. The initial snapshot differs because it includes the edited project
 and take number. There are no later snapshots.
 
+Early trial files used the take number as Tern’s birth identity. Studio
+accepts those files only if it can reproduce every byte with that
+identity. Saving a new copy uses the shared identity. The source file
+stays unchanged.
+
 ```sh
 blood build poses.main --release -o target/poses
 target/poses demo > target/tern.json

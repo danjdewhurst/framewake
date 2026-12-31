@@ -6,11 +6,11 @@ priv const BUDGET: recording.Limits = recording.Limits {
     ticks: 180, data: 65716, facts: 182, fields: 1810
 }
 
-priv fn archive(text: str, take: u32, content: u32, shots: [Shot]) -> Option<Vec<u8>> {
+priv fn archive(text: str, take: u32, content: u32, shots: [Shot], birth_run: u64 = 1) -> Option<Vec<u8>> {
     let version = inspection.Version { game: 7, build: 1, schema: 1, content }
     // Each project starts with the same authored Tern. Fork after birth
     // so a new take number never changes the subject of an observation.
-    let origin = recording.Header { version, run: 1, interval: END+1 }
+    let origin = recording.Header { version, run: birth_run, interval: END+1 }
     let id = inspection.Entity { birth_run: origin.run, serial: 1 }
     let run: Option<recording.Run> = .None
     for i in 0u64..shots.len() {
@@ -38,7 +38,7 @@ priv fn archive(text: str, take: u32, content: u32, shots: [Shot]) -> Option<Vec
             facts: facts[from..to], fields: fields[..], snapshot }
         if i == 0 {
             let root = recording.Run.start(origin,[],BUDGET,o)?
-            run = if take == 1 { .Some(move root) }
+            run = if take.to_u64() == birth_run { .Some(move root) }
                   else { root.copy_prefix(0,take.to_u64(),version.build,BUDGET) }
         } else {
             let .Some(r) = move run else { return .None }
@@ -59,7 +59,7 @@ pub fn Tape.report(t: Tape) -> str {
     "{\"project\":${t.text},\"shots\":${std.json.encode(t.shots)}}"
 }
 
-priv fn bake(text: str, solo: Option<u32>) -> Option<Tape> {
+priv fn bake(text: str, solo: Option<u32>, saved: [u8] = b"") -> Option<Tape> {
     let p = Project.read(text)?
     let take = p.take
     let canonical = std.json.encode(p)
@@ -67,6 +67,13 @@ priv fn bake(text: str, solo: Option<u32>) -> Option<Tape> {
     let content = std.num.max(1u32,std.hash.crc32(std.json.encode(p.graph)))
     let shots = trace(move p,solo)?
     let file = if solo is .None { archive(canonical,take,content,shots.view_of())? } else { [] }
+    if saved.len() != 0 && file.view_of() != saved {
+        // Early trials created Tern in the take itself. Require an exact
+        // replay of those bytes before returning the corrected recording.
+        if take == 1 { return .None }
+        let early = archive(canonical,take,content,shots.view_of(),take.to_u64())?
+        if early.view_of() != saved { return .None }
+    }
     .Some(Tape { text: move canonical, shots: move shots, file: move file })
 }
 
@@ -77,9 +84,7 @@ pub fn open(bytes: [u8], solo: Option<u32>) -> Option<Tape> {
         let source = recording.Run.decode(bytes,BUDGET)?
         let origin = source.at(0)?
         let text = origin.observed.snapshot.to_str() ?? return .None
-        let tape = bake(text,.None)?
-        if tape.file.view_of() != bytes { return .None }
-        return .Some(move tape)
+        return bake(text,.None,bytes)
     }
     if bytes.len() > inspection.MAX_BYTES { return .None }
     bake(bytes.to_str() ?? return .None,solo)

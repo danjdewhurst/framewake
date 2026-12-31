@@ -62,6 +62,22 @@ test "solo preview includes every key of a clip without following its completion
     assert open(std.json.encode(demo()),.Some(4)) is .None
 }
 
+test "early trial files must replay exactly before correcting the birth identity" {
+    let p = demo()
+    p.take = 3
+    let .Some(t) = open(std.json.encode(p),.None) else { assert false; return }
+    let .Some(r) = recording.Run.decode(t.file.view_of(),BUDGET) else { assert false; return }
+    let .Some(old) = archive(t.text,p.take,r.header().version.content,t.shots.view_of(),3) else { assert false; return }
+    assert old != t.file
+    let .Some(corrected) = open(old.view_of(),.None) else { assert false; return }
+    assert corrected.file == t.file && corrected.report() == t.report()
+    // Change the last input and repair the envelope checksum.
+    old.truncate(old.len()-4)
+    old[old.len()-1] = 1
+    old.push_u32_le(std.hash.crc32(old.view_of()))
+    assert open(old.view_of(),.None) is .None
+}
+
 test "refuse malformed edits and mismatched or damaged assets before replacing a take" {
     let p = demo()
     let text = std.json.encode(p)
