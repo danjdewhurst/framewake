@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
+import time
 import zlib
 
 from playwright.sync_api import expect, sync_playwright
@@ -415,14 +416,13 @@ def touch(page, width):
     box = loc("#viewport").bounding_box()
     start = box["x"] + box["width"]*.8
     y = box["y"] + box["height"]*.7
-    # Wait out inertial panning. Otherwise the tap intended for Fit
-    # can stop the scroll without activating the button.
-    loc("#viewport").evaluate("""node => {
-        node.addEventListener("scrollend", () => { node.dataset.scrolled = "yes" }, {once:true})
-    }""")
-    for kind, x in [("touchStart", start), ("touchMove", start-60), ("touchMove", start-120), ("touchEnd", 0)]:
-        cdp.send("Input.dispatchTouchEvent", dict(type=kind, touchPoints=[dict(x=x,y=y)] if x else []))
-    expect(loc("#viewport")).to_have_attribute("data-scrolled", "yes")
+    # Give the synthetic drag a defined speed and a stationary release.
+    # Sending every event at once can suppress Chrome's next click.
+    at = time.time() - .6
+    for kind, x, dt in [("touchStart", start, 0), ("touchMove", start-60, .2),
+                        ("touchMove", start-120, .4), ("touchEnd", 0, .6)]:
+        cdp.send("Input.dispatchTouchEvent", dict(type=kind, timestamp=at+dt,
+                 touchPoints=[dict(x=x, y=y)] if x else []))
     assert loc("#viewport").evaluate("node => node.scrollLeft") > 50
     loc("#zoom").tap()
     expect(loc("#pan")).to_be_hidden()
@@ -469,13 +469,14 @@ def live_timing(browser, errors):
     page = open_page(browser, 1440, 900, errors)
     # Check the actual tape through the independent native reader. On a
     # 60 Hz clock a press from 25 to 45 ms should span only boundary 2.
-    for frames, up, end, wanted in [
-        ([17, 34, 50], 45, 50, [0, 2, 0]),
-        ([50], 45, 50, [0, 2, 0]),
-        ([], 45, 100, [0, 2, 0, 0, 0, 0]),
-        ([], 325, 350, [0] + [2]*18 + [0, 0]),
+    for frames, up, end, delay, wanted in [
+        ([17, 34, 50], 45, 50, 0, [0, 2, 0]),
+        ([50], 45, 50, 0, [0, 2, 0]),
+        ([], 45, 100, 0, [0, 2, 0, 0, 0, 0]),
+        ([], 325, 350, 0, [0] + [2]*18 + [0, 0]),
+        ([], 45, 100, 75, [0, 2, 0, 0, 0, 0]),
     ]:
-        page.evaluate("""([frames, up, end]) => {
+        page.evaluate("""([frames, up, end, delay]) => {
             const now = performance.now.bind(performance), raf = window.requestAnimationFrame
             let frame, time = 0
             try {
@@ -485,18 +486,24 @@ def live_timing(browser, errors):
                 play.click()
                 const events = frames.map(t => [t, "frame"]).concat([[25,"keydown"],[up,"keyup"]])
                 for (const [at, kind] of events.sort((a,b) => a[0]-b[0])) {
-                    time = at
+                    time = at + delay
                     if (kind === "frame") frame(at)
-                    else document.body.dispatchEvent(new KeyboardEvent(kind,{code:"KeyD",bubbles:true}))
+                    else {
+                        const e = new KeyboardEvent(kind,{code:"KeyD",bubbles:true})
+                        Object.defineProperty(e, "timeStamp", {value:at})
+                        document.body.dispatchEvent(e)
+                    }
                 }
-                time = end
-                play.click()
+                time = end + delay
+                const pause = new MouseEvent("click")
+                Object.defineProperty(pause, "timeStamp", {value:end})
+                play.dispatchEvent(pause)
                 document.getElementById("keep").click()
             } finally {
                 performance.now = now
                 window.requestAnimationFrame = raf
             }
-        }""", [frames, up, end])
+        }""", [frames, up, end, delay])
         tape = [json.loads(row)["input"] for row in native("trace", save(page)).splitlines()[1:]]
         assert tape == wanted, (frames, tape, wanted)
         page.click("#new")
@@ -521,6 +528,50 @@ def live_timing(browser, errors):
     page.evaluate("() => { delete performance.now; window.requestAnimationFrame = window.originalFrame }")
     tape = [json.loads(row)["input"] for row in native("trace", save(page)).splitlines()[1:]]
     assert tape == [1, 0, 0, 1, 0, 0, 2, 0, 0], tape
+    page.context.close()
+
+
+def pan_keys(browser, errors):
+    page = open_page(browser, 1440, 900, errors)
+    page.click("#new")
+    page.click("#blank")
+    for key, filled in [("Enter", False), ("Delete", True)]:
+        page.keyboard.press("f")
+        if filled:
+            page.keyboard.press("Enter")
+        n = count(page)
+        assert n == (288 if filled else 0)
+        before = page.locator("#capacity").text_content()
+        page.click("#zoom")
+        page.click("#pan")
+        box = page.locator("#viewport").bounding_box()
+        x, y = box["x"] + 180, box["y"] + 135
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x - 120, y - 80, steps=3)
+        page.mouse.up()
+        expect(page.locator("#scene")).to_be_focused()
+        expect(page.locator("#cursor")).to_be_hidden()
+        page.keyboard.press(key)
+        assert count(page) == n, key
+        assert page.locator("#capacity").text_content() == before
+        page.click("#zoom")
+    page.context.close()
+
+
+def paused_buttons(browser, errors):
+    page = open_page(browser, 1440, 900, errors)
+    for button in ["keep", "stop"]:
+        page.click("#play")
+        expect(page.locator("#tick")).to_have_text(re.compile(r"^[1-9][0-9]* / 600$"))
+        page.keyboard.press("p")
+        page.locator("#play").focus()
+        page.keyboard.press("Space")
+        expect(page.locator("#play")).to_have_text("Pause")
+        page.keyboard.press("p")
+        page.locator("#" + button).focus()
+        page.keyboard.press("Space")
+        expect(page.locator("#play")).to_have_text("Play")
     page.context.close()
 
 
@@ -614,6 +665,8 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
         live_timing(browser, errors)
+        pan_keys(browser, errors)
+        paused_buttons(browser, errors)
         interrupted_save(browser, errors)
         collision_switch(browser, errors)
         delayed_events(browser, errors)

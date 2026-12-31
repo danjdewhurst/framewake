@@ -162,16 +162,18 @@ function keydown(e) {
         if (e.repeat) e.preventDefault()
         return
     }
-    if (live() && directions[code]) {
+    if (running && live() && directions[code]) {
         e.preventDefault()
-        if (running && !e.repeat) press(code,directions[code])
+        if (!e.repeat) press(code,directions[code],e)
         return
     }
     if (e.key === "?") { $("help").click(); return }
     if (code === "KeyR" && !editing()) return
     if (code === "KeyP" || code === "KeyR" || code === "KeyC" || code === "KeyG") {
         e.preventDefault()
-        if (!e.repeat) $({KeyP:"play",KeyR:"replay",KeyC:"collisions",KeyG:"grid"}[code]).click()
+        if (e.repeat) return
+        if (code === "KeyP" && running) pause(e)
+        else $({KeyP:"play",KeyR:"replay",KeyC:"collisions",KeyG:"grid"}[code]).click()
         return
     }
     if (!editing()) return
@@ -187,6 +189,7 @@ function keydown(e) {
     }
     if (code === "Enter" || code === "Delete") {
         e.preventDefault()
+        if (pan) return
         const brush = actionAt(point,code === "Delete" ? "Erase" : tool)
         if (brush?.cells) edit({Stroke:{brush}})
         cursor(point)
@@ -213,7 +216,7 @@ function bindBrush() {
     scene.onfocus = () => { if (editing()) cursor(point) }
     scene.onblur = cancelStroke
     document.addEventListener("keydown",keydown)
-    document.addEventListener("keyup", e => lift(e.code))
+    document.addEventListener("keyup", e => lift(e.code,e))
     for (const b of all("#brushes button")) b.onclick = () => setTool(b.dataset.tool)
     $("zoom").onclick = () => setZoom(!zoom)
     $("pan").onclick = () => { cancelStroke(); pan = !pan; updateTool() }

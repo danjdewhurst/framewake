@@ -54,8 +54,9 @@ and clears held buttons. A paused live step uses no buttons. Tab to a
 play control and press Enter or Space to send a single tick of input.
 
 A run holds up to 600 ticks at 60 Hz. Each input change and pause
-advances the old buttons through that instant, even between display
-frames. Late frames catch up to the end of the tape at most. A live
+advances the old buttons up to its event timestamp, even between display
+frames. An event delivered after its tick was already drawn takes effect
+at the next tick. The recorder never rewrites earlier input. Late frames catch up to the end of the tape at most. A live
 recording needs one free undo step. A replay needs none.
 
 Replay applies the saved buttons to the current

@@ -253,9 +253,17 @@ function freeze() {
     release()
     state()
 }
+// A queued event belongs to the time it was generated. Some hosts
+// report Unix milliseconds instead of time since the page opened.
+function eventTime(event) {
+    const now = performance.now()
+    let at = event?.timeStamp
+    if (at >= performance.timeOrigin) at -= performance.timeOrigin
+    return at >= 0 && at <= now ? at : now
+}
 // Sample the old held buttons through this event before changing them.
 // A frame timestamp may precede Play, Resume or the latest input event.
-function advanceTo(now = performance.now()) {
+function advanceTo(now) {
     if (!running) return false
     try {
         const time = Math.max(lastTime,Math.round(now*1e6))
@@ -270,15 +278,15 @@ function advanceTo(now = performance.now()) {
     } catch (err) { freeze(); fail(err) }
     return running
 }
-function pause() {
-    if (advanceTo()) freeze()
+function pause(event) {
+    if (advanceTo(eventTime(event))) freeze()
 }
 function playFrame(now) {
     if (advanceTo(now)) raf = requestAnimationFrame(playFrame)
 }
-function play(replay = false) {
+function play(replay,event) {
     cancelStroke()
-    if (running) { pause(); return }
+    if (running) { pause(event); return }
     if (!editing() && finished()) return
     try {
         if (editing()) editor.command(replay ? "Replay" : "Play")
@@ -288,7 +296,7 @@ function play(replay = false) {
         running = true
         state()
         draw()
-        lastTime = Math.round(performance.now()*1e6)
+        lastTime = Math.round(eventTime(event)*1e6)
         raf = requestAnimationFrame(playFrame)
     } catch (err) { fail(err) }
 }
@@ -312,34 +320,34 @@ function seek(tick) {
         draw()
     } catch (err) { readout(); fail(err) }
 }
-function press(code,mask,pulse = false) {
-    if (!live() || !advanceTo()) return
+function press(code,mask,event,pulse = false) {
+    if (!live() || !advanceTo(eventTime(event))) return
     if (pulse || mask === 4) editor.command({Pulse:{input:mask}})
     else buttons.set(code,mask)
 }
-function lift(code) {
-    if (buttons.has(code) && advanceTo()) buttons.delete(code)
+function lift(code,event) {
+    if (buttons.has(code) && advanceTo(eventTime(event))) buttons.delete(code)
 }
 for (const btn of all("#pad button")) {
     btn.onclick = e => {
         // A keyboard or assistive click has no pointer press to release.
-        if (e.detail === 0) press(btn, +btn.dataset.mask, true)
+        if (e.detail === 0) press(btn, +btn.dataset.mask, e, true)
     }
     btn.onpointerdown = e => {
         if (e.button !== 0 || !running) return
         e.preventDefault()
         btn.setPointerCapture(e.pointerId)
-        press(e.pointerId, +btn.dataset.mask)
-        btn.classList.add("held")
+        press(e.pointerId, +btn.dataset.mask, e)
+        if (running) btn.classList.add("held")
     }
-    btn.onlostpointercapture = e => {
-        lift(e.pointerId)
+    btn.onpointerup = btn.onpointercancel = btn.onlostpointercapture = e => {
+        lift(e.pointerId,e)
         btn.classList.remove("held")
     }
 }
 
-$("play").onclick = () => play()
-$("replay").onclick = () => play(true)
+$("play").onclick = e => play(false,e)
+$("replay").onclick = e => play(true,e)
 $("stop").onclick = () => stop()
 $("keep").onclick = () => stop(true)
 $("timeline").oninput = () => seek(+$("timeline").value)
@@ -360,7 +368,7 @@ for (const id of ["blank","example"]) $(id).onclick = () => {
 $("open").onclick = () => $("file").click()
 $("file").onchange = openLevel
 $("save").onclick = save
-$("help").onclick = () => { if (running) pause(); cancelStroke(); $("guide").showModal() }
+$("help").onclick = e => { if (running) pause(e); cancelStroke(); $("guide").showModal() }
 for (const b of all("[data-close]")) b.onclick = () => b.closest("dialog").close()
 $("undo").onclick = () => edit("Undo")
 $("redo").onclick = () => edit("Redo")
@@ -372,12 +380,12 @@ $("collisions").onclick = () => {
     $("legend").hidden = !collisions
     draw()
 }
-function blur() {
+function blur(event) {
     cancelStroke()
-    if (running) pause()
+    if (running) pause(event)
 }
 window.addEventListener("blur",blur)
-document.addEventListener("visibilitychange",() => { if (document.hidden) blur() })
+document.addEventListener("visibilitychange",e => { if (document.hidden) blur(e) })
 window.addEventListener("beforeunload",event => {
     if (dirty || live()) { event.preventDefault(); event.returnValue = true }
 })
