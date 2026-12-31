@@ -7,6 +7,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR replaces its older run. Each main run gets its own
+# group, so none is cancelled. Main seeds the object cache for PRs.
+concurrency:
+  group: engine-tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   engine:
     name: Blood / engine
@@ -52,6 +58,16 @@ jobs:
           blood test --engine native --skip-tag sdl2
           wait "$sdl"
           trap - EXIT
+      - name: Compare the public 2D API with 0.38.0
+        env:
+          BLOOD_THREADS: "4"
+        run: |
+          # The checkout is shallow and keeps no credentials. The
+          # repository is public, so fetch this tag anonymously.
+          git fetch --quiet --depth=1 origin refs/tags/v0.38.0:refs/tags/v0.38.0
+          mkdir "$RUNNER_TEMP/api-0.38.0"
+          git archive v0.38.0 | tar -xf - -C "$RUNNER_TEMP/api-0.38.0"
+          python3 -IB release/check_api.py --compare "$RUNNER_TEMP/api-0.38.0" .
       - name: Replay and discard a rule change in two blank projects
         env:
           BLOOD_THREADS: "2"
@@ -153,3 +169,43 @@ jobs:
         run: bash experiments/studio3d/build.sh --check-evidence
       - name: Check the release scaffold generator against the Python reference
         run: python3 -IB scaffold/test.py Scaffold.test_generated_source
+
+  experiments:
+    name: Experiments / current root packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: bash .github/install-blood.sh
+      - name: Check, lint and test the experiment packages
+        env:
+          BLOOD_OFFLINE: "1"
+          BLOOD_THREADS: "4"
+          BLOOD_NO_VERDICT_CACHE: "1"
+        run: python3 -IB release/test_experiments.py
+
+  node:
+    name: Browser modules / Node suites
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Blood, the Wasm linker and Node.js 24
+        run: |
+          bash .github/install-blood.sh
+          if ! command -v wasm-ld; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends lld
+          fi
+          # The image defaults to Node.js 22 and also carries 24.
+          node=("$RUNNER_TOOL_CACHE"/node/24.*/x64/bin)
+          "${node[-1]}/node" --version
+          echo "${node[-1]}" >> "$GITHUB_PATH"
+      - name: Build the modules and run every Node suite
+        env:
+          BLOOD_THREADS: "4"
+        run: bash release/test_node.sh

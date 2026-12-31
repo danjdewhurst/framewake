@@ -20,6 +20,10 @@ Tag any test that opens the SDL2 library with `@tag("sdl2")`. CI runs
 the other native tests while it installs SDL2, then runs the tagged
 tests. The local command above runs both groups.
 
+CI also tests the experiments against your root packages and runs the
+Node suites for the browser modules. After changing a 3D package or a
+browser module, [run those checks](release/README.md#run-the-standard-ci-checks) too.
+
 Start with a test that fails before the fix. For a visible change, show the result on the affected screen sizes with sample data. Include before and after images for existing views. For performance changes, compare the same workload on the same machine and build profile.
 
 ## Open a pull request
