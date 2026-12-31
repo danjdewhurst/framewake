@@ -1,4 +1,4 @@
-// The SDL2 and libGL runtime subsets used by Gantry on Linux x86-64.
+// The SDL2 and libGL runtime subsets shared by the 3D hosts on Linux x86-64.
 // Link by soname so that the isolated experiment needs no development SDK.
 #include <stdio.h>
 #include <stddef.h>

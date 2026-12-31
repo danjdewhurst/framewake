@@ -1,6 +1,6 @@
 Package {
     name: "glasshouse"
     entry: "glasshouse.main"
-    deps: [Dep { name: "scenery3d" }, Dep { name: "scene3d" }, Dep { name: "camera3d" }]
+    deps: [Dep { name: "scenery3d" }, Dep { name: "camera3d" }]
     caps: [.Env, .Stdio, .Fs]
 }

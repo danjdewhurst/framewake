@@ -6,9 +6,8 @@ actor, up to 32 editable boxes and the rules and inputs for each tick. The game
 owns the path of each lift, the meaning of each trigger and when to stop.
 
 From the repository root, run `blood test stage3d --engine native`.
-For all three build modes in a temporary workspace, run
-`bash experiments/stage3d/run.sh`. It needs no display, network or
-2D engine.
+Add `--release` or `--release --guard` to repeat the tests in the other
+build modes. They need no display or network.
 
 To try this example in a game, copy `controller3d`, `scene3d` and
 `stage3d` into a Blood 0.0.25 workspace. Add the three directories to
