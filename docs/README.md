@@ -1,6 +1,6 @@
 # Documentation
 
-Use the same Blood simulation in a browser, an SDL window or a test without a display. The API can change before 1.0. The [2D release checklist](stability.md) tracks compatibility, offline use and performance. [3D work](../experiments/decision.md) is experimental.
+Use the same Blood simulation in a browser, an SDL window or a test without a display. The API can change before 1.0. The [2D release checklist](stability.md) tracks compatibility, offline use and performance. [3D work](../experiments/README.md) is experimental.
 
 ## Quick start
 
@@ -88,7 +88,7 @@ offline HTML file. Cancel a pending replacement before it changes the game.
 
 ## Engine guide
 
-[Browse the engine by task](engine-guide.md#engine-guide). Start with the [clock](../engine/clock.blood), [input](actions.md), [replay](replay.md), [pathfinding](grid.md) or [sound](cues.md).
+[Browse the engine by task](engine-guide.md#engine-guide). Start with the [clock](../engine/clock.blood), [input](input.md), [replay](replay.md), [pathfinding](grid.md) or [sound](cues.md).
 
 ### Find a collision between snapshots
 
@@ -131,8 +131,9 @@ Prepare a level, cancel or enter it, then try the return journey on a branch.
 ## Roadmap
 
 The [development roadmap](https://github.com/danjdewhurst/framewake/issues/382)
-starts with a [shared 3D renderer](https://github.com/danjdewhurst/framewake/issues/415),
-game state and asset management. We compare rendering with Three.js,
+lists the open work. This checkout already includes the
+[shared 3D renderer](../renderer3d/README.md), [game state inspection](inspection.md)
+and [asset management](../assettool/README.md). We compare rendering with Three.js,
 authoring with Unity and Godot, and advanced graphics and animation with
 Unreal Engine. The planned [third-person game](https://github.com/danjdewhurst/framewake/issues/424)
 will test these workflows from an empty project to a playable build.

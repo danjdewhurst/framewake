@@ -1,8 +1,8 @@
 # Scene storage and hierarchy
 
 Gantry and Skyhook use a separate bounded 3D world. This experiment
-builds a visual forest from its handles. The headless prototype
-exercises storage, edits and in-memory forks. It has no collision solver,
+builds a visual forest from the handles of the [shared package](../../scene3d/README.md).
+It measures storage, edits and in-memory forks. It has no collision solver,
 renderer, file format or clock.
 
 | Model | Decision |

@@ -59,8 +59,8 @@ fall route again to undo the rule change. See `windpost/route.md` for
 the other rules and the file format.
 
 To find which controls reproduce an expired press after a walk-off, use
-[`post reduce-jump`](windpost/route.md#isolate-a-missed-jump). It writes a new route
-and keeps every input after the press expires. Retest the full route
+`post reduce-jump`. See **Isolate a missed jump** in `windpost/route.md`.
+It writes a new route and keeps every input after the press expires. Retest the full route
 after fixing the jump.
 
 ## Play on Linux

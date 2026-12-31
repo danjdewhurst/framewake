@@ -19,7 +19,7 @@ use separate formats.
 
 ## Try a pack
 
-On Linux x86-64 the [native converter kit](https://github.com/danjdewhurst/framewake/releases/tag/glb-v0.2.0)
+On Linux x86-64 the [native converter kit](https://github.com/danjdewhurst/framewake/releases/tag/glb-v0.3.0)
 contains `glb`, `asset-preview`, an [offline guide](../../release/glb.md)
 and four examples. It uses the same importer and renderer as the source
 builds below.
@@ -75,7 +75,7 @@ reports, rejected input, aliases and failed publication.
 ## Reimport a changed export
 
 Use the source build above and a private directory with one writer.
-The published 0.2.0 kit predates this command. Keep the source GLBs
+The published 0.2.0 and 0.3.0 kits predate this command. Keep the source GLBs
 and the output on local storage. The converter copies a changed pack to an independent
 backup before replacing it.
 

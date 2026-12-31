@@ -10,6 +10,9 @@ In [Blood Rush](bloodrush/README.md), fight a drone in a first-person
 arena. Rewind a death, take control and watch the original run again.
 The experimental player runs offline in a browser.
 
+Read the [compatibility and release checks](qualification.md) before you
+build on a 3D package.
+
 Try [Gantry](gantry/README.md) to inspect a failed jump. Change one
 rule and replay the same controls, or [move the press by one tick](gantry/README.md#move-a-jump-press)
 with the same rule. The [architecture review](decision.md)
@@ -102,6 +105,9 @@ Keep the scene runnable without either host.
 - [Tideglass](tideglass/README.md) follows the Skyhook recording from
   a pier into an observatory. Compare the sky, fog and local reflections
   at the same tick on Linux and offline WebGL 2.
+- [Glasshouse](glasshouse/README.md), [Signal](signal/README.md),
+  [shared meshes](mesh3d/README.md) and [materials](material3d/README.md)
+  exercise the shared 3D packages in small scenes.
 - [Instance measurements](instances/README.md) compare one draw per tile
   with one instanced draw. At one million triangles even the faster
   through-read medians exceeded 90 ms on these software renderers.
