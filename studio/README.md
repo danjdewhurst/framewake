@@ -38,6 +38,10 @@ Standalone Crossing exports omit it.
 Build [Studio Animation](ANIMATION.md) to author 2D clips, sprite keys,
 transitions, blends and markers. Scrub a hit or edit the input that caused it.
 
+Build [Studio Terrain](TERRAIN.md) separately to paint three tile layers,
+slice PNG sheets and edit pivots and collision shapes. Open the resulting
+`target/terrain.html` offline to try the saved run across Sundown Pass.
+
 Build [Studio Lighting](../lighting3d/README.md) separately to edit the
 materials, lamps, shadows and post-processing of two recorded 3D games.
 The 2D player and project editor keep their existing graphics requirements.
