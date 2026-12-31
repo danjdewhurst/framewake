@@ -5,10 +5,10 @@ pub const MAX_QUEUE: u64 = 16384
 pub const MAX_BLOCK: u64 = 2048
 pub const MAX_TIME: u64 = 48000*60*60*24
 
-@derive(Copy, Eq, std.Json)
+@derive(Copy, Eq)
 pub struct Loop { pub first: u64, pub end: u64 }
 
-@derive(Copy, Eq, std.Json)
+@derive(Copy, Eq)
 pub struct Track {
     pub project: u64
     pub asset: u64
@@ -18,7 +18,7 @@ pub struct Track {
     pub repeat: Option<Loop> = .None
 }
 
-fn Track.valid(t: Track) -> bool {
+priv fn Track.valid(t: Track) -> bool {
     if t.project == 0 || t.asset == 0 || t.revision == 0 || t.frames == 0 || t.frames > MAX_TIME ||
        (t.channels != 1 && t.channels != 2) { return false }
     if t.repeat is .Some(part) { return part.first < part.end && part.end <= t.frames }
@@ -41,7 +41,7 @@ pub fn Track.wav(project: u64, asset: u64, revision: u64, header: [u8], size: u6
     .Some(track)
 }
 
-@derive(Copy, Eq, std.Json)
+@derive(Copy, Eq)
 pub struct Request {
     pub project: u64
     pub asset: u64
@@ -57,9 +57,9 @@ pub fn Request.byte_start(r: Request) -> u64 { 44+r.source*r.channels.to_u64()*2
 pub fn Request.byte_count(r: Request) -> u64 { r.frames*r.channels.to_u64()*2 }
 
 @derive(Copy)
-struct Pair { left: i16 = 0, right: i16 = 0 }
+priv struct Pair { left: i16 = 0, right: i16 = 0 }
 
-struct Stream {
+priv struct Stream {
     track: Track
     ring: Vec<Pair>
     head: u64 = 0
@@ -68,12 +68,12 @@ struct Stream {
     time: u64 = 0
 }
 
-fn Stream.new(track: Track, capacity: u64) -> Option<Stream> {
+priv fn new_stream(track: Track, capacity: u64) -> Option<Stream> {
     if !track.valid() || capacity == 0 || capacity > MAX_QUEUE { return .None }
     .Some(Stream { track, ring: Vec.filled<Pair>(capacity, Pair {}) })
 }
 
-fn Stream.seek(mut s: Stream, at: u64) -> bool {
+priv fn seek_stream(mut s: Stream, at: u64) -> bool {
     if at > MAX_TIME || s.epoch == std.u64.MAX { return false }
     s.epoch += 1
     s.time = at
@@ -83,7 +83,7 @@ fn Stream.seek(mut s: Stream, at: u64) -> bool {
 }
 
 // Never span a loop seam. An intro before the loop plays just once.
-fn Stream.request(s: Stream, limit: u64) -> Option<Request> {
+priv fn stream_request(s: Stream, limit: u64) -> Option<Request> {
     let at = s.time+s.count
     if at >= MAX_TIME || limit == 0 || s.count == s.ring.len() { return .None }
     let source = at
@@ -101,7 +101,7 @@ fn Stream.request(s: Stream, limit: u64) -> Option<Request> {
 // Requests carry the absolute destination as well as the file offset.
 // A late read cannot fill a different loop, even after seeking to the same frame.
 priv fn Stream.accepts(s: Stream, request: Request) -> bool {
-    s.request(request.frames) == .Some(request)
+    stream_request(s,request.frames) == .Some(request)
 }
 
 priv fn Stream.append(mut s: Stream, pair: Pair) {
@@ -109,7 +109,7 @@ priv fn Stream.append(mut s: Stream, pair: Pair) {
     s.count += 1
 }
 
-fn Stream.fill(mut s: Stream, r: Request, samples: [i16]) -> bool {
+priv fn stream_samples(mut s: Stream, r: Request, samples: [i16]) -> bool {
     if !s.accepts(r) || samples.len() != r.frames*r.channels.to_u64() { return false }
     let stride = r.channels.to_u64()
     for i in 0u64..r.frames {
@@ -124,7 +124,7 @@ priv fn signed(data: [u8], i: u64) -> i16 {
     (if word < 32768 { word } else { word-65536 }).to_i16()
 }
 
-fn Stream.bytes(mut s: Stream, r: Request, data: [u8]) -> bool {
+priv fn stream_bytes(mut s: Stream, r: Request, data: [u8]) -> bool {
     if !s.accepts(r) || data.len() != r.byte_count() { return false }
     let stride = r.channels.to_u64()*2
     for i in 0u64..r.frames {
@@ -136,7 +136,7 @@ fn Stream.bytes(mut s: Stream, r: Request, data: [u8]) -> bool {
 
 // Late music becomes silence. Move past the missing frames, never delay
 // a gameplay cue or mistake the natural end of a one-shot for an underrun.
-fn Stream.pop(mut s: Stream) -> Option<Pair> {
+priv fn next_frame(mut s: Stream) -> Option<Pair> {
     let at = s.time
     s.time += 1
     if s.count == 0 {

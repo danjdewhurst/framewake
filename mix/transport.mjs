@@ -5,9 +5,10 @@ export function transport(desk, refresh, failure, lost) {
     const nodes = new Set()
     let context, timer, running = false, silent = false, starting = false
     let next = 0, anchor = 0, generation = 0, filling = false, late = 0
+    let refused = 0, seekNumber = 0
     const state = () => {
         const {silent: silentFrames, ...meters} = desk.state()
-        return {...meters, running, starting, silent, silentFrames, late, tail: nodes.size > 0}
+        return {...meters, running, starting, silent, silentFrames: silentFrames + refused, late, tail: nodes.size > 0}
     }
     const show = () => refresh(state())
     function clear() {
@@ -49,13 +50,22 @@ export function transport(desk, refresh, failure, lost) {
     }
     function refill() {
         if (filling) return
-        const active = desk
+        const active = desk, position = seekNumber
         filling = true
         active.refill().catch(error => {
             if (active !== desk) return
             pause()
             failure(error)
-        }).finally(() => { if (active === desk) filling = false })
+        }).finally(() => {
+            if (active !== desk) return
+            filling = false
+            // Paused playback has no timer to repaint or retry a seek
+            // that superseded the in-flight range.
+            if (!running && !starting) {
+                if (position !== seekNumber) refill()
+                show()
+            }
+        })
     }
     function submit(pcm, frames) {
         const buffer = context.createBuffer(2, frames, rate)
@@ -87,7 +97,8 @@ export function transport(desk, refresh, failure, lost) {
             const n = Math.min(length - at, block, target - at)
             const pcm = desk.render(n, !silent)
             if (!silent) {
-                try { submit(pcm, n) } catch { return drop() }
+                try { submit(pcm, n) }
+                catch { refused += n; return drop() }
             }
             at += n
         }
@@ -109,7 +120,8 @@ export function transport(desk, refresh, failure, lost) {
         if (desk.state().at === desk.state().length && !nodes.size) {
             clear()
             desk.seek(0)
-            late = 0
+            ++seekNumber
+            late = refused = 0
         }
         show()
         if (!silent) {
@@ -150,7 +162,8 @@ export function transport(desk, refresh, failure, lost) {
         pause()
         clear()
         desk.seek(frame)
-        late = 0
+        ++seekNumber
+        late = refused = 0
         if (resume && frame < desk.state().length) play()
         else { refill(); show() }
     }
@@ -167,7 +180,7 @@ export function transport(desk, refresh, failure, lost) {
         clear()
         desk.close()
         desk = value
-        late = 0
+        late = refused = 0
         filling = false
         desk.pause(true)
         show()

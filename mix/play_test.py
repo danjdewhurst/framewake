@@ -122,6 +122,16 @@ def exercise(page, width, root):
     expect(loc("#musicVolume")).to_have_value("75")
     upload(page, "#musicFile", root/"bells.wav")
     expect(loc("#musicName")).to_have_text("bells.wav")
+    slide("#position", 96000)
+    expect(loc("#queued")).to_have_text("8192")
+    loc("#position").evaluate("""e => {
+        for (const tick of [4, 6, 14]) {
+            e.value = tick*800
+            e.dispatchEvent(new Event("input"))
+        }
+    }""")
+    expect(loc("#tick")).to_have_text("14")
+    expect(loc("#queued")).to_have_text("8192")
     upload(page, "#voiceFile", root/"gull.wav")
     expect(loc("#voiceName")).to_have_text("gull.wav")
     upload(page, "#voiceFile", root/"bad.wav")

@@ -18,6 +18,7 @@ pub struct Desk {
     pub mixer: sound.BusMix
     priv procedural: bool
     priv scratch: Vec<i16>
+    priv pending: Option<sound.Request> = .None
 }
 
 priv fn chirp(samples: u32, low: u16, high: u16, noise: u16) -> Option<Vec<i16>> {

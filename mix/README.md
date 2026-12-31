@@ -77,13 +77,16 @@ the simulation runs.
   The playback clock accepts up to 24 hours at 48 kHz.
 - Reserve up to 16,384 stereo frames, 64 mono clips of at most 240,000
   samples each and 128 starts in playback order. Give each start a
-  unique nonzero ID. A positional start has a centre and radius.
+  unique nonzero ID. A trial may reuse an ID at the original frame only.
+  Use a new ID to move an onset. A positional start has a centre and radius.
   Gain falls by the squared fraction of the radius and reaches zero
   at the edge. Horizontal offset also pans the sound.
 - Ask for a range with `request`. Return the exact request with PCM
   via `fill` or little-endian bytes via `bytes`. Reads stop at loop
   boundaries. An obsolete destination, revision or seek fails without
-  advancing the queue. The ferry holds 8,192 frames (32 KiB) and reads
+  advancing the queue. The [browser adapter](bridge.blood) can match
+  the unplayed end of a delayed read against a fresh request at the
+  current destination. The ferry holds 8,192 frames (32 KiB) and reads
   up to 4,096 at a time (16 KiB stereo).
 - Call `render` with space for up to 2,048 interleaved stereo frames.
   Keep file access outside it. Missing music becomes silence while effects
@@ -100,8 +103,9 @@ the simulation runs.
 The position is the next frame to render. **Cue starts** counts onsets
 even while muted or disconnected. **Underruns** counts gaps in the music
 queue. **Missing** counts frames in those gaps. **Silent** counts frames
-advanced without output. Intentional silence after a track ends counts
-as neither a gap nor a device failure.
+advanced without a device or rejected at submission. It excludes blocks
+that the device accepted before it disappeared. Intentional silence
+after a track ends counts as neither a gap nor a device failure.
 
 The browser schedules blocks of up to 1,024 frames, aiming about 80 ms
 ahead with at most six buffers. A late submission means Web Audio's clock
@@ -130,8 +134,10 @@ target/ferry --profile
 
 The native and packaged Wasm tests compare every sample for the built-in
 score, a short mono loop and a stereo loop with a replacement call and
-changed settings. A delayed read skips 1,512 frames in one gap. A simulated
-device tests interrupted startup, late submission, loss, recovery and
+changed settings. One delayed read skips 1,512 frames in a single gap.
+A longer stall followed by repeated 30 ms reads checks sample continuity
+after recovery. A simulated device tests interrupted startup, late
+submission, loss, recovery and
 a rejected buffer. Chrome also closes a real Web Audio context. The
 [allocation test](../sound/score_tests.blood) measures the calling thread
 over 100 warmed 512-frame fills and renders with two simultaneous clips.

@@ -18,6 +18,7 @@ pub fn request(id: u64, mut out: [u64]) -> i32 {
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return -1 }
     defer std.hot.box_put(id,move d)
     let .Some(r) = d.request() else { return 0 }
+    d.pending = .Some(r)
     out[0] = r.epoch
     out[1] = r.at
     out[2] = r.byte_start()
@@ -30,11 +31,19 @@ pub fn request(id: u64, mut out: [u64]) -> i32 {
 pub fn fill(id: u64, epoch: u64, at: u64, frames: u64, data: [u8]) -> bool {
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return false }
     defer std.hot.box_put(id,move d)
-    if d.procedural || frames > READ { return false }
-    // Playback can make more room while a range read is in flight.
-    // Validate its original extent even if we could request more now.
-    let .Some(r) = d.mixer.request(frames) else { return false }
-    r.epoch == epoch && r.at == at && r.frames == frames && d.mixer.bytes(r,data)
+    let .Some(sent) = d.pending else { return false }
+    if sent.epoch != epoch || sent.at != at || sent.frames != frames ||
+       sent.byte_count() != data.len() { return false }
+    // A read can outlast the queue. Keep only its unplayed suffix so a
+    // fast enough source can recover even when every read spans a render.
+    let skipped = std.num.max(at,d.mixer.levels().at)-at
+    if skipped >= frames { return false }
+    let .Some(r) = d.mixer.request(frames-skipped) else { return false }
+    if r.epoch != epoch || r.at != at+skipped || r.frames != frames-skipped ||
+       r.source != sent.source+skipped { return false }
+    if !d.mixer.bytes(r,data[skipped*sent.channels.to_u64()*2..]) { return false }
+    d.pending = .None
+    true
 }
 
 @export("mix_render")

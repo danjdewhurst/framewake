@@ -173,7 +173,53 @@ try {
     await stream.refill()
     assert.equal(stream.state().at,400)
     assert.equal(stream.state().queued,8192)
+    // Startup may already be awaiting a read when the user pauses
+    // and seeks. The new refill must service that destination too.
+    stream.render(100)
+    ranges.slice = (a,b) => ({arrayBuffer: () => new Promise(resolve => {
+        release = () => resolve(read(a,b).arrayBuffer())
+    })})
+    const startup = stream.refill()
+    assert(stream.seek(500))
+    const latest = stream.refill()
+    ranges.slice = read
+    release()
+    await Promise.all([startup,latest])
+    assert.equal(stream.state().at,500)
+    assert.equal(stream.state().queued,8192)
     assert(stream.close())
+
+    // The first stall drains the whole ring. Thereafter the file delivers
+    // 4,096 frames per 30 ms. Each read still overlaps another render.
+    const song = music(96000,2)
+    const slow = source(song)
+    const desk = await open(slow)
+    const levels = JSON.parse(desk.settings())
+    levels.music.level = 100
+    levels.voice.mute = levels.effects.mute = true
+    assert(desk.adjust(JSON.stringify(levels)))
+    for (let i = 0; i < 4; ++i) desk.render(2048)
+    const slice = slow.slice
+    let first = true
+    slow.slice = (a,b) => ({arrayBuffer: async () => {
+        if (first) {
+            first = false
+            for (let i = 0; i < 3; ++i) desk.render(2048)
+        } else desk.render(1440)
+        return slice(a,b).arrayBuffer()
+    }})
+    await desk.refill()
+    for (let i = 0; i < 20; ++i) {
+        await desk.refill()
+        const {at, queued} = desk.state()
+        assert(queued >= 2048)
+        const frame = desk.render(2048)
+        for (let j = 0; j < frame.length; ++j)
+            assert.equal(frame[j],song.readInt16LE(44+((at*2+j)%192000)*2))
+    }
+    assert.equal(desk.state().underruns,1)
+    assert.equal(desk.state().missing,6144+1440)
+    assert(desk.close())
     console.log("Stale reads, late music, pause, silent device, discard, settings and no-clobber output passed.")
 } finally {
     rmSync(dir,{recursive:true,force:true})

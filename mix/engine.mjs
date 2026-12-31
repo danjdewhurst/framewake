@@ -28,7 +28,7 @@ export async function createMix(wasm) {
         data.set(call, 64)
         let id = api.mix_open(++nextAsset, scratch, header.length, BigInt(track?.size ?? 0), scratch+64, call.length)
         if (!id) throw new Error("Use 48 kHz, 16-bit PCM WAV. Check the length and channel count.")
-        let reading, revision = 0
+        let reading, started, revision = 0
         const signed = n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647
         const control = (op, x = 0, y = 0) => signed(x) && signed(y) && Boolean(api.mix_control(id, op, x, y))
         function state() {
@@ -49,14 +49,17 @@ export async function createMix(wasm) {
                 const block = await read(track, Number(offset), Number(count))
                 if (!id) return
                 input(block.length).set(block)
-                // Discard late reads. The request carries both the seek
-                // epoch and the absolute frame, even at a loop seam.
+                // Only an unplayed suffix at the same seek epoch and
+                // source position can survive a delayed read.
                 if (!api.mix_fill(id, epoch, at, frames, scratch, block.length)) return
             }
         }
         function refill() {
+            // An old read can finish after a paused seek. Serialize
+            // reads, but never mistake its completion for a fresh fill.
+            if (reading && started !== revision) return reading.then(() => id && refill())
             if (!reading) {
-                const started = revision
+                started = revision
                 reading = load().catch(error => {
                     if (id && revision === started) throw error
                 }).finally(() => { reading = undefined })

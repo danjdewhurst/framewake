@@ -92,6 +92,16 @@ test "branch, device loss and pause never replay a start" {
     assert m.levels().starts == 1
 }
 
+test "a trial cannot move a reused onset across the discard frame" {
+    let .Some(m) = score([spot(5,7)],Volumes {}) else { assert false; return }
+    assert !m.branch([spot(1,7)]) && !m.branch([spot(9,7)])
+    let block = Vec.filled<i16>(6,0)
+    assert !m.trying() && m.branch([spot(5,7)])
+    assert m.render(mut block,true) && m.levels().starts == 0
+    assert m.discard() && m.render(mut block,true) && m.levels().starts == 1
+    assert block[4] == 1 && block[5] == 1
+}
+
 test "positional gain follows the listener with full i32 coordinates" {
     let c = spot(0,1)
     c.emitter = .Some(Emitter { at: Point { x: 0, y: 0 }, radius: 10 })
@@ -110,7 +120,7 @@ test "positional gain follows the listener with full i32 coordinates" {
     m.listen(Point { x: 8, y: 6 })
     assert m.render(mut frame,true) && frame == [0,0]
     c.emitter = .Some(Emitter { at: Point { x: std.i32.MIN,y: std.i32.MAX }, radius: 1000000 })
-    let gain = c.weights(Point { x: std.i32.MAX, y: std.i32.MIN })
+    let gain = weights(c,Point { x: std.i32.MAX, y: std.i32.MIN })
     assert gain.left == 0 && gain.right == 0
 }
 

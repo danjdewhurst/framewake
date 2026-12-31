@@ -39,10 +39,10 @@ pub fn Volumes.open(text: str) -> Option<Volumes> {
 }
 
 @derive(Copy)
-struct Stereo { left: i64 = 0, right: i64 = 0 }
+priv struct Stereo { left: i64 = 0, right: i64 = 0 }
 
 @derive(Copy)
-struct Fader {
+priv struct Fader {
     strip: Strip
     start: i64
     target: i64
@@ -53,7 +53,7 @@ struct Fader {
 
 priv fn level(strip: Strip) -> i64 { strip.level.to_i64()*65536/100 }
 
-fn Fader.new(strip: Strip) -> Fader {
+priv fn Fader.new(strip: Strip) -> Fader {
     Fader { strip, start: level(strip), target: level(strip) }
 }
 
@@ -62,7 +62,7 @@ priv fn Fader.gain(f: Fader) -> i64 {
     f.start + (f.target-f.start)*f.elapsed/f.duration
 }
 
-fn Fader.set(mut f: Fader, strip: Strip, frames: u64) {
+priv fn Fader.set(mut f: Fader, strip: Strip, frames: u64) {
     if strip.level != f.strip.level {
         f.start = f.gain()
         f.target = level(strip)
@@ -75,7 +75,7 @@ fn Fader.set(mut f: Fader, strip: Strip, frames: u64) {
 
 // Q16 gains and a one-pole smoother. Preserve fractional history so
 // small signals decay all the way to silence after rounding.
-fn Fader.sample(mut f: Fader, value: Stereo) -> Stereo {
+priv fn Fader.sample(mut f: Fader, value: Stereo) -> Stereo {
     if f.elapsed < f.duration { f.elapsed += 1 }
     if f.strip.mute { return Stereo {} }
     let scale = f.gain()
@@ -90,18 +90,18 @@ fn Fader.sample(mut f: Fader, value: Stereo) -> Stereo {
     Stereo { left: left/65536, right: right/65536 }
 }
 
-@derive(Copy, Eq, std.Json)
+@derive(Copy, Eq)
 pub struct Point { pub x: i32, pub y: i32 }
 
-@derive(Copy, Eq, std.Json)
+@derive(Copy, Eq)
 pub struct Emitter { pub at: Point, pub radius: u32 }
 
-@derive(Copy, Eq, std.Json)
+@derive(Copy, Eq)
 pub enum Bus { Voice, Effects }
 
 /// A short clip may span a seek or a branch. The playback cursor is the
 /// difference between the current frame and the original start frame.
-@derive(Copy, Eq, std.Json)
+@derive(Copy, Eq)
 pub struct Start {
     pub frame: u64
     pub id: u32
@@ -113,7 +113,7 @@ pub struct Start {
 
 // Linear pan on X, quadratic roll-off in the plane. Gate each axis
 // before squaring so even opposite i32 limits are safe.
-fn Start.weights(c: Start, listener: Point) -> Stereo {
+priv fn weights(c: Start, listener: Point) -> Stereo {
     let gain = c.gain.to_i64()*65536/100
     let .Some(e) = c.emitter else { return Stereo { left: gain, right: gain } }
     let x = e.at.x.to_i64()-listener.x.to_i64()
@@ -130,7 +130,7 @@ fn Start.weights(c: Start, listener: Point) -> Stereo {
     }
 }
 
-struct Channels {
+priv struct Channels {
     music: Fader
     voice: Fader
     effects: Fader
@@ -138,12 +138,12 @@ struct Channels {
     amount: i64
 }
 
-fn Channels.new(v: Volumes) -> Channels {
+priv fn channels(v: Volumes) -> Channels {
     Channels { music: Fader.new(v.music), voice: Fader.new(v.voice), effects: Fader.new(v.effects),
                amount: v.duck.to_i64()*65536/100 }
 }
 
-fn Channels.set(mut c: Channels, v: Volumes, frames: u64) {
+priv fn set_channels(mut c: Channels, v: Volumes, frames: u64) {
     c.music.set(v.music,frames)
     c.voice.set(v.voice,frames)
     c.effects.set(v.effects,frames)
@@ -152,7 +152,7 @@ fn Channels.set(mut c: Channels, v: Volumes, frames: u64) {
 
 // Side-chain from scheduled, audible voice intervals. Ramp the ducking
 // envelope over at most 256 frames in and 4096 out to avoid abrupt jumps.
-fn Channels.mix(mut c: Channels, song: Pair, lanes: Lanes) -> Pair {
+priv fn mix_frame(mut c: Channels, song: Pair, lanes: Lanes) -> Pair {
     let music = c.music.sample(Stereo { left: song.left.to_i64(), right: song.right.to_i64() })
     let voice = c.voice.sample(lanes.voice)
     let effects = c.effects.sample(lanes.effects)
