@@ -11,12 +11,13 @@ OUTPUT = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 URL = Path("target/animation.html").resolve().as_uri()
 
 
-def save(page, label):
+def save(page, label, selector=None):
     if OUTPUT:
         OUTPUT.mkdir(parents=True, exist_ok=True)
         page.mouse.move(0, 0)
         page.evaluate("document.activeElement.blur()")
-        page.screenshot(path=OUTPUT / ("animation-" + label + "-after.png"), animations="disabled")
+        target = page.locator(selector) if selector else page
+        target.screenshot(path=OUTPUT / ("animation-" + label + "-after.png"), animations="disabled")
 
 
 def open_page(browser, width, height, errors, touch=False):
@@ -98,6 +99,58 @@ def adjacent_keys(page):
         for a,b in [("Arm","Arm"), ("Cell 1","Cell 2"), ("Step","Step")]:
             point_pair(page, (a,6), (b,7), width == 320)
         width_ok(page)
+
+
+def translated_pose(page):
+    # Pose zero leaves the pier empty. Each group of three then paints
+    # one pose without a marker, with Damage and with Strike.
+    def key(bone, tick, x=0, y=0, turn=0):
+        return dict(bone=bone, tick=tick, delta=dict(x=x, y=y, turn=turn))
+
+    data = json.loads(download(page, "#export"))
+    data["cues"] = []
+    data["graph"]["edges"] = []
+    data["graph"]["states"] = [dict(
+        name="Offset", time=dict(ticks=10, looping=False),
+        keys=[key(0,0,-2048,-10), key(0,1,0,-10), key(0,3,0,-10), key(0,4,100,-10),
+              key(2,0), key(2,6), key(2,7,25), key(3,0,turn=-90),
+              key(4,0,y=-10), key(4,6,y=-10), key(4,7)],
+        sprites=[dict(tick=0,cell=2)],
+        marks=[dict(tick=t,event=e) for t,e in [(2,3),(3,2),(5,3),(6,2),(8,3),(9,2)]]
+    )]
+    upload(page, json.dumps(data).encode(), "offset.json")
+    expect(page.locator("#sceneState")).to_have_text("Offset")
+    positions = page.evaluate("""() => {
+        const canvas=document.getElementById("stage"), g=canvas.getContext("2d")
+        const scrub=document.getElementById("scrub"), w=canvas.width, h=canvas.height
+        function pixels(tick) {
+            scrub.value=tick
+            scrub.dispatchEvent(new Event("input"))
+            return new Uint32Array(g.getImageData(0,0,w,h).data.buffer)
+        }
+        function right(a,b,top=0,bottom=h) {
+            let x=-1
+            for(let i=top*w;i<bottom*w;i++) if(a[i]!==b[i])x=Math.max(x,i%w)
+            if(x<0)throw Error("Missing pose, shadow or effect")
+            return x
+        }
+        const pier=pixels(0)
+        return [1,4,7].map(t=>{
+            const pose=pixels(t)
+            // Raised boots leave only the shadow on the deck.
+            return [right(pier,pose,0,500), right(pier,pose,500),
+                    right(pose,pixels(t+1)), right(pose,pixels(t+2))]
+        })
+    }""")
+    start, hips, joints = positions
+    # 100 sprite pixels × 1.46 × two canvas pixels per stage unit.
+    assert all(abs(b-a-292) <= 1 for a,b in zip(start,hips)), positions
+    # Shift only the helmet and wrist. The arm points right, so the
+    # wrist's local Y becomes horizontal. Allow one raster pixel.
+    assert joints[1] == hips[1], positions
+    assert abs(joints[2]-hips[2]-73) <= 1 and abs(joints[3]-hips[3]-29) <= 1, positions
+    seek(page,6)
+    save(page,"translated",".scene")
 
 
 def rates(page, shots):
@@ -356,10 +409,15 @@ if __name__ == "__main__":
         failures=[]
         page=open_page(browser,1440,960,failures)
         playback(page)
+        page.close()
+        page=open_page(browser,1440,960,failures)
         author(page)
         page.close()
         page=open_page(browser,1440,960,failures,True)
         adjacent_keys(page)
+        page.close()
+        page=open_page(browser,1440,960,failures)
+        translated_pose(page)
         page.close()
         print("Offline Chrome",browser.version,"animation, branching, 30/60/144 Hz and stalls passed",flush=True)
         for w,h in [(390,844),(320,568),(568,320),(768,1024),(1024,768)]:

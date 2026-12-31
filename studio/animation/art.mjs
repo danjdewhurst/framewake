@@ -287,21 +287,25 @@ export function animatorArt(canvas,sheet) {
         g.setTransform(2,0,0,2,0,0)
         g.lineCap="round";g.lineJoin="round"
         g.drawImage(background,0,0,640,330)
-        oval(319+shot.joints[0].at.x,260,52,7,"#291e40a8")
         g.save()
         g.translate(320,203)
         g.scale(1.46,1.46)
+        // The shadow follows the hips along the pier, even when Tern lifts.
+        oval(shot.joints[0].at.x,39,36,5,"#291e40a8")
         const ev=shot.decision.event
-        if (ev===3) {
+        if (ev===3) at(shot,2,()=>{
+            // Sparks radiate from the visor in helmet space.
             for (let i=0;i<7;i++) {
                 const angle=-1.25+i*.36
                 const x=Math.cos(angle),y=Math.sin(angle),r=i%2===0?56:44
-                line("#fff3bf",2.2,14+29*x,-37+29*y,14+r*x,-37+r*y)
+                line("#fff3bf",2.2,10+29*x,4+29*y,10+r*x,4+r*y)
             }
-        } else if(ev===2) {
-            poly("#ffe7a4",[48,-40,106,-44,99,-38,124,-34,53,-29])
-            line("#fffadb",2,62,-35,127,-36)
-        }
+        })
+        else if(ev===2) at(shot,4,()=>{
+            // The fist points along the wrist's local positive Y axis.
+            poly("#ffe7a4",[5,22,9,72,3,65,-1,87,-6,27])
+            line("#fffadb",2,0,32,1,90)
+        })
         at(shot,6,()=>boot(true))
         at(shot,0,()=>box(-16,-9,32,15,"#516884",4,2))
         at(shot,5,()=>boot(false))

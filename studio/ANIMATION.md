@@ -59,6 +59,12 @@ to this cursor.
 
 ![Attack pose, joint hierarchy, keys and marker at tick 8](../docs/animation-rig-after.png)
 
+Damage follows the helmet. Strike extends from the wrist. The shadow
+follows the hips horizontally and stays on the pier as Tern rises. This
+test pose moves the hips 100 pixels right and 10 pixels up.
+
+![The strike starts at Tern’s fist after translating the pose](../docs/animation-translated-after.png)
+
 - Choose a bone and tick. **Pose key** edits the offset from the bind
   pose in pixels and clockwise degrees. The first key for a bone starts
   at zero. Adding a later first key inserts a neutral start.
