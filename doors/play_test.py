@@ -313,12 +313,47 @@ def play(browser, width, height, touch, captures):
     print(f"Chrome {width}×{height}, touch={touch}. Both trips, cancellation, focus, files, seek and discard passed.")
 
 
+def play_clock(browser):
+    # An rAF timestamp may precede the event that started this interval.
+    # Keep cancelled callbacks so we can also try one after a fresh Play.
+    page = browser.new_page(offline=True)
+    page.goto(URL)
+    expect(page.locator("main")).to_be_visible()
+    page.get_by_role("button", name="Take control").click()
+    states = page.evaluate("""() => {
+        const frames = []
+        window.requestAnimationFrame = fn => frames.push(fn)
+        window.cancelAnimationFrame = () => {}
+        const at = () => +document.querySelector("#at").textContent
+        const toggle = () => document.querySelector("#play").click()
+        const seen = [at()]
+        performance.now = () => 100
+        toggle()
+        frames.shift()(95)
+        frames.shift()(113)
+        seen.push(at())
+        frames.shift()(117)
+        seen.push(at())
+        toggle()
+        performance.now = () => 200
+        toggle()
+        frames.shift()(240)
+        seen.push(at())
+        frames.shift()(217)
+        seen.push(at())
+        return [...seen, frames.length]
+    }""")
+    page.close()
+    assert states == [40, 40, 41, 41, 42, 1], states
+
+
 if __name__ == "__main__":
     dest = Path(sys.argv[1]) if len(sys.argv) == 2 else None
     if dest:
         dest.mkdir()
     with sync_playwright() as driver:
         chrome = driver.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        play_clock(chrome)
         for view in [(1366, 850, False), (390, 844, True), (320, 660, True),
                      (812, 375, True), (667, 320, True), (568, 320, True)]:
             play(chrome, *view, dest)

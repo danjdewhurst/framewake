@@ -151,14 +151,23 @@ function advance() {
         !["Flying", "Running"].includes(next.outcome) : next.at.boundary === next.end) pause()
 }
 
+function schedule() {
+    // A cancelled callback belongs to the old interval even after resume.
+    const id = requestAnimationFrame(now => {
+        if (playing && frame === id) animate(now)
+    })
+    frame = id
+}
+
 function animate(now) {
-    const us = Math.round(now * 1000)
-    const elapsed = Math.max(0, us - previous)
+    // The first frame timestamp can precede the Play click.
+    const us = Math.max(previous, Math.round(now * 1000))
+    const elapsed = us - previous
     previous = us
     const due = active.session.clock(elapsed * 1000)
     for (let i = 0; i < due && playing; i++) advance()
     if (due) draw(active.report)
-    if (playing) frame = requestAnimationFrame(animate)
+    if (playing) schedule()
 }
 
 function play() {
@@ -172,7 +181,7 @@ function play() {
     message()
     playing = true
     previous = Math.round(performance.now() * 1000)
-    frame = requestAnimationFrame(animate)
+    schedule()
     controls(active.report)
 }
 
