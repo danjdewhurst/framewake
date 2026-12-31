@@ -54,3 +54,16 @@ test "refuse incomplete takes after a live transform or an exhausted input buffe
     assert act(mut s,.Step { input: 2 }) && s.status().position.x == 18
     assert !s.can_save_take() && s.save_take() is .None
 }
+
+test "a transient disagreement with live observations blocks the save even when the final scene matches" {
+    let .Some(s) = gates() else { assert false; return }
+    assert act(mut s,.Play) && act(mut s,.Pause)
+    for _ in 0u64..5 { assert act(mut s,.Step { input: 2 }) }
+    let saved = s.save_take()
+    assert saved.is_some()
+    let end = s.status()
+    s.live.history[1].x += 1
+    assert s.save_take().is_none() && s.status() == end
+    s.live.history[1].x -= 1
+    assert s.save_take() == saved
+}

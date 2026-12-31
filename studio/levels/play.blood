@@ -27,11 +27,28 @@ pub struct Status {
     pub gate: GateState
 }
 
+// Save the five observable fields alongside each live input. The
+// paused editor and the read-only replayer have different transport modes.
+@derive(Copy, Eq)
+struct PlaySample {
+    input: u8
+    won: bool
+    x: i32
+    y: i32
+    collected: u32
+    falls: u32
+}
+
+fn Status.sample(s: Status, input: u8) -> PlaySample {
+    PlaySample { input, won: s.mode == .Won, x: s.position.x, y: s.position.y,
+                 collected: s.collected, falls: s.falls }
+}
+
 struct Play {
     scene: Scene
     selected: u32 = 0
     actor: u64 = 0
-    inputs: Vec<u8> = []
+    history: Vec<PlaySample> = []
     recordable: bool = false
     taken: Vec<bool> = []
     spawn: Rect
@@ -64,7 +81,7 @@ fn Status.unlock(mut s: Status) {
     if s.gate == .Locked && s.collected == s.total { s.gate = .Open }
 }
 
-fn Play.start(scene: Scene) -> Option<Play> {
+fn Play.start(scene: Scene, record: bool = false) -> Option<Play> {
     let game = Play.off()
     for i in 0u64..scene.entities.len() {
         let e = scene.entities[i]
@@ -87,8 +104,10 @@ fn Play.start(scene: Scene) -> Option<Play> {
     game.status.unlock()
     game.status.mode = .Playing
     game.scene = scene.clone()
-    game.inputs = Vec.with_capacity(TAKE_TICKS)
-    game.recordable = true
+    if record {
+        game.history = Vec.with_capacity(TAKE_TICKS)
+        game.recordable = true
+    }
     game.taken = Vec.filled<bool>(scene.entities.len(), false)
     .Some(move game)
 }
@@ -102,10 +121,6 @@ priv fn axis(input: u8, negative: u8, positive: u8) -> i32 {
 // One tick. Move on X, then Y, so a held diagonal slides along a wall.
 // Thorns precede pickups and pickups precede the gate even after a reorder.
 fn Play.step(mut g: Play, input: u8) {
-    if g.recordable {
-        if g.inputs.len() == TAKE_TICKS { g.recordable = false }
-        else { g.inputs.push(input) }
-    }
     let r = g.status.position
     let x = r.x
     r.x = std.num.clamp(x+axis(input,1,2), 0, WIDTH-r.width)
@@ -132,6 +147,10 @@ fn Play.step(mut g: Play, input: u8) {
     g.status.tick += 1
     g.status.position = r
     g.scene.entities[g.actor].rect = r
+    if g.recordable {
+        if g.history.len() == TAKE_TICKS { g.recordable = false }
+        else { g.history.push(g.status.sample(input)) }
+    }
 }
 
 // A tap that began and ended between frames still contributes one input.

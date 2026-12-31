@@ -7,7 +7,8 @@ priv const LIMITS: recording.Limits = recording.Limits {
     ticks: TAKE_TICKS, data: 131072 + TAKE_TICKS, facts: 1, fields: 5*(TAKE_TICKS+1)
 }
 
-priv fn recorded_scene(scene: Scene, controls: [u8], mut game: Play) -> Option<Vec<u8>> {
+priv fn recorded_scene(scene: Scene, controls: [u8], live: [PlaySample], mut game: Play) -> Option<Vec<u8>> {
+    if live.len() != 0 && live.len() != controls.len() { return .None }
     let file = scene.encode()?
     let version = inspection.Version {
         game: 6, build: 1, schema: 3, content: std.num.max(1u32,std.hash.crc32(file))
@@ -18,11 +19,11 @@ priv fn recorded_scene(scene: Scene, controls: [u8], mut game: Play) -> Option<V
     let player = inspection.Entity { birth_run: header.run, serial: game.status.player.to_u64() }
     let facts = [recording.Fact.Created(player)]
     let result: Option<recording.Run> = .None
-    game.recordable = false
     for i in 0u64..controls.len()+1 {
         if i != 0 {
             if game.status.mode == .Won || controls[i-1] > 15 { return .None }
             game.step(controls[i-1])
+            if live.len() != 0 && game.status.sample(controls[i-1]) != live[i-1] { return .None }
         }
         let s = game.status
         let rows = [
@@ -56,7 +57,9 @@ pub fn Editor.save_take(s: Editor) -> Option<Vec<u8>> {
     if !s.can_save_take() { return .None }
     let origin = s.draft.project.scenes[s.draft.active]
     let game = Play.start(origin)?
-    let bytes = recorded_scene(origin,s.live.inputs.view_of(),mut game)?
+    let controls = Vec.with_capacity<u8>(s.live.history.len())
+    for sample in s.live.history { controls.push(sample.input) }
+    let bytes = recorded_scene(origin,controls.view_of(),s.live.history.view_of(),mut game)?
     if s.live.status.mode == .Paused { game.status.mode = .Paused }
     if game.status != s.status() || game.taken != s.live.taken || bytes.len() > MAX_FILE { return .None }
     .Some(move bytes)
@@ -83,7 +86,7 @@ pub fn Take.open(bytes: [u8]) -> Option<Take> {
     // Reproduce the whole file, including the content revision and every
     // observation. Reject incompatible input before presenting any frame.
     let game = Play.start(scene)?
-    let expected = recorded_scene(scene,controls.view_of(),mut game)?
+    let expected = recorded_scene(scene,controls.view_of(),[],mut game)?
     if bytes != expected.view_of() { return .None }
     .Some(Take { source: move scene, controls: move controls,
                  revision: tape.header().version.content, game: move game })
@@ -96,7 +99,6 @@ pub fn Take.seek(mut t: Take, at: u64) -> bool {
     if at > t.end() { return false }
     if at < t.game.status.tick {
         t.game = Play.start(t.source) ?? return false
-        t.game.recordable = false
     }
     while t.game.status.tick < at { t.game.step(t.controls[t.game.status.tick]) }
     true

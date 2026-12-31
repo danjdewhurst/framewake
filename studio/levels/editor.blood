@@ -301,7 +301,7 @@ priv fn Editor.dispatch(mut s: Editor, action: Action) -> Option<Error> {
         }
         .Play => {
             if !s.editing() { return .Some(.Locked) }
-            let game = Play.start(s.scene()) ?? return .Some(.Spawn)
+            let game = Play.start(s.scene(),true) ?? return .Some(.Spawn)
             s.live = move game
         }
         .Pause => {
