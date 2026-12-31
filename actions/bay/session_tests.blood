@@ -185,9 +185,30 @@ test "menu navigation re-arms with stick drift even at zero gameplay dead zone" 
     tap(mut p, .Pad, 1)
     p.axis(0, 1, 630)
     assert p.advance(0) && p.advance(17) && p.end() == 0
-    p.axis(0, 1, 0)
+    p.axis(0, 1, -12)
     p.axis(0, 1, 700)
     assert p.advance(17) && p.last.y == 700
+}
+
+test "a drifting stick re-arms after focus without changing its gameplay dead zone" {
+    for gain in [25i32, 100, 200] {
+        let .Some(p) = Session.new() else { assert false; return }
+        let response = actionmap.Response { dead_zone: 0, sensitivity: gain }
+        assert p.controls.tune(response)
+        p.hotplug(0, true)
+        p.axis(0, 0, 800)
+        assert p.advance(17) && p.last.x == response.scale(800)
+        p.focus(false)
+        p.focus(true)
+        p.axis(0, 0, 51)
+        assert p.advance(0) && p.advance(17) && p.last.x == 0
+        p.axis(0, 0, 12)
+        assert p.advance(17) && p.last.x == 0
+        p.axis(0, 0, -800)
+        assert p.advance(17) && p.last.x == response.scale(-800)
+        p.axis(0, 0, 12)
+        assert p.advance(17) && p.last.x == response.scale(12)
+    }
 }
 
 test "touch arrows hit the full target and a disabled replay leaves a tap intact" {

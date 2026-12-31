@@ -107,6 +107,9 @@ Disconnecting a pad or releasing a finger leaves other sources active.
 Losing focus pauses the game and clears held input, pending taps and clock
 debt. In the browser, Tab moves focus out of the game. Focus the game
 again, release and press controls afresh, and centre a held stick to resume.
+After focus loss or a menu, each held axis re-arms inside its dead zone
+or within 5% of centre, whichever is wider. During play, the configured
+dead zone and sensitivity apply even to small movements.
 
 ## Replay a run on the other host
 

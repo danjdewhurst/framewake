@@ -17,11 +17,11 @@ pub fn Session.hotplug(mut p: Session, slot: u64, connected: bool) {
     }
 }
 
-// The menu has a fixed centre threshold. A zero gameplay dead zone must
-// not require a perfect zero to make a second selection.
+// Allow 5% drift when re-arming after a pause, even at zero dead zone.
+// Only the gate uses this floor. Gameplay still applies the full response.
 priv fn centered_stick(p: Session, raw: i32) -> bool {
-    if p.panel == .Play { p.controls.response().scale(raw) == 0 }
-    else { std.i32.abs(raw) <= 300 }
+    let centre = if p.panel == .Play { std.num.max(50, p.controls.response().dead_zone * 10) } else { 300 }
+    std.i32.abs(raw) <= centre
 }
 
 pub fn Session.axis(mut p: Session, slot: u64, axis: i32, value: i32) {
