@@ -3,6 +3,7 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
     const frame = el("deskFrame")
     const explain = el("deskExplain"), explanation = el("deskExplanation")
     const sessions = new Map(), subjects = new Map(), nodes = new Map()
+    const failures = new WeakMap()
     const inspector = projectInspector(send, pause)
     const loop = createFrameLoop(animate, pause)
     let engine, project, context, image, playing = false, opening, timer, fileCount = 0
@@ -74,6 +75,56 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
         seek(at)
         el("deskScrub").focus({preventScroll: true})
         el("deskMonitor").scrollIntoView({block: "nearest"})
+    }
+    function showFailure() {
+        const saved = failures.get(project)
+        el("deskFailure").hidden = !saved
+        if (!saved) return
+        const {suite, index} = saved, {report, failed: cases} = suite
+        const {tick, boundary, difference} = cases[index].first
+        const choices = el("deskCase")
+        choices.replaceChildren(...cases.map((c, i) => new Option(c.name, i)))
+        choices.value = String(index)
+        choices.disabled = cases.length === 1
+        el("deskCounts").textContent = report.pass + " passed · " + report.failure + " failed · " + report.missing + " missing"
+        const message = el("deskMismatch")
+        function describe(label, expected, actual) {
+            message.replaceChildren(make("strong", label + " at boundary " + boundary),
+                "Expected ", make("b", expected), " · Observed ", make("b", actual))
+        }
+        if (difference.Field) {
+            const {expected, actual} = difference.Field
+            const subject = subjects.get(entityKey(expected.entity))
+            const field = subject.fields.find(f => f.id === expected.field)
+            const unit = field.unit ? " " + field.unit : ""
+            describe(subject.name + " · " + field.name, valueLabel(expected.value) + unit, valueLabel(actual) + unit)
+        } else {
+            const events = list => list.map(({Event: {kind, entity}}) => {
+                const who = entity ? " (" + subjects.get(entityKey(entity)).name + ")" : ""
+                return project.scene.events[kind - 1] + who
+            }).join(", ") || "no events"
+            describe("Events", events(difference.Events.expected), events(difference.Events.actual))
+        }
+        if (cases[index].first_unknown !== null)
+            message.append(make("span", "Missing evidence from boundary " + cases[index].first_unknown))
+        el("deskFailedTick").hidden = tick === null
+        el("deskFailedTick").textContent = tick === null ? "" : "Tick " + tick
+        el("deskFailedResult").textContent = "Boundary " + boundary
+    }
+    function returnToFailure(result) {
+        const {suite, index, entity} = failures.get(project)
+        const first = suite.failed[index].first
+        if (project.state.selection.trial && !send({View: {trial: false}})) return
+        go(result ? first.boundary : first.tick, entity)
+    }
+    on("deskFailedTick", () => returnToFailure(false))
+    on("deskFailedResult", () => returnToFailure(true))
+    el("deskCase").onchange = event => {
+        pause()
+        beginOpen()
+        const {suite, index} = failures.get(project)
+        try { addProject({suite, index: Number(event.target.value)}) }
+        catch (error) { event.target.value = String(index); failed(error) }
     }
     function stage(bit) {
         const {selection, input} = project.state
@@ -257,20 +308,34 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
         picker.value = key
         engine.resetClock()
         buildScene(project.scene)
+        showFailure()
         refresh(true)
         el("deskNotice").hidden = true
         desk.scrollTop = 0
         document.title = project.scene.game + " · Framewake Studio"
     }
-    function importFile(data) {
+    function importFile(data, name) {
+        if (/\.(fwcase|json)$/i.test(name) || data[0] === "{".charCodeAt(0)) {
+            const suite = {...engine.failureList(data, name), opened: new Map()}
+            return addProject({suite, index: 0})
+        }
+        addProject({data})
+    }
+    function addProject({data, suite, index}) {
         // Each opened file is an independent project. Never replace a
         // paused session (or its unsaved future) while a file is loading.
+        if (suite?.opened.has(index)) return display(suite.opened.get(index))
         if (fileCount >= 8) throw new Error("Eight files are open. Save your trials before reloading Studio.")
-        const candidate = engine.open(data)
+        const candidate = suite ? engine.openFailure(suite.failed[index]) : engine.open(data)
         const key = "file" + ++fileCount
+        if (suite) {
+            suite.opened.set(index, key)
+            failures.set(candidate, {suite, index, entity: candidate.state.selection.entity})
+        }
         sessions.set(key, candidate)
         picker.append(new Option(candidate.scene.game + " · File " + fileCount, key))
         display(key)
+        if (suite) el("deskScrub").focus({preventScroll: true})
     }
     let previousTitle
     async function loadEngine() {
@@ -278,7 +343,7 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
         for (const item of instance.games) picker.append(new Option(item.game + " · " + item.name, item.id))
         engine = instance
     }
-    async function show(data) {
+    async function show(data, name) {
         if (player.live) return
         const current = beginOpen()
         player.pause()
@@ -288,7 +353,7 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
             // Replay may have resumed while the lazy module was loading.
             player.pause()
             previousTitle = document.title
-            if (data) importFile(data)
+            if (data) importFile(data, name)
             else display(picker.value)
             desk.showModal()
             el("deskScrub").focus({preventScroll: true})
@@ -330,7 +395,7 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
         try {
             if (item.size > PROJECT_FILE_LIMIT) throw new Error("Choose a file up to 4 MiB.")
             const data = new Uint8Array(await item.arrayBuffer())
-            if (desk.open && current()) importFile(data)
+            if (desk.open && current()) importFile(data, item.name)
         } catch (error) {
             if (desk.open && current()) failed(error)
         }

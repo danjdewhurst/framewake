@@ -79,6 +79,12 @@ pub fn Session.run<G>(s: Session<G>, trial: bool) -> Option<view recording.Run> 
     .Some(s.take(trial).run)
 }
 
+/// The exact initial checkpoint, including buttons after an early finish.
+pub fn Session.source<G>(s: Session<G>, trial: bool) -> Option<view Source> {
+    if trial && !s.has_trial() { return .None }
+    .Some(s.take(trial).source)
+}
+
 pub fn Session.active<G>(s: Session<G>) -> view recording.Run { s.take(s.selected.trial).run }
 
 fn Session.valid<G>(s: Session<G>, selection: Selection) -> bool {

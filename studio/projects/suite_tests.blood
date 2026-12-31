@@ -1,0 +1,203 @@
+namespace projects
+
+priv fn evaluate(text: str) -> Outcome {
+    let result = Outcome { name: "test.fwcase" }
+    check_case(text, 0, mut result)
+    move result
+}
+
+priv fn expect_missing(c: Case, reason: str) {
+    let result = evaluate(std.json.encode(c))
+    assert result.status == "missing" && result.reason == reason
+    assert result.first is .None && result.repro is .None
+}
+
+test "a suite observes the full requested interval even when the courier rejoins" {
+    let .Some(p) = Project.new(2, 1) else { assert false; return }
+    let original = p.recording(false)
+    let .Some(good) = p.save_case() else { assert false; return }
+    let pass = evaluate(good)
+    assert pass.status == "pass" && pass.fields.same == 342 && pass.events.same == 342
+    let edit = workbench.Action.Edit { rows: [setting(21, 3, 138)] }
+    assert p.apply(workbench.Command { at: p.stamp(), action: move edit }) is .None
+    // A bookmark on Original must not change which recording is replayed.
+    assert p.apply(workbench.Command { at: p.stamp(), action: .View { trial: false } }) is .None
+    let .Some(text) = p.save_case() else { assert false; return }
+    let result = evaluate(text)
+    assert result.status == "failure" && result.end == .Some(341)
+    assert result.fields.first == .Some(28) && result.fields.last == .Some(50)
+    assert result.fields.changed == 23 && result.fields.same == 319 && result.fields.unknown == 0
+    let .Some(first) = result.first else { assert false; return }
+    assert first.tick == .Some(27) && first.boundary == 28
+    let .Field { expected, actual } = first.difference else { assert false; return }
+    assert expected == setting(1, 2, 185) && actual == .I32(184)
+    let .Some(repro) = result.repro else { assert false; return }
+    assert repro.recording.inputs.len() == 28 && repro.observe.fields.len() == 1
+    assert repro.observe.first == 28 && repro.observe.through == 28 && !repro.observe.events
+    assert evaluate(std.json.encode(repro)).first == result.first
+    // Both Y positions are valid. A one-bit error must not hide this failure.
+    let damaged = repro.clone()
+    damaged.expected[0].values[0] = .I32(184)
+    expect_missing(damaged, "invalid_expectations")
+    damaged.expected[0].values[0] = .I32(185)
+    damaged.observe.fields[0].field = 1
+    expect_missing(damaged, "invalid_expectations")
+    let .Some(opened) = open_failure(std.json.encode(result), 9) else { assert false; return }
+    assert opened.selection().boundary == 27 && opened.end(false) == .Some(28)
+    let after = Observations { version: 1, first: 51, through: 341, fields: [
+        FieldKey { entity: id(1), field: 2 }
+    ], events: false }
+    let .Some(tail) = p.save_case(.Some(move after)) else { assert false; return }
+    let match_tail = evaluate(tail)
+    assert match_tail.status == "pass" && match_tail.fields.same == 291
+    assert match_tail.events.same == 0 && match_tail.first is .None
+    assert p.recording(false) == original && evaluate(good).status == "pass"
+}
+
+test "an event-only case distinguishes silence from a missing boundary after a fall" {
+    let .Some(p) = Project.new(2, 2) else { assert false; return }
+    assert p.apply(workbench.Command { at: p.stamp(), action: jump(0) }) is .None
+    let event_plan = Observations { version: 1, first: 29, through: 341, fields: [], events: true }
+    let .Some(text) = p.save_case(.Some(event_plan.clone())) else { assert false; return }
+    let .Some(saved) = Case.decode(text) else { assert false; return }
+    assert saved.inputs == 341 && saved.inputs == saved.recording.inputs.len()
+    let result = evaluate(text)
+    assert result.status == "failure" && result.fields.changed == 0 && result.fields.unknown == 0
+    assert result.first_unknown == .Some(40) && result.events.unknown == 302
+    assert result.events.same == 9 && result.events.first == .Some(30) && result.events.last == .Some(39)
+    let .Some(first) = result.first else { assert false; return }
+    assert first.tick == .Some(29) && first.boundary == 30
+    let .Events { expected, actual } = first.difference else { assert false; return }
+    assert expected.len() == 1 && expected[0] == event(2, 1) && actual.is_empty()
+    let .Some(repro) = result.repro else { assert false; return }
+    assert repro.recording.inputs.len() == 30 && repro.observe.fields.is_empty() && repro.observe.events
+    assert evaluate(std.json.encode(repro)).first == result.first
+    assert open_failure(std.json.encode(result), 7) is .Some
+    result.first_unknown = .Some(30)
+    assert open_failure(std.json.encode(result), 8) is .None
+    event_plan.first = 40
+    let .Some(tail) = p.save_case(.Some(move event_plan)) else { assert false; return }
+    let gap = evaluate(tail)
+    assert gap.status == "missing" && gap.reason == "unobserved" && gap.events.unknown == 302
+    assert gap.first_unknown == .Some(40) && gap.first is .None && gap.repro is .None
+}
+
+test "imported totals must account for every selected boundary, including a wholly unplayed interval" {
+    let .Some(p) = Project.new(2, 1) else { assert false; return }
+    let plan = Observations { version: 1, first: 60, through: 62, fields: [], events: true }
+    let .Some(good) = p.save_case(.Some(plan.clone())) else { assert false; return }
+    assert p.apply(workbench.Command { at: p.stamp(), action: jump(0) }) is .None
+    let .Some(short) = p.save_case(.Some(move plan)) else { assert false; return }
+    let suite = Suite.new()
+    assert suite.add("a.fwcase", .Some(good))
+    assert suite.add("b.fwcase", .Some(short))
+    assert suite.add("c.fwcase", .None)
+    let .Some(report) = suite.report() else { assert false; return }
+    assert valid_report(report)
+    assert !valid_report(report.replace("\"pass\":1", "\"pass\":2"))
+    assert !valid_report(report.replace("\"same\":3", "\"same\":18446744073709551615"))
+    assert !valid_report(report.replace("\"same\":3,\"unknown\":0", "\"same\":2,\"unknown\":1"))
+    assert !valid_report(report.replace("\"first_unknown\":60", "\"first_unknown\":40"))
+    assert !valid_report(report.replace("\"unknown\":3", "\"unknown\":0"))
+}
+
+test "a reduced Mote failure uses the played mask and cannot reopen with a forged tick" {
+    let .Some(p) = Project.new(1, 6) else { assert false; return }
+    assert p.apply(workbench.Command { at: p.stamp(), action: .Seek { boundary: 71 } }) is .None
+    assert p.apply(workbench.Command { at: p.stamp(), action: .Stage { mask: 1 } }) is .None
+    let .Some(staged) = p.save_case() else { assert false; return }
+    assert evaluate(staged).status == "pass"
+    assert p.apply(workbench.Command { at: p.stamp(), action: .ApplyInput }) is .None
+    let key = FieldKey { entity: id(12), field: 3 }
+    let plan = Observations { version: 1, first: 70, through: 74, fields: [key], events: true }
+    let .Some(text) = p.save_case(.Some(plan.clone())) else { assert false; return }
+    let result = evaluate(text)
+    assert result.fields == (recording.Counts { same: 3, changed: 2, first: .Some(72), last: .Some(73) })
+    assert result.events == (recording.Counts { same: 3, changed: 2, first: .Some(72), last: .Some(74) })
+    let item = std.json.encode(result)
+    let .Some(opened) = open_failure(item, 10) else { assert false; return }
+    assert opened.selection().entity == id(12) && opened.selection().boundary == 71
+    assert open_failure(item.replace("\"name\":", "\"other\":1,\"name\":"), 11) is .None
+    assert open_failure(item.replace("\"tick\":71", "\"tick\":70"), 11) is .None
+    assert open_failure(item.replace("\"first\":72", "\"first\":73"), 11) is .None
+    assert open_failure(item.replace("\"actual\":{\"Bool\":{\"0\":false", "\"actual\":{\"Bool\":{\"0\":true"), 11) is .None
+    plan.fields.push(key)
+    assert p.save_case(.Some(plan.clone())) is .None
+    plan.fields = [FieldKey { entity: id(1), field: 11 }]
+    assert p.save_case(.Some(plan.clone())) is .None
+    plan.fields.clear()
+    plan.events = false
+    assert p.save_case(.Some(plan.clone())) is .None
+    plan.events = true
+    plan.through = 125
+    assert p.save_case(.Some(plan.clone())) is .None
+    plan.through = 69
+    assert p.save_case(.Some(move plan)) is .None
+}
+
+test "suite compatibility checks run before any pass can be reported" {
+    let .Some(p) = Project.new(1, 1) else { assert false; return }
+    let .Some(text) = p.save_case() else { assert false; return }
+    let .Some(c) = Case.decode(text) else { assert false; return }
+    c.version = 2
+    expect_missing(c, "incompatible_case")
+    c.version = 1
+    c.target.build += 1
+    expect_missing(c, "incompatible_build")
+    c.target = p.stamp().version
+    c.target.schema += 1
+    expect_missing(c, "incompatible_schema")
+    c.target = p.stamp().version
+    c.target.content += 1
+    expect_missing(c, "changed_assets")
+    c.target = p.stamp().version
+    let lamp = c.recording.settings[1]
+    c.recording.settings[1] = setting(11, 1, 84)
+    expect_missing(c, "changed_assets")
+    c.recording.settings[1] = lamp
+    let before = c.recording.inputs[0]
+    c.recording.inputs[0] = 0
+    expect_missing(c, "changed_input")
+    c.recording.inputs[0] = before
+    c.recording.inputs.truncate(c.inputs-1)
+    expect_missing(c, "truncated_input")
+    let .Some(bad) = Case.decode(text) else { assert false; return }
+    bad.expected[0].values[0] = .Bool(false)
+    expect_missing(bad, "invalid_expectations")
+    bad.expected.clear()
+    expect_missing(bad, "invalid_expectations")
+    assert evaluate(text.replace("\"version\":1", "\"version\":1,\"extra\":0")).status == "missing"
+    assert evaluate(text[..text.len()-1]).status == "missing"
+}
+
+test "the initial boundary has no producing tick and ordered events are not a set" {
+    let .Some(m) = Project.new(1, 1, .Some([])) else { assert false; return }
+    let .Some(text) = m.save_case() else { assert false; return }
+    let .Some(c) = Case.decode(text) else { assert false; return }
+    assert c.expected.len() == 1 && c.expected[0].events.is_empty()
+    c.expected[0].values[0] = .I32(25)
+    c.expected_crc = expectations_crc(c.target, c.observe, c.expected)
+    let spawn = evaluate(std.json.encode(c))
+    let .Some(first) = spawn.first else { assert false; return }
+    assert first.boundary == 0 && first.tick is .None
+    let .Some(opened) = open_failure(std.json.encode(spawn), 3) else { assert false; return }
+    assert opened.selection().boundary == 0 && opened.explain() is .None
+    let .Some(p) = Project.new(2, 1) else { assert false; return }
+    let edit = workbench.Action.Edit { rows: [setting(30, 1, 198), setting(30, 2, 200)] }
+    assert p.apply(workbench.Command { at: p.stamp(), action: move edit }) is .None
+    let .Some(file) = p.recording(true) else { assert false; return }
+    let .Some(arrival) = Project.open(file, 2) else { assert false; return }
+    let .Some(good) = arrival.save_case() else { assert false; return }
+    let .Some(pair) = Case.decode(good) else { assert false; return }
+    assert evaluate(good).status == "pass"
+    pair.expected[50].events = [event(5, 1), event(3, 1)]
+    pair.expected_crc = expectations_crc(pair.target, pair.observe, pair.expected)
+    let reordered = evaluate(std.json.encode(pair))
+    assert reordered.status == "failure" && reordered.fields.changed == 0
+    assert reordered.events.first == .Some(50) && reordered.events.changed == 1
+    pair.expected[50].events = [event(3, 1), event(5, 30)]
+    pair.expected_crc = expectations_crc(pair.target, pair.observe, pair.expected)
+    let changed = evaluate(std.json.encode(pair))
+    let .Some(at_beacon) = open_failure(std.json.encode(changed), 4) else { assert false; return }
+    assert at_beacon.selection().entity == id(30) && at_beacon.selection().boundary == 49
+}

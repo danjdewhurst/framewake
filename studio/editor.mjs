@@ -247,15 +247,15 @@ async function startStudio() {
         if (player.live) return
         player.pause()
         const file = el("file")
-        file.accept = asTrial ? ".json,application/json" : ".json,.fwrn,.fwtrial,application/json"
+        file.accept = asTrial ? ".json,application/json" : ".json,.fwrn,.fwtrial,.fwcase,application/json"
         file.value = ""
         file.onchange = async () => {
             const item = file.files[0]
             if (!item) return
             const current = beginOpen()
             try {
-                const binary = !asTrial && /\.(fwrn|fwtrial)$/i.test(item.name)
-                const limit = asTrial ? BYTES : binary ? PROJECT_FILE_LIMIT : Math.max(LEVEL_FILE_LIMIT, PROJECT_BYTES)
+                const gameFile = !asTrial && /\.(fwrn|fwtrial|fwcase)$/i.test(item.name)
+                const limit = asTrial ? BYTES : PROJECT_FILE_LIMIT
                 if (item.size > limit) throw new Error("File exceeds the size limit.")
                 const data = new Uint8Array(await item.arrayBuffer())
                 if (!current()) return
@@ -263,19 +263,19 @@ async function startStudio() {
                 if (el("clipDialog").open) throw new Error("Close the clip before opening a file.")
                 // The FWRN header only selects a reader. Scene playtests
                 // must still reproduce every observation before opening.
-                if (binary && /\.fwrn$/i.test(item.name) && data.length >= 12 &&
+                if (gameFile && /\.fwrn$/i.test(item.name) && data.length >= 12 &&
                     new TextDecoder().decode(data.subarray(0,4)) === "FWRN" &&
                     new DataView(data.buffer, data.byteOffset).getUint32(8,true) === 6)
                     return await levels(data, true)
-                if (binary) return await gameProjects(data)
+                if (gameFile) return await gameProjects(data, item.name)
                 if (!asTrial) {
-                    // Names can change when downloading a second copy. Use
-                    // the marker only to route the untouched bytes to Blood.
-                    let level = false
-                    try {
-                        const document = JSON.parse(new TextDecoder().decode(data))
-                        level = document !== null && Object.hasOwn(document, "framewake_project")
-                    } catch { /* The format reader reports malformed input. */ }
+                    // Route by document type so formatting, key order and
+                    // duplicate download names cannot change the reader.
+                    let parsed
+                    try { parsed = JSON.parse(new TextDecoder().decode(data)) }
+                    catch { /* The format reader reports malformed input. */ }
+                    if (parsed?.kind === "framewake-suite") return await gameProjects(data, item.name)
+                    const level = parsed != null && Object.hasOwn(parsed, "framewake_project")
                     if (data.length > (level ? LEVEL_FILE_LIMIT : PROJECT_BYTES))
                         throw new Error("File exceeds the size limit.")
                     if (level) return await levels(data)

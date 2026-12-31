@@ -1,0 +1,69 @@
+namespace wake
+
+priv fn suite_usage() -> StudioProblem {
+    StudioProblem { code: "usage", message: "Run wake suite help for arguments.", status: 2 }
+}
+
+priv fn save_case(args: [str]) -> StudioReply needs { std.sys.Fs } fails { StudioProblem } {
+    if !args[2].ends_with(".fwcase") { fail suite_usage() }
+    let project = read_project(args[1], 1)?
+    let plan: Option<projects.Observations> = .None
+    if args.len() == 4 { plan = .Some(read_request<projects.Observations>(args[3])?) }
+    let text = project.save_case(plan) ?? fail StudioProblem {
+        code: "observations", message: "Choose observed fields or events and a range reached by Original."
+    }
+    write_studio_file(args[2], text)?
+    success("{\"target\":${std.json.encode(project.stamp().version)},\"bytes\":${text.len()}}")
+}
+
+priv fn run_suite(dir: str, out: str) -> StudioReply needs { std.sys.Fs } fails { StudioProblem } {
+    let entries = std.sys.Fs.list(dir) ?? fail StudioProblem { code: "read", message: "Cannot list the case directory." }
+    entries.sort_by(|a, b| a.name.cmp(b.name))
+    let report = projects.Suite.new()
+    let count = 0u64
+    for entry in entries {
+        let name = entry.name
+        if !name.ends_with(".fwcase") { continue }
+        // An unreadable, oversized or non-regular case must not disappear
+        // from the aggregate. In particular, do not follow links or open pipes.
+        let read = try std.sys.Fs.read_regular_bounded_nofollow("$dir/$name", projects.MAX_CASE_BYTES)
+        let accepted = if read is .Ok(bytes) { report.add(name, .Some(bytes.view_of())) }
+                       else { report.add(name, .None) }
+        if !accepted { fail StudioProblem { code: "limit", message: "Choose up to 128 distinct .fwcase files." } }
+        count += 1
+    }
+    let json = report.report() ?? fail StudioProblem {
+        code: "cases", message: "Expected a nonempty directory of .fwcase files and a report up to 4 MiB."
+    }
+    if (try std.sys.Fs.create_dir_mode(out, 0o700)) is .Err(_) {
+        fail StudioProblem { code: "create", message: "Choose a new report directory with a writable parent." }
+    }
+    for i in 0u64..count {
+        if report.artifact(i) is .Some(pair) {
+            let (name, text) = pair
+            write_studio_file("$out/$name", text)?
+        }
+    }
+    // Only a complete export has a report. Never update the cases.
+    write_studio_file("$out/report.json", "$json\n")?
+    StudioReply { status: report.status(), json: move json }
+}
+
+priv fn suite_command(args: [str]) -> StudioReply needs { std.sys.Fs } fails { StudioProblem } {
+    let n = args.len()
+    if n == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
+        return success(r#"{"save":"wake suite save FILE NEW.fwcase [OBSERVATIONS_JSON]","run":"wake suite run CASE_DIR NEW_REPORT_DIR","expected":"Original","replay":"Trial if present, otherwise Original","exit":{"pass":0,"failure":1,"missing_or_error":2}}"#)
+    }
+    if (n == 3 || n == 4) && args[0] == "save" { return save_case(args)? }
+    if n == 3 && args[0] == "run" { return run_suite(args[1], args[2])? }
+    fail suite_usage()
+}
+
+/// Keep a detected divergence (1) distinct from missing evidence or IO (2).
+pub fn suite(args: [str]) -> StudioReply needs { std.sys.Fs } {
+    try { suite_command(args)? } catch {
+        StudioProblem { code, message, .. } => StudioReply {
+            status: 2, json: "{\"version\":1,\"ok\":false,\"code\":${std.json.encode(code)},\"message\":${std.json.encode(message)},\"data\":null}"
+        }
+    }
+}

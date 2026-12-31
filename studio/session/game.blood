@@ -45,8 +45,8 @@ pub trait Game {
 
 pub const MAX_TICKS: u64 = 1024
 pub const MAX_FILE: u64 = 4194304
-const MAX_EVENTS: u64 = 8
-const MAX_FIELDS: u64 = 24
+pub const MAX_EVENTS: u64 = 8
+pub const MAX_FIELDS: u64 = 24
 
 struct Layout {
     scene: Scene

@@ -1,0 +1,181 @@
+namespace projects
+
+// A .fwcase keeps the complete recording source (the FWRN checkpoint at
+// zero) and only the requested historical observations. Replaying must not
+// use Take.open's byte equality check: different outcomes are the evidence
+// we need to report. Saving *does* go through the normal verified reader.
+pub const MAX_CASE_BYTES: u64 = 524288
+
+@derive(Copy, Eq, std.Json)
+pub struct FieldKey { pub entity: inspection.Entity, pub field: u32 }
+
+@derive(Eq, std.Json)
+pub struct Observations {
+    pub version: u32
+    pub first: u64
+    pub through: u64
+    pub fields: Vec<FieldKey>
+    pub events: bool
+}
+
+@derive(Eq, std.Json)
+struct Sample {
+    values: Vec<inspection.Value>
+    events: Vec<recording.Fact>
+}
+
+@derive(Eq, std.Json)
+struct Case {
+    version: u32
+    target: inspection.Version
+    assets: u32
+    inputs: u64
+    input_crc: u32
+    expected_crc: u32
+    recording: workbench.Source
+    observe: Observations
+    expected: Vec<Sample>
+}
+
+// Bind the selection and samples to the game version that captured them.
+// A damaged build number must not turn an incompatible case into a pass.
+fn expectations_crc(target: inspection.Version, observe: Observations, expected: Vec<Sample>) -> u32 {
+    let data = std.json.encode(target)
+    data.push(std.json.encode(observe))
+    data.push(std.json.encode(expected))
+    std.hash.crc32(data)
+}
+
+fn Case.new(target: inspection.Version, assets: u32, move recording: workbench.Source,
+            move observe: Observations, move expected: Vec<Sample>) -> Case {
+    Case {
+        version: 1, target, assets, inputs: recording.inputs.len(), input_crc: std.hash.crc32(recording.inputs)
+        expected_crc: expectations_crc(target, observe, expected)
+        recording: move recording, observe: move observe, expected: move expected
+    }
+}
+
+// These projects have built-in level data. Guard the installed geometry
+// (including spawn) as well as the recorded overrides. Do not include demo
+// inputs, presentation or movement code in this compatibility check.
+fn assets(game: u32, source: workbench.Source) -> Option<u32> {
+    let data = std.json.encode(source.settings)
+    match game {
+        1 => {
+            let start = mote.start().position
+            data.push("/${mote.WIDTH}/${mote.HEIGHT}/${start.x}/${start.y}")
+            for i in 0u64..mote.LAMPS {
+                let lamp = mote.lamp(i)?
+                data.push("/${lamp.x}/${lamp.y}")
+            }
+        }
+        2 => {
+            let c = crossing.Course.harbour()
+            data.push("/${c.spawn.x}/${c.spawn.y}/${c.size.x}/${c.size.y}/${c.fall_y}")
+            data.push("/${c.beacon.x}/${c.beacon.y}")
+            for pier in c.solids {
+                data.push("/${pier.position.x}/${pier.position.y}/${pier.size.x}/${pier.size.y}")
+            }
+        }
+        _ => return .None
+    }
+    .Some(std.hash.crc32(data))
+}
+
+priv fn subject_in(scene: workbench.Scene, entity: inspection.Entity) -> Option<view inspection.Subject> {
+    for group in scene.groups {
+        for item in group.subjects { if item.id == entity { return .Some(item) } }
+    }
+    .None
+}
+
+fn Observations.kinds(o: Observations, scene: workbench.Scene) -> Option<Vec<inspection.Kind>> {
+    if o.version != 1 || o.first > o.through || o.through > workbench.MAX_TICKS ||
+        (o.fields.is_empty() && !o.events) || o.fields.len() > workbench.MAX_FIELDS { return .None }
+    let kinds: Vec<inspection.Kind> = []
+    for i in 0u64..o.fields.len() {
+        let key = o.fields[i]
+        let field = subject_in(scene, key.entity)?.field(key.field)?
+        if field.editable { return .None }
+        for prev in o.fields[..i] { if prev == key { return .None } }
+        kinds.push(field.kind)
+    }
+    .Some(move kinds)
+}
+
+fn valid_events(events: [recording.Fact], scene: workbench.Scene) -> bool {
+    if events.len() > workbench.MAX_EVENTS { return false }
+    for fact in events {
+        let .Event { kind, entity, value } = fact else { return false }
+        if kind == 0 || kind.to_u64() > scene.events.len() || value != 1 { return false }
+        if entity is .Some(e) && subject_in(scene, e) is .None { return false }
+    }
+    true
+}
+
+fn Case.valid(c: Case, scene: workbench.Scene) -> bool {
+    let o = c.observe
+    let .Some(kinds) = o.kinds(scene) else { return false }
+    if c.expected.len() != o.through-o.first+1 { return false }
+    for sample in c.expected {
+        if sample.values.len() != kinds.len() { return false }
+        for i in 0u64..kinds.len() {
+            if kinds[i].check(sample.values[i]) is .Some { return false }
+        }
+        if (!o.events && !sample.events.is_empty()) || !valid_events(sample.events, scene) { return false }
+    }
+    c.expected_crc == expectations_crc(c.target, o, c.expected)
+}
+
+// Take.play creates the fixed roster at zero. Every subsequent fact is an
+// event. Borrow that ordered list during comparison, including empty lists.
+fn events_at(observed: recording.Observation, at: u64) -> [recording.Fact] {
+    if at == 0 { return observed.facts[..0] }
+    observed.facts
+}
+
+priv fn capture<G>(session: workbench.Session<G>, plan: Option<Observations>) -> Option<Case> {
+    let original = session.run(false)?
+    let source = session.source(session.has_trial())?
+    let scene = session.scene()
+    let observe = Observations { version: 1, first: 0, through: original.end(), fields: [], events: true }
+    if plan is .Some(selection) { observe = selection.clone() }
+    else {
+        for row in original.at(0)?.observed.fields {
+            observe.fields.push(FieldKey { entity: row.entity, field: row.field })
+        }
+    }
+    if observe.kinds(scene) is .None || observe.through > original.end() { return .None }
+    let expected: Vec<Sample> = []
+    for at in observe.first..=observe.through {
+        let observed = original.at(at)?.observed
+        if (!observe.fields.is_empty() && !observed.coverage.fields) ||
+            (observe.events && !observed.coverage.events) { return .None }
+        let values: Vec<inspection.Value> = []
+        for key in observe.fields { values.push(workbench.lookup(observed.fields, key.entity, key.field)?) }
+        let events: Vec<recording.Fact> = if observe.events { events_at(observed, at).to_vec() } else { [] }
+        expected.push(Sample { values: move values, events: move events })
+    }
+    .Some(Case.new(scene.version, assets(scene.version.game, source)?, source.to_owned(), move observe, move expected))
+}
+
+/// Use Original as the expectation. With a pair, replay Trial regardless
+/// of the viewed side or uncommitted buttons in the saved bookmarks.
+pub fn Project.save_case(p: Project, plan: Option<Observations> = .None) -> Option<str> {
+    let c = match p {
+        .Mote(s) => capture(s, plan)?
+        .Crossing(s) => capture(s, plan)?
+    }
+    let text = std.json.encode(c)
+    if text.len() > MAX_CASE_BYTES { return .None }
+    .Some(move text)
+}
+
+fn Case.decode(bytes: [u8]) -> Option<Case> {
+    if bytes.len() > MAX_CASE_BYTES { return .None }
+    let text = std.text.from_utf8_slice(bytes) ?? return .None
+    let .Ok(c) = try std.json.decode<Case>(text) else { return .None }
+    // In particular, reject duplicate keys, dropped members and trailing data.
+    if std.json.encode(c) != text.trim() { return .None }
+    .Some(move c)
+}

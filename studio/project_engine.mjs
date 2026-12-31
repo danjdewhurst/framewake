@@ -2,6 +2,7 @@
 // code, scripts or URLs are read from a project file.
 export const PROJECT_FILE_LIMIT = 4194304
 export const LEVEL_FILE_LIMIT = 1048576
+export const PROJECT_CASE_LIMIT = 524288
 
 // Commands carry the run number. Never reuse it when a host replaces a wrapper.
 let nextProjectRun = 1
@@ -25,6 +26,49 @@ export async function createProjects(wasm) {
     }
     const json = n => JSON.parse(decoder.decode(read(n)), exact)
     const games = json(api.project_list(scratch, PROJECT_FILE_LIMIT))
+    function runSuite(entries) {
+        const handle = api.project_suite_new()
+        if (!handle) throw new Error("Cannot start the regression suite.")
+        try {
+            for (const {name, data} of entries) {
+                const key = encoder.encode(name)
+                const readable = data instanceof Uint8Array && data.length <= PROJECT_CASE_LIMIT
+                const size = key.length + (readable ? data.length : 0)
+                if (key.length > 255) throw new Error("Case filename exceeds 255 bytes.")
+                const buffer = bytes(size)
+                buffer.set(key)
+                if (readable) buffer.set(data, key.length)
+                if (!api.project_suite_add(handle, key.length, readable, scratch, size))
+                    throw new Error("Supply up to 128 .fwcase files in bytewise filename order.")
+            }
+            const size = api.project_suite_report(handle, scratch, PROJECT_FILE_LIMIT)
+            if (size < 1) throw new Error("Choose a nonempty suite with a report up to 4 MiB.")
+            return json(size)
+        } finally { api.project_suite_close(handle) }
+    }
+    function openFailure(item) {
+        const data = encoder.encode(JSON.stringify(item, exact))
+        if (data.length > 65536) throw new Error("The failure entry is too large.")
+        bytes(data.length).set(data)
+        const id = api.project_failure(BigInt(nextProjectRun++), scratch, data.length)
+        if (!id) throw new Error("This build could not reproduce the reported difference.")
+        return session(id)
+    }
+    function readReport(data) {
+        // Check the submitted bytes before JSON.parse can discard duplicate keys.
+        if (data instanceof Uint8Array && data.length && data.length <= PROJECT_FILE_LIMIT) {
+            bytes(data.length).set(data)
+            if (api.project_suite_valid(scratch, data.length)) return json(data.length)
+        }
+        throw new Error("Choose a version 1 Framewake suite report.")
+    }
+    function failureList(data, name) {
+        const report = /\.fwcase$/i.test(name) ? runSuite([{name: name.replace(/\.fwcase$/i, ".fwcase"), data}]) :
+            readReport(data)
+        if (!report.failure) throw new Error(report.missing ?
+            "Missing evidence. There is no observed difference to open." : "All cases passed. No difference to open.")
+        return {report, failed: report.cases.filter(c => c.status === "failure")}
+    }
     function open(source) {
         const file = source instanceof Uint8Array
         if (file && (!source.length || source.length > PROJECT_FILE_LIMIT))
@@ -33,6 +77,9 @@ export async function createProjects(wasm) {
         if (file) bytes(source.length).set(source)
         const id = api.project_open(file ? 0 : source, BigInt(nextProjectRun++), scratch, file ? source.length : 0)
         if (!id) throw new Error("Incompatible or damaged project. The previous run is unchanged.")
+        return session(id)
+    }
+    function session(id) {
         const query = kind => api.project_query(id, kind, scratch, PROJECT_FILE_LIMIT)
         const close = () => Boolean(api.project_close(id))
         try {
@@ -187,7 +234,7 @@ export async function createProjects(wasm) {
         }
     }
     return {
-        games, open,
+        games, open, runSuite, openFailure, failureList,
         levels: {
             replay,
             create: name => level(2, name),
