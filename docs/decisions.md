@@ -184,9 +184,11 @@ the guard can strike. Otherwise it takes one shortest step. A guard with
 no detected target patrols horizontally and turns at a wall.
 
 Each field has the grid's 65,536-cell limit. A scene holds up to 32
-fields. Each changed destination can require a full breadth-first
-search. Storage scales with reserved targets times grid area. Reuse
-the fields between ticks. Prepare a new scene for terrain changes.
+fields. Targets at the same cell share a field. On a roster change,
+`set_targets` retains every field whose destination is still in use.
+A new birth or a change in key order alone needs no breadth-first
+search. Each uncached destination needs one. Storage scales with
+reserved targets times grid area. Prepare a new scene for terrain changes.
 `set_targets` rejects an invalid or duplicate key, an outside or blocked
 cell or excess capacity before changing the live fields. Check its result.
 
@@ -230,3 +232,14 @@ faster on this small workload. Both paths recorded zero heap allocations
 and zero buffer copies per timed step on the calling thread after warmup.
 Each decision chunk also enforces a zero allocation and copy budget on
 its executing thread. That budget excludes scheduler work and publication.
+
+For a separate roster measurement, fill a clear 256 × 256 grid with
+32 targets at (0, 3) through (31, 3). Replace the lowest serial at the
+same cell with the next unused high serial, once per call. Measure
+`set_targets` alone on one pinned vCPU. Check all 32 identities, route distances
+and the nearest target outside timing. The median of seven alternating
+runs (two warmups and nine timed calls per run) fell from 18.22 ms with
+fields indexed by sorted position to 1.89 µs with fields indexed by
+destination. Both used the same release build settings and recorded
+zero calling-thread allocations or buffer copies. This measures a change
+of identity. Moving to new cells can still rebuild all 32 fields.

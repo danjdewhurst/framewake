@@ -44,6 +44,8 @@ pub struct Selection {
 pub struct Scene {
     priv terrain: framewake.Grid
     priv fields: Vec<framewake.Grid>
+    priv goals: [Option<framewake.Vec2>; 32] = [.None; 32]
+    priv slots: [u64; 32] = [0; 32]
     priv targets: Vec<Target>
     priv pending: Vec<Target>
 }
@@ -72,25 +74,50 @@ pub fn Scene.new(move terrain: framewake.Grid, targets: [Target]) -> Option<Scen
 /// Replace the complete roster. Reject an invalid or duplicate birth, a
 /// solid or outside cell, or excess capacity before touching any live route.
 pub fn Scene.set_targets(mut s: Scene, targets: [Target]) -> bool {
-    if targets.len() > s.fields.len() { return false }
+    s.refresh(targets) is .Some
+}
+
+priv fn Scene.cached(s: Scene, cell: framewake.Vec2) -> Option<u64> {
+    for j in 0u64..s.fields.len() {
+        if s.goals[j] == .Some(cell) { return .Some(j) }
+    }
+    .None
+}
+
+// The field belongs to a destination, independent of a target's identity
+// or its position in the ordered roster. Return the number of BFS builds.
+fn Scene.refresh(mut s: Scene, targets: [Target]) -> Option<u64> {
+    if targets.len() > s.fields.len() { return .None }
     s.pending.clear()
     for target in targets {
-        if !valid_key(target.id) || !s.terrain.passable(target.at) { return false }
+        if !valid_key(target.id) || !s.terrain.passable(target.at) { return .None }
         s.pending.push(target)
     }
     s.pending.sort_by { a, b => by_key(a.id, b.id) }
     for i in 1u64..s.pending.len() {
-        if s.pending[i-1].id == s.pending[i].id { return false }
+        if s.pending[i-1].id == s.pending[i].id { return .None }
     }
+    // Protect all reused fields before filling any vacancies. Otherwise a
+    // new low-key birth could evict a destination needed later in the list.
+    let used = [false; 32]
+    for cell in s.pending {
+        if s.cached(cell.at) is .Some(j) { used[j] = true }
+    }
+    let next = 0u64
+    let built = 0u64
     for i in 0u64..s.pending.len() {
-        // Fields depend on the cell, never on the birth that occupies it.
-        // Every field has the same terrain validated above.
-        if i >= s.targets.len() || s.targets[i].at != s.pending[i].at {
-            assert s.fields[i].route_to(s.pending[i].at)
-        }
+        let cell = s.pending[i].at
+        if s.cached(cell) is .Some(j) { s.slots[i] = j; continue }
+        // Unique destinations cannot outnumber the validated targets.
+        while used[next] { next += 1 }
+        assert s.fields[next].route_to(cell)
+        s.goals[next] = .Some(cell)
+        s.slots[i] = next
+        used[next] = true
+        built += 1
     }
     std.mem.swap(mut s.pending, mut s.targets)
-    true
+    .Some(built)
 }
 
 pub fn Scene.passable(s: Scene, at: framewake.Vec2) -> bool { s.terrain.passable(at) }
@@ -130,7 +157,7 @@ priv fn perceive(s: Scene, at: framewake.Vec2, senses: Senses, observe: Observat
     let shortest = std.u64.MAX
     for i in 0u64..s.targets.len() {
         let target = s.targets[i]
-        let field = s.fields[i]
+        let field = s.fields[s.slots[i]]
         let dx = (std.num.max(at.x, target.at.x)-std.num.min(at.x, target.at.x)).to_u64()
         let dy = (std.num.max(at.y, target.at.y)-std.num.min(at.y, target.at.y)).to_u64()
         let range = (dx+dy).to_u32()
