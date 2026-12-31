@@ -273,12 +273,26 @@ class Browser:
         p.evaluate("frame(17)")
         p.mouse.move(signal["x"], signal["y"])
         p.evaluate("frame(16)")
+        # Re-press primary without releasing secondary, then start a new
+        # chord with secondary first and release it while primary stays down.
+        p.mouse.down()
+        p.evaluate("frame(17)")
+        p.mouse.up()
+        p.evaluate("frame(17)")
+        p.mouse.up(button="right")
+        p.evaluate("frame(16)")
+        p.mouse.down(button="right")
+        p.mouse.down()
+        p.evaluate("frame(17)")
         p.mouse.up(button="right")
         p.evaluate("frame(17)")
+        p.mouse.up()
+        p.evaluate("frame(16)")
         actual = self.download("save", "mouse.fwrn").read_bytes()
         samples = recorded_samples(actual)
-        assert samples == [(1, 1, 0, -1000, 0), (0, 0, 1, 0, 0),
-                           (0, 0, 0, 0, 0), (0, 0, 0, 0, 0)], samples
+        assert samples == [(1, 1, 0, -1000, 0), (0, 0, 1, 0, 0), (0, 0, 0, 0, 0),
+                           (16, 16, 0, 0, 0), (0, 0, 16, 0, 0), (0, 0, 0, 0, 0),
+                           (16, 16, 0, 0, 0), (16, 0, 0, 0, 0), (0, 0, 16, 0, 0)], samples
 
     def profile(self):
         encoded = self.page.evaluate("localStorage.getItem('framewake.beacon-bay.controls.1')")
@@ -490,7 +504,7 @@ def verify(app, exe, html, work, shots):
               f"{len(expected)} bytes and both final RGBA frames")
         browser.handoff()
         browser.mouse_buttons()
-        print("Two-pad handoffs, opposing axes and primary mouse release passed")
+        print("Two-pad handoffs, opposing axes and mouse chords in both button orders passed")
         browser.remaps()
         # Load the browser's swapped directions, X action and right-stick
         # profile in SDL. Playback never consults it to resolve an input.

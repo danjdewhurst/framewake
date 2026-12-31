@@ -122,6 +122,10 @@ function start(api) {
         const pointer = event.pointerId
         let entry = contacts.get(pointer)
         let phase = event.type === "pointerdown" ? 0 : event.type === "pointermove" ? 1 : 2
+        // When another mouse button is held, primary down is a move.
+        // Require the transition so dragging in or refocusing cannot press.
+        if (!entry && phase === 1 && event.pointerType === "mouse" &&
+            event.button === 0 && (event.buttons & 1)) phase = 0
         if (phase === 0) {
             if (entry || event.button !== 0) return
             canvas.focus({preventScroll: true})
