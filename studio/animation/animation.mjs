@@ -95,7 +95,13 @@ async function startAnimation() {
     function switchView(target, position, prepared) {
         pause()
         if (solo < 0) sequenceAt=at
-        solo = target >= states().length ? -1 : target
+        // An older take may predate this clip. Its local tick has no
+        // meaning on the sequence we are returning to.
+        if (target >= states().length) {
+            target = -1
+            position = sequenceAt
+        }
+        solo = target
         preview = solo < 0 ? undefined : prepared ?? engine.preview(project(),solo)
         at = Math.min(position ?? (solo < 0 ? sequenceAt : 0),end())
         render()

@@ -205,6 +205,16 @@ def author(page):
     expect(loc("#timelineTitle")).to_have_text("Bow")
     expect(loc("#end")).to_have_text("/ 14")
     seek(page,7)
+    # The earlier project has no Bow. Its sequence cursor is independent
+    # of the local tick in the trial's new clip.
+    for leave, resume in [("#original","#trial"), ("#back","#redo")]:
+        loc(leave).click()
+        expect(loc("#timelineTitle")).to_have_text("Sequence")
+        expect(loc("#at")).to_have_value("41")
+        loc(resume).click()
+        expect(loc("#at")).to_have_value("41")
+        loc("#clips button").last.click()
+        seek(page,7)
     loc("#bone").select_option("2")
     loc("#edit-keys").click()
     options.locator("input").last.fill("34")
