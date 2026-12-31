@@ -210,6 +210,15 @@ def check_game(root, archive, old, new, name):
     expected.update({p: digest for p, digest in snapshot(fresh).items() if p.parts[0] in shared})
     bundle = Path("studio/bundle.mjs" if name == "windpost" else "vendor/studio/bundle.mjs")
     expected[bundle] = original[bundle]
+    if name == "windpost":
+        # Every other required function must survive, including post_explain.
+        contract = Path("vendor/webexport/wasm.blood")
+        current = (fresh / contract).read_bytes()
+        assert b" post_explain " in current
+        for symbol in (b" post_jump", b" post_reduce_jump"):
+            assert current.count(symbol) == 1
+            current = current.replace(symbol, b"")
+        expected[contract] = hashlib.sha256(current).digest()
     assert expected[Path("vendor/engine/clock.blood")] != original[Path("vendor/engine/clock.blood")]
     assert snapshot(trial) == expected
     upgrade(reject=b"Destination already exists")
@@ -217,6 +226,19 @@ def check_game(root, archive, old, new, name):
     os.environ["XDG_CACHE_HOME"] = str(root / f"{name}-new-cache")
     build(trial, name)
     assert play(trial, name, save=False) == result
+    if name == "windpost":
+        # The old workshop still needs post_explain. An incomplete bridge
+        # must not replace the last playable page, even after a fresh build.
+        page = trial / "target/windpost.html"
+        saved = page.read_bytes()
+        bridge = trial / "windpost/web/bridge.blood"
+        source_text = bridge.read_text()
+        assert source_text.count('@export("post_explain")') == 1
+        bridge.write_text(source_text.replace('@export("post_explain")', '@export("post_explain_next")'))
+        run(trial, "blood", "build", "postweb", "--target", "wasm32-unknown-unknown",
+            "--emit", "cdylib", "--release", "-o", "target/windpost.wasm")
+        error = run(trial, "blood", "run", "webexport.main", "--", "windpost", fails=True)
+        assert b"Missing Wasm function: post_explain" in error and page.read_bytes() == saved
     # Discard even a damaged trial. No restoring or rebuilding the old game.
     (trial / "workspace.blood").write_bytes(b"broken")
     shutil.rmtree(trial)
@@ -245,7 +267,10 @@ def main():
         output = run(root, "bash", HERE / "extract_038.sh", "wrong.tar.gz", "wrong", fails=True)
         assert b"Expected the published Framewake 0.38.0" in output
         for name in GAMES:
-            check_game(root, archive, old, new, name)
+            # Retain both build caches until rollback, then release them
+            # before qualifying the next template.
+            with tempfile.TemporaryDirectory(prefix=name + "-", dir=root) as scratch:
+                check_game(Path(scratch), archive, old, new, name)
 
 
 if __name__ == "__main__":

@@ -78,7 +78,16 @@ cmp "$tmp/expected" "$tmp/new/workspace.blood" || {
 
 # Preserve the dependency of the project's own 0.38 web/build.mjs.
 bundle=vendor/studio/bundle.mjs
-if [[ $3 == windpost ]]; then bundle=studio/bundle.mjs; fi
+if [[ $3 == windpost ]]; then
+    bundle=studio/bundle.mjs
+    # Keep the game's own bridge and JS. The 0.38 workshop never called
+    # the two new jump reports. Adjust only the trial's exporter contract.
+    contract=$tmp/new/vendor/webexport/wasm.blood
+    sed -i '/^        "windpost" => {$/,/^        }$/ {
+        s/ post_jump\>//g
+        s/ post_reduce_jump\>//g
+    }' "$contract"
+fi
 cp -- "$tmp/old/$bundle" "$tmp/new/$bundle"
 shared+=(workspace.blood)
 mkdir -m 700 "$tmp/game"

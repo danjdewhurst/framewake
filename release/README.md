@@ -607,9 +607,16 @@ clean old and new templates in private scratch space. It compares the
 original workspace and libraries with the old template before replacing
 `vendor` in the copy. It adds only `vendor/webexport` to the workspace.
 It keeps the old bundling helper for the project's existing Node.js build
-script. Fresh projects use the Blood exporter alone. For Windpost this also updates the top-level
-`studio` and `LICENSE`. It keeps game files, local tests, web sources,
-recordings and hidden files. It skips top-level `.git`, `.blood` and
+script. Fresh projects use the Blood exporter alone.
+
+For Windpost the helper also updates the top-level `studio` and `LICENSE`.
+It keeps the project's 0.38 browser interface. In the copy only, it
+removes `post_jump` and `post_reduce_jump` from the exporter's required
+Wasm functions. The old workshop does not provide jump reports. Fresh
+Windpost games still require both functions.
+
+The helper keeps game files, local tests, web sources, recordings and
+hidden files. It skips top-level `.git`, `.blood` and
 `target`. Save anything you want to bring over outside those paths.
 
 Use the actual project directory. The helper refuses a linked project

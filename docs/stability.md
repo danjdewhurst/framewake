@@ -103,6 +103,11 @@ reported measurements.
 
 ## Evidence so far
 
+The [31 December 2026 rehearsal](qualification-2026-12-31.md) records the
+checks on candidate `babfc8a`. Both profiles passed local verification.
+G6 still needs physical hardware. Public download verification for G7
+is also pending for this candidate.
+
 The [0.42.0 release checks](#repeat-the-0420-checks) passed for the full and
 2D builds at `7d11193`. Keep the [candidate check](../release/README.md#check-one-release-candidate)
 log with each new source revision and archive digest. A new candidate
