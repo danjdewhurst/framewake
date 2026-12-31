@@ -1,0 +1,139 @@
+namespace tideglass
+
+// Only the verification build links these host controls. The checks use
+// the public renderer directly, with no player or controls to hide errors.
+extern service TestDevice {
+    fn interrupt() = "tide_interrupt";
+    fn reset() = "tide_reset";
+    fn sample() = "tide_sample";
+}
+
+priv fn triangle(z: f64, normal: camera3d.Vec3, tag: i32) -> [f32;62] {
+    let words = [0.0f32;62]
+    for i in [0u64,5,10,15] { words[i] = 1.0 }
+    let corners = [v(-1.0,-1.0,z),v(3.0,-1.0,z),v(-1.0,3.0,z)]
+    for i in 0u64..3 {
+        let ok = geometry3d.write_vertex(mut words,32+i*10,corners[i],normal,v(0.5,0.25,0.125),tag)
+        assert ok
+    }
+    words
+}
+
+priv fn chart() -> effects3d.Effect {
+    let face = effects3d.Draw {
+        name: "Face", layout: .Stream
+        vertex: "in vec3 p; void main() { gl_Position = vec4(p,1.0); }"
+        fragment: "out vec4 pixel; void main() { pixel = vec4(1.0); }"
+        attributes: [effects3d.Attribute { name: "p", field: .Position }]
+    }
+    let display = face.clone()
+    display.fragment = "uniform sampler2D last; out vec4 pixel; void main() { pixel = texelFetch(last,ivec2(0),0); }"
+    display.uniforms.push(effects3d.Uniform { name: "last", binding: .Sample(.Colour(1)) })
+    effects3d.Effect { passes: [
+        effects3d.Pass { output: .Offscreen(2), draws: [face.clone()] },
+        effects3d.Pass { output: .Offscreen(2), draws: [move face] },
+        effects3d.Pass { output: .Screen, draws: [move display] }
+    ] }
+}
+
+priv fn recapture(r: effects3d.Renderer, words: [f32], step: str) needs { effects3d.GL } fails { effects3d.Error } {
+    let display = effects3d.Batch { geometry: .Stream(words) }
+    let .Err(problem) = try r.draw_after(2,[display]) else {
+        fail effects3d.Error { message: "Accepted stale views after $step" }
+    }
+    if !problem.message.contains("Capture the first 2") { fail problem }
+    let _ = r.capture_views(words,[effects3d.View {};2])?
+    let _ = r.draw_after(2,[display])?
+}
+
+priv fn lifetime() needs { effects3d.GL, TestDevice } fails { effects3d.Error } {
+    let size = effects3d.Size { width: 32, height: 32 }
+    let r = effects3d.Renderer.open(chart(),size)?
+    defer { let _ = r.close() }
+    let words = triangle(0.0,v(0.0,0.0,1.0),0)
+    let b = effects3d.Batch { geometry: .Stream(words) }
+    recapture(r,words,"open")?
+    // A rejected preflight and an unchanged size keep the old views.
+    if (try r.capture_views(words[..61],[effects3d.View {};2])) is .Ok(_) {
+        fail effects3d.Error { message: "Accepted a partial triangle" }
+    }
+    if (try r.draw_after(1,[b,b])) is .Ok(_) {
+        fail effects3d.Error { message: "Accepted the wrong capture count" }
+    }
+    let invalid = chart()
+    invalid.passes[0].output = .Screen
+    if (try r.replace(move invalid)) is .Ok(_) { fail effects3d.Error { message: "Accepted two screens" } }
+    r.resize(size)?
+    let _ = r.draw_after(2,[b])?
+    TestDevice.interrupt()
+    let .Err(problem) = try r.capture_views(words,[effects3d.View {};2]) else {
+        fail effects3d.Error { message: "Missed an interrupted capture" }
+    }
+    if !problem.message.contains("Pass 1 Face draw failed") { fail problem }
+    recapture(r,words,"an interrupted capture")?
+    r.resize(effects3d.Size { width: 24, height: 24 })?
+    recapture(r,words,"resize")?
+    r.replace(chart())?
+    recapture(r,words,"replacement")?
+    let _ = r.draw([b,b,b])?
+    TestDevice.sample()
+    recapture(r,words,"a full draw")?
+    r.lost()?
+    TestDevice.reset()
+    r.restore(size)?
+    recapture(r,words,"context restoration")?
+    TestDevice.sample()
+}
+
+@derive(Copy, Eq)
+priv enum Patch { Diffuse, Emissive, Sky, Hemisphere, Blend }
+
+// At the centre a polished white plane reflects a constant patch on +Z.
+// Empty captures expose the sky or the hemisphere through the same ray.
+priv fn patch(ambient: u32, mode: Patch) needs { effects3d.GL, TestDevice } fails { effects3d.Error } {
+    let zero = v(0.0,0.0,0.0)
+    let edge = if mode == .Blend { -0.5f64 } else { -2.0f64 }
+    let probes = lighting3d.Probes { first: .Some(lighting3d.Probe {
+        origin: zero, lo: v(edge,-2.0,-2.0), hi: v(2.0,2.0,2.0), fade: 1.0
+    }) }
+    let sky: Option<effects3d.Image> = .None
+    if mode != .Hemisphere {
+        sky = .Some(effects3d.Image { size: effects3d.Size { width: 3, height: 2 }, pixels: Vec.filled(24,255u8) })
+    }
+    let size = effects3d.Size { width: 32, height: 32 }
+    let e = lighting3d.Environment.open(.Standard,size,flat(),flat(),move sky,move probes)?
+    defer { let _ = e.close() }
+    let rig = lights()
+    rig.key.power = 0
+    rig.fill.power = 0
+    rig.ambient = ambient
+    rig.sky = 0x808080
+    rig.ground = rig.sky
+    rig.smooth = false
+    rig.film = false
+    rig.exposure = 100
+    rig.paint = lighting3d.Surface { colour: 0xffffff, metal: 100, rough: 5, normal: 0, strength: 0, emission: 0 }
+    let tag = if mode == .Emissive || mode == .Blend { 2i32 } else { 0i32 }
+    let wall = triangle(0.5,v(0.0,1.0,0.0),tag)
+    let empty = mode == .Sky || mode == .Hemisphere
+    let _ = e.capture(rig,wall[..if empty { 32u64 } else { 62u64 }])?
+    let mirror = triangle(-0.5,v(0.0,0.0,1.0),4)
+    let _ = e.draw(rig,mirror,zero,0,lighting3d.Weather { brightness: 150 })?
+    TestDevice.sample()
+}
+
+priv fn exercise() needs { effects3d.GL, TestDevice } fails { effects3d.Error } {
+    lifetime()?
+    for gain in [0u32,200] {
+        for mode in [Patch.Diffuse,Patch.Emissive,Patch.Sky,Patch.Hemisphere,Patch.Blend] { patch(gain,mode)? }
+    }
+}
+
+@export("tide_check")
+pub fn check_device(mut log: [u8]) -> bool needs { effects3d.GL, TestDevice } {
+    if (try exercise()) is .Err(problem) {
+        let _ = reject(problem.message,mut log)
+        return false
+    }
+    true
+}

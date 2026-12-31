@@ -168,6 +168,7 @@ export function webGL(gl, memory) {
             if (ni) gl.drawElements(gl.TRIANGLES,ni,gl.UNSIGNED_INT,0)
             else gl.drawArrays(gl.TRIANGLES,0,vertices)
         },
+        fwfx_redraw(vertices) { gl.drawArrays(gl.TRIANGLES,0,vertices) },
         fwfx_error() { return gl.getError() }
     }
     return {env, lost() { objects.clear(); locations.clear(); current = undefined }}

@@ -6,7 +6,10 @@ struct Target { size: Size, id: u32 = 0, colour: u32 = 0, depth: u32 = 0 }
 struct Bank {
     targets: Vec<Target> = []
     images: Vec<u32> = []
+    // Each linked program owns one VAO and its buffers. Passes index
+    // their first program here so matching views can share one owner.
     programs: Vec<Program> = []
+    first_program: Vec<u64> = []
 }
 
 priv fn Target.release(t: Target) needs { GL } {
@@ -59,6 +62,11 @@ priv fn build(e: Effect, extent: Size) -> Bank needs { GL } fails { Error } {
     let b = Bank {}
     errdefer b.release()
     for i in 0u64..e.passes.len() {
+        if i > 0 && i+1 < e.passes.len() && e.shared_view(i) {
+            b.first_program.push(0)
+            continue
+        }
+        b.first_program.push(b.programs.len())
         for draw in e.passes[i].draws {
             match try link(draw) {
                 .Ok(p) => b.programs.push(move p),
@@ -80,6 +88,7 @@ struct Session {
     bank: Bank
     size: Size
     lost: bool = false
+    captured: u64 = 0
 }
 
 /// Copies share the same lifetime. Closing one retires all copies.
@@ -121,6 +130,7 @@ pub fn Renderer.replace(r: Renderer, move e: Effect) needs { GL } fails { Error 
     s.bank.release()
     s.bank = move bank
     s.effect = move e
+    s.captured = 0
 }
 
 pub fn Renderer.resize(r: Renderer, size: Size) needs { GL } fails { Error } {
@@ -132,6 +142,7 @@ pub fn Renderer.resize(r: Renderer, size: Size) needs { GL } fails { Error } {
     let fresh = targets(s.effect,size)?
     for t in s.bank.targets { t.release() }
     s.bank.targets = move fresh
+    s.captured = 0
     s.size = size
 }
 
@@ -140,7 +151,36 @@ pub fn Renderer.draw(r: Renderer, batches: [Batch]) -> u64 needs { GL } fails { 
     let s = r.take()?
     defer std.hot.box_put(r.token,move s)
     s.ready()?
-    s.bank.draw(s.effect,batches)?
+    s.effect.check_frame(batches)?
+    s.captured = 0
+    s.bank.submit(s.effect,0,batches)?
+}
+
+/// Capture one stream from multiple viewpoints. Each prefix pass must
+/// have the same single draw. Its program, VAO and upload are shared.
+/// Failed preflight keeps the old capture. A driver error may overwrite
+/// a target, so subsequent draws must wait for a complete new capture.
+pub fn Renderer.capture_views(r: Renderer, words: [f32], views: [View]) -> u64 needs { GL } fails { Error } {
+    let s = r.take()?
+    defer std.hot.box_put(r.token,move s)
+    s.ready()?
+    s.effect.check_views(words,views)?
+    s.captured = 0
+    let bytes = s.bank.capture_views(s.effect,words,views)?
+    s.captured = views.len()
+    bytes
+}
+
+/// Supply batches just for the remaining passes. A count of zero gives a
+/// normal full draw. Never read an uninitialised or obsolete capture.
+pub fn Renderer.draw_after(r: Renderer, count: u64, batches: [Batch]) -> u64 needs { GL } fails { Error } {
+    if count == 0 { return r.draw(batches)? }
+    let s = r.take()?
+    defer std.hot.box_put(r.token,move s)
+    s.ready()?
+    if count != s.captured { fail Error { message: "Capture the first $count passes before drawing" } }
+    s.effect.check_frame(batches,count)?
+    s.bank.submit(s.effect,count,batches)?
 }
 
 /// Call after the old context has been lost. Never delete its names in
@@ -149,6 +189,7 @@ pub fn Renderer.lost(r: Renderer) fails { Error } {
     let s = r.take()?
     s.bank = Bank {}
     s.lost = true
+    s.captured = 0
     std.hot.box_put(r.token,move s)
 }
 

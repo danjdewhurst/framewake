@@ -137,3 +137,56 @@ test "validate limits on both input kinds before indexing the reflection table" 
     }
     assert rejected(e,"attributes")
 }
+
+test "fixed targets do not inherit the display aspect and reject invalid sizes" {
+    let display = Size { width: 639, height: 351 }
+    let square = Size { width: 64, height: 64 }
+    assert Output.Fixed(square).extent(display) == .Some(square)
+    let e = example()
+    for n in [0u32,16385,std.u32.MAX] {
+        e.passes[0].output = .Fixed(Size { width: 8, height: n })
+        assert rejected(e,"fixed dimensions")
+        assert e.passes[0].output.extent(display) is .None
+    }
+    e.passes[0].output = .Fixed(square)
+    e.validate()?
+}
+
+test "a retained prefix checks every remaining draw before presentation" {
+    let e = example()
+    let header = [0.0f32;32]
+    let b = Batch { geometry: .Stream(header) }
+    assert (try e.check_frame([b,b],1)) is .Err(_)
+    assert (try e.check_frame([],std.u64.MAX)) is .Err(_)
+    e.passes[1].draws[1] = scene("Extra","v","f")
+    assert (try e.check_frame([b],1)) is .Err(_)
+    e.check_frame([b,b],1)?
+}
+
+test "shared views require one identical stream draw and check the last view before capture" {
+    let d = scene("Camera","v","f")
+    d.uniforms.push(Uniform { name: "angle", binding: .Float })
+    let fixed = Output.Fixed(Size { width: 32, height: 32 })
+    let e = Effect { passes: [
+        Pass { output: fixed, draws: [d.clone()] },
+        Pass { output: fixed, draws: [d.clone()] },
+        Pass { output: .Screen, draws: [move d] }
+    ] }
+    e.validate()?
+    let words = [0.0f32;62]
+    let a = [Argument { name: "angle", value: .Float(0.25) }]
+    let b = [Argument { name: "angle", value: .Float(0.75) }]
+    let left = View { arguments: a }
+    let right = View { arguments: b }
+    e.check_views(words,[left,right])?
+    e.check_views(words[..32],[left])?
+    assert (try e.check_views(words,[])) is .Err(_)
+    assert (try e.check_views(words,[left,right,left])) is .Err(_)
+    assert (try e.check_views(words[..61],[left,right])) is .Err(_)
+    assert (try e.check_views(words,[left,View {}])) is .Err(_)
+    e.passes[1].draws[0].depth = false
+    assert (try e.check_views(words,[left,right])) is .Err(_)
+    e.passes[1].draws[0].depth = true
+    e.passes[1].draws.push(scene("Extra","v","f"))
+    assert (try e.check_views(words,[left,right])) is .Err(_)
+}

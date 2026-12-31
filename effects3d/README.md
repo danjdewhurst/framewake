@@ -135,6 +135,31 @@ testing defaults to on. All textures clamp to the edge and use nearest
 sampling. Images have tightly packed RGBA8 bytes, bottom row first.
 Drawable and image dimensions must be in 1…16384 and fit the device.
 
+## Reuse a captured view
+
+Use `.Fixed(effects3d.Size { width: 128, height: 128 })` for a target
+independent of the drawable aspect. Put static views first in the pass
+list. Give each of these passes an identical single stream draw. Supply
+one `effects3d.View { arguments }` per pass. Bind each viewpoint with
+named arguments. The stream header and triangles are common to all views.
+
+Call `r.capture_views(words,views)?` with at least one view. The renderer
+validates every argument before the first clear. It links a single
+program for matching views, uploads the vertices once and draws each
+target with its own arguments. Call `r.draw_after(views.len(),remaining)?`
+with just the remaining batches for each presentation. This leaves the
+captured targets untouched. Both calls return their submitted byte counts.
+The bundled GL adapters implement `fwfx_redraw(vertices)` with a
+non-indexed triangle draw from the bound vertex array. Custom adapters
+using this path must implement the same call without replacing its data.
+
+Repeat the capture when its inputs change. Repeat it after a successful
+replacement, size change, full draw or context restore. A missing capture
+or a different count fails before the first clear. A rejected batch keeps
+the previous capture. A driver error during capture can partially overwrite
+it, so the renderer requires a complete recapture. Prepare a second renderer
+if you need to keep the last good picture on any error.
+
 ## Replace, resize and recover
 
 - `r.replace(move candidate)` prepares the whole candidate before

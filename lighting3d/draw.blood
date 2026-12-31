@@ -22,6 +22,12 @@ priv fn offset(from: camera3d.Vec3, to: camera3d.Vec3, on: bool) -> [f32;4] {
 /// displayed tick. The effective Quality must match the live renderer.
 pub fn draw(r: effects3d.Renderer, q: Quality, rig: Rig, words: [f32],
             anchor: camera3d.Vec3, tick: u64) -> u64 needs { effects3d.GL } fails { effects3d.Error } {
+    render(r,q,rig,words,anchor,tick,.None)?
+}
+
+fn render(r: effects3d.Renderer, q: Quality, rig: Rig, words: [f32],
+          anchor: camera3d.Vec3, tick: u64, air: Option<Atmosphere>) -> u64
+        needs { effects3d.GL } fails { effects3d.Error } {
     if !rig.valid() || words.len() < geometry3d.HEADER {
         fail effects3d.Error { message: "Invalid light, finish or camera" }
     }
@@ -35,7 +41,12 @@ pub fn draw(r: effects3d.Renderer, q: Quality, rig: Rig, words: [f32],
     let eye = camera3d.vec(words[16].to_f64(),words[17].to_f64(),words[18].to_f64())
     let control = [rig.exposure.to_f32()/100.0,if rig.film { 1.0f32 } else { 0.0 },
                    if rig.smooth { 1.0f32 } else { 0.0 },rig.bloom.to_f32()/100.0]
+    let start = if air is .Some(_) { 0u64 } else { 3u64 }
+    let a = air ?? Atmosphere {}
     let args = [
+        effects3d.Argument { name: "fogTint", value: .Vector(a.fog) },
+        effects3d.Argument { name: "zones", value: .Vector(a.weights) },
+        effects3d.Argument { name: "skyControl", value: .Vector(a.sky) },
         effects3d.Argument { name: "projector", value: .Matrix(projector) },
         effects3d.Argument { name: "keyDelta", value: .Vector(offset(eye,key.eye(),rig.shadows)) },
         effects3d.Argument { name: "fillDelta", value: .Vector(offset(eye,fill.eye(),false)) },
@@ -51,13 +62,13 @@ pub fn draw(r: effects3d.Renderer, q: Quality, rig: Rig, words: [f32],
     ]
     let geometry = effects3d.Geometry.Stream(words)
     if q == .Direct {
-        return r.draw([effects3d.Batch { geometry, arguments: args }])?
+        return r.draw_after(a.faces,[effects3d.Batch { geometry, arguments: args[start..] }])?
     }
     // A header alone describes an empty stream. Keep targets ready for
     // interactive toggles without uploading or shading the disabled pass.
     let empty = effects3d.Geometry.Stream(words[..geometry3d.HEADER])
-    let depth = effects3d.Batch { geometry: if rig.shadows { geometry } else { empty }, arguments: args[..2] }
-    let lit = effects3d.Batch { geometry, arguments: args[..11] }
+    let depth = effects3d.Batch { geometry: if rig.shadows { geometry } else { empty }, arguments: args[3..5] }
+    let lit = effects3d.Batch { geometry, arguments: args[start..14] }
     // One clipped triangle covers the whole viewport without a diagonal seam.
     let tri = [0.0f32;62]
     tri[32] = -1.0
@@ -67,10 +78,10 @@ pub fn draw(r: effects3d.Renderer, q: Quality, rig: Rig, words: [f32],
     tri[52] = -1.0
     tri[53] = 3.0
     let screen = effects3d.Geometry.Stream(tri)
-    let display = effects3d.Batch { geometry: screen, arguments: args[11..] }
+    let display = effects3d.Batch { geometry: screen, arguments: args[14..] }
     if q == .High {
         let bright = effects3d.Batch { geometry: if rig.bloom > 0 { screen } else { empty } }
-        return r.draw([depth,lit,bright,display])?
+        return r.draw_after(a.faces,[depth,lit,bright,display])?
     }
-    r.draw([depth,lit,display])?
+    r.draw_after(a.faces,[depth,lit,display])?
 }

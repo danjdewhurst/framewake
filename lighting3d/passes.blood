@@ -17,7 +17,7 @@ priv fn shadow(q: Quality) -> effects3d.Pass {
     effects3d.Pass { output: .Offscreen(if q == .High { 1 } else { 2 }), draws: [move draw] }
 }
 
-priv fn surface(q: Quality) -> effects3d.Pass {
+priv fn surface(q: Quality, sky: bool, probes: Probes) -> effects3d.Pass {
     let offscreen = q != .Direct
     let code = if offscreen { "#define SHADOW\n" } else { TRANSFER.clone() }
     code.push(SURFACE)
@@ -28,20 +28,21 @@ priv fn surface(q: Quality) -> effects3d.Pass {
     }
     draw.uniforms.push(uniform("firstNormal",.Sample(.Image(0))))
     draw.uniforms.push(uniform("secondNormal",.Sample(.Image(1))))
-    if offscreen { draw.uniforms.push(uniform("shadowMap",.Sample(.Depth(0)))) }
+    if sky { add_sky(mut draw,probes) }
+    if offscreen { draw.uniforms.push(uniform("shadowMap",.Sample(.Depth(probes.faces())))) }
     else { draw.uniforms.push(uniform("control",.Vector)) }
     let output: effects3d.Output = if offscreen { .Offscreen(1) } else { .Screen }
     effects3d.Pass { output, draws: [move draw] }
 }
 
-priv fn filter(bright: bool, bloom: bool) -> effects3d.Pass {
+priv fn filter(bright: bool, bloom: bool, captures: u32) -> effects3d.Pass {
     let code = READER.clone()
-    let uniforms: Vec<effects3d.Uniform> = [uniform("image",.Sample(.Colour(1)))]
+    let uniforms: Vec<effects3d.Uniform> = [uniform("image",.Sample(.Colour(captures+1)))]
     if bright { code.push(BRIGHT) }
     else {
         if bloom {
             code.push("#define BLOOM\n")
-            uniforms.push(uniform("bright",.Sample(.Colour(2))))
+            uniforms.push(uniform("bright",.Sample(.Colour(captures+2))))
         }
         uniforms.push(uniform("control",.Vector))
         code.push(TRANSFER)
@@ -60,10 +61,19 @@ priv fn filter(bright: bool, bloom: bool) -> effects3d.Pass {
 /// The caller owns the normal images until passing them to this function.
 /// Only quality and image changes need another renderer descriptor.
 pub fn effect(q: Quality, move first: effects3d.Image, move second: effects3d.Image) -> effects3d.Effect {
+    graph(q,move first,move second,.None,Probes {})
+}
+
+fn graph(q: Quality, move first: effects3d.Image, move second: effects3d.Image,
+         move atlas: Option<effects3d.Image>, probes: Probes) -> effects3d.Effect {
     let passes: Vec<effects3d.Pass> = []
+    let images: Vec<effects3d.Image> = [move first, move second]
+    if move atlas is .Some(image) { images.push(move image) }
+    let count = probes.faces()
+    for _ in 0u32..count { passes.push(capture_face(if q == .High { 128 } else { 80 })) }
     if q != .Direct { passes.push(shadow(q)) }
-    passes.push(surface(q))
-    if q == .High { passes.push(filter(true,false)) }
-    if q != .Direct { passes.push(filter(false,q == .High)) }
-    effects3d.Effect { passes: move passes, images: [move first, move second] }
+    passes.push(surface(q,images.len() == 3,probes))
+    if q == .High { passes.push(filter(true,false,count)) }
+    if q != .Direct { passes.push(filter(false,q == .High,count)) }
+    effects3d.Effect { passes: move passes, images: move images }
 }

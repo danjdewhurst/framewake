@@ -1,0 +1,118 @@
+namespace tideglass
+
+const STATIC_WORDS: u64 = 32+36000*10
+const FRAME_WORDS: u64 = STATIC_WORDS+12000*10
+
+// Keep the capture stream at the world origin. Prepare all faces once
+// because a sideways probe and the key light both see behind the eye.
+fn stage(mut out: [f32]) -> Option<u64> {
+    let zero = v(0.0,0.0,0.0)
+    let w = geometry3d.Writer.new(out,32,zero,v(0.0,0.0,-1.0),0.06)?
+    for i in 0u64..32 { out[i] = 0.0 }
+    w.coverage = .AllFaces
+    harbour(mut w,mut out)
+    .Some(32+w.count()?*10)
+}
+
+priv fn normal(i: u64, j: u64) -> camera3d.Vec3 {
+    let a = i.to_f64()*PI/12.0
+    let b = (j.to_f64()/12.0-0.5)*PI
+    v(b.cos()*a.cos(),b.sin(),b.cos()*a.sin())
+}
+
+priv fn sphere(mut out: [f32], start: u64, at: camera3d.Vec3, radius: f64) -> Option<u64> {
+    let cursor = start
+    for j in 0u64..12 {
+        for i in 0u64..24 {
+            let a = normal(i,j)
+            let b = normal(i,j+1)
+            let c = normal(i+1,j+1)
+            let d = normal(i+1,j)
+            for n in [a,b,c,a,c,d] {
+                if !geometry3d.write_vertex(mut out,cursor,at.add(n.mul(radius)),n,v(1.0,1.0,1.0),4) {
+                    return .None
+                }
+                cursor += 10
+            }
+        }
+    }
+    .Some(cursor)
+}
+
+priv fn dock(mut w: geometry3d.Writer, mut out: [f32], dwell: u32) {
+    block(mut w,mut out,4.0,13.0/6.0,-25.0/6.0,2.0,1.0/3.0,10.0/3.0,BLUE)
+    block(mut w,mut out,4.0,0.82,-25.0/6.0,1.46,2.36,2.9,INK)
+    block(mut w,mut out,4.0,-0.25,-25.0/6.0,1.65,0.25,3.14,BRASS)
+    block(mut w,mut out,4.0,1.67,-2.71,1.32,0.31,0.068,BLUE)
+    for x in [3.37f64,4.63] {
+        block(mut w,mut out,x,0.63,-2.71,0.087,1.54,0.095,BRASS)
+        block(mut w,mut out,x,2.34,-25.0/6.0,0.051,0.021,3.25,BRASS)
+    }
+    // The eight windows follow the recorded consecutive docking ticks.
+    for i in 0u32..8 {
+        let x = 3.44+i.to_f64()*0.16
+        w.mat = if i < dwell { 2 } else { 0 }
+        block(mut w,mut out,x,1.67,-2.67,0.074,0.155,0.04,if i < dwell { JADE } else { BRASS })
+    }
+    w.mat = 2
+    block(mut w,mut out,4.0,2.26,-25.0/6.0,2.03,0.067,3.4,JADE)
+    w.mat = 0
+}
+
+priv fn flight(mut w: geometry3d.Writer, mut out: [f32], m: skyhook.Moment) {
+    // Rigid presentation offset for the entire recorded stage.
+    w.reset(v(-0.72,0.37,-12.7))
+    dock(mut w,mut out,m.dwell)
+    let height = m.lift.bounds.hi.y.to_f64()/36000.0
+    block(mut w,mut out,0.0,height-0.125,0.0,3.0,0.25,7.0/3.0,BLUE)
+    block(mut w,mut out,0.0,height-0.039,0.0,3.08,0.08,2.4,BRASS)
+    block(mut w,mut out,0.0,height+0.002,0.0,2.71,0.016,2.05,BLUE)
+    w.mat = 2
+    block(mut w,mut out,0.0,height-0.147,0.0,3.04,0.047,2.37,AMBER)
+    w.mat = 0
+    for x in [-1.42f64,1.42] {
+        block(mut w,mut out,x,3.0,-1.1,0.11,6.8,0.11,BRASS)
+    }
+    let lo = m.actor.bounds.lo
+    let x = (lo.x.to_f64()+6000.0)/36000.0
+    let y = lo.y.to_f64()/36000.0
+    let z = (lo.z.to_f64()+6000.0)/36000.0
+    for sign in [-1.0f64,1.0] {
+        block(mut w,mut out,x+sign*0.102,y+0.079,z,0.12,0.158,0.19,INK)
+        block(mut w,mut out,x+sign*0.19,y+0.24,z,0.086,0.194,0.157,0xc6460b)
+    }
+    block(mut w,mut out,x,y+0.27,z,0.31,0.26,0.26,0xb22d08)
+    block(mut w,mut out,x,y+0.21,z,0.33,0.047,0.28,INK)
+    block(mut w,mut out,x,y+0.34,z+0.133,0.18,0.055,0.034,0xfabe70)
+    block(mut w,mut out,x,y+0.54,z,0.37,0.26,0.37,0xf47d0e)
+    block(mut w,mut out,x,y+0.54,z+0.09,0.39,0.15,0.23,INK)
+    w.mat = 2
+    block(mut w,mut out,x,y+0.56,z+0.214,0.24,0.047,0.031,JADE)
+    hoop(mut w,mut out,v(4.0,3.0,-5.21),0.83,0.0,0.043,if m.status == .Docked { JADE } else { AMBER })
+}
+
+fn frame(scene: [f32], m: skyhook.Moment, mut out: [f32]) -> Option<u64> {
+    let camera = view(m.boundary)?
+    if scene.len() < 32 || scene.len() > out.len() || (scene.len()-32)%30 != 0 ||
+       !geometry3d.write_view(mut out,camera,geometry3d.Uniforms {}) { return .None }
+    let eye = camera.eye()
+    let cursor = 32u64
+    while cursor < scene.len() {
+        out[cursor] = (scene[cursor].to_f64()-eye.x).to_f32()
+        out[cursor+1] = (scene[cursor+1].to_f64()-eye.y).to_f32()
+        out[cursor+2] = (scene[cursor+2].to_f64()-eye.z).to_f32()
+        for j in 3u64..10 { out[cursor+j] = scene[cursor+j] }
+        cursor += 10
+    }
+    for p in [v(-1.0,-1.0,0.0),v(3.0,-1.0,0.0),v(-1.0,3.0,0.0)] {
+        if !geometry3d.write_vertex(mut out,cursor,p,v(0.0,1.0,0.0),v(0.0,0.0,0.0),1) { return .None }
+        cursor += 10
+    }
+    for p in globes() {
+        cursor = sphere(mut out,cursor,p.sub(eye),0.74)?
+    }
+    let w = geometry3d.Writer.for_camera(out,cursor,camera)?
+    w.coverage = .AllFaces
+    flight(mut w,mut out,m)
+    .Some(cursor+w.count()?*10)
+}

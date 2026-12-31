@@ -95,6 +95,9 @@ Keep the scene runnable without either host.
   lighting, picking and simulation on both hosts.
 - [Doorway](doorway/README.md) follows a runner past a wall, switches to
   an orthographic view and compares the camera and gameplay on both hosts.
+- [Tideglass](tideglass/README.md) follows the Skyhook recording from
+  a pier into an observatory. Compare the sky, fog and local reflections
+  at the same tick on Linux and offline WebGL 2.
 - [Instance measurements](instances/README.md) compare one draw per tile
   with one instanced draw. At one million triangles even the faster
   through-read medians exceeded 90 ms on these software renderers.

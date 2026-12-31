@@ -18,6 +18,7 @@ pub extern service GL {
     fn integer(location: i32, value: i32) = "fwfx_integer";
     fn sample(location: i32, unit: u32, texture: u32) = "fwfx_sample";
     fn draw(objects: [u32], vertices: u32, words: [f32], uv: [[f32;2]], tags: [u32], indices: [u32]) = "fwfx_draw";
+    fn redraw(vertices: u32) = "fwfx_redraw";
     fn error() -> u32 = "fwfx_error";
 }
 

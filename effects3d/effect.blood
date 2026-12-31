@@ -3,7 +3,7 @@ namespace effects3d
 /// Pass numbers are zero-based. Each offscreen pass owns a distinct
 /// RGBA8 and depth24 pair. A divisor of two halves both dimensions.
 @derive(Copy, Eq)
-pub enum Output { Screen, Offscreen(u32) }
+pub enum Output { Screen, Offscreen(u32), Fixed(Size) }
 
 @derive(Copy, Eq)
 pub struct Size { width: u32, height: u32 }
@@ -22,6 +22,7 @@ pub enum Layout { Stream, Mesh }
 @derive(Copy, Eq, Show)
 pub enum Field { Position, Normal, Colour, Custom, UV, Tag }
 
+@derive(Eq)
 pub struct Attribute { name: str, field: Field }
 
 /// Projection and Data bind the mat4 and four vec4s from a stream header.
@@ -29,8 +30,10 @@ pub struct Attribute { name: str, field: Field }
 @derive(Copy, Eq, Show)
 pub enum Binding { Float, Int, Vector, Matrix, Projection, Data, Sample(Texture) }
 
+@derive(Eq)
 pub struct Uniform { name: str, binding: Binding }
 
+@derive(Eq)
 pub struct Draw {
     name: str
     vertex: str
@@ -89,6 +92,7 @@ fn Size.area(size: Size) -> u64 { size.width.to_u64()*size.height.to_u64() }
 /// dimensions round down. Each attachment has at least one texel.
 pub fn Output.extent(output: Output, size: Size) -> Option<Size> {
     if !size.valid() { return .None }
+    if output is .Fixed(target) { return if target.valid() { .Some(target) } else { .None } }
     let .Offscreen(divisor) = output else { return .Some(size) }
     if divisor == 0 { return .None }
     .Some(Size { width: std.num.max(1u32,size.width/divisor), height: std.num.max(1u32,size.height/divisor) })
@@ -169,6 +173,9 @@ pub fn Effect.validate(e: Effect) fails { Error } {
         let p = e.passes[i]
         if (p.output == .Screen) != (i+1 == e.passes.len()) {
             fail Error { message: "Draw to the screen exactly once, in the last pass (check pass $i)" }
+        }
+        if p.output is .Fixed(target) {
+            if !target.valid() { fail Error { message: "Pass $i needs fixed dimensions in 1..16384" } }
         }
         if p.output == .Offscreen(0) || p.draws.is_empty() {
             fail Error { message: "Pass $i needs a positive scale divisor and at least one draw" }

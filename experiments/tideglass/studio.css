@@ -1,0 +1,88 @@
+:root {
+  color-scheme: dark;
+  --ink: #e9f2f5;
+  --quiet: #9fb1c2;
+  --line: #324354;
+  --aqua: #7ce0d0;
+  --amber: #ffc588;
+  --panel: #142332;
+  background: #0a141f;
+  color: var(--ink);
+  font: 15px/1.45 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+* { box-sizing: border-box }
+body, h1, h2 { margin: 0 }
+main { width: min(1104px, 94%); margin: clamp(16px, 4vh, 52px) auto }
+header, .steps, footer, .line, .status { display: flex; align-items: center; gap: 10px }
+header { gap: 15px; margin-bottom: 23px }
+header svg { color: var(--amber) }
+small, h2 { font: 600 12px/1.3 ui-monospace, monospace; letter-spacing: .14em }
+small { color: var(--aqua) }
+h1 { font-size: 34px; font-weight: 600; letter-spacing: -.04em; line-height: 1.15 }
+h2 { color: var(--amber); text-transform: uppercase; margin-bottom: 15px }
+.caption { margin-left: auto; color: var(--quiet); font-size: 15px }
+section { display: grid; grid-template-columns: minmax(0, 800px) minmax(260px, 1fr); gap: 17px }
+.stage, aside { background: var(--panel); border-radius: 15px; min-width: 0 }
+.stage { align-self: start; overflow: hidden }
+canvas { display: block; width: 100%; height: auto; background: #070c12 }
+aside { padding: 23px 21px; border: 1px solid #283b4e }
+.line { justify-content: space-between; min-height: 38px }
+.rule { height: 1px; background: var(--line); margin: 17px 0 22px }
+button, input, select, summary { cursor: pointer; accent-color: var(--aqua) }
+button, select {
+  background: #203344; color: var(--ink); font: inherit;
+  border: 1px solid #3e5466; min-height: 38px; padding: 5px 12px; border-radius: 8px;
+}
+:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px }
+button:hover:enabled, select:hover { border-color: var(--aqua); color: var(--aqua) }
+button:disabled, input:disabled { opacity: .44; cursor: default }
+input[type="checkbox"] { width: 20px; height: 20px; margin: 0 }
+input[type="range"] { width: 100%; margin: 0; height: 28px; display: block }
+#yaw { margin: -4px 0 7px }
+#source, #capture { width: 100% }
+#weights { display: grid; margin: 17px 0; gap: 10px }
+#weights div { display: grid; grid-template-columns: 65px 1fr 50px; align-items: center; gap: 7px; font-size: 14px }
+#weights output { text-align: right; color: var(--quiet) }
+meter { width: 100%; height: 14px }
+meter::-webkit-meter-bar { background: #081724; border: none }
+meter::-webkit-meter-optimum-value { background: var(--aqua) }
+#pier::-webkit-meter-optimum-value { background: var(--amber) }
+#sky::-webkit-meter-optimum-value { background: #aaa5f0 }
+#stats, footer { font-size: 13px; color: var(--quiet) }
+#stats { margin-top: 13px; text-align: center }
+.timeline { padding: 18px 20px 14px }
+.steps { gap: 7px; margin-bottom: 9px }
+.steps button { width: 44px; display: grid; place-content: center }
+.steps label { margin-left: 7px }
+#play, #retry { background: var(--aqua); color: #0b2027; font-weight: 650 }
+.steps span { color: var(--quiet) }
+#state { margin-left: auto; font-size: 14px }
+nav { display: flex; justify-content: space-between; flex-wrap: wrap; margin: 3px -6px 0 }
+nav button { border-color: transparent; background: transparent; color: var(--quiet); padding: 4px 7px; font-size: 14px }
+nav button[aria-current] { color: var(--aqua); background: #203c47 }
+.status { color: var(--amber); margin-top: 14px; overflow-wrap: anywhere }
+.status:has(#notice:empty) { display: none }
+footer { align-items: start; justify-content: space-between; margin-top: 20px }
+details { text-align: right }
+details[open] { width: 100% }
+footer:has(details[open]) { flex-wrap: wrap }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; font-size: 12px }
+@media (max-width: 940px) {
+  main { max-width: 800px }
+  section { grid-template-columns: 1fr }
+  aside { padding: 20px }
+  .line, button, select { min-height: 43px }
+}
+@media (max-width: 560px) {
+  .caption, #state { display: none }
+  main { width: calc(100% - 24px) }
+  header { margin: 0 0 15px 4px; gap: 11px }
+  h1 { font-size: 27px }
+  header svg { width: 42px }
+  .timeline { padding: 13px 12px 8px }
+  .steps label { margin-left: auto; font-size: 14px }
+  .steps button { width: 41px }
+  nav button { padding: 4px; font-size: 13px }
+  footer { flex-wrap: wrap }
+}

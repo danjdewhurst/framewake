@@ -1,0 +1,253 @@
+namespace tideglass
+
+// All colours passed to the geometry writer are linear RGB8. The reusable
+// lighting rig takes sRGB colours instead. Keep this scenery out of Skyhook.
+const BRASS: u32 = 0xb05618
+const BLUE: u32 = 0x0b202a
+const INK: u32 = 0x040811
+const AMBER: u32 = 0xff6614
+const JADE: u32 = 0x0dd6d6
+
+fn block(mut w: geometry3d.Writer, mut out: [f32], x: f64, y: f64, z: f64,
+         width: f64, height: f64, depth: f64, tint: u32) {
+    w.block(mut out,v(x,y,z),v(width,height,depth),tint)
+}
+
+// Two staggered silhouettes. Fan triangles preserve the broken outline
+// without a texture. The nearest outcrop carries a striped harbour light.
+priv fn ridge(mut w: geometry3d.Writer, mut out: [f32], x: f64, z: f64, radius: f64,
+              height: f64, tint: u32) {
+    let peak = v(x-radius*0.25,height,z)
+    let last = v(x+radius,-0.9,z)
+    for i in 1u64..11 {
+        let a = i.to_f64()*PI*0.2
+        let p = v(x+radius*a.cos(),-0.9,z+radius*0.72*a.sin())
+        let n = peak.sub(last).cross(p.sub(last)).unit()
+        w.quad(mut out,last,peak,p,p,n,geometry3d.rgb(tint).mul(0.8+0.2*a.cos()))
+        last = p
+    }
+}
+
+priv fn islands(mut w: geometry3d.Writer, mut out: [f32]) {
+    for i in 0u64..19 {
+        let k = i.to_f64()
+        let x = k*7.2-73.0
+        ridge(mut w,mut out,x,-46.0-7.0*(k*3.3).cos(),7.3+4.8*(k*0.9).sin(),
+              5.1+3.5*(k*3.7).cos(),0x442441)
+    }
+    for i in 0u64..12 {
+        let k = i.to_f64()
+        ridge(mut w,mut out,k*7.8-46.5,-28.0-4.5*k.cos(),5.4+2.8*(k*2.6).cos(),
+              2.0+1.9*(k*4.7).cos(),0x0f1930)
+    }
+    ridge(mut w,mut out,-16.2,-6.8,3.4,1.3,BLUE)
+    ridge(mut w,mut out,-12.9,-7.4,1.9,0.7,INK)
+    w.reset(v(-16.4,0.83,-6.8))
+    for j in 0u64..5 {
+        let k = j.to_f64()
+        let body = if j%2 == 1 { 0xb12c0c } else { 0xe0b479 }
+        block(mut w,mut out,0.0,0.43+k*0.86,0.0,1.36-k*0.11,0.86,1.36-k*0.11,body)
+    }
+    for j in 0u64..3 {
+        let k = j.to_f64()
+        block(mut w,mut out,0.0,0.45+1.72*k,0.68-k*0.11,0.21,0.34,0.055,INK)
+    }
+    block(mut w,mut out,0.0,4.34,0.0,1.64,0.23,1.64,BLUE)
+    block(mut w,mut out,0.0,4.12,0.0,1.23,0.15,1.23,BRASS)
+    for x in [-0.76f64,-0.38,0.0,0.38,0.76] {
+        block(mut w,mut out,x,4.67,0.77,0.038,0.48,0.038,INK)
+    }
+    block(mut w,mut out,0.0,4.89,0.77,1.56,0.048,0.048,INK)
+    w.mat = 2
+    block(mut w,mut out,0.0,4.96,0.0,0.91,1.0,0.91,0xffd471)
+    w.mat = 0
+    for side in [-1.0f64,1.0] {
+        for front in [-1.0f64,1.0] {
+            block(mut w,mut out,side*0.52,4.9,front*0.52,0.085,1.1,0.085,INK)
+        }
+    }
+    block(mut w,mut out,0.0,5.5,0.0,1.6,0.24,1.6,INK)
+    block(mut w,mut out,0.0,5.72,0.0,0.96,0.24,0.96,BRASS)
+    block(mut w,mut out,0.0,6.35,0.0,0.1,1.1,0.1,INK)
+    w.reset(v(0.0,0.0,0.0))
+    // A passing skiff and three gulls give the distant coast a scale.
+    block(mut w,mut out,-12.02,-0.68,-1.3,2.14,0.29,0.6,INK)
+    block(mut w,mut out,-12.02,-0.48,-1.3,2.24,0.11,0.67,BRASS)
+    block(mut w,mut out,-11.91,0.57,-1.3,0.054,2.24,0.054,INK)
+    let mast = v(-11.91,-0.31,-1.3)
+    for side in [-1.0f64,1.0] {
+        let tip = mast.add(v(0.0,if side < 0.0 { 1.86 } else { 1.3 },0.0))
+        let clew = mast.add(v(side*0.89,0.15,0.0))
+        w.quad(mut out,mast,clew,tip,tip,v(0.0,0.0,1.0),
+               geometry3d.rgb(if side < 0.0 { 0xffdf91 } else { 0xc24116 }))
+    }
+    for at in [v(-10.4,5.63,-4.7),v(-8.7,6.3,-5.42),v(-9.1,5.82,-6.9)] {
+        for side in [-1.0f64,1.0] {
+            let wing = at.add(v(0.31*side,0.19,-0.09))
+            w.beam(mut out,at,wing,0.051,INK)
+            w.beam(mut out,wing,wing.add(v(0.2*side,-0.055,0.07)),0.039,INK)
+        }
+    }
+    w.mat = 3
+    w.quad(mut out,v(-80.0,-0.8,-75.0),v(-80.0,-0.8,50.0),v(80.0,-0.8,50.0),
+           v(80.0,-0.8,-75.0),v(0.0,1.0,0.0),geometry3d.rgb(0xffffff))
+    w.mat = 0
+}
+
+// A hoop can sit in a vertical plane at any azimuth. The wide outside
+// band, fine concentric inlay and angled brass meridian catch different light.
+fn hoop(mut w: geometry3d.Writer, mut out: [f32], centre: camera3d.Vec3, radius: f64,
+        angle: f64, width: f64, colour: u32) {
+    let axis = v(angle.cos(),0.0,angle.sin()).mul(radius)
+    let last = centre.add(axis)
+    for i in 1u64..25 {
+        let t = i.to_f64()*PI/12.0
+        let p = centre.add(axis.mul(t.cos())).add(v(0.0,radius*t.sin(),0.0))
+        w.beam(mut out,last,p,width,colour)
+        last = p
+    }
+}
+
+priv fn deck(mut w: geometry3d.Writer, mut out: [f32]) {
+    block(mut w,mut out,-3.1,-0.41,6.5,10.2,0.74,13.0,INK)
+    for i in 0u64..26 {
+        let z = i.to_f64()*0.5+0.25
+        let tint = if i%3 == 1 { 0x512918 } else if i%4 == 0 { 0x2f1a15 } else { 0x3b201b }
+        block(mut w,mut out,-3.1,-0.043,z,10.2,0.085,0.475,tint)
+        for lane in [-6.28f64,-2.07] {
+            let x = lane+if i%2 == 0 { 0.35 } else { -0.35 }
+            w.quad(mut out,v(x-0.018,0.004,z-0.24),v(x-0.018,0.004,z+0.24),
+                   v(x+0.018,0.004,z+0.24),v(x+0.018,0.004,z-0.24),v(0.0,1.0,0.0),geometry3d.rgb(INK))
+        }
+    }
+    for x in [-7.75f64,-4.25,1.53] {
+        block(mut w,mut out,x,0.01,6.5,0.095,0.025,13.0,BRASS)
+    }
+    for i in 0u64..5 {
+        let z = 0.6+i.to_f64()*2.9
+        for x in [-8.04f64,1.85] {
+            block(mut w,mut out,x,0.33,z,0.28,1.85,0.28,BLUE)
+            block(mut w,mut out,x,1.23,z,0.32,0.13,0.32,BRASS)
+            w.mat = 2
+            block(mut w,mut out,x,1.11,z,0.29,0.12,0.29,AMBER)
+            w.mat = 0
+        }
+    }
+    for x in [-8.04f64,1.85] {
+        block(mut w,mut out,x,0.85,6.4,0.065,0.075,11.6,BRASS)
+        block(mut w,mut out,x,0.46,6.4,0.052,0.05,11.6,INK)
+    }
+}
+
+priv fn rib(mut w: geometry3d.Writer, mut out: [f32], z: f64, gate: bool) {
+    let width = if gate { 0.43 } else { 0.2 }
+    for side in [-1.0f64,1.0] {
+        let x = side*4.93
+        block(mut w,mut out,x,1.2,z,width,2.4,width,BRASS)
+        block(mut w,mut out,x,0.38,z,0.68,0.76,0.69,BLUE)
+        block(mut w,mut out,x,0.74,z,0.75,0.11,0.77,BRASS)
+        block(mut w,mut out,x,2.39,z,0.65,0.19,0.66,BRASS)
+        w.mat = 2
+        block(mut w,mut out,x-side*width*0.5,1.57,z,0.075,1.31,0.083,if gate { AMBER } else { JADE })
+        w.mat = 0
+    }
+    for i in 0u64..14 {
+        let a = i.to_f64()*PI/14.0
+        let b = a+PI/14.0
+        let start = v(4.93*a.cos(),2.4+4.93*a.sin(),z)
+        let end = v(4.93*b.cos(),2.4+4.93*b.sin(),z)
+        w.beam(mut out,start,end,width,BRASS)
+        if i%2 == 0 || gate {
+            let r = 4.93-width*0.52
+            w.mat = 2
+            w.beam(mut out,v(r*a.cos(),2.4+r*a.sin(),z),v(r*b.cos(),2.4+r*b.sin(),z),
+                   if gate { 0.075 } else { 0.043 },if gate { AMBER } else { JADE })
+            w.mat = 0
+        }
+    }
+}
+
+priv fn observatory(mut w: geometry3d.Writer, mut out: [f32]) {
+    block(mut w,mut out,0.0,-0.42,-9.0,11.2,0.78,18.0,BLUE)
+    w.mat = 3
+    block(mut w,mut out,0.0,-0.025,-9.0,8.8,0.05,18.0,BLUE)
+    w.mat = 0
+    // Flat inlays avoid narrow side faces that can cover a different
+    // pixel after either driver clips a long strip at the doorway.
+    let up = v(0.0,1.0,0.0)
+    let gold = geometry3d.rgb(BRASS)
+    for i in 0u64..13 {
+        let z = -1.5*i.to_f64()
+        w.quad(mut out,v(-4.4,0.012,z-0.031),v(-4.4,0.012,z+0.031),
+               v(4.4,0.012,z+0.031),v(4.4,0.012,z-0.031),up,gold)
+    }
+    for side in [-1.0f64,1.0] {
+        for distance in [1.51f64,3.04,4.38] {
+            let x = distance*side
+            for j in 0u64..6 {
+                let z = -3.0*j.to_f64()
+                w.quad(mut out,v(x-0.026,0.02,z-3.0),v(x-0.026,0.02,z),
+                       v(x+0.026,0.02,z),v(x+0.026,0.02,z-3.0),up,gold)
+            }
+        }
+        block(mut w,mut out,side*5.13,0.27,-9.0,1.36,0.62,18.0,BLUE)
+        block(mut w,mut out,side*4.6,0.61,-9.0,0.39,0.12,18.0,BRASS)
+        block(mut w,mut out,side*5.1,2.39,-9.0,0.47,0.33,18.1,BLUE)
+        for i in 0u64..6 {
+            let z = -1.5-i.to_f64()*3.0
+            w.mat = 2
+            block(mut w,mut out,side*4.4,0.26,z,0.04,0.085,2.68,AMBER)
+            w.mat = 0
+            block(mut w,mut out,side*5.11,1.43,z,0.19,1.74,1.0,BLUE)
+            block(mut w,mut out,side*5.0,1.47,z,0.1,1.75,0.11,BRASS)
+        }
+    }
+    for i in 0u64..14 {
+        let a = i.to_f64()*PI/14.0
+        let b = a+PI/14.0
+        let p = v(5.16*a.cos(),2.4+5.16*a.sin(),0.0)
+        let q = v(5.16*b.cos(),2.4+5.16*b.sin(),0.0)
+        let depth = v(0.0,0.0,-18.0)
+        let n = v(-(a+PI/28.0).cos(),-(a+PI/28.0).sin(),0.0)
+        w.quad(mut out,p,q,q.add(depth),p.add(depth),n,geometry3d.rgb(if i%2 == 0 { BLUE } else { INK }))
+        let r = v(5.1*a.cos(),2.4+5.1*a.sin(),0.0)
+        let tangent = v(-0.051*a.sin(),0.051*a.cos(),0.0)
+        for j in 0u64..6 {
+            let t = r.add(v(0.0,0.0,-3.0*j.to_f64()))
+            let u = t.sub(v(0.0,0.0,3.0))
+            w.quad(mut out,t.sub(tangent),t.add(tangent),u.add(tangent),u.sub(tangent),n,gold)
+        }
+    }
+    for i in 0u64..7 { rib(mut w,mut out,-3.0*i.to_f64(),i == 0 || i == 6) }
+    for z in [-2.0f64,-8.0,-14.0] {
+        block(mut w,mut out,0.0,6.65,z,0.062,1.28,0.062,BRASS)
+        hoop(mut w,mut out,v(0.0,5.17,z),0.86,0.0,0.11,BRASS)
+        w.mat = 2
+        hoop(mut w,mut out,v(0.0,5.17,z),0.71,0.0,0.07,AMBER)
+        block(mut w,mut out,0.0,5.17,z,0.14,0.76,0.14,0xffdaa4)
+        w.mat = 0
+    }
+}
+
+fn harbour(mut w: geometry3d.Writer, mut out: [f32]) {
+    islands(mut w,mut out)
+    deck(mut w,mut out)
+    observatory(mut w,mut out)
+    for point in globes() {
+        let x = point.x
+        let z = point.z
+        block(mut w,mut out,x,0.29,z,1.36,0.58,1.36,BLUE)
+        block(mut w,mut out,x,0.59,z,1.42,0.08,1.42,BRASS)
+        block(mut w,mut out,x,0.065,z,1.51,0.11,1.51,INK)
+        block(mut w,mut out,x,0.264,z+0.68,0.84,0.17,0.058,INK)
+        for j in 0u64..5 {
+            let k = (j.to_f64()-2.0)*0.142
+            block(mut w,mut out,x+k,0.264,z+0.714,0.046,if j == 2 { 0.13 } else { 0.068 },0.021,BRASS)
+        }
+        w.mat = 2
+        block(mut w,mut out,x,0.45,z,1.39,0.045,1.39,JADE)
+        w.mat = 0
+        hoop(mut w,mut out,point,0.92,-0.37,0.065,BRASS)
+        hoop(mut w,mut out,point,0.86,1.11,0.045,BRASS)
+    }
+}
