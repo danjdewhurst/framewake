@@ -22,6 +22,9 @@
 #profileDialog fieldset label {display: flex; align-items: center; min-height: 32px; gap: 9px; font-size: 13px; cursor: pointer; overflow-wrap: anywhere}
 #profileDialog fieldset label:has(:disabled) {color: var(--muted); cursor: default}
 #profileDialog fieldset input {width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--mint); cursor: inherit}
+#profileDialog .profileStart {display: grid; gap: 4px; margin-top: 5px; font-size: 12px; color: var(--soft)}
+#profileStart {color: var(--ink)}
+#profileStart:disabled {cursor: default; color: var(--muted); opacity: 1}
 #profileHelp {margin: 0 20px 16px; background: var(--well); border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px}
 #profileHelp code {display: block; margin-top: 6px; font: 12px/1.45 var(--mono); overflow-wrap: anywhere}
 #profileStatus.error {color: #ffad9a}

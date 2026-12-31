@@ -98,6 +98,12 @@ blood run webexport.main -- studio
 
 ![After · Studio packages a named HTML preset](../docs/profiles-presets-desktop-after.png)
 
+With both level sets selected, use **First game** to choose which opens
+first. Clearing a level set leaves the other game first. Select the
+same box again to restore the preset's choice. The saved `assets` list
+contains only the selected games, in play order. Linux and HTML use
+that same order.
+
 **Open project** loads settings from a JSON file. You can edit and save
 settings without a kit. A kit contains the project and the compiler
 products needed by the presets at preparation time. Opening one keeps

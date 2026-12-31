@@ -28,6 +28,46 @@ def attach(page, click, button, name, data):
     chooser.value.set_files({"name": name, "mimeType": "application/octet-stream", "buffer": data})
 
 
+def first_game(page, click, original, small):
+    first = page.get_by_role("combobox", name="First game", exact=True)
+    select = page.locator("#profileSelect")
+    mote = page.get_by_role("checkbox", name="Mote", exact=True)
+    crossing = page.get_by_role("checkbox", name="Crossing", exact=True)
+    expect(first).to_have_value("mote")
+    mote.press("Space")
+    expect(first).to_have_value("crossing")
+    expect(first).to_be_disabled()
+    select.select_option(label="window")
+    expect(first).to_have_value("crossing")
+    select.select_option(label="pocket")
+    mote.press("Space")
+    expect(first).to_have_value("mote")
+    assert json.loads(download(page, click, "profileSave", "project.json")) == original
+
+    first.press("ArrowDown")
+    expect(first).to_have_value("crossing")
+    crossing.uncheck()
+    expect(first).to_have_value("mote")
+    mote.uncheck()
+    expect(first).to_have_value("")
+    expect(first).to_be_disabled()
+    click("profileSave")
+    expect(page.locator("#profileStatus")).to_contain_text("Select at least one asset set")
+    mote.check()
+    crossing.check()
+    expect(first).to_have_value("crossing")
+    project = download(page, click, "profileSave", "project.json")
+    assert json.loads(project)["presets"][2]["assets"] == ["crossing", "mote"]
+    attach(page, click, "profileLoad", "project.json", project)
+    expect(page.locator("#profileName")).to_have_value("check")
+    expect(first).to_have_value("mote")
+    select.select_option(label="pocket")
+    expect(first).to_have_value("crossing")
+    html = None if small else download(page, click, "profileExport", "pocket.html")
+    first.select_option("mote")
+    return project, html
+
+
 def studio(page, click, out, capture, small):
     page.goto((out / "framewake.html").as_uri())
     expect(page.locator("#tick")).to_have_value("38")
@@ -51,6 +91,7 @@ def studio(page, click, out, capture, small):
             continue
         file = name + (".html" if preset["target"] == "html" else ".tar")
         assert download(page, click, "profileExport", file) == (out / file).read_bytes()
+    reordered = first_game(page, click, original, small)
     status = page.locator("#profileStatus")
     attach(page, click, "profileImport", "damaged.fwkit", b"FWPK")
     expect(status).to_contain_text("complete version 1")
@@ -97,19 +138,25 @@ def studio(page, click, out, capture, small):
     page.keyboard.press("Escape")
     expect(page.locator("#profileDialog")).to_be_hidden()
     expect(page.locator("#tick")).to_have_value("38")
-    return edited, html
+    return edited, html, reordered
 
 
-def compare_edit(page, out, project, html):
+def compare_edit(page, out, project, html, preset="single"):
     with TemporaryDirectory(dir=out) as work:
         source = Path(work) / "project.json"
-        target = Path(work) / "single.html"
+        target = Path(work) / (preset + ".html")
         source.write_bytes(project)
         env = dict(os.environ, BLOOD_OFFLINE="1", BLOOD_WASM_LD=shutil.which("wasm-ld"))
-        subprocess.run([out / "parcel", "build", source, "single", target],
+        subprocess.run([out / "parcel", "build", source, preset, target],
                        cwd=ROOT, env=env, check=True, timeout=180, stdout=subprocess.DEVNULL)
         assert html == target.read_bytes()
         page.goto(target.as_uri())
+        if preset == "pocket":
+            expect(page.locator("#active")).to_have_text("crossing-1.fwlb")
+            expect(page.locator("#games [aria-pressed=true]")).to_have_text("Crossing")
+            page.get_by_role("button", name="Mote", exact=True).click()
+            expect(page.locator("#active")).to_have_text("mote-1.fwlb")
+            return
         expect(page.locator("#active")).to_have_text("mote-1.fwlb")
         expect(page.locator("#games button")).to_have_count(1)
         for selector in ["#take", "#trace", "#pad"]:
@@ -477,8 +524,9 @@ def main():
                     path = args.captures / f"profiles-{name}-{size}-after.png"
                     page.screenshot(path=path, full_page=full, animations="disabled")
 
-            edited, html = studio(page, click, out, capture, touch)
+            edited, html, reordered = studio(page, click, out, capture, touch)
             if not touch:
+                compare_edit(page, out, *reordered, preset="pocket")
                 compare_edit(page, out, edited, html)
             player(page, click, out, capture, touch)
             assert not errors, errors

@@ -3,6 +3,7 @@
 function setupProfiles(player, beginOpen) {
     const dialog = el("profileDialog"), file = el("profileFile"), picker = el("profileSelect")
     const target = el("profileTarget"), name = el("profileName"), budget = el("profileBudget")
+    const first = el("profileStart"), preferred = new WeakMap()
     const output = el("profileExport"), save = el("profileSave"), status = el("profileStatus")
     const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", {fatal: true})
     const empty = new Uint8Array(), projectLimit = 65536, kitLimit = 32 * 1024 * 1024
@@ -44,6 +45,13 @@ function setupProfiles(player, beginOpen) {
         el("profileKit").textContent = kit.length ? "Local build kit · " + (kit.length / 1048576).toFixed(1) + " MiB" : "Project settings only"
         output.textContent = target.value === "html" ? "Export HTML" : "Export TAR"
     }
+    function showFirst(p) {
+        // Remember the choice per preset while its level set is unchecked.
+        // Only included games belong in the saved project, in play order.
+        if (!preferred.has(p)) preferred.set(p, p.assets[0])
+        first.value = p.assets[0] ?? ""
+        first.disabled = p.assets.length < 2
+    }
     function render() {
         const p = project.presets[index]
         el("profileTitle").textContent = project.title
@@ -52,6 +60,7 @@ function setupProfiles(player, beginOpen) {
         name.value = p.name
         target.value = p.target
         budget.value = p.budget
+        showFirst(p)
         el("profileSymbols").checked = p.symbols
         const notices = el("profileNotices")
         notices.replaceChildren()
@@ -88,12 +97,17 @@ function setupProfiles(player, beginOpen) {
         } else if (input === name) {
             p.name = name.value
             picker.options[index].textContent = p.name
+        } else if (input === first) {
+            preferred.set(p, first.value)
+            p.assets = [first.value, ...p.assets.filter(game => game !== first.value)]
         } else if (input === budget) p.budget = budget.valueAsNumber
         else if (input === el("profileSymbols")) p.symbols = input.checked
         else if (input.name) {
             const items = p[input.name]
-            if (input.checked) items.push(input.value)
-            else p[input.name] = items.filter(value => value !== input.value)
+            if (!input.checked) p[input.name] = items.filter(value => value !== input.value)
+            else if (input.name === "assets" && preferred.get(p) === input.value) items.unshift(input.value)
+            else items.push(input.value)
+            if (input.name === "assets") showFirst(p)
         }
         change()
     }
