@@ -244,25 +244,35 @@ It checks the exact licence documents, archive contents, bundle headers,
 checksums, Linux symbols and both native players with one and two workers.
 It compares all 316 recorded positions and level IDs with the embedded
 reference. The SDL test device checks submitted pixels for travel, live
-input, queued cancellation and focus loss. It compares steady and burst
-timing across a door. The [Blood tests](../doors/bundle_tests.blood)
+input, queued cancellation, focus loss and redraws during a load. It
+compares steady and burst timing across a door, then checks resume and
+takeover after a paused interval. The [Blood tests](../doors/bundle_tests.blood)
 also compare state, fields, ordered facts, checkpoints and every RGBA
 frame, including at all six transitions. They reject an activation
 after staging when the recorded destination disagrees.
 
 [The Chrome check](play_test.py) opens only local files with networking
-disabled. It compares Studio downloads with the CLI, edits and reopens
-a project, rebuilds the edit at the terminal, checks failed loads and
-retries, and compares both smoke traces with native playback. It also
-tests a first frame timestamp before Play, time owed at a door, arrow
-key repeats and a direction held by keyboard and touch together. The two
-scripts accept `--captures DIRECTORY` to save synthetic images.
+disabled. It compares Studio downloads with the CLI, including a saved
+project that starts with Crossing. It delays worker replies across
+cancelled resets and game switches, checks failed loads and retries,
+and compares both smoke traces with native playback. It checks keyboard,
+pointer and assistive clicks against the resulting positions. Both
+hosts test a 100 ms interval with a pause after the first tick.
+The two scripts accept `--captures DIRECTORY` to save synthetic images.
+
+The menu captures compare Studio at `d5ead6c8` with the preset build.
+The preset and game switch captures compare the earlier preset build
+at `dda04dc3` with the fixes at the same viewport sizes. The phone
+game switch captures include the full scrolling page.
 
 | View | Before | After |
 | --- | --- | --- |
 | Studio export menu, 1366 × 830 | [Before](../docs/profiles-menu-desktop-before.png) | [After](../docs/profiles-menu-desktop-after.png) |
 | Studio export menu, 390 × 844 | [Before](../docs/profiles-menu-phone-before.png) | [After](../docs/profiles-menu-phone-after.png) |
-| Presets on a phone | New | [After](../docs/profiles-presets-phone-after.png) |
+| First game, 1366 × 830 | [Before](../docs/profiles-presets-desktop-before.png) | [After](../docs/profiles-presets-desktop-after.png) |
+| First game, 390 × 844 | [Before](../docs/profiles-presets-phone-before.png) | [After](../docs/profiles-presets-phone-after.png) |
+| Switching games, 1366 × 830 | [Before](../docs/profiles-opening-desktop-before.png) | [After](../docs/profiles-opening-desktop-after.png) |
+| Switching games, 390 × 844 | [Before](../docs/profiles-opening-phone-before.png) | [After](../docs/profiles-opening-phone-after.png) |
 | Pending level on a phone | New | [After](../docs/profiles-player-phone-after.png) |
 | Live controls | New | [Portrait](../docs/profiles-controls-phone-after.png) · [Landscape](../docs/profiles-controls-landscape-after.png) |
 
@@ -274,6 +284,12 @@ the 1,200-tick live limit of each game. Linear memory at restarts 32
 and 1,200 matched at 1,638,400 bytes for Mote and 2,097,152 bytes for
 Crossing. These figures include Wasm runtime memory. They exclude the
 browser, JavaScript and workers.
+
+The packaged player also handled 32 resets cancelled in one browser
+task. With a test worker that held all replies, each cancellation
+stopped its worker before returning. Wasm linear memory was the same
+after resets 16 and 32. A separate test delayed real worker replies
+to check that cancellation kept the previous frame and trace.
 
 The [release measurement](cli/measure.blood) compares embedded replay
 with the exported route using both level files already in memory. Each
@@ -291,15 +307,23 @@ thread after warmup. Both paths reported zero managed buffer copies.
 
 | Complete trip | Embedded | External | Added time | Managed allocations |
 | --- | ---: | ---: | ---: | ---: |
-| Mote, 137 ticks | 62.061 µs | 83.447 µs | 21.386 µs | 33 → 36 |
-| Crossing, 177 ticks | 179.362 µs | 205.622 µs | 26.260 µs | 56 → 59 |
+| Mote, 137 ticks | 59.599 µs | 78.161 µs | 18.562 µs | 33 → 36 |
+| Crossing, 177 ticks | 169.431 µs | 190.794 µs | 21.363 µs | 56 → 59 |
 
-Against the original checkout at `e6bad316`, the Studio HTML grew from
-1,994,732 to 2,260,974 bytes. It instantiates the packer only when needed.
-The standalone Crossing HTML stayed byte-identical at 599,233 bytes.
-In offline headless Chrome 159 at 1366 × 830, the median time from
-navigation to the first animation frame that read 38 from the
-boundary control was 90.2 ms
-before and 85.9 ms after. Eleven alternating fresh pages per version
-followed two warmups each. The ranges overlapped, so this run gives no
-evidence of a startup speedup. No physical display or GPU was tested.
+The same external trips at `dda04dc3` took 80.078 µs and 191.246 µs
+respectively. The ranges overlapped and the allocation counts matched.
+
+On the same guest, offline headless Chrome 159 at 1366 × 830 measured
+from navigation to the first animation frame that read 38 from Studio's
+boundary control. Each version had two warmups and 12 fresh pages.
+Each of the six possible launch orders ran twice.
+
+| Studio build | HTML bytes | Median | Range |
+| --- | ---: | ---: | ---: |
+| Before presets, `d5ead6c8` | 2,474,646 | 75.95 ms | 69.1–82.2 ms |
+| Earlier presets, `dda04dc3` | 2,740,888 | 78.80 ms | 72.5–80.1 ms |
+| Explicit first game, `4f02c3a5` | 2,742,171 | 76.45 ms | 71.4–81.0 ms |
+
+The startup ranges overlapped. Studio instantiates the packer only
+when needed. The standalone Crossing HTML matched `d5ead6c8` byte for
+byte at 599,233 bytes. No physical display or GPU was tested.
