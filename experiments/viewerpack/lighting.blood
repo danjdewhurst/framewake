@@ -1,0 +1,22 @@
+namespace viewerpack
+
+priv fn lighting(here: str, work: str, compiler: str) needs { std.sys.Fs } fails { Problem } {
+    let template = read("$here/index.html")?
+    for marker in ["@@SCRIPT@@","@@LICENSE@@","@@STYLE@@"] {
+        if !template.contains(marker) { fail Problem { message: "missing lighting marker $marker" } }
+    }
+    let bytes = bounded("$work/relight.wasm",16777216)?
+    if !wasm_sections(bytes.view_of()) { fail Problem { message: "invalid lighting module" } }
+    let credits = notices(here,"",compiler)?
+    let code = std.bytes.Bytes.new()
+    code.push_str("const wasmData=\"")
+    code.push_str(std.enc.base64_str(bytes.view_of(),.Standard))
+    code.push_str("\"\n")
+    module(mut code,read("$here/../../effects3d/gl.mjs")?)
+    module(mut code,read("$here/studio.mjs")?)
+    let html = template.replace("@@STYLE@@",read("$here/studio.css")?)
+        .replace("@@SCRIPT@@",checked_script(mut code)?)
+        .replace("@@LICENSE@@",escape(credits))
+    write("$work/bin/lighting.html",html,0o666)?
+    write("$work/bin/NOTICES.txt",credits,0o666)?
+}

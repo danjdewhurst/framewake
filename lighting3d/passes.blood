@@ -1,0 +1,69 @@
+namespace lighting3d
+
+priv fn uniform(name: str, binding: effects3d.Binding) -> effects3d.Uniform {
+    effects3d.Uniform { name: name.clone(), binding }
+}
+
+priv fn shadow(q: Quality) -> effects3d.Pass {
+    let draw = effects3d.Draw {
+        layout: .Stream, name: "Key shadow"
+        vertex: SHADOW_VERTEX.clone(), fragment: SHADOW_FRAGMENT.clone()
+        attributes: [
+            effects3d.Attribute { name: "point", field: .Position },
+            effects3d.Attribute { name: "tag", field: .Custom }
+        ]
+        uniforms: [uniform("projector",.Matrix), uniform("keyDelta",.Vector)]
+    }
+    effects3d.Pass { output: .Offscreen(if q == .High { 1 } else { 2 }), draws: [move draw] }
+}
+
+priv fn surface(q: Quality) -> effects3d.Pass {
+    let offscreen = q != .Direct
+    let code = if offscreen { "#define SHADOW\n" } else { TRANSFER.clone() }
+    code.push(SURFACE)
+    let draw = effects3d.scene("Lighting", LIT_VERTEX.clone(), move code)
+    draw.uniforms.push(uniform("projector",.Matrix))
+    for name in ["keyDelta","fillDelta","keyLight","fillLight","ground","sky","deck","paint","deckMap","paintMap"] {
+        draw.uniforms.push(uniform(name,.Vector))
+    }
+    draw.uniforms.push(uniform("firstNormal",.Sample(.Image(0))))
+    draw.uniforms.push(uniform("secondNormal",.Sample(.Image(1))))
+    if offscreen { draw.uniforms.push(uniform("shadowMap",.Sample(.Depth(0)))) }
+    else { draw.uniforms.push(uniform("control",.Vector)) }
+    let output: effects3d.Output = if offscreen { .Offscreen(1) } else { .Screen }
+    effects3d.Pass { output, draws: [move draw] }
+}
+
+priv fn filter(bright: bool, bloom: bool) -> effects3d.Pass {
+    let code = READER.clone()
+    let uniforms: Vec<effects3d.Uniform> = [uniform("image",.Sample(.Colour(1)))]
+    if bright { code.push(BRIGHT) }
+    else {
+        if bloom {
+            code.push("#define BLOOM\n")
+            uniforms.push(uniform("bright",.Sample(.Colour(2))))
+        }
+        uniforms.push(uniform("control",.Vector))
+        code.push(TRANSFER)
+        code.push(FINISH)
+    }
+    let draw = effects3d.Draw {
+        name: if bright { "Bright regions" } else { "Display" }
+        layout: .Stream, depth: false, vertex: TRIANGLE.clone(), fragment: move code
+        attributes: [effects3d.Attribute { name: "corner", field: .Position }]
+        uniforms: move uniforms
+    }
+    let output: effects3d.Output = if bright { .Offscreen(4) } else { .Screen }
+    effects3d.Pass { output, draws: [move draw] }
+}
+
+/// The caller owns the normal images until passing them to this function.
+/// Only quality and image changes need another renderer descriptor.
+pub fn effect(q: Quality, move first: effects3d.Image, move second: effects3d.Image) -> effects3d.Effect {
+    let passes: Vec<effects3d.Pass> = []
+    if q != .Direct { passes.push(shadow(q)) }
+    passes.push(surface(q))
+    if q == .High { passes.push(filter(true,false)) }
+    if q != .Direct { passes.push(filter(false,q == .High)) }
+    effects3d.Effect { passes: move passes, images: [move first, move second] }
+}

@@ -7,6 +7,9 @@ pub fn rgb(c: u32) -> camera3d.Vec3 {
 
 pub const STRIDE: u64 = 10
 
+@derive(Copy, Eq)
+pub enum Coverage { Camera, AllFaces }
+
 // The caller owns the buffer. Keep one cursor across the whole frame so
 // an overflow can never turn a complete draw into a successful partial one.
 pub struct Writer {
@@ -21,6 +24,8 @@ pub struct Writer {
     priv base: camera3d.Vec3
     priv axis: camera3d.Vec3
     mat: i32 = 0
+    // A second view, such as a lamp, can see faces behind the camera.
+    coverage: Coverage = .Camera
 }
 
 pub fn Writer.new(out: [f32], start: u64, eye: camera3d.Vec3,
@@ -138,11 +143,11 @@ pub fn Writer.solid(mut p: Writer, mut out: [f32], centre: camera3d.Vec3, x: cam
     // Project the half-extents on the view axis before writing any vertices.
     let depth = p.forward.dot(relative)
     let reach = (p.forward.dot(x).abs()+p.forward.dot(y).abs()+p.forward.dot(z).abs())*0.5
-    if depth+reach < p.near { return }
+    if p.coverage == .Camera && depth+reach < p.near { return }
     // Each axis joins two opposite faces of a closed, opaque box.
     // The face farther from the eye is hidden unless clipping exposes
     // the interior. Keep all six within a millimetre of the near plane.
-    let full = depth-reach <= p.near+0.001
+    let full = p.coverage == .AllFaces || depth-reach <= p.near+0.001
     let ray = if p.parallel { p.forward } else { relative }
     let dx = ray.dot(x)
     let dy = ray.dot(y)

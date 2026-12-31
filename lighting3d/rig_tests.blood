@@ -1,0 +1,43 @@
+namespace lighting3d
+
+test "the moving key repeats after 240 ticks independent of presentation order" {
+    let lamp = Lamp { yaw: -15, elevation: 40, distance: 60, colour: 0xffaabb, power: 260 }
+    let at = camera3d.vec(0.0, 0.0, 0.0)
+    let .Some(a) = lamp.place(at, 13, 60) else { assert false; return }
+    let .Some(b) = lamp.place(at, 253, 60) else { assert false; return }
+    let .Some(c) = lamp.place(at, 60, 60) else { assert false; return }
+    assert a.eye().x == b.eye().x && c.eye().x != b.eye().x
+    assert lamp.place(at, 0, 181) is .None
+    lamp.distance = 0
+    assert lamp.place(at, 0, 0) is .None
+}
+
+test "a vertical spot stays finite at the closest and farthest settings" {
+    let at = camera3d.vec(-16.5,2.0,0.0)
+    let lamp = Lamp { yaw: -180, elevation: 90, distance: 10, colour: 0xffffff, power: 2000 }
+    let .Some(over) = lamp.place(at,60,180) else { assert false; return }
+    assert over.matrix_f32() is .Some(_)
+    lamp.distance = 300
+    lamp.yaw = 180
+    lamp.elevation = -85
+    assert lamp.place(at,180,180) is .Some(_)
+    lamp.distance = 301
+    assert lamp.place(at,180,180) is .None
+    lamp.distance = 20
+    lamp.power = 2001
+    assert lamp.place(at,0,0) is .None
+}
+
+test "sRGB colour conversion is independent of lamp intensity" {
+    let rgb = colour(0xff8000,105.0)
+    assert rgb[0] == 1.0 && rgb[1] > 0.215 && rgb[1] < 0.216 && rgb[2] == 0.0
+    assert rgb[3] == 105.0
+    let s = Surface { colour: 14, metal: 100, rough: 5, normal: 1, strength: 0, emission: 800 }
+    assert s.valid()
+    assert map(s) == [1.0f32,0.05,1.0,0.0]
+    s.normal = 3
+    assert !s.valid()
+    s.normal = 0
+    s.strength = 201
+    assert !s.valid()
+}

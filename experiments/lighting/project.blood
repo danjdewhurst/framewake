@@ -1,0 +1,79 @@
+namespace relight
+
+// X and Z are offsets on the first moving platform, in centimetres.
+// Keep trial scenery outside collision state and the game's recording.
+@derive(Copy, Eq, std.Json)
+struct Crate { x: i32, z: i32, height: u32, cast: bool, show: bool }
+
+@derive(Eq, std.Json)
+struct Project {
+    format: u32 = 1
+    game: u32
+    rig: lighting3d.Rig
+    left: Crate
+    right: Crate
+}
+
+priv fn Crate.valid(c: Crate) -> bool {
+    c.x >= -300 && c.x <= 300 && c.z >= -250 && c.z <= 250 && c.height >= 20 && c.height <= 240
+}
+
+fn Project.decode(game: u32, bytes: [u8]) -> Option<Project> {
+    if bytes.len() == 0 || bytes.len() > 4096 { return .None }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return .None }
+    let .Ok(p) = try std.json.decode<Project>(text) else { return .None }
+    if p.format != 1 || game > 1 || p.game != game || !p.rig.valid() ||
+       !p.left.valid() || !p.right.valid() || std.json.encode(p) != text.trim() { return .None }
+    .Some(move p)
+}
+
+fn defaults(game: u32) -> Option<Project> {
+    if game > 1 { return .None }
+    let yard = game == 0
+    let deck = lighting3d.Surface {
+        colour: if yard { 0x637d86 } else { 0xca7b38 }, metal: 48, rough: 45
+        normal: 1, strength: 70, emission: 0
+    }
+    let paint = lighting3d.Surface {
+        colour: if yard { 0xf29e46 } else { 0x14ac9d }, metal: 12, rough: 32
+        normal: 2, strength: 36, emission: 4
+    }
+    let key = lighting3d.Lamp {
+        yaw: if yard { 135 } else { -92 }, elevation: 52, distance: if yard { 68 } else { 42 }
+        colour: if yard { 0xffcf8c } else { 0xffe1b6 }, power: if yard { 240 } else { 109 }
+    }
+    let fill = lighting3d.Lamp {
+        yaw: -42, elevation: 31, distance: if yard { 55 } else { 36 }
+        colour: if yard { 0x65c1ff } else { 0x80baff }, power: if yard { 60 } else { 40 }
+    }
+    let rig = lighting3d.Rig {
+        deck, paint, key, fill, sky: if yard { 0x7097c4 } else { 0x6dadda }
+        ground: if yard { 0x211c38 } else { 0x293b52 }, ambient: 85
+        swing: 54, shadows: true, smooth: true, exposure: 100, bloom: 30, film: true, quality: .High
+    }
+    .Some(Project { game, rig: move rig
+        left: Crate { x: if yard { -148 } else { -82 }, z: if yard { -87 } else { -41 },
+                      height: if yard { 114 } else { 68 }, cast: true, show: true }
+        right: Crate { x: if yard { 134 } else { 85 }, z: if yard { -115 } else { -48 },
+                       height: if yard { 60 } else { 45 }, cast: true, show: true }
+    })
+}
+
+// Tangent-space normals for repeatable enamel seams and a ribbed finish.
+// The same byte values feed the native and web textures.
+fn normals(ribs: bool) -> effects3d.Image {
+    let pixels: Vec<u8> = Vec.with_capacity(64*64*4)
+    for y in 0u64..64 {
+        for x in 0u64..64 {
+            let a = if ribs { (x+y)%16 } else { x%32 }
+            let b = if ribs { a } else { y%32 }
+            for i in [a,b] {
+                let value = if i == 0 { 60u8 } else if i == 1 { 196 } else { 128 }
+                pixels.push(value)
+            }
+            pixels.push(235)
+            pixels.push(255)
+        }
+    }
+    effects3d.Image { size: effects3d.Size { width: 64, height: 64 }, pixels: move pixels }
+}
