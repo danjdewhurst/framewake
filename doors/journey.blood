@@ -14,6 +14,8 @@ priv enum Stage { Opening(scenes.Runtime<Part>), Running(Game) }
 pub struct Journey {
     priv recording: recording.Run
     priv stage: Stage
+    priv changes: Vec<u64>
+    priv next_change: u64 = 0
     priv budget: u64
     priv manual: bool = false
 }
@@ -25,13 +27,20 @@ pub fn Journey.new(game: u32, owner: u64, bytes: [u8], budget: u64) -> Option<Jo
     let run = recording.Run.decode(bytes, limits(duration(game)))?
     let expected = recording.Header { version: version(game), run: 1, interval: INTERVAL }
     if run.header() != expected || run.seeds().len() != 0 || run.end() != duration(game) { return .None }
+    // Index the transition ticks while validating the bounded recording.
+    // Looking ahead during play must not rescan every intervening input.
+    let changes: Vec<u64> = []
     for i in 0u64..=run.end() {
         let b = run.at(i)?
+        if i > 0 && b.inputs.len() != 1 {
+            if b.inputs.len() != 3 { return .None }
+            changes.push(i-1)
+        }
         if b.at.version != expected.version || b.at.run != 1 || !b.observed.coverage.fields ||
             !b.observed.coverage.events { return .None }
     }
     let r = scenes.Runtime.new<Part>(game.to_u64(), owner)?
-    .Some(Journey { recording: move run, stage: .Opening(move r), budget })
+    .Some(Journey { recording: move run, stage: .Opening(move r), changes: move changes, budget })
 }
 
 pub fn Journey.boundary(j: Journey) -> u64 {
@@ -84,18 +93,12 @@ priv fn upcoming(j: Journey, lookahead: u64) -> Option<scenes.Request> {
         return .Some(scenes.Request { kind: .Open, tick: 0, scene: asset(game, 1) })
     }
     if j.manual { return .None }
-    let at = g.state.tick
-    let last = std.num.min(j.recording.end(), at+std.num.min(lookahead, LIMIT)+1)
-    for i in at..last {
-        let inputs = j.recording.at(i+1)?.inputs
-        if inputs.len() != 1 {
-            if inputs.len() != 3 { return .None }
-            let q = request(g.state, inputs[0], i)?
-            if command(q) != inputs { return .None }
-            return .Some(q)
-        }
-    }
-    .None
+    let tick = j.changes.get_cloned(j.next_change)?
+    if tick < g.state.tick || tick-g.state.tick > lookahead { return .None }
+    let inputs = j.recording.at(tick+1)?.inputs
+    let q = request(g.state, inputs[0], tick)?
+    if command(q) != inputs { return .None }
+    .Some(q)
 }
 
 pub fn Journey.needs_level(j: Journey) -> bool { upcoming(j, 0) is .Some }
@@ -212,6 +215,7 @@ pub fn Journey.activate(mut j: Journey, d: Delivery) -> bool {
         .Running(g) => {
             let ok = if j.manual { apply(mut g, 2, command(q), false, .Some(d.handle), { _ => true }) }
                      else { replay_one(mut g, j.recording, .Some(d.handle)) }
+            if ok && !j.manual { j.next_change += 1 }
             j.stage = .Running(move g)
             ok
         }
