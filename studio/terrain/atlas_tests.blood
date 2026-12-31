@@ -68,8 +68,11 @@ test "slice at capacity and refuse any batch beyond the last slot" {
     let .Some(e) = Editor.example(true) else { assert false; return }
     let .Some(png) = draw.encode_png(93,1,Vec.filled(93,0x01020304u32)) else { assert false; return }
     assert e.slice(png,1,1,false) is .None && e.atlas().frame(128) is .Some
+    assert put(mut e,1,128,[cell(23,11)]) is .None
     let before = e.save()
     assert e.slice(png,1,1,false) == .Some(.Sheet) && e.save() == before
+    let .Some(reloaded) = Editor.open(before) else { assert false; return }
+    assert variant(reloaded,cell(23,11)) == 128 && e.png() == reloaded.png()
 }
 
 test "a pivot and collider move in lockstep on the physical layer and share one family edit" {

@@ -132,3 +132,21 @@ test "the example agrees with the engine's tile sweep across every seam and land
         assert s.jumped == c.jumped && s.grace == c.grace && s.pending == c.pending
     }
 }
+
+test "the last live tick can be kept, reloaded and replayed even off the map" {
+    let .Some(e) = Editor.example(true) else { assert false; return }
+    let before = e.save()
+    assert e.apply(.Play) is .None
+    for _ in 0u64..MAX_TICKS { assert e.step(2) }
+    let end = e.sample()
+    assert end.tick == MAX_TICKS && end.x >= WIDTH && end.y >= HEIGHT
+    assert !e.step(2) && e.sample() == end
+    assert e.apply(.Keep) is .None && e.inputs().len() == MAX_TICKS
+    let full = e.save()
+    assert e.apply(.Tape { inputs: [] }) == .Some(.Invalid)
+    assert e.apply(.Tape { inputs: Vec.filled(MAX_TICKS+1,2u8) }) == .Some(.Invalid)
+    assert e.save() == full && e.apply(.Undo) is .None && e.save() == before
+    let .Some(copy) = Editor.open(full) else { assert false; return }
+    assert copy.apply(.Seek { tick: MAX_TICKS }) is .None
+    assert copy.sample() == (Sample { mode: .Replay, ..end }) && copy.png(true) is .Some
+}
