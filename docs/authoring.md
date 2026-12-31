@@ -45,6 +45,8 @@ JSON
 "$out/wake" studio edit "$out/pond.fwrn" "$out/turn.json" "$out/turn.fwtrial"
 "$out/wake" studio compare "$out/turn.fwtrial"
 "$out/wake" studio explain "$out/turn.fwtrial" 71 trial
+"$out/wake" studio explain "$out/turn.fwtrial" 72 trial
+"$out/wake" studio explain "$out/turn.fwtrial" 73 trial
 "$out/wake" studio export "$out/turn.fwtrial" 72 "$out/lantern"
 cmp "$out/pond.fwrn" "$out/lantern/original.fwrn"
 ```
@@ -52,8 +54,11 @@ cmp "$out/pond.fwrn" "$out/lantern/original.fwrn"
 Tick 71 normally moves the spirit right. Lantern 2 lights exactly at
 the eight-pixel limit. Replacing the whole input with Left moves the
 spirit to X 164 instead of 168 at boundary 72. The squared distance
-rises from 64 to 144. The lantern stays dark. Fields differ at 53 of
-125 shared boundaries. Open `turn.fwtrial` in Studio to see both flights.
+rises from 64 to 144. Lantern 2 stays dark at boundaries 72 and 73.
+Tick 73 lights it at boundary 74, two ticks later than Original.
+Check `decision.lamps[1].lit_this_step` in each explanation. Fields differ
+at 53 of 125 shared boundaries. Open `turn.fwtrial` in Studio to see
+both flights.
 
 ### Remove jump grace in Crossing
 

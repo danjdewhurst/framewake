@@ -57,14 +57,24 @@ test "studio-mote | Use wake studio to change a Mote input and export lantern ev
         assert wake.studio(["record", "mote", "/pond.fwrn"]).status == 0
         let original = std.sys.Fs.read("/pond.fwrn")?
         let before = wake.studio(["explain", "/pond.fwrn", "71"])
-        assert before.status == 0 && before.json.contains("\"lit_this_step\":true")
-        // Replace Right with Left on tick 71. The trial misses Lantern 2.
+        let step = std.json.Cursor.new(before.json).field("data")?.field("explanation")?
+        // Lamp IDs start at zero. Lantern 2 first lights at boundary 72.
+        assert step.field("boundary")?.as_u64()? == 72
+        assert step.field("decision")?.field("lamps")?.index(1)?.field("lit_this_step")?.as_bool()?
+        // Replace Right with Left on tick 71. This delays the light by two ticks.
         std.sys.write_text("/turn.json", r#"{"version":1,"target":{"game":1,"build":1,"schema":2,"content":1},
             "boundary":71,"change":{"Input":{"mask":1}}}"#)?
         assert wake.studio(["edit", "/pond.fwrn", "/turn.json", "/turn.fwtrial"]).status == 0
         let result = wake.studio(["compare", "/turn.fwtrial"])
         let summary = std.json.Cursor.new(result.json).field("data")?.field("summary")?
         assert summary.field("observed")?.field("fields")?.field("first")?.as_u64()? == 72
+        for tick in 71u64..=73 {
+            let reply = wake.studio(["explain", "/turn.fwtrial", "$tick", "trial"])
+            let after = std.json.Cursor.new(reply.json).field("data")?.field("explanation")?
+            let lamp = after.field("decision")?.field("lamps")?.index(1)?
+            assert after.field("boundary")?.as_u64()? == tick+1
+            assert lamp.field("lit_this_step")?.as_bool()? == (tick == 73)
+        }
         assert wake.studio(["export", "/turn.fwtrial", "72", "/evidence"]).status == 0
         assert std.sys.Fs.read("/evidence/original.fwrn")? == original
         assert std.sys.Fs.read("/pond.fwrn")? == original
