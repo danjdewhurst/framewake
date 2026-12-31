@@ -19,6 +19,9 @@ Pause on a field change or event, try an edit and save both recordings.
 [Run the same investigation from a terminal](authoring.md#investigate-a-studio-game-project)
 and export the recordings, decisions and frames.
 
+[Paint a layered map in Studio Terrain](../studio/TERRAIN.md). Slice a sheet,
+pack a sprite atlas and check the runner's landing on a one-way bridge.
+
 [Animate a character and branch across a hit](../studio/ANIMATION.md),
 [direct a replay clip](../studio/EDITOR.md#direct-a-replay),
 [report a problem](authoring.md#review-a-studio-problem-report),

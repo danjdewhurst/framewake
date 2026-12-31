@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<title>Terrain · Framewake Studio</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="cube" viewBox="0 0 32 32"><path d="m2 9 13-7 13 7-13 7z" fill="#ffafa0"/><path d="m2 11 12 6.5v13L2 24z" fill="#ff7969"/><path d="m28 11-12 6.5v13L28 24z" fill="#dd534f"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v2M3 6v12a2 2 0 0 0 2 2h14l3-9H6l-3 8"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M4 14v6h16v-6M12 3v12m-5-5 5 5 5-5"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+    <symbol id="undoIcon" viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M3 11h11q7 0 7 8"/></symbol>
+    <symbol id="playIcon" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 4a1 1 0 0 1 1.5-.87l14 8a1 1 0 0 1 0 1.74l-14 8A1 1 0 0 1 6 20Z"/></symbol>
+    <symbol id="pauseIcon" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+    <symbol id="stepIcon" viewBox="0 0 24 24"><path d="M5 5l10 7-10 7zM19 5v14"/></symbol>
+    <symbol id="stopIcon" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="hiddenEye" viewBox="0 0 24 24"><path d="M3 3l18 18M2 12q1-2 4-5M10 5q7-2 12 7l-3 4m-3 2Q8 22 2 12"/></symbol>
+    <symbol id="layersIcon" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 5 2c-1 1-2 1-2 3m0 3h.01"/></symbol>
+    <symbol id="replayIcon" viewBox="0 0 24 24"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 .6 6"/></symbol>
+    <symbol id="brush" viewBox="0 0 24 24"><path d="M9 14 18.5 3.5a2 2 0 0 1 3 3L11 16M9 14C3 12 6 19 2 20q10 2 9-4z"/></symbol>
+    <symbol id="fill" viewBox="0 0 24 24"><path d="m2 12 8-8 8 8-8 8zm4-10 6 6M4 13h12M20 14q-5 7 0 7t0-7Z"/></symbol>
+    <symbol id="erase" viewBox="0 0 24 24"><path d="M2 15 14 3l7 7-10 10H7zm5-5 7 7m-4 3h12"/></symbol>
+    <symbol id="pick" viewBox="0 0 24 24"><path d="m9 6 9 9M13 9l5-6a2 2 0 0 1 3 3l-6 5m-4-3-8 8v5h5l8-8"/></symbol>
+    <symbol id="spawn" viewBox="0 0 24 24"><path d="M5 22V3l14 5-14 6"/></symbol>
+    <symbol id="gridIcon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></symbol>
+    <symbol id="collisionIcon" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><rect x="7" y="7" width="10" height="10" rx="1"/></symbol>
+    <symbol id="edit" viewBox="0 0 24 24"><path d="M4 15 16 3l5 5L9 20l-6 1zm9-9 5 5"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+    <symbol id="atlasIcon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+    <symbol id="zoomIcon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5M7 10h6m-3-3v6"/></symbol>
+    <symbol id="hand" viewBox="0 0 24 24"><path d="M6 13V5q2-3 3 0v6-8q2-2 3 0v8-7q2-2 3 0v7-4q3-2 3 1v8q-1 6-7 6-3 0-5-4l-4-5q0-3 4 0Z"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h18m-8-8 8 8-8 8"/></symbol>
+</svg>
+<header>
+    <div class="wrap bar">
+        <div class="brand"><svg aria-hidden="true"><use href="#cube"/></svg>Framewake</div>
+        <span class="divider"></span><h1>Terrain</h1>
+        <div class="space"></div>
+        <button class="flat" id="new" aria-label="New level" title="New level"><svg><use href="#plus"/></svg><span>New</span></button>
+        <button class="flat" id="open" aria-label="Open level" title="Open a .fwterrain file"><svg><use href="#folder"/></svg><span>Open</span></button>
+        <input type="file" id="file" accept=".fwterrain" hidden>
+        <button class="primary" id="save" aria-label="Save level" title="Download level (Ctrl S)"><svg><use href="#download"/></svg><span>Save level</span></button>
+        <button class="flat icon" id="help" aria-label="Help and shortcuts" title="Help and shortcuts (?)"><svg><use href="#question"/></svg></button>
+    </div>
+</header>
+<main class="wrap">
+    <div id="work">
+        <div class="bar heading">
+            <h2 id="title">Sundown Pass</h2>
+            <span id="dirty" hidden title="Edited since opening. Check your download before leaving." aria-label="Unsaved edits"></span>
+            <span class="dim size">24 × 12 tiles</span>
+            <div class="space"></div>
+            <button id="grid" class="flat" aria-pressed="false" title="Show grid (G)"><svg><use href="#gridIcon"/></svg>Grid</button>
+            <button id="collisions" class="flat" aria-pressed="false" title="Show collision shapes (C)"><svg><use href="#collisionIcon"/></svg>Collisions</button>
+        </div>
+        <div id="tools" class="bar">
+            <div role="group" class="bar" aria-label="Edit terrain" id="brushes">
+                <button class="flat" data-tool="Paint" title="Paint (B)"><svg><use href="#brush"/></svg>Paint</button>
+                <button class="flat" data-tool="Fill" title="Flood fill (F)"><svg><use href="#fill"/></svg>Fill</button>
+                <button class="flat" data-tool="Erase" title="Erase (E)"><svg><use href="#erase"/></svg>Erase</button>
+                <button class="flat" data-tool="Pick" title="Pick a tile (I)"><svg><use href="#pick"/></svg>Pick</button>
+                <button class="flat" data-tool="Start" title="Place player start (S)"><svg><use href="#spawn"/></svg>Start</button>
+            </div>
+            <div class="space"></div>
+            <button id="undo" class="icon flat" aria-label="Undo" title="Undo (Ctrl Z)"><svg><use href="#undoIcon"/></svg></button>
+            <button id="redo" class="icon flat" aria-label="Redo" title="Redo (Ctrl Shift Z)"><svg class="flip"><use href="#undoIcon"/></svg></button>
+        </div>
+        <div id="stage">
+            <div id="viewport">
+                <div id="world">
+                    <canvas id="scene" width="384" height="192" tabindex="0" aria-label="Terrain map. Use arrow keys to move and Enter to apply the tool."></canvas>
+                    <div id="lines" aria-hidden="true" hidden></div>
+                    <div id="cursor" aria-hidden="true" hidden></div>
+                </div>
+            </div>
+            <div class="bar" id="caption">
+                <span id="active">Ground</span><span id="position" class="mono">16 px</span>
+                <span id="hint"></span>
+                <div class="space"></div>
+                <button class="flat" id="pan" aria-pressed="false" title="Pan the zoomed view" hidden><svg><use href="#hand"/></svg>Pan</button>
+                <button class="flat" id="zoom" aria-pressed="false" title="Zoom in or fit the map"><svg><use href="#zoomIcon"/></svg><span>Zoom</span></button>
+            </div>
+        </div>
+        <div id="legend" class="bar" hidden><span class="solid"></span>Solid<span class="ledge"></span>One-way<span class="body"></span>Runner</div>
+        <section id="run" aria-label="Play and replay">
+            <div class="bar" id="transport">
+                <button id="play" class="primary" title="Play or pause (P)"><svg><use href="#playIcon"/></svg><span>Play</span></button>
+                <button id="replay" title="Replay saved inputs (R)"><svg><use href="#replayIcon"/></svg>Replay</button>
+                <button id="stop" hidden title="Discard run (Esc)"><svg><use href="#stopIcon"/></svg>Stop</button>
+                <button id="keep" hidden title="Replace the level's saved inputs"><svg><use href="#download"/></svg>Keep run</button>
+                <div class="bar" id="scrub">
+                    <button class="icon flat" id="previous" aria-label="Previous replay tick" title="Previous replay tick"><svg class="flip"><use href="#stepIcon"/></svg></button>
+                    <input type="range" id="timeline" min="0" max="161" value="0" aria-label="Saved run boundary">
+                    <button class="icon flat" id="next" aria-label="Next tick" title="Next tick"><svg><use href="#stepIcon"/></svg></button>
+                    <span class="mono" id="tick"></span>
+                </div>
+            </div>
+            <div class="bar readout"><span id="runText"></span><span class="space"></span><span class="mono" id="pose"></span></div>
+            <div class="bar" id="pad" role="group" aria-label="Play controls" hidden>
+                <button data-mask="1" aria-label="Move left"><svg class="flip"><use href="#arrow"/></svg></button>
+                <button data-mask="2" aria-label="Move right"><svg><use href="#arrow"/></svg></button>
+                <button data-mask="4">Jump</button>
+            </div>
+        </section>
+    </div>
+    <aside>
+        <section id="palette">
+            <div class="bar panelTitle"><h2><svg><use href="#atlasIcon"/></svg>Tiles</h2><div class="space"></div>
+                <button class="flat link" id="openAtlas">Sprite atlas <svg><use href="#arrow"/></svg></button>
+            </div>
+            <div id="tiles" role="group" aria-label="Tile palette"></div>
+            <div class="bar" id="selection">
+                <div><strong id="spriteName"></strong><p id="spriteInfo"></p></div>
+                <div class="space"></div>
+                <button id="editSprite" class="flat" title="Edit pivot and collision"><svg><use href="#edit"/></svg>Edit</button>
+            </div>
+            <button id="import" class="wide"><svg><use href="#plus"/></svg>Slice a sheet</button>
+        </section>
+        <section id="stack">
+            <div class="bar panelTitle"><h2><svg><use href="#layersIcon"/></svg>Layers</h2></div>
+            <div id="layers"></div>
+            <p>Only Ground affects movement.</p>
+        </section>
+        <p id="capacity"></p>
+    </aside>
+</main>
+<p id="message" role="status" hidden></p>
+<dialog id="newDialog" aria-labelledby="newTitle">
+    <div class="bar"><h2 id="newTitle">New level</h2><div class="space"></div><button class="icon flat" data-close aria-label="Close"><svg><use href="#close"/></svg></button></div>
+    <p>Clear all three layers and keep the current sprites, start and recorded inputs. Undo restores the map.</p>
+    <button id="clear" class="wide"><svg><use href="#erase"/></svg>Clear layers and keep atlas</button>
+    <p>Or replace this level and its history with the built-in tiles. Download any changes you want to keep first.</p>
+    <div class="bar"><button id="example">Sundown Pass</button><button id="blank" class="primary">Blank map</button></div>
+</dialog>
+<dialog id="atlas" aria-labelledby="atlasTitle">
+    <div class="bar modalTitle"><h2 id="atlasTitle">Sprite atlas</h2><span id="atlasSize" class="mono"></span>
+        <div class="space"></div><button class="icon flat" data-close aria-label="Close atlas"><svg><use href="#close"/></svg></button></div>
+    <div class="atlasLayout">
+        <div id="packing">
+            <div class="bar"><label for="width">Width</label><input type="number" min="32" max="512" id="width" aria-label="Atlas width">
+                <span>px</span><button id="pack">Repack</button></div>
+            <div class="checker" id="packedView">
+                <div id="packedWrap"><canvas id="packed" aria-label="Packed sprite sheet"></canvas><div id="packedCursor"></div></div>
+            </div>
+            <div class="bar" id="exports">
+                <button id="addSheet"><svg><use href="#plus"/></svg>Slice a sheet</button><div class="space"></div>
+                <button id="png" aria-label="Download atlas PNG"><svg><use href="#download"/></svg>PNG</button>
+                <button id="json" aria-label="Download atlas JSON"><svg><use href="#download"/></svg>JSON</button>
+            </div>
+            <p id="packingNote"></p>
+        </div>
+        <form id="properties">
+            <div class="bar"><label for="frame">Sprite</label><div class="space"></div>
+                <button type="button" class="flat link" id="sheetPng" title="Download the selected art">
+                    <svg><use href="#download"/></svg><span></span>
+                </button>
+            </div>
+            <select id="frame"></select>
+            <div class="bar modes">
+                <button type="button" class="flat" id="pivot" aria-pressed="true">Pivot</button>
+                <button type="button" class="flat" id="shape" aria-pressed="false">Collision</button>
+            </div>
+            <div id="spriteStage" class="checker">
+                <div id="spriteWrap"><canvas id="sprite" aria-label="Sprite preview"></canvas><div id="bounds"></div><div id="anchor"></div></div>
+            </div>
+            <p id="propertyHelp"></p>
+            <div class="pair"><label>Pivot X<input type="number" name="pivot_x" min="0" required></label>
+                <label>Pivot Y<input type="number" name="pivot_y" min="0" required></label></div>
+            <label for="kind">Collision</label>
+            <select id="kind" name="kind"><option value="Clear">Passable</option><option value="Solid">Solid box</option><option value="OneWay">One-way top</option></select>
+            <div class="pair" id="boxFields">
+                <label>X<input type="number" name="x" min="0" required></label>
+                <label>Y<input type="number" name="y" min="0" required></label>
+                <label>Width<input type="number" name="width" min="1" required></label>
+                <label>Height<input type="number" name="height" min="1" required></label>
+            </div>
+            <p id="familyNote" hidden>All 16 connected tiles share these settings.</p>
+            <button class="primary wide" id="apply">Apply sprite</button>
+        </form>
+    </div>
+    <p role="status" class="notice"></p>
+</dialog>
+<dialog id="sliceDialog" aria-labelledby="sheetTitle">
+    <div class="bar"><h2 id="sheetTitle">Slice a sheet</h2><div class="space"></div><button class="icon flat" data-close aria-label="Close sheet"><svg><use href="#close"/></svg></button></div>
+    <p>Choose a non-interlaced RGB8 or RGBA8 PNG up to 1 MiB. Each frame must fit a 32 × 32 box. Use a tight grid without gutters.</p>
+    <input id="sheetFile" type="file" aria-label="PNG sheet" accept="image/png">
+    <div class="pair">
+        <label>Frame width<input type="number" id="sw" min="1" max="32" value="16"></label>
+        <label>Frame height<input type="number" id="sh" min="1" max="32" value="16"></label>
+    </div>
+    <label class="bar"><input type="checkbox" id="auto"> Auto-tile set of 16 connected frames</label>
+    <p id="maskNote" hidden>Use masks 0–15 in row order. Add 1 for left, 2 for right, 4 for up and 8 for down.</p>
+    <div id="cuts"></div><p role="status" class="notice"></p>
+    <button class="primary wide" id="slice" disabled>Add sprites</button>
+</dialog>
+<dialog id="guide" aria-labelledby="guideTitle">
+    <div class="bar"><h2 id="guideTitle">Terrain shortcuts</h2><div class="space"></div><button class="icon flat" data-close aria-label="Close help"><svg><use href="#close"/></svg></button></div>
+    <p>Paint on Ground to build platforms. Pick Meadow to join adjacent tiles automatically. The other layers are scenery. Change a sprite in the atlas to update every copy.</p>
+    <dl>
+        <dt>B · F · E · I · S</dt><dd>Paint, fill, erase, pick, start</dd>
+        <dt>Arrows · Enter</dt><dd>Move and use a tool on the map</dd>
+        <dt>G · C</dt><dd>Grid and collision guides</dd>
+        <dt>Ctrl Z · Ctrl Shift Z</dt><dd>Undo and redo</dd>
+        <dt>Ctrl S</dt><dd>Save level to a file</dd>
+        <dt>P · R</dt><dd>Play or pause, replay saved inputs</dd>
+        <dt>← → · Space</dt><dd>Move and jump during play</dd>
+        <dt>Esc</dt><dd>Cancel a stroke or discard a run</dd>
+    </dl>
+    <p>Pause and choose Keep run to replace the saved inputs. Save the level to keep the new run. On Mac use Command instead of Ctrl.</p>
+</dialog>
+<script type="text/plain" id="notices">@@NOTICES@@</script>
+<script type="application/octet-stream" id="terrainWasm">@@WASM@@</script>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>

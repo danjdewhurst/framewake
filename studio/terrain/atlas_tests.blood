@@ -1,0 +1,122 @@
+namespace terrain
+
+fn sprite(a: Atlas, id: u16) -> Frame {
+    let .Some(f) = a.frame(id) else {
+        assert false
+        return Frame { id: 0, family: 0, x: 0, y: 0, width: 0, height: 0, settings: Settings.full(1,1,.Clear) }
+    }
+    f
+}
+
+test "slice a variable grid, retain transparent RGB and repack every live sprite by stable ID" {
+    let .Some(e) = Editor.example() else { assert false; return }
+    let src = [0x00112230u32+i.to_u32() for i in 0u64..24]
+    let .Some(png) = draw.encode_png(6,4,src) else { assert false; return }
+    assert e.slice(png,3,2,false) is .None
+    let f = sprite(e.atlas(),38)
+    assert f.width == 3 && f.height == 2 && f.settings.pivot_x == 1 && f.settings.pivot_y == 2
+    assert put(mut e,2,38,[cell(1,1)]) is .None
+    let before = e.save()
+    let image = e.png()
+    let metadata = e.atlas().manifest()
+    let original = e.atlas().png()
+    assert e.apply(.Pack { width: 37 }) is .None
+    let shifted = sprite(e.atlas(),38)
+    assert f.x != shifted.x || f.y != shifted.y
+    assert e.cell(2,cell(1,1)) == .Some(38) && e.png() == image
+    let .Some(raw) = e.atlas().png() else { assert false; return }
+    let .Some(atlas) = draw.decode_png(raw,262144) else { assert false; return }
+    assert atlas.width == 37
+    for y in 0i32..2 {
+        for x in 0i32..3 {
+            let i = ((shifted.y+y)*37+shifted.x+x).to_u64()
+            assert atlas.pixels[i] == src[(12+6*y+x).to_u64()]
+        }
+    }
+    let .Some(reopened) = Editor.open(e.save()) else { assert false; return }
+    assert reopened.atlas().png() == .Some(raw.clone()) && reopened.atlas().manifest() == e.atlas().manifest()
+    assert reopened.save() == e.save() && reopened.png() == image
+    assert e.apply(.Undo) is .None && e.save() == before
+    assert e.atlas().manifest() == metadata && e.atlas().png() == original
+    assert e.apply(.Redo) is .None && e.atlas().png() == .Some(raw)
+}
+
+test "bad slices keep atlas and redo intact and an undone sheet never reissues an ID" {
+    let .Some(e) = Editor.example(true) else { assert false; return }
+    let .Some(png) = draw.encode_png(8,8,Vec.filled(64,0xffac7738u32)) else { assert false; return }
+    assert e.slice(png,2,2,true) is .None
+    assert put(mut e,1,36,[cell(0,0),cell(1,0)]) is .None
+    assert variant(e,cell(0,0)) == 38 && variant(e,cell(1,0)) == 37
+    assert e.apply(.Undo) is .None && e.apply(.Undo) is .None
+    let old = e.save()
+    assert e.atlas().frame(36) is .None && put(mut e,1,36,[cell(1,0)]) == .Some(.Invalid)
+    for (w,h,auto) in [(0i32,8i32,false),(3,2,false),(1,1,true),(8,8,true),(38,8,false)] {
+        assert e.slice(png,w,h,auto) == .Some(.Sheet)
+        assert e.save() == old && e.can_redo()
+    }
+    assert e.slice(png.view_of()[..png.len()-1],8,8,false) == .Some(.Sheet)
+    assert e.apply(.Redo) is .None && e.apply(.Redo) is .None && variant(e,cell(0,0)) == 38
+    assert e.apply(.Undo) is .None && e.apply(.Undo) is .None
+    assert e.slice(png,8,8,false) is .None
+    assert !e.can_redo() && e.atlas().frame(52) is .Some && e.atlas().frame(36) is .None
+    let .Some(reopened) = Editor.open(e.save()) else { assert false; return }
+    assert reopened.atlas().frame(52) is .Some && reopened.atlas().frame(36) is .None
+    assert reopened.save() == e.save()
+}
+
+test "slice at capacity and refuse any batch beyond the last slot" {
+    let .Some(e) = Editor.example(true) else { assert false; return }
+    let .Some(png) = draw.encode_png(93,1,Vec.filled(93,0x01020304u32)) else { assert false; return }
+    assert e.slice(png,1,1,false) is .None && e.atlas().frame(128) is .Some
+    assert put(mut e,1,128,[cell(23,11)]) is .None
+    let before = e.save()
+    assert e.slice(png,1,1,false) == .Some(.Sheet) && e.save() == before
+    let .Some(reloaded) = Editor.open(before) else { assert false; return }
+    assert variant(reloaded,cell(23,11)) == 128 && e.png() == reloaded.png()
+}
+
+test "a pivot and collider move in lockstep on the physical layer and share one family edit" {
+    let .Some(e) = Editor.example() else { assert false; return }
+    let before = e.save()
+    let f = sprite(e.atlas(),12)
+    let props = f.settings
+    for bad in [Settings { pivot_x: -1, ..props }, Settings { pivot_y: 17, ..props },
+                Settings { width: 0, ..props }, Settings { x: 1, ..props },
+                Settings { height: std.i32.MAX, ..props }, Settings { y: -1, ..props }] {
+        assert e.apply(.Sprite { id: 12, settings: bad }) == .Some(.Invalid)
+        assert e.save() == before
+    }
+    props.pivot_y = 13
+    props.y = 2
+    props.height = 11
+    props.kind = .OneWay
+    assert e.apply(.Sprite { id: 12, settings: props }) is .None
+    for id in 1u16..=16 { assert sprite(e.atlas(),id).settings == props }
+    assert e.apply(.Seek { tick: 4 }) is .None
+    assert e.sample().grounded && e.sample().y == 135
+    assert e.apply(.Stop) is .None
+    assert e.apply(.Undo) is .None && e.save() == before
+    for layer in [0i32,2] {
+        assert put(mut e,layer,18,[cell(1,8)]) is .None && !e.sample().blocked
+    }
+    assert put(mut e,1,18,[cell(1,8)]) is .None && e.sample().blocked
+    assert e.apply(.Play) == .Some(.Blocked) && e.apply(.Replay) == .Some(.Blocked)
+    assert e.apply(.Undo) is .None && !e.sample().blocked
+}
+
+test "reuse sprite art between atlases without exposing packed coordinates" {
+    let .Some(e) = Editor.example() else { assert false; return }
+    let .Some(meadow) = e.atlas().sheet(12) else { assert false; return }
+    let .Some(gate) = e.atlas().sheet(28) else { assert false; return }
+    assert e.atlas().sheet(0) is .None && e.atlas().sheet(36) is .None
+    assert e.apply(.Pack { width: 53 }) is .None
+    assert e.atlas().sheet(1) == .Some(meadow.clone()) && e.atlas().sheet(28) == .Some(gate.clone())
+    let .Some(clean) = Editor.example(true) else { assert false; return }
+    assert clean.slice(meadow,16,16,true) is .None
+    assert clean.slice(gate,24,32,false) is .None
+    for mask in 0u64..16 {
+        assert clean.atlas().pieces[35+mask].rgba == e.atlas().pieces[mask].rgba
+    }
+    assert clean.atlas().sheet(51) == .Some(meadow) && clean.atlas().sheet(52) == .Some(gate)
+    assert clean.apply(.Undo) is .None && clean.atlas().sheet(52) is .None
+}

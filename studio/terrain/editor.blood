@@ -1,0 +1,221 @@
+namespace terrain
+
+pub const MAX_WRITES: u32 = 4096
+pub const MAX_GROUPS: u64 = 128
+
+@derive(std.Json)
+pub enum Action {
+    Stroke { brush: Brush }
+    Clear
+    Sprite { id: u16, settings: Settings }
+    Pack { width: i32 }
+    Spawn { at: Cell }
+    Tape { inputs: Vec<u8> }
+    Undo
+    Redo
+    Play
+    Replay
+    Seek { tick: u64 }
+    Step { input: u8 }
+    Pulse { input: u8 }
+    Release
+    Stop
+    Keep
+}
+
+@derive(Copy, Eq, Show)
+pub enum Error { Invalid, Full, Locked, Blocked, Sheet }
+
+// One global history. The engine stores tile deltas, while other entries
+// hold just the settings, width, spawn, sheet range or tape to exchange.
+enum Change {
+    Stroke
+    Sprite { id: u16, settings: Settings }
+    Pack { width: i32 }
+    Batch { start: u64, end: u64 }
+    Spawn { at: Cell }
+    Tape { inputs: Vec<u8> }
+}
+
+pub struct Editor {
+    priv history: framewake.TileHistory
+    priv atlas: Atlas
+    priv spawn: Cell
+    priv inputs: Vec<u8>
+    priv past: Vec<Change> = []
+    priv future: Vec<Change> = []
+    priv run: Option<Run> = .None
+    priv layout: Layout
+    priv sky: Vec<u32>
+}
+
+fn Editor.begin(move map: framewake.TileMap, move atlas: Atlas, spawn: Cell, move inputs: Vec<u8>) -> Option<Editor> {
+    let layout = Layout.build(map, atlas)
+    let history = framewake.TileHistory.new(move map, MAX_WRITES)?
+    .Some(Editor { history: move history, atlas: move atlas, spawn, inputs: move inputs,
+                   layout: move layout, sky: horizon() })
+}
+
+pub fn Editor.atlas(e: Editor) -> view Atlas { e.atlas }
+pub fn Editor.inputs(e: Editor) -> [u8] { e.inputs.view_of() }
+pub fn Editor.remaining(e: Editor) -> u32 { e.history.remaining() }
+pub fn Editor.can_undo(e: Editor) -> bool { !e.past.is_empty() }
+pub fn Editor.can_redo(e: Editor) -> bool { !e.future.is_empty() }
+pub fn Editor.cell(e: Editor, layer: i32, at: Cell) -> Option<u16> {
+    if layer < 0 || layer >= LAYERS || !at.inside() { return .None }
+    .Some(tile(e.history.map(), layer, at))
+}
+
+pub fn Editor.resolved(e: Editor, layer: i32, at: Cell) -> Option<Frame> {
+    if layer < 0 || layer >= LAYERS { return .None }
+    resolve(e.history.map(), e.atlas, layer, at)
+}
+
+fn Editor.remember(mut e: Editor, move change: Change) {
+    e.past.push(move change)
+    e.future.clear()
+    e.layout = Layout.build(e.history.map(), e.atlas)
+}
+
+fn Editor.exchange(mut e: Editor, change: Change, redo: bool) -> Change {
+    match change {
+        .Stroke => {
+            if redo { assert e.history.redo() } else { assert e.history.undo() }
+            .Stroke
+        }
+        .Batch { start, end } => {
+            for i in start..end { e.atlas.pieces[i].active = redo }
+            e.atlas.pack(e.atlas.width)
+            .Batch { start, end }
+        }
+        .Sprite { id, settings } => {
+            let .Some(f) = e.atlas.frame(id) else { assert false; return .Stroke }
+            e.atlas.configure(id, settings)
+            .Sprite { id, settings: f.settings }
+        }
+        .Pack { width } => {
+            let old = e.atlas.width
+            e.atlas.pack(width)
+            .Pack { width: old }
+        }
+        .Spawn { at } => {
+            let old = e.spawn
+            e.spawn = at
+            .Spawn { at: old }
+        }
+        .Tape { inputs } => {
+            let old = std.mem.replace(mut e.inputs, inputs.clone())
+            .Tape { inputs: move old }
+        }
+    }
+}
+
+fn Editor.travel(mut e: Editor, redo: bool) -> Option<Error> {
+    let change = if redo { e.future.pop() ?? return .Some(.Invalid) } else { e.past.pop() ?? return .Some(.Invalid) }
+    let inverse = e.exchange(change, redo)
+    if redo { e.past.push(move inverse) } else { e.future.push(move inverse) }
+    e.layout = Layout.build(e.history.map(), e.atlas)
+    .None
+}
+
+pub fn Editor.slice(mut e: Editor, png: [u8], w: i32, h: i32, auto: bool) -> Option<Error> {
+    if e.run is .Some { return .Some(.Locked) }
+    if e.past.len() == MAX_GROUPS { return .Some(.Full) }
+    let start = e.atlas.pieces.len()
+    if !e.atlas.slice(png, w, h, auto) { return .Some(.Sheet) }
+    e.remember(.Batch { start, end: e.atlas.pieces.len() })
+    .None
+}
+
+fn Editor.tape(mut e: Editor, inputs: [u8]) -> Option<Error> {
+    if !valid_inputs(inputs) { return .Some(.Invalid) }
+    if e.inputs.view_of() == inputs { return .None }
+    if e.past.len() == MAX_GROUPS { return .Some(.Full) }
+    let old = std.mem.replace(mut e.inputs, [b for b in inputs])
+    e.remember(.Tape { inputs: move old })
+    .None
+}
+
+fn Editor.publish(mut e: Editor, edits: [framewake.TileEdit]) -> Option<Error> {
+    if edits.is_empty() { return .None }
+    if e.past.len() == MAX_GROUPS || !e.history.paint(edits) { return .Some(.Full) }
+    e.remember(.Stroke)
+    .None
+}
+
+/// Return None on success. Check every fallible part before mutating the
+/// map, history or tape. A no-op stroke leaves even a full history intact.
+pub fn Editor.apply(mut e: Editor, action: Action) -> Option<Error> {
+    match action {
+        .Stop | .Keep => {
+            let .Some(run) = e.run else { return .Some(.Invalid) }
+            if action is .Keep {
+                if run.replay { return .Some(.Invalid) }
+                let copy = run.played.clone()
+                if e.tape(copy) is .Some(err) { return .Some(err) }
+            }
+            e.run = .None
+            return .None
+        }
+        .Pulse { input } => {
+            if input == 0 || input > 7 { return .Some(.Invalid) }
+            let .Some(run) = std.mem.replace(mut e.run, .None) else { return .Some(.Invalid) }
+            defer { e.run = .Some(move run) }
+            if run.replay || run.played.len() == MAX_TICKS { return .Some(.Locked) }
+            run.press |= input
+            return .None
+        }
+        .Release => {
+            let .Some(run) = std.mem.replace(mut e.run, .None) else { return .Some(.Invalid) }
+            run.press = 0
+            e.run = .Some(move run)
+            return .None
+        }
+        .Step { input } => {
+            if !e.step(input) { return .Some(.Invalid) }
+            return .None
+        }
+        .Seek { tick } => return e.start(true, tick)
+        .Replay => return e.start(true, 0)
+        .Play => return e.start(false, 0)
+        _ => {}
+    }
+    if e.run is .Some { return .Some(.Locked) }
+    let full = e.past.len() == MAX_GROUPS
+    match action {
+        .Undo => return e.travel(false)
+        .Redo => return e.travel(true)
+        .Stroke { brush } => {
+            let edits = brush.edits(e.history.map(), e.atlas) ?? return .Some(.Invalid)
+            return e.publish(edits)
+        }
+        .Clear => return e.publish(clear_edits(e.history.map()))
+        .Sprite { id, settings } => {
+            let f = e.atlas.frame(id) ?? return .Some(.Invalid)
+            if !settings.valid(f.width, f.height) { return .Some(.Invalid) }
+            if settings == f.settings { return .None }
+            if full { return .Some(.Full) }
+            e.atlas.configure(id, settings)
+            e.remember(.Sprite { id, settings: f.settings })
+        }
+        .Pack { width } => {
+            if width < MAX_SIDE || width > 512 { return .Some(.Invalid) }
+            let old = e.atlas.width
+            if width == old { return .None }
+            if full { return .Some(.Full) }
+            e.atlas.pack(width)
+            e.remember(.Pack { width: old })
+        }
+        .Spawn { at } => {
+            if !at.inside() { return .Some(.Invalid) }
+            if e.spawn == at { return .None }
+            if full { return .Some(.Full) }
+            let old = e.spawn
+            e.spawn = at
+            e.remember(.Spawn { at: old })
+        }
+        .Tape { inputs } => return e.tape(inputs)
+        _ => return .Some(.Invalid)
+    }
+    .None
+}

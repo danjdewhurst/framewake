@@ -1,0 +1,64 @@
+namespace terrainctl
+
+priv fn number(s: str) -> Option<u64> { try std.num.parse_u64(s) }
+
+priv fn run(args: [str]) -> Option<Vec<u8>> needs { std.sys.Stdio, std.sys.Fs } {
+    if args.is_empty() { return .None }
+    let cmd = args[0]
+    if (cmd == "example" || cmd == "blank") && args.len() == 1 {
+        return .Some(terrain.Editor.example(cmd == "blank")?.save())
+    }
+    let data = std.sys.Stdio.read_all_bytes(terrain.MAX_FILE) ?? return .None
+    let e = terrain.Editor.open(data)?
+    if cmd == "sheet" && args.len() == 2 {
+        let id = number(args[1])?
+        if id > terrain.MAX_SPRITES.to_u64() { return .None }
+        return e.atlas().sheet(id.to_u16())
+    }
+    if cmd == "slice" && (args.len() == 4 || (args.len() == 5 && args[4] == "auto")) {
+        let w = number(args[2])?
+        let h = number(args[3])?
+        if w > 32 || h > 32 { return .None }
+        let png = std.sys.Fs.read_regular_bounded(args[1],terrain.MAX_FILE) ?? return .None
+        if e.slice(png,w.to_i32(),h.to_i32(),args.len() == 5) is .Some { return .None }
+        return .Some(e.save())
+    }
+    if cmd == "edit" && args.len() > 1 {
+        for text in args[1..] {
+            let action = terrain.Action.decode(text)?
+            if e.apply(action) is .Some { return .None }
+        }
+        if e.sample().mode != .Edit { return .None }
+        return .Some(e.save())
+    }
+    if cmd == "frame" && (args.len() == 2 || (args.len() == 3 && args[2] == "collisions")) {
+        if e.apply(.Seek { tick: number(args[1])? }) is .Some { return .None }
+        return e.png(args.len() == 3)
+    }
+    if args.len() != 1 { return .None }
+    match cmd {
+        "atlas" => e.atlas().png()
+        "manifest" => .Some(std.bytes.of_str(e.atlas().manifest()))
+        "inspect" => .Some(std.bytes.of_str(e.report()))
+        "trace" => {
+            if e.apply(.Replay) is .Some { return .None }
+            let result: Vec<u8> = []
+            for i in 0u64..=e.inputs().len() {
+                if i > 0 && !e.step(0) { return .None }
+                result.push_bytes(std.json.encode(e.sample()))
+                result.push(10)
+            }
+            .Some(move result)
+        }
+        _ => .None
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let .Some(bytes) = run(std.os.args()) else {
+        std.sys.Stdio.eprintln("Refused level or command. Use terrainctl example | blank | inspect | trace | frame TICK [collisions] | atlas | manifest | sheet ID | edit ACTION... | slice PNG W H [auto]")
+        return 1
+    }
+    std.sys.Stdio.write_out(bytes) ?? return 2
+    0
+}

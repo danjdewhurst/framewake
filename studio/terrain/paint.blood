@@ -1,0 +1,133 @@
+namespace terrain
+
+const VIEW: draw.View = draw.View { width: WIDTH, height: HEIGHT }
+
+priv fn box(mut p: [u32], x: i32, y: i32, w: i32, h: i32, color: u32, alpha: u8 = 255) {
+    let _ = VIEW.fill(mut p, draw.Rect { x, y, width: w, height: h }, ink(color,alpha))
+}
+
+// A quarter turn has 24 poses. Use integer sine samples (scale 36)
+// so native rendering and a browser seek select identical lattice pixels.
+priv fn sails(mut p: [u32], tick: u64) {
+    let arc = [0i32,2,5,7,9,12,14,16,18,20,22,24,25,27,29,30,31,32,33,34,35,35,36,36,36]
+    let pose = (tick/4+7)%24
+    let dx = arc[24-pose]
+    let dy = arc[pose]
+    for _ in 0i32..4 {
+        for r in 0i32..=31 {
+            for t in 0i32..=7 {
+                if t > 1 && r < 10 { continue }
+                // Bias before dividing to round each signed offset down.
+                let px = 77+(r*dx-t*dy+1280)/32-40
+                let py = 61+(r*dy+t*dx+1280)/32-40
+                let c = if t < 2 || t == 7 || r == 10 || r == 31 { 0x653453u32 }
+                        else if r%5 == 0 { 0xcd7965 } else { 0xffdf9f }
+                box(mut p,px,py,2,2,c)
+            }
+        }
+        let prev = dx
+        dx = -dy
+        dy = prev
+    }
+    box(mut p,73,58,9,7,0x643553)
+    box(mut p,74,57,7,9,0x643553)
+    box(mut p,75,59,5,5,0xe16b55)
+    box(mut p,77,59,2,2,0xffcc7a)
+}
+
+priv fn scout(mut p: [u32], s: Sample) {
+    let x = s.x
+    let y = s.y
+    let stride = if !s.grounded || (s.dx != 0 && s.tick%10 >= 5) { 1i32 } else { 0i32 }
+    let flip = s.dx < 0
+    let tail = if flip { x+8 } else { x-6 }
+    box(mut p,x-4,y-3,18,17,0xffb659,31)
+    box(mut p,x+1-stride,y+10,3,4,0x271e39)
+    box(mut p,x+6+stride,y+10,3,4,0x271e39)
+    box(mut p,x,y+7,10,5,0x271e39)
+    box(mut p,x+2,y+8,6,3,0x3888a3)
+    box(mut p,x+3,y+9,3,2,0x67dcc6)
+    box(mut p,tail,y+6-stride,8,3,0xb32947)
+    box(mut p,tail,y+6-stride,8,1,0xff7454)
+    box(mut p,x-1,y+6,12,3,0x43213d)
+    box(mut p,x,y+7,10,2,0xff493c)
+    box(mut p,x-1,y,12,7,0x33233d)
+    box(mut p,x,y-1,2,3,0x33233d)
+    box(mut p,x+8,y-1,2,3,0x33233d)
+    box(mut p,x,y+1,10,5,0xffbc61)
+    box(mut p,x+2,y+1,6,1,0xfff2b1)
+    let face = if flip { x } else { x+2 }
+    box(mut p,face,y+3,8,3,0xfff4cb)
+    box(mut p,face+2,y+3,1,2,0x35213e)
+    box(mut p,face+6,y+3,1,2,0x35213e)
+}
+
+priv fn Layout.overlay(l: Layout, mut p: [u32], s: Sample) {
+    for b in l.solids {
+        let x = b.position.x
+        let y = b.position.y
+        let w = b.size.x
+        let h = b.size.y
+        box(mut p,x,y,w,h,0xfc655d,115)
+        box(mut p,x,y,w,1,0xffdaab)
+        box(mut p,x,y+h-1,w,1,0xff9877)
+        box(mut p,x,y,1,h,0xffca8e)
+        box(mut p,x+w-1,y,1,h,0xff9877)
+    }
+    for b in l.ledges {
+        let x = b.position.x
+        let y = b.position.y
+        box(mut p,x,y,b.width,2,0x3af3de)
+        box(mut p,x,y+2,b.width,1,0x196977)
+        let cx = x+b.width/2
+        box(mut p,cx,y+4,1,5,0x98fff5)
+        box(mut p,cx-1,y+5,3,1,0x98fff5)
+        box(mut p,cx-2,y+6,5,1,0x98fff5)
+    }
+    let color = if s.blocked { 0xff5454u32 } else { 0xffffce }
+    box(mut p,s.x,s.y,BODY.x,1,color)
+    box(mut p,s.x,s.y+BODY.y-1,BODY.x,1,color)
+    box(mut p,s.x,s.y,1,BODY.y,color)
+    box(mut p,s.x+BODY.x-1,s.y,1,BODY.y,color)
+}
+
+fn Layout.paint(l: Layout, e: Editor, mut pixels: [u32], visible: u8, collisions: bool) -> bool {
+    if pixels.len() != e.sky.len() || visible > 7 { return false }
+    let _ = std.slice.copy_from(mut pixels, e.sky)
+    let s = l.sample(e)
+    sails(mut pixels,s.tick)
+    let drawn = false
+    for item in l.art {
+        if item.layer == 2 && !drawn { scout(mut pixels,s); drawn = true }
+        if visible & (1u8 << item.layer.to_u8()) == 0 { continue }
+        if !VIEW.sprite(mut pixels, e.atlas.pixels, e.atlas.width, e.atlas.height, item.source, item.at, false) {
+            return false
+        }
+    }
+    if !drawn { scout(mut pixels,s) }
+    if collisions { l.overlay(mut pixels,s) }
+    true
+}
+
+pub fn Editor.paint(e: Editor, mut pixels: [u32], visible: u8 = 7, collisions: bool = false) -> bool {
+    e.layout.paint(e,mut pixels,visible,collisions)
+}
+
+/// Show exactly the prospective joins and collision shapes on a fork.
+/// The original map, active replay and redo cursor stay untouched.
+pub fn Editor.preview(e: Editor, brush: Brush, mut pixels: [u32], visible: u8, collisions: bool) -> bool {
+    if e.run is .Some { return false }
+    let edits = brush.edits(e.history.map(),e.atlas) ?? return false
+    if edits.is_empty() { return e.paint(mut pixels,visible,collisions) }
+    if edits.len() > e.remaining().to_u64() || e.past.len() == MAX_GROUPS { return false }
+    let map = e.history.map().fork()
+    for edit in edits { if !map.set(edit.at,edit.tile) { return false } }
+    let layout = Layout.build(map,e.atlas)
+    layout.paint(e,mut pixels,visible,collisions)
+}
+
+pub fn Editor.png(e: Editor, collisions: bool = false) -> Option<Vec<u8>> {
+    let pixels = Vec.filled((WIDTH*HEIGHT).to_u64(),0u32)
+    if !e.paint(mut pixels.view_of_mut(),7,collisions) { return .None }
+    draw.encode_png(WIDTH,HEIGHT,pixels)
+}

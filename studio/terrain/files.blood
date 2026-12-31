@@ -1,0 +1,109 @@
+namespace terrain
+
+// FWTD v1 embeds an ordinary FWTM grid, tightly packed source pixels and
+// ordered button masks. Atlas positions are derived, never stored in cells.
+const HEADER: u64 = 16
+const MAP_BYTES: u64 = 36 + 3*AREA*LAYERS.to_u64()
+
+pub fn Editor.save(e: Editor) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(b"FWTD")
+    out.push_u32_le(1)
+    out.push_u16_le(e.atlas.width.to_u16())
+    out.push_u16_le(e.atlas.pieces.len().to_u16())
+    out.push(e.spawn.x.to_u8())
+    out.push(e.spawn.y.to_u8())
+    out.push_u16_le(e.inputs.len().to_u16())
+    out.push_bytes(e.history.map().serialize())
+    for p in e.atlas.pieces {
+        if !p.active { out.push(0); continue }
+        let f = p.frame
+        let s = f.settings
+        out.push(f.width.to_u8())
+        out.push(f.height.to_u8())
+        out.push(f.family.to_u8())
+        out.push(s.pivot_x.to_u8())
+        out.push(s.pivot_y.to_u8())
+        out.push(match s.kind { .Clear => 0, .Solid => 1, .OneWay => 2 })
+        out.push(s.x.to_u8())
+        out.push(s.y.to_u8())
+        out.push(s.width.to_u8())
+        out.push(s.height.to_u8())
+        for word in p.rgba { out.push_u32_le(word) }
+    }
+    out.push_bytes(e.inputs)
+    let crc = std.hash.crc32(out.view_of())
+    out.push_u32_le(crc)
+    move out
+}
+
+priv fn library(bytes: [u8], n: u16, width: i32) -> Option<Atlas> {
+    if n == 0 || n > MAX_SPRITES || width < MAX_SIDE || width > 512 { return .None }
+    let a = Atlas {}
+    let i = 0u64
+    let until = 0u16
+    for id in 1u16..=n {
+        if i == bytes.len() { return .None }
+        let w = bytes[i].to_i32()
+        if w == 0 {
+            // Retired IDs have no pixels. No saved cell can refer to one.
+            if id == 1 || id <= until { return .None }
+            a.append(1, 1, 0, Settings.full(1, 1, .Clear), [])
+            a.pieces[id.to_u64()-1].active = false
+            i += 1
+            continue
+        }
+        if bytes.len()-i < 10 { return .None }
+        let h = bytes[i+1].to_i32()
+        if w > MAX_SIDE || h == 0 || h > MAX_SIDE { return .None }
+        let family = bytes[i+2].to_u16()
+        let kind: Kind = match bytes[i+5] { 0 => .Clear, 1 => .Solid, 2 => .OneWay, _ => return .None }
+        let settings = Settings {
+            pivot_x: bytes[i+3].to_i32(), pivot_y: bytes[i+4].to_i32(), kind
+            x: bytes[i+6].to_i32(), y: bytes[i+7].to_i32(), width: bytes[i+8].to_i32(), height: bytes[i+9].to_i32()
+        }
+        if !settings.valid(w,h) { return .None }
+        if id <= until {
+            let first = a.frame(until-15)?
+            if family != first.id || w != first.width || h != first.height || settings != first.settings { return .None }
+        } else if family != 0 {
+            if family != id || id+15 > n { return .None }
+            until = id+15
+        }
+        i += 10
+        let count = (w*h).to_u64()
+        if bytes.len()-i < count*4 { return .None }
+        let rgba = Vec.with_capacity<u32>(count)
+        for _ in 0u64..count {
+            rgba.push(std.bytes.load_u32_le(bytes, i))
+            i += 4
+        }
+        a.append(w, h, family, settings, move rgba)
+    }
+    if i != bytes.len() { return .None }
+    a.pack(width)
+    .Some(move a)
+}
+
+pub fn Editor.open(data: [u8]) -> Option<Editor> {
+    if data.len() < HEADER+MAP_BYTES+4 || data.len() > MAX_FILE || data[..4] != b"FWTD" ||
+       std.bytes.load_u32_le(data,4) != 1 { return .None }
+    let end = data.len()-4
+    if std.hash.crc32(data[..end]) != std.bytes.load_u32_le(data,end) { return .None }
+    let width = std.bytes.load_u16_le(data,8).to_i32()
+    let count = std.bytes.load_u16_le(data,10)
+    let spawn = Cell { x: data[12].to_i32(), y: data[13].to_i32() }
+    let ticks = std.bytes.load_u16_le(data,14).to_u64()
+    if !spawn.inside() || ticks > end-HEADER-MAP_BYTES || !valid_inputs(data[end-ticks..end]) { return .None }
+    let map = framewake.TileMap.deserialize(data[HEADER..HEADER+MAP_BYTES])?
+    if map.columns() != COLUMNS || map.rows() != ROWS*LAYERS || map.frames() != MAX_SPRITES ||
+       map.origin() != (framewake.Vec2 {}) || map.cell() != (framewake.Vec2 { x: CELL, y: CELL }) { return .None }
+    let atlas = library(data[HEADER+MAP_BYTES..end-ticks], count, width)?
+    for y in 0i32..map.rows() {
+        for x in 0i32..COLUMNS {
+            let t = map.get(framewake.Vec2 { x, y })?
+            if t.solid || t.ledge || !atlas.brush(t.frame) { return .None }
+        }
+    }
+    Editor.begin(move map, move atlas, spawn, [b for b in data[end-ticks..end]])
+}

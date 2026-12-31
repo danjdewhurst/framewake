@@ -1,0 +1,128 @@
+namespace terrain
+
+pub const MAX_TICKS: u64 = 600
+const BODY: framewake.Vec2 = framewake.Vec2 { x: 10, y: 14 }
+const RULES: framewake.Movement = framewake.Movement {
+    speed: 2, gravity: 1, jump_speed: 8, grace: 3, buffer: 3
+}
+
+fn valid_inputs(inputs: [u8]) -> bool {
+    if inputs.is_empty() || inputs.len() > MAX_TICKS { return false }
+    for input in inputs { if input > 7 { return false } }
+    true
+}
+
+fn Cell.position(c: Cell) -> framewake.Vec2 {
+    framewake.Vec2 { x: c.x*CELL + (CELL-BODY.x)/2, y: (c.y+1)*CELL-BODY.y }
+}
+
+struct Run {
+    replay: bool
+    world: framewake.World
+    actor: framewake.Entity
+    controller: framewake.Controller
+    played: Vec<u8>
+    clock: framewake.Clock = framewake.Clock {}
+    press: u8 = 0
+}
+
+fn Layout.initial(l: Layout, spawn: Cell) -> Option<framewake.Controller> {
+    framewake.Controller.start_with_ledges(spawn.position(), BODY, l.solids, l.ledges)
+}
+
+fn Editor.start(mut e: Editor, replay: bool, tick: u64) -> Option<Error> {
+    if e.run is .Some(old) { if !old.replay || !replay { return .Some(.Locked) } }
+    // Keep must be able to commit any valid take. Replay needs no undo slot.
+    if !replay && e.past.len() == MAX_GROUPS { return .Some(.Full) }
+    if tick > e.inputs.len() { return .Some(.Invalid) }
+    let controller = e.layout.initial(e.spawn) ?? return .Some(.Blocked)
+    let world = framewake.World.new(1)
+    let actor = world.spawn(e.spawn.position(), .Some(framewake.Vec2 {})) ?? return .Some(.Invalid)
+    let r = Run { replay, world: move world, actor, controller, played: Vec.with_capacity(MAX_TICKS) }
+    for i in 0u64..tick {
+        if !r.tick(e.layout, e.inputs[i]) { return .Some(.Invalid) }
+    }
+    e.run = .Some(move r)
+    .None
+}
+
+// Live inputs and every replay step use this exact path. The layout stays
+// frozen for the lifetime of a run. A new one samples contacts from rest.
+fn Run.tick(mut r: Run, layout: Layout, input: u8) -> bool {
+    let at = r.world.position(r.actor) ?? return false
+    let buttons = framewake.Buttons { left: input&1 != 0, right: input&2 != 0, jump: input&4 != 0 }
+    let next = r.controller.resolve_with_ledges(at, BODY, layout.solids, layout.ledges, RULES, buttons) ?? return false
+    if !r.world.set_velocity(r.actor, .Some(next.motion.velocity)) { return false }
+    r.world.step()
+    r.controller = next
+    r.played.push(input)
+    true
+}
+
+fn Run.step(mut r: Run, layout: Layout, inputs: [u8], input: u8) -> bool {
+    let i = r.played.len()
+    if i >= MAX_TICKS || input > 7 || (r.replay && i >= inputs.len()) { return false }
+    if !r.tick(layout, if r.replay { inputs[i] } else { input | r.press }) { return false }
+    r.press = 0
+    true
+}
+
+pub fn Editor.step(mut e: Editor, input: u8) -> bool {
+    let .Some(r) = std.mem.replace(mut e.run, .None) else { return false }
+    defer { e.run = .Some(move r) }
+    r.step(e.layout, e.inputs, input)
+}
+
+/// Process the whole interval before an input edge can change its mask.
+/// Even an arbitrarily late callback has at most one short tape to fill.
+pub fn Editor.advance(mut e: Editor, nanos: u64, input: u8) -> bool {
+    if input > 7 { return false }
+    let .Some(r) = std.mem.replace(mut e.run, .None) else { return false }
+    defer { e.run = .Some(move r) }
+    r.press |= input&4
+    let ticks = r.clock.advance(nanos, MAX_TICKS)
+    for _ in 0u64..ticks {
+        if r.played.len() == MAX_TICKS || (r.replay && r.played.len() == e.inputs.len()) { break }
+        if !r.step(e.layout, e.inputs, input&3) { return false }
+    }
+    true
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum Mode { Edit, Play, Replay }
+
+@derive(Copy, Eq, std.Json)
+pub struct Sample {
+    pub mode: Mode, pub tick: u64, pub duration: u64, pub input: u8
+    pub x: i32, pub y: i32, pub dx: i32, pub dy: i32
+    pub grounded: bool, pub wall: bool, pub ceiling: bool, pub jumped: bool
+    pub grace: u32, pub pending: u32, pub blocked: bool
+}
+
+pub fn Editor.sample(e: Editor) -> Sample { e.layout.sample(e) }
+
+// A stroke preview can add or remove the solid under the start marker.
+// Sample against the same layout that supplies the visible shapes.
+fn Layout.sample(l: Layout, e: Editor) -> Sample {
+    let at = e.spawn.position()
+    let mode = Mode.Edit
+    let tick = 0u64
+    let input = 0u8
+    let duration = e.inputs.len()
+    let control: Option<framewake.Controller> = if e.run is .Some(r) {
+        mode = if r.replay { Mode.Replay } else { Mode.Play }
+        tick = r.played.len()
+        if !r.replay { duration = MAX_TICKS }
+        if tick > 0 { input = r.played[tick-1] }
+        at = r.world.position(r.actor) ?? at
+        .Some(r.controller)
+    } else { l.initial(e.spawn) }
+    let empty = framewake.PlatformMotion { velocity: framewake.Vec2 {} }
+    let c = control ?? framewake.Controller { motion: empty }
+    let m = c.motion
+    Sample {
+        mode, tick, duration, input, x: at.x, y: at.y, dx: m.velocity.x, dy: m.velocity.y
+        grounded: m.grounded, wall: m.wall, ceiling: m.ceiling, jumped: c.jumped
+        grace: c.grace, pending: c.pending, blocked: control is .None
+    }
+}

@@ -1,0 +1,88 @@
+namespace terrain
+
+// The browser owns the transport buffers. Read new files into independent
+// handles before closing an editor with unsaved changes.
+@export("terrain_open")
+pub fn open(mode: u32, data: [u8]) -> u64 {
+    if mode > 2 || (mode != 0 && !data.is_empty()) { return 0 }
+    let candidate = if mode == 0 { Editor.open(data) } else { Editor.example(mode == 2) }
+    let .Some(e) = move candidate else { return 0 }
+    std.hot.box_new(move e)
+}
+
+@export("terrain_close")
+pub fn close(handle: u64) -> bool { std.hot.try_box_drop<Editor>(handle) }
+
+priv fn copy(data: [u8], mut out: [u8]) -> i32 {
+    if data.len() > out.len() { return -1 }
+    std.slice.copy_from(mut out,data).to_i32()
+}
+
+@export("terrain_query")
+pub fn query(handle: u64, kind: u32, mut out: [u8]) -> i32 {
+    let .Some(e) = std.hot.try_box_take<Editor>(handle) else { return -1 }
+    defer std.hot.box_put(handle,move e)
+    match kind {
+        0 => copy(e.report(),mut out)
+        1 => copy(e.save(),mut out)
+        2 => copy(e.atlas.manifest(),mut out)
+        3 => copy(e.atlas.png() ?? return -1,mut out)
+        4 => copy(std.json.encode(e.sample()),mut out)
+        5 | 6 => copy(e.png(kind == 6) ?? return -1,mut out)
+        _ => -1
+    }
+}
+
+priv fn result(err: Option<Error>) -> i32 {
+    let .Some(code) = err else { return 0 }
+    match code { .Invalid => 1, .Full => 2, .Locked => 3, .Blocked => 4, .Sheet => 5 }
+}
+
+priv fn action(data: [u8]) -> Option<Action> {
+    if data.len() > 16384 { return .None }
+    Action.decode(std.text.from_utf8_slice(data) ?? return .None)
+}
+
+@export("terrain_command")
+pub fn command(handle: u64, data: [u8]) -> i32 {
+    let cmd = action(data) ?? return -1
+    let .Some(e) = std.hot.try_box_take<Editor>(handle) else { return -1 }
+    defer std.hot.box_put(handle,move e)
+    result(e.apply(cmd))
+}
+
+@export("terrain_sheet")
+pub fn sheet(handle: u64, id: u32, mut out: [u8]) -> i32 {
+    if id > MAX_SPRITES.to_u32() { return -1 }
+    let .Some(e) = std.hot.try_box_take<Editor>(handle) else { return -1 }
+    defer std.hot.box_put(handle,move e)
+    copy(e.atlas.sheet(id.to_u16()) ?? return -1,mut out)
+}
+
+@export("terrain_slice")
+pub fn slice(handle: u64, w: i32, h: i32, auto: bool, data: [u8]) -> i32 {
+    let .Some(e) = std.hot.try_box_take<Editor>(handle) else { return -1 }
+    defer std.hot.box_put(handle,move e)
+    result(e.slice(data,w,h,auto))
+}
+
+@export("terrain_advance")
+pub fn advance(handle: u64, nanos: u64, input: u32) -> bool {
+    if input > 7 { return false }
+    let .Some(e) = std.hot.try_box_take<Editor>(handle) else { return false }
+    defer std.hot.box_put(handle,move e)
+    e.advance(nanos,input.to_u8())
+}
+
+@export("terrain_paint")
+pub fn paint(handle: u64, visible: u32, collisions: bool, data: [u8], mut pixels: [u32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Editor>(handle) else { return false }
+    defer std.hot.box_put(handle,move e)
+    if visible == 8 && data.is_empty() && pixels.len() == e.atlas.pixels.len() {
+        return std.slice.copy_from(mut pixels,e.atlas.pixels) == pixels.len()
+    }
+    if visible > 7 { return false }
+    if data.is_empty() { return e.paint(mut pixels,visible.to_u8(),collisions) }
+    let .Some(.Stroke { brush }) = action(data) else { return false }
+    e.preview(brush,mut pixels,visible.to_u8(),collisions)
+}

@@ -4,6 +4,9 @@ Use `framewake.TileHistory` to edit a [tile map](tiles.md) offline. Pass
 `move map` to transfer ownership or `map.fork()` to keep the original.
 Read the current grid through `map()`. Only the history can change it.
 
+Try [Studio Terrain](../studio/TERRAIN.md) for a working brush, flood fill
+and connected tiles. It shares one undo order across three layers.
+
 In a Blood 0.0.25 workspace package that depends on `framewake`, save this
 as `brush.blood` and run `blood run brush.main`. Success exits with code 0.
 

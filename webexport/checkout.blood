@@ -26,6 +26,14 @@ priv fn render(work: str, game: str, paths: [str])
             let html = fill(fill(page, "WASM", wasm)?, "SCRIPT", scripts(dir, ["bay"])?)?
             publish(prepare(work, game, html, paths)?)?
         }
+        "terrain" => {
+            let wasm = module(work, game, game)?
+            let dir = "studio/terrain"
+            let page = shell(dir, ("index", "terrain"), notices(".")?)?
+            let code = scripts(dir, ["engine", "atlas", "brush", "terrain"])?
+            let html = fill(fill(page, "WASM", wasm)?, "SCRIPT", code)?
+            publish(prepare(work, game, html, paths)?)?
+        }
         "tidewatch" => tidewatch_page(work, paths)?
         "ledges" => ledges(work, paths)?
         "motion" => motion(work, paths)?

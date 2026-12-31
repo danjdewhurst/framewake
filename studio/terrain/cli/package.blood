@@ -1,0 +1,6 @@
+Package {
+    name: "terrainctl"
+    entry: "terrainctl.main"
+    deps: [Dep { name: "terrain" }]
+    caps: [.Env, .Stdio, .Fs]
+}
