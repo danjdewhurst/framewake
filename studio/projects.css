@@ -77,6 +77,18 @@ html:has(#projectDesk[open]) { overflow: hidden }
 #deskAt { width: 54px; text-align: center; padding-inline: 4px }
 #deskScrub { flex: 1; min-width: 35px; height: 34px; margin: 0 4px; touch-action: none }
 #deskWatch { flex: 1; height: 35px }
+#deskFailure { border-bottom: 1px solid var(--edge); padding-bottom: 12px; margin-bottom: 12px }
+#deskFailure > .bar { flex-wrap: wrap; gap: 7px 10px }
+#deskFailure > .bar + .bar { margin-top: 9px }
+#deskCase { flex: 1 1 135px; height: 35px; color: var(--ink); max-width: 100% }
+#deskCounts { font-size: 12px; color: var(--muted) }
+#projectDesk #deskMismatch { flex: 1 1 200px; color: var(--soft); overflow-wrap: anywhere }
+#deskMismatch strong { display: block; font-size: 13px; color: var(--ink) }
+#deskMismatch b { font-weight: 600; color: var(--mint) }
+#deskMismatch b:last-of-type { color: var(--accent) }
+#deskMismatch span { display: block; color: var(--muted); margin-top: 3px }
+#deskFailure button { font-size: 12px; padding-inline: 8px }
+#deskFailedTick { background: #34252e; color: var(--accent); border-color: #69434b }
 #deskPause > .bar { gap: 12px }
 #projectDesk #deskEvent { margin-top: 8px; color: var(--soft) }
 #projectDesk #deskEvent[data-hit=true] { color: var(--mint) }

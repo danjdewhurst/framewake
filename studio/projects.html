@@ -7,10 +7,10 @@
             <span class="separator"></span>
             <h2 id="deskTitle"><svg><use href="#cube"/></svg>Projects</h2>
             <select id="deskGames" aria-label="Game project"></select>
-            <button class="flat" id="deskOpen" aria-label="Open game project" title="Open a recording or saved trial">
+            <button class="flat" id="deskOpen" aria-label="Open game project" title="Open a recording, saved trial, failed case or suite report">
                 <svg><use href="#folder"/></svg><span>Open</span>
             </button>
-            <input id="deskFile" type="file" accept=".fwrn,.fwtrial" hidden>
+            <input id="deskFile" type="file" accept=".fwrn,.fwtrial,.fwcase,.json" hidden>
             <div class="space"></div>
             <div class="bar history">
                 <button class="icon flat" id="deskUndo" aria-label="Undo" title="Undo (Ctrl Z)"><svg><use href="#undoIcon"/></svg></button>
@@ -71,6 +71,20 @@
                 </nav>
             </div>
             <section class="deskPanel" id="deskPause" aria-label="Breakpoints">
+                <div id="deskFailure" role="group" aria-labelledby="deskFailureTitle" hidden>
+                    <div class="bar">
+                        <h2 id="deskFailureTitle"><i class="dot coral"></i>Failed case</h2>
+                        <select id="deskCase" aria-label="Failed case"></select>
+                        <span id="deskCounts"></span>
+                    </div>
+                    <div class="bar">
+                        <p id="deskMismatch" role="status"></p>
+                        <div class="bar">
+                            <button id="deskFailedTick" title="Go to the recorded tick in Original"></button>
+                            <button id="deskFailedResult" title="Go to the first different boundary in Original"></button>
+                        </div>
+                    </div>
+                </div>
                 <div class="bar">
                     <label for="deskWatch">Breakpoint</label>
                     <select id="deskWatch"></select>
