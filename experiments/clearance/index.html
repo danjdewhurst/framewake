@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clearance · Framewake</title>
+<style>@@CSS@@</style>
+<body>
+<header>
+    <div class="brand"><svg width="27" height="27" viewBox="0 0 30 32" fill="currentColor" aria-hidden="true">
+        <path d="M15 1 29 9l-14 8L1 9zm0 19 14-8v6l-14 8L1 18v-6zM1 21l11 6.3v3.5L1 24.5z"/>
+    </svg>Framewake <span>/</span> Clearance</div>
+    <span class="local">Offline · 60 Hz</span>
+</header>
+<main>
+    <div id="error" role="alert" hidden></div>
+    <div class="heading"><h1>Transfer line</h1><span id="mode">Original</span></div>
+    <div class="layout">
+        <div class="left">
+            <section id="viewer" aria-label="Recorded scene">
+                <div class="picture">
+                    <canvas tabindex="0" aria-label="Rail and courier. Drag or press A or D to orbit. Space to play. Arrows to step."></canvas>
+                    <div class="viewbar">
+                        <label><input id="overlay" type="checkbox" checked> Overlays</label>
+                        <button type="button" id="home">Reset view</button>
+                    </div>
+                    <div class="legend"><span>Accepted</span><span>Rejected</span><span>Query</span></div>
+                </div>
+                <div class="timeline">
+                    <button type="button" id="play" aria-label="Play"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 3 21 12 5 21Z"/></svg></button>
+                    <button type="button" id="prev" aria-label="Previous tick">‹</button>
+                    <button type="button" id="next" aria-label="Next tick">›</button>
+                    <input type="range" min="0" max="120" value="47" id="cursor" aria-label="Recording boundary">
+                    <output for="cursor"><b id="tick">47</b> / 120</output>
+                </div>
+            </section>
+            <section class="panel" aria-labelledby="events">
+                <div class="line"><h2 id="events">Trigger events</h2><span class="tag">Captured</span></div>
+                <div id="event" aria-live="polite"></div>
+                <div class="stops" role="group" aria-label="Jump to entry or exit"></div>
+                <p id="removal">The loading bay is removed on tick 63. Step to boundary 64 to inspect the exit.</p>
+            </section>
+        </div>
+        <div class="right">
+            <section class="panel" aria-labelledby="probe">
+                <div class="line"><h2 id="probe">Spatial query</h2><span class="tag">Reconstructed</span></div>
+                <div class="tabs" role="group" aria-label="Test shape">
+                    <button type="button" aria-pressed="true">Ray</button>
+                    <button type="button" aria-pressed="false">Sweep</button>
+                    <button type="button" aria-pressed="false">Overlap</button>
+                </div>
+                <p id="path"></p>
+                <fieldset>
+                    <legend>Layer mask</legend>
+                    <label><input type="checkbox" value="1" checked>Solids</label>
+                    <label><input type="checkbox" value="2" checked>Zones</label>
+                    <label><input type="checkbox" value="4">Service</label>
+                </fieldset>
+                <div class="line">
+                    <label><input type="checkbox" id="exclude" checked>Exclude courier</label>
+                    <label>Limit<select id="capacity" aria-label="Limit per list"><option>7</option><option>2</option><option>1</option><option>0</option></select></label>
+                </div>
+                <div id="results">
+                    <div id="totals"></div>
+                    <p id="overflow" hidden></p>
+                    <ul id="hits"></ul>
+                </div>
+            </section>
+            <section class="panel" aria-labelledby="author">
+                <div class="line"><h2 id="author">Loading bay</h2><span class="tag">Trigger 32</span></div>
+                <div class="fields">
+                    <label>Layer<select id="layer"><option value="2">Zones · 2</option><option value="4">Service · 4</option></select></label>
+                    <label>Width<select id="radius"><option value="27000">1.5 m</option><option value="50400">2.8 m</option></select></label>
+                </div>
+                <p>The courier accepts solids and zones. Record again to change the bay.</p>
+                <div class="actions">
+                    <button type="button" id="record">Record trial</button>
+                    <button type="button" id="undo" disabled>Restore original</button>
+                </div>
+            </section>
+        </div>
+    </div>
+    <footer><p>Drag to orbit. Focus the view and press Space to play or ← and → to step.</p>
+        <details><summary>Notices</summary><pre>@@LICENSE@@</pre></details>
+    </footer>
+</main>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>

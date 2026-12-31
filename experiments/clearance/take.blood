@@ -1,0 +1,73 @@
+namespace clearance
+
+// A powered rail carries the courier 9 m in 120 fixed steps.
+// World units throughout the recording are 1/36,000 m.
+const END: u64 = 120
+const START: i32 = -162000
+const STEP: i32 = 2700
+const REMOVAL: u64 = 63
+
+@derive(Copy, Eq)
+struct Setup { layer: u32, radius: i32 }
+
+fn Setup.valid(setup: Setup) -> bool {
+    (setup.layer == 2 || setup.layer == 4) && (setup.radius == 27000 || setup.radius == 50400)
+}
+
+fn grid(x: i32, y: i32, z: i32) -> controller3d.V3 { controller3d.V3 { x, y, z } }
+
+fn box(x: i32, y: i32, z: i32, w: i32, h: i32, depth: i32) -> controller3d.Bounds {
+    controller3d.Bounds { lo: grid(x,y,z), hi: grid(x+w,y+h,z+depth) }
+}
+
+priv fn sensor(id: u32, x: i32, width: i32, layer: u32) -> controller3d.Body {
+    controller3d.Body { id, bounds: box(x,0,-34200,width,68400,68400), trigger: true,
+        filter: controller3d.Filter { layer, mask: 1 } }
+}
+
+struct Scene { bodies: [controller3d.Body; 7], count: u64 }
+
+fn scene(setup: Setup, rider: controller3d.State, at: u64, loader: bool) -> Scene {
+    let x = START+at.to_i32()*STEP
+    Scene { bodies: [
+        // Only probes include the courier's own shape.
+        controller3d.Body { id: 10, bounds: rider.bounds, filter: controller3d.Filter { mask: 3 } },
+        controller3d.Body { id: 11, bounds: box(x-32400,-14400,-28800,64800,14400,57600),
+                            delta: grid(STEP,0,0) },
+        sensor(21,-129600,57600,2),
+        sensor(28,66600,5400,4),
+        sensor(47,91800,34200,2),
+        controller3d.Body { id: 60, bounds: box(183600,0,-28800,14400,39600,57600) },
+        sensor(32,-setup.radius,2*setup.radius,setup.layer)
+    ], count: if loader { 7 } else { 6 } }
+}
+
+@derive(Eq)
+struct Sample {
+    rider: controller3d.State
+    support: u32
+    triggers: controller3d.TriggerStep
+}
+
+struct Take { setup: Setup, rows: Vec<Sample> }
+
+fn advance(setup: Setup, tick: u64, before: Sample) -> Option<Sample> {
+    let rules = controller3d.Rules { filter: controller3d.Filter { mask: 3 } }
+    let world = scene(setup,before.rider,tick,tick < REMOVAL)
+    let bodies = world.bodies[1..world.count]
+    let row = controller3d.tick(before.rider,rules,controller3d.Input {},bodies)?
+    let triggers = before.triggers.next.advance(rules.filter,bodies,row.motion)?
+    .Some(Sample { rider: row.next, support: row.support.id, triggers: move triggers })
+}
+
+fn record(setup: Setup) -> Option<Take> {
+    if !setup.valid() { return .None }
+    let rows: Vec<Sample> = Vec.with_capacity(END+1)
+    let rider = controller3d.State { bounds: box(START-10800,0,-10800,21600,50400,21600) }
+    rows.push(Sample { rider, support: 0, triggers: controller3d.TriggerStep {} })
+    for tick in 0u64..END {
+        let next = advance(setup,tick,rows[tick])?
+        rows.push(move next)
+    }
+    .Some(Take { setup, rows: move rows })
+}

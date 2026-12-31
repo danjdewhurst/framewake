@@ -1,0 +1,39 @@
+namespace clearance
+
+test "a failed query leaves its output and the selected recording intact" {
+    let id = open(2,27000)
+    assert id != 0
+    defer close(id)
+    let row = [88u32;112]
+    assert !read(id,121,0,3,10,7,mut row)
+    assert !read(id,64,3,3,10,7,mut row)
+    assert !read(id,64,0,8,10,7,mut row)
+    assert !read(id,64,0,3,10,7,mut row[..111])
+    assert row == [88u32;112]
+    assert read(id,64,0,3,10,7,mut row)
+    assert row[22] == 1 && row[23] == 32 && row[24] == 3 && row[47] == 0
+    assert open(7,27000) == 0
+    let small = [0.0f32;128]
+    assert frame(id,60,0,3,10,7,1.5,1.1,true,mut small) == -1
+    assert read(id,63,0,3,10,7,mut row)
+    assert row[22] == 1 && row[23] == 32 && row[24] == 2 && row[47] == 1
+}
+
+test "overlays cover all query shapes and changing them preserves events" {
+    let id = open(2,27000)
+    assert id != 0
+    defer close(id)
+    let row = [0u32;112]
+    let old = [0u32;112]
+    let buffer = Vec.filled<f32>(81952,0.0)
+    for tick in [0u32,1,47,63,64,111,120] {
+        for kind in 0u32..3 {
+            assert read(id,tick,kind,3,10,7,mut old)
+            let off = frame(id,tick,kind,3,10,7,1.6,1.1,false,mut buffer)
+            let on = frame(id,tick,kind,3,10,7,1.6,1.1,true,mut buffer)
+            assert on > off && off > 0 && on <= 8192
+            assert read(id,tick,kind,3,10,7,mut row)
+            assert row == old
+        }
+    }
+}
