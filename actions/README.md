@@ -175,10 +175,11 @@ python3 -IB actions/verify.py "$out/bayplay" "$out/target/bay.html" --shots "$ou
 It compares all 7,137 recording bytes with an independent implementation,
 including the 153 action samples and 154 states. It replays each host's
 file on the other host, checks a browser profile on Linux and compares
-the final live and replay pixels at 360 × 392. It also exercises conflict
-handling, storage failure, file rejection, hotplug, focus, touch and
-scrolling. Omit `--shots` to skip writing captures. All views are new
-and use synthetic data.
+the final live and replay pixels at 360 × 392. A second browser run fills
+all 7,200 ticks. Linux checks every boundary and the browser rejects an
+oversized file while keeping the full run. The checks also cover conflicts,
+storage failure, hotplug, focus, touch and scrolling. Omit `--shots` to skip
+writing captures. All views are new and use synthetic data.
 
 The scripted browser route controls the frame clock and Gamepad API.
 A second check uses the browser clock. The SDL route sends synthetic

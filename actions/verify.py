@@ -292,6 +292,26 @@ class Browser:
         assert self.profile() == saved and "Press J" in self.text("help")
         print("Keyboard conflict, controller navigation, remap reload, file refusal, hotplug and focus passed")
 
+    def capacity(self):
+        self.open()
+        self.page.keyboard.press("ArrowLeft")
+        # Four ticks per frame, then an extra frame past the limit.
+        self.page.evaluate("for (let i = 0; i < 1801; i++) frame(67)")
+        assert self.text("position") == "7200 ticks" and "Recording full" in self.text("help")
+        full = self.download("save", "full.fwrn")
+        data = full.read_bytes()
+        assert len(data) == 331299
+        self.open()
+        self.upload("open", full, "Verified every boundary from 0 to 7200")
+        self.page.evaluate("for (let i = 0; i < 1801; i++) frame(67)")
+        assert self.text("position") == "7200 / 7200 ticks"
+        compare("full replay", self.download("save", "full-copy.fwrn").read_bytes(), data)
+        over = self.work / "over-limit.fwrn"
+        over.write_bytes(data + b"!")
+        self.upload("open", over, "Invalid run")
+        compare("oversized import", self.download("save", "full-kept.fwrn").read_bytes(), data)
+        return full
+
     def small_screen(self):
         p = self.page
         p.evaluate("localStorage.removeItem('framewake.beacon-bay.controls.1')")
@@ -396,6 +416,9 @@ def verify(app, exe, html, work, shots):
         native("--smoke", "--profile", profile, "--open", web, "--save", remapped)
         compare("SDL with browser profile", remapped.read_bytes(), expected)
         assert profile.read_bytes() == saved
+        full = browser.capacity()
+        assert native("--verify", full) == b"Verified all boundaries 0..7200\n"
+        print("Chrome replayed all 7200 ticks, rejected an oversized import and Linux verified all states")
         browser.small_screen()
     finally:
         browser.close()
