@@ -169,9 +169,12 @@ python3 -IB studio/animation/play_test.py
 
 The native test checks the streaming player against every saved pose
 under a zero allocation and buffer copy budget. The Node test compares
-the complete native and Wasm reports and recording bytes. Chrome drives
-the transport at 30, 60 and 144 Hz and across one-second stalls. It
-checks decisions against the native reports and compares sampled canvas
-images on the same browser. The phone test uses emulated touch.
+the complete native and Wasm reports and recording bytes. Chrome checks
+all 181 poses in each take against the native report, including joint
+transforms and weighted scarf vertices. At 30, 60 and 144 Hz and across
+one-second stalls it checks the displayed source, destination, trigger,
+interruption, weight, cell, event and score. It compares sampled canvas
+images in the same browser and checks the shadow and effects after
+moving joints. The phone test uses emulated touch.
 
 ![Animation timeline on a narrow touch screen](../docs/animation-phone-after.png)

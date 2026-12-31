@@ -20,11 +20,22 @@ def save(page, label, selector=None):
         target.screenshot(path=OUTPUT / ("animation-" + label + "-after.png"), animations="disabled")
 
 
-def open_page(browser, width, height, errors, touch=False):
+def open_page(browser, width, height, errors, touch=False, observe=False):
     page = browser.new_page(offline=True, viewport={"width": width, "height": height},
                             is_mobile=touch, has_touch=touch)
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("request", lambda r: errors.append(r.url) if r.url.startswith("http") else None)
+    if observe:
+        # Capture the report decoded by the packaged host itself. Saving
+        # returns binary bytes, so it does not replace the visible preview.
+        page.add_init_script("""{
+            const parse = JSON.parse
+            JSON.parse = (...args) => {
+                const value = parse(...args)
+                if (value?.project && value?.shots) window.wasmShots = value.shots
+                return value
+            }
+        }""")
     page.goto(URL)
     expect(page.locator("main")).to_be_visible()
     expect(page.locator("#at")).to_have_value("41")
@@ -153,12 +164,23 @@ def translated_pose(page):
     save(page,"translated",".scene")
 
 
-def rates(page, shots):
+def rates(page, report):
+    # Compare the full pose, including rotations and both weighted
+    # coordinates of each vertex, before testing the visible projection.
+    observed = page.evaluate("window.wasmShots")
+    assert len(observed) == len(report["shots"]) == 181
+    for at, (wasm, native) in enumerate(zip(observed, report["shots"])):
+        assert len(wasm["local"]) == len(wasm["joints"]) == 9 and len(wasm["scarf"]) == 10
+        assert wasm == native, f"Native/Wasm shot mismatch at {at}"
+
     # Drive the actual transport without depending on the display refresh.
     # Read every visible decision and compare matching frames byte for byte
     # in the browser, including after a stall that skips the interruption.
-    result = page.evaluate("""shots => {
+    result = page.evaluate("""({project, shots}) => {
         const id = s => document.getElementById(s), canvas = id("stage")
+        const names = project.graph.states.map(c=>c.name)
+        const signals = ["Completion","Walk","Attack","Hit","Rest"]
+        const first = shots.findIndex((s,i)=>i>0 && s.decision.age===0)
         const raf = window.requestAnimationFrame, cancel = window.cancelAnimationFrame
         let fn, count = 0
         const pixels = new Map()
@@ -177,6 +199,15 @@ def rates(page, shots):
                     const at=Math.min(180,Math.floor(frame*60/hz))
                     const s=shots[at], d=s.decision
                     const label=["","Step","Strike","Damage"][d.event]
+                    const initial=first<0 || at<first
+                    const pair=initial ? names[d.state] : names[d.source]+" → "+names[d.state]
+                    const reason=initial ? "Initial pose" :
+                        (d.interrupted ? "Interrupted blend · " : "Triggered by ")+signals[d.reason]
+                    const edge=id("edges").querySelector("[aria-current=true]")
+                    if(id("statePair").textContent!==pair || id("sceneState").textContent!==names[d.state] ||
+                       id("reason").textContent!==reason ||
+                       (initial ? edge : edge?.title!==pair || edge.querySelector("span").textContent!==signals[d.reason]))
+                        throw Error(hz+" Hz transition at "+at+" expected "+pair+" / "+reason)
                     if(+id("at").value!==at || +id("signal").value!==s.signal ||
                        id("sceneEffect").textContent!==label || id("decision").querySelector("meter").value!==d.weight ||
                        id("decision").querySelector("p").textContent!=="Local tick "+d.sample.tick+" · Cell "+s.cell ||
@@ -197,7 +228,7 @@ def rates(page, shots):
             window.requestAnimationFrame=raf
             window.cancelAnimationFrame=cancel
         }
-    }""", shots)
+    }""", report)
     assert result == [709, 9], result
 
 
@@ -214,7 +245,7 @@ def playback(page):
         run = Path(tmp) / "signal.fwrn"
         run.write_bytes(original)
         native = json.loads(subprocess.check_output(["target/poses", "report", run]))
-        rates(page, native["shots"])
+        rates(page, native)
         for _ in range(3):
             page.get_by_role("button", name="Damage at 41", exact=True).click()
             expect(loc("#health")).to_have_text("90")
@@ -235,7 +266,7 @@ def playback(page):
         fork = json.loads(subprocess.check_output(["target/poses","report",run]))
         assert native["shots"][:41] == fork["shots"][:41]
         assert fork["shots"][180]["score"] == dict(strikes=2, steps=7, health=100)
-        rates(page, fork["shots"])
+        rates(page, fork)
         assert download(page) == trial
         loc("#original").click()
         assert download(page) == original
@@ -407,7 +438,7 @@ if __name__ == "__main__":
     with sync_playwright() as p:
         browser=p.chromium.launch(channel="chrome",headless=True,chromium_sandbox=True)
         failures=[]
-        page=open_page(browser,1440,960,failures)
+        page=open_page(browser,1440,960,failures,observe=True)
         playback(page)
         page.close()
         page=open_page(browser,1440,960,failures)
