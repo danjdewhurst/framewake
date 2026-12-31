@@ -1,0 +1,139 @@
+namespace patrol
+
+// Only the two guards are subjects. The fixture uses run 1 and small
+// target serials, so a U32 reference can use zero for no target.
+priv const DETECTED: u32 = 1
+priv const TARGET: u32 = 2
+priv const ROUTE: u32 = 3
+priv const REACH: u32 = 4
+priv const READY: u32 = 5
+priv const ACTIVE: u32 = 6
+priv const ORDER: u32 = 7
+
+priv fn serial(value: Option<inspection.Entity>) -> Option<u32> {
+    let .Some(key) = value else { return .Some(0) }
+    if key.birth_run != 1 || key.serial == 0 || key.serial > std.u32.MAX.to_u64() { return .None }
+    .Some(key.serial.to_u32())
+}
+
+priv fn mode(value: decisions.Mode) -> u32 {
+    match value { .Patrol => 0, .Blocked => 1, .Chase => 2, .Attack => 3 }
+}
+
+priv fn field(id: u32, name: str, kind: inspection.Kind) -> inspection.Field {
+    inspection.Field { id, name: name.clone(), component: "Guard", kind, unit: "" }
+}
+
+priv fn number(name: str) -> inspection.Parameter {
+    inspection.Parameter { name: name.clone(), kind: .U32 { min: 0, max: std.u32.MAX } }
+}
+
+priv fn producer(id: u32, name: str, rule: str, move inputs: Vec<inspection.Parameter>) -> inspection.Producer {
+    inspection.Producer { id, name: name.clone(), rule: rule.clone(), inputs: move inputs }
+}
+
+priv fn recorder(q: decisions.Squad, limit: u64) -> Option<inspection.Causes> {
+    if q.boundary() == 0 { return .None }
+    let version = inspection.Version { game: 6, build: 1, schema: 1, content: 1 }
+    let subjects: Vec<inspection.Subject> = []
+    for g in q.guards() {
+        subjects.push(inspection.Subject { id: g.id, name: "Guard ${g.id.serial}", fields: [
+            field(DETECTED, "Detected", .Bool),
+            field(TARGET, "Target serial", .U32 { min: 0, max: std.u32.MAX }),
+            field(ROUTE, "Route available", .Bool),
+            field(REACH, "In reach", .Bool),
+            field(READY, "Ready to strike", .Bool),
+            field(ACTIVE, "Active state", .U32 { min: 0, max: 3 }),
+            field(ORDER, "Signal order", .U32 { min: 1, max: 10 })
+        ] })
+    }
+    let schema = inspection.Schema.new(version, 1, move subjects)?
+    let origin = schema.stamp(q.boundary()-1, 0)
+    let systems: Vec<inspection.Producer> = [
+        producer(1, "Perception", "Detect by clear sight or hearing through walls.",
+                 [number("Sight range"), number("Seen"), number("Hearing range"), number("Heard")]),
+        producer(2, "Target selection", "Choose the shortest reachable route, then the lowest birth key. Zero means no target.",
+                 [number("Detected"), number("Reachable"), number("Tied for shortest")]),
+        producer(3, "Route test", "Only a detected target with a finite route can be selected.", [number("Target serial")]),
+        producer(4, "Strike distance", "Strike from the same cell or a cardinal neighbour.", [number("Route length")]),
+        producer(5, "Cooldown", "Count down once before testing readiness.", [number("Ticks at entry")]),
+        producer(6, "Patrol", "State 0. Walk the beat when no target is detected.", []),
+        producer(7, "Blocked", "State 1. Hold position when every detected route is blocked.", []),
+        producer(8, "Chase", "State 2. Follow the first shortest step.", []),
+        producer(9, "Strike", "State 3. Hit the selected target and restart the timer.", []),
+        producer(10, "Recover", "State 3. Wait in range until the timer expires.", []),
+        producer(11, "Ready signal", "The timer expired. Its earlier start is outside this trace.", []),
+        producer(12, "Lost signal", "Drop the previous target before acquiring a new one.", [number("Old serial")]),
+        producer(13, "Acquired signal", "Lock the new birth.", [number("New serial")]),
+        producer(14, "Changed signal", "Announce the state transition.", []),
+        producer(15, "Hit signal", "Publish one strike after all guards have decided.", [number("Hit serial")])
+    ]
+    inspection.Causes.new(move schema, move systems, origin, limit)
+}
+
+priv fn record(mut log: inspection.Causes, entity: inspection.Entity, system: u32, field_id: u32,
+               value: inspection.Value, before: Option<inspection.Value>, inputs: [inspection.Value],
+               parent: inspection.Parent) -> Option<inspection.Parent> {
+    let output = inspection.Row { entity, field: field_id, value }
+    let at = log.origin()
+    let cause = log.record(at, inspection.Decision { system, output, before, inputs, evidence: .Observed, parent })?
+    .Some(.From(cause))
+}
+
+priv struct Links { guard: inspection.Entity, selection: inspection.Parent, action: inspection.Parent }
+
+// Project the actual visited nodes, never a second implementation of the tree.
+priv fn explain(mut log: inspection.Causes, g: decisions.Guard) -> Option<Links> {
+    let d = g.last?
+    let detected = record(mut log, g.id, 1, DETECTED, .Bool(d.conditions.detected), .None,
+        [inspection.Value.U32(g.senses.sight), .U32(d.selection.seen), .U32(g.senses.hearing), .U32(d.selection.heard)], .Root)?
+    let selection = record(mut log, g.id, 2, TARGET, .U32(serial(g.body.target)?), .Some(.U32(serial(d.before.target)?)),
+        [inspection.Value.U32(d.selection.detected), .U32(d.selection.reachable), .U32(d.selection.tied)], detected)?
+    let parent = detected
+    if d.conditions.reachable is .Some(found) {
+        parent = record(mut log, g.id, 3, ROUTE, .Bool(found), .None, [inspection.Value.U32(serial(g.body.target)?)], selection)?
+    }
+    if d.conditions.in_reach is .Some(close) {
+        let steps = d.selection.best?.distance?
+        parent = record(mut log, g.id, 4, REACH, .Bool(close), .None, [inspection.Value.U32(steps.to_u32())], parent)?
+    }
+    if d.conditions.ready is .Some(ready) {
+        parent = record(mut log, g.id, 5, READY, .Bool(ready), .None, [inspection.Value.U32(d.before.cooldown.remaining)], parent)?
+    }
+    let system: u32 = match d.action {
+        .Patrol => 6, .Blocked => 7, .Chase => 8, .Strike => 9, .Recover => 10
+    }
+    // Staying in a mode tests the rule without writing the state.
+    let prior: Option<inspection.Value> = if d.change is .Some { .Some(.U32(mode(d.before.state.active))) } else { .None }
+    let action = record(mut log, g.id, system, ACTIVE, .U32(mode(g.body.state.active)), prior, [], parent)?
+    .Some(Links { guard: g.id, selection, action })
+}
+
+priv fn signals(mut log: inspection.Causes, q: decisions.Squad, links: [Links]) -> Option<u32> {
+    let order = 0u32
+    let i = 0u64
+    for signal in q.events() {
+        while i < links.len() && links[i].guard != signal.source { i += 1 }
+        if i == links.len() { return .None }
+        order += 1
+        let source = signal.source
+        let next = inspection.Value.U32(order)
+        let link = links[i]
+        let _ = match signal.event {
+            .Ready => record(mut log, source, 11, ORDER, next, .None, [], .Missing)?
+            .Lost(old) => record(mut log, source, 12, ORDER, next, .None, [inspection.Value.U32(serial(.Some(old))?)], link.selection)?
+            .Acquired(new) => record(mut log, source, 13, ORDER, next, .None, [inspection.Value.U32(serial(.Some(new))?)], link.selection)?
+            .Changed(_) => record(mut log, source, 14, ORDER, next, .None, [], link.action)?
+            .Hit(hit) => record(mut log, source, 15, ORDER, next, .None, [inspection.Value.U32(serial(.Some(hit))?)], link.action)?
+        }
+    }
+    .Some(order)
+}
+
+priv fn trace(q: decisions.Squad, limit: u64) -> Option<str> {
+    let log = recorder(q, limit)?
+    let links: Vec<Links> = []
+    for g in q.guards() { links.push(explain(mut log, g)?) }
+    let _ = signals(mut log, q, links)?
+    log.encode("Patrol", .Replay, q.boundary())
+}

@@ -1,0 +1,36 @@
+namespace decisions
+
+@derive(Copy, Eq, Show)
+pub enum Status { Success, Failure, Running }
+
+pub fn condition(met: bool) -> Status { if met { .Success } else { .Failure } }
+
+/// A reactive tree starts at the root each tick. The caller owns all
+/// persistent state, including progress on a Running action.
+pub enum Node<L: Copy> {
+    Leaf(L)
+    Sequence(Vec<Node<L>>)
+    Selector(Vec<Node<L>>)
+}
+
+/// Visit children left to right. Running suspends either composite.
+/// An empty sequence succeeds and an empty selector fails.
+pub fn Node.tick<L: Copy>(node: Node<L>, run: L -> Status) -> Status {
+    match node {
+        .Leaf(leaf) => run(leaf)
+        .Sequence(children) => {
+            for child in children {
+                let result = child.tick(run)
+                if result != .Success { return result }
+            }
+            .Success
+        }
+        .Selector(children) => {
+            for child in children {
+                let result = child.tick(run)
+                if result != .Failure { return result }
+            }
+            .Failure
+        }
+    }
+}

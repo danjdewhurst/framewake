@@ -1,0 +1,75 @@
+namespace patrol
+
+@derive(Copy, std.Json)
+priv struct Reading {
+    median_ns: u64 = 0
+    max_allocations: u64 = 0
+    max_buffer_copies: u64 = 0
+}
+
+@derive(std.Json)
+priv struct Profile {
+    guards: u64
+    ticks: u64
+    signals: u64
+    pool_width: u64
+    chunk: u64
+    serial: Reading
+    parallel: Reading
+}
+
+// Measure just the two production steps, including ordered publication.
+// Exclude route preparation, squad setup, comparison, formatting and I/O.
+priv fn profile(scenes: [decisions.Scene]) -> Option<str> needs { std.tasks.Tasks } {
+    let chunk = 8u64
+    let repeats = 32u64
+    let pair = spawns()
+    let starts: Vec<decisions.Spawn> = []
+    for i in 0u64..128 { starts.push(decisions.Spawn { id: id(100+i), ..pair[i%2] }) }
+    let times: [Vec<u64>; 2] = [Vec.with_capacity(9), Vec.with_capacity(9)]
+    let results = [Reading {}; 2]
+    let signals = 0u64
+    for pass in 0u64..11 {
+        let ns = [0u64; 2]
+        for run in 0u64..repeats {
+            let a = decisions.Squad.new(starts)?
+            let b = decisions.Squad.new(starts)?
+            if !same(a, b) { return .None }
+            let emitted = 0u64
+            for tick in 0u64..TAPE.len() {
+                let scene = scenes[TAPE[tick]]
+                for offset in 0u64..2 {
+                    let mode = (pass+run+tick+offset)%2
+                    let allocs = std.perf.heap_allocs()
+                    let copies = std.perf.buffer_copies()
+                    let start = std.perf.now_ns()
+                    let ok = if mode == 0 { a.step(scene) } else { b.step_parallel(scene, chunk) }
+                    let elapsed = std.perf.now_ns()-start
+                    let allocated = std.perf.heap_allocs()-allocs
+                    let copied = std.perf.buffer_copies()-copies
+                    if !ok { return .None }
+                    if pass >= 2 {
+                        ns[mode] += elapsed
+                        results[mode].max_allocations = std.num.max(allocated, results[mode].max_allocations)
+                        results[mode].max_buffer_copies = std.num.max(copied, results[mode].max_buffer_copies)
+                    }
+                }
+                if !same(a, b) { return .None }
+                emitted += a.events().len()
+            }
+            if emitted == 0 || (signals != 0 && signals != emitted) { return .None }
+            signals = emitted
+        }
+        if pass >= 2 {
+            for mode in 0u64..2 { times[mode].push(ns[mode]/repeats) }
+        }
+    }
+    for mode in 0u64..2 {
+        times[mode].sort()
+        results[mode].median_ns = times[mode][4]
+    }
+    .Some(std.json.encode(Profile {
+        guards: starts.len(), ticks: TAPE.len(), signals, pool_width: std.tasks.Tasks.width(),
+        chunk, serial: results[0], parallel: results[1]
+    }))
+}

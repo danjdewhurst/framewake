@@ -53,6 +53,7 @@ failed jump offline and lists the checks for new development tools.
 | [Tile maps](tiles.md) | Sweep a body across solids and jump-through ledges, draw visible tiles and save a terrain edit separately from the original. |
 | [Tile history](tile-history.md) | Apply a whole brush stroke or reject it. Undo and redo strokes without copying the map each time. |
 | [Navigation](grid.md) | Find a shortest step for each actor towards a shared target on a grid. Wall edits invalidate old routes. |
+| [Enemy decisions](decisions.md) | Follow a guard from patrol to chase and attack. Replay the branch tests, target selection and ordered signals for one tick. |
 | [Sprite sheets](sheets.md) | Select a frame by tick. Loop a sequence or hold its final frame. Clip, flip and blend it through the camera. |
 | [Bitmap labels](labels.md) | Measure and paint a line of 5 × 7 text with clipping, scaling and alpha blending. |
 | [Sound effects](cues.md) | Schedule effects by tick, mix stereo audio in blocks and report missed starts. |

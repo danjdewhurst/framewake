@@ -12,6 +12,8 @@ Use [Game projects in Studio](../studio/PROJECTS.md) to keep complete
 recordings, stop on a field change and reopen an editable trial.
 For complete game recordings with changing rosters, [step through a door
 and inspect the new level](scenes.md#check-a-recording).
+For a guard's target choice and state changes, [follow a Patrol trace](decisions.md#follow-a-state-change).
+Patrol uses game ID 6.
 
 ![After, the edited courier misses a jump at boundary 30](inspection-crossing.png)
 

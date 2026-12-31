@@ -1,0 +1,55 @@
+namespace patrol
+
+priv fn name(key: inspection.Entity) -> str { "${key.birth_run}/${key.serial}" }
+
+priv fn target(value: Option<inspection.Entity>) -> str {
+    if value is .Some(key) { return name(key) }
+    "none"
+}
+
+priv fn point(p: framewake.Vec2) -> str { "(${p.x},${p.y})" }
+
+priv fn flag(value: Option<bool>) -> str {
+    if value is .Some(v) { return "$v" }
+    "skipped"
+}
+
+priv fn event(e: decisions.Event) -> str {
+    match e {
+        .Ready => "Ready"
+        .Lost(key) => "Lost ${name(key)}"
+        .Acquired(key) => "Acquired ${name(key)}"
+        .Changed(change) => "Changed ${change.from} -> ${change.to}"
+        .Hit(key) => "Hit ${name(key)}"
+    }
+}
+
+priv fn inspect(q: decisions.Squad, scene: decisions.Scene) -> Option<str> {
+    if q.boundary() == 0 { return .None }
+    let out = "Tick ${q.boundary()-1} -> boundary ${q.boundary()}\n"
+    for g in q.guards() {
+        let d = g.last?
+        let b = d.before
+        let a = g.body
+        out.push("\nGuard ${name(g.id)}   ${b.state.active} -> ${a.state.active} since ${a.state.since}   ${point(b.at)} -> ${point(a.at)}\n")
+        out.push("  Target ${target(b.target)} -> ${target(a.target)}   cooldown ${b.cooldown.remaining} -> ${a.cooldown.remaining}\n")
+        // Re-run the pure query outside the tick for the rejected candidates.
+        // Never claim the list explains a different selection.
+        let scan = scene.scan(b.at, g.senses) { c =>
+            let steps = if c.distance is .Some(n) { "$n" } else { "blocked" }
+            out.push("  Candidate ${name(c.target.id)} ${point(c.target.at)}   range ${c.range}   seen ${c.seen}   heard ${c.heard}   route $steps\n")
+        }
+        let .Some(s) = scan else { return .None }
+        if s != d.selection { return .None }
+        out.push("  Detected ${s.detected}   reachable ${s.reachable}   tied for shortest ${s.tied}\n")
+        let c = d.conditions
+        out.push("  Branches   detected ${c.detected}   route ${flag(c.reachable)}   in reach ${flag(c.in_reach)}   ready ${flag(c.ready)}\n")
+        out.push("  ${d.action}   ${d.status}\n")
+    }
+    out.push("\nSignals in order (${q.events().len()})\n")
+    for i in 0u64..q.events().len() {
+        let signal = q.events()[i]
+        out.push("  ${i+1}   ${name(signal.source)}   ${event(signal.event)}\n")
+    }
+    .Some(move out)
+}

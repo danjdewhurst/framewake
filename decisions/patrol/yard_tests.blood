@@ -1,0 +1,124 @@
+namespace patrol
+
+@derive(Copy)
+priv enum Melee { Ready, Strike, Wait }
+
+test "the attack branch waits one tick and strikes on the next" {
+    let tree: decisions.Node<Melee> = .Selector([
+        .Sequence([.Leaf(.Ready), .Leaf(.Strike)]), .Leaf(.Wait)
+    ])
+    let timer = decisions.Timer { remaining: 2 }
+    for expected in [decisions.Status.Running, .Success] {
+        let _ = timer.tick()
+        let status = tree.tick { leaf =>
+            match leaf {
+                .Ready => decisions.condition(timer.remaining == 0)
+                .Strike => { timer.remaining = 3; .Success }
+                .Wait => .Running
+            }
+        }
+        assert status == expected
+    }
+    assert timer.remaining == 3
+}
+
+test "on-demand replay of every prefix matches the two guards and a hand-checked encounter" {
+    provide { std.tasks.PoolTasks } {
+        let .Some(scenes) = yard() else { assert false; return }
+        let actions: [decisions.Action; 11] = [
+            .Chase, .Chase, .Strike, .Blocked, .Chase, .Chase, .Strike, .Recover, .Recover, .Strike, .Patrol
+        ]
+        let targets = [10u64, 10, 10, 0, 20, 20, 20, 20, 20, 30, 0]
+        let events = [4u64, 0, 4, 4, 4, 2, 4, 0, 0, 8, 4]
+        let cooldown = [0u32, 0, 3, 2, 1, 0, 3, 2, 1, 3, 2]
+        let west_x = [1i32, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4]
+        let west_y = [1i32, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2]
+        let .Some(live) = decisions.Squad.new(spawns()) else { assert false; return }
+        for tick in 0u64..TAPE.len() {
+            let frame = scenes[TAPE[tick]]
+            assert live.step(frame)
+            let .Some(q) = replay(scenes, tick) else { assert false; return }
+            assert same(q, live) && q.events().len() == events[tick]
+            assert q.guards()[0].body.at == framewake.Vec2 { x: west_x[tick], y: west_y[tick] }
+            for g in q.guards() {
+                let .Some(d) = g.last else { assert false; return }
+                let target: Option<inspection.Entity> = if targets[tick] == 0 { .None } else { .Some(id(targets[tick])) }
+                assert d.action == actions[tick] && g.body.target == target && g.body.cooldown.remaining == cooldown[tick]
+            }
+            let .Some(text) = inspect(q, frame) else { assert false; return }
+            assert text.contains("Tick $tick -> boundary ${tick+1}")
+            let .Some(json) = trace(q, 32) else { assert false; return }
+            let .Some(r) = inspection.CauseReport.decode(json) else { assert false; return }
+            assert r.capture == .Replay && r.origin.version.game == 6 && r.origin.run == 1
+            assert r.origin.boundary == tick && r.end == tick+1 && r.evicted == 0
+            let start = r.entries.len()-events[tick]
+            for i in 0u64..events[tick] {
+                let e = r.entries[start+i]
+                assert e.tick == tick && e.output.entity == q.events()[i].source && e.output.field == ORDER
+                assert e.output.value == .U32(i.to_u32()+1) && e.before is .None
+            }
+            assert same(q, live)
+        }
+        assert replay(scenes, TAPE.len()) is .None && replay(scenes, std.u64.MAX) is .None
+    }
+}
+
+test "the blocked guard explains its transition without claiming skipped checks or older causes" {
+    provide { std.tasks.PoolTasks } {
+        let .Some(scenes) = yard() else { assert false; return }
+        let .Some(q) = replay(scenes, 3) else { assert false; return }
+        let .Some(text) = inspect(q, scenes[1]) else { assert false; return }
+        assert text.contains("Mode.Attack -> Mode.Blocked") && text.contains("Target 1/10 -> none")
+        assert text.contains("seen false   heard true   route blocked")
+        assert text.contains("route false   in reach skipped   ready skipped")
+        assert inspect(q, scenes[2]) is .None
+        let .Some(json) = trace(q, 32) else { assert false; return }
+        let .Some(r) = inspection.CauseReport.decode(json) else { assert false; return }
+        let .Some(path) = r.follow(4) else { assert false; return }
+        assert path.steps.len() == 4 && path.stop == .Root
+        let names = ["Blocked", "Route test", "Target selection", "Perception"]
+        for i in 0u64..4 {
+            assert path.steps[i].decision.output.entity == id(1) && path.steps[i].producer.name == names[i]
+        }
+        assert path.steps[0].decision.before == .Some(.U32(3)) && path.steps[0].decision.output.value == .U32(1)
+        assert path.steps[1].decision.output.value == .Bool(false)
+        assert path.steps[3].decision.inputs[1] == .U32(0) && path.steps[3].decision.inputs[3] == .U32(1)
+        for e in r.entries { assert e.output.field != READY && e.output.field != REACH }
+    }
+}
+
+test "simultaneous strikes keep distinct parents, explicit gaps and the same event order" {
+    provide { std.tasks.PoolTasks } {
+        let .Some(scenes) = yard() else { assert false; return }
+        let .Some(q) = replay(scenes, 9) else { assert false; return }
+        assert trace(q, 0) is .None && trace(q, inspection.MAX_CAUSES+1) is .None
+        let .Some(json) = trace(q, 32) else { assert false; return }
+        let .Some(r) = inspection.CauseReport.decode(json) else { assert false; return }
+        let .Some(changes) = r.changes() else { assert false; return }
+        assert changes.len() == 2 && changes[0].decision.output.field == TARGET
+        for i in 0u64..2 {
+            let .Some(path) = r.follow(16+4*i) else { assert false; return }
+            assert path.steps.len() == 7 && path.stop == .Root
+            assert path.steps[0].producer.name == "Hit signal" && path.steps[0].decision.inputs[0] == .U32(30)
+            for step in path.steps { assert step.decision.output.entity == id(i+1) }
+            let .Some(expiry) = r.follow(13+4*i) else { assert false; return }
+            assert expiry.steps.len() == 1 && expiry.stop == .Missing
+        }
+        let .Some(tiny) = trace(q, 1) else { assert false; return }
+        let .Some(one) = inspection.CauseReport.decode(tiny) else { assert false; return }
+        let .Some(last) = one.follow(20) else { assert false; return }
+        assert one.evicted == 19 && last.steps.len() == 1 && last.stop == .Evicted(12)
+        assert trace(q, 32) == .Some(json)
+    }
+}
+
+test "the offline command refuses bad ticks, limits and extra arguments" {
+    provide { std.tasks.PoolTasks } {
+        assert command(["inspect", "0"]) is .Some && command(["trace", "3", "1"]) is .Some
+        assert command(["check"]) is .Some
+        assert command([]) is .None && command(["unknown", "1"]) is .None
+        assert command(["inspect", "11"]) is .None && command(["inspect", "0", "1"]) is .None
+        assert command(["trace", "-1"]) is .None && command(["trace", "0", "0"]) is .None
+        assert command(["trace", "18446744073709551616"]) is .None
+    }
+}

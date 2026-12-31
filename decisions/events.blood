@@ -1,0 +1,73 @@
+namespace decisions
+
+@derive(Copy, Eq)
+pub struct State<S: Copy + Eq> {
+    pub active: S
+    pub since: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub struct Transition<S: Copy + Eq> { pub from: S, pub to: S }
+
+/// Enter at the output boundary. Staying in the same state preserves
+/// its age. Ignore a second entry at the same or an earlier boundary.
+pub fn State.enter<S: Copy + Eq>(mut state: State<S>, next: S, boundary: u64) -> Option<Transition<S>> {
+    if boundary <= state.since || next == state.active { return .None }
+    let change = Transition { from: state.active, to: next }
+    state.active = next
+    state.since = boundary
+    .Some(change)
+}
+
+/// A one-shot countdown. Set remaining to rearm it, or to zero to cancel.
+@derive(Copy, Eq)
+pub struct Timer { pub remaining: u32 = 0 }
+
+/// Call once per simulation tick. Expiration fires exactly once.
+pub fn Timer.tick(mut timer: Timer) -> bool {
+    if timer.remaining == 0 { return false }
+    timer.remaining -= 1
+    timer.remaining == 0
+}
+
+@derive(Copy, Eq)
+pub struct Signal<E: Copy + Eq> {
+    pub tick: u64
+    pub source: inspection.Entity
+    pub event: E
+}
+
+priv fn valid_key(id: inspection.Entity) -> bool { id.birth_run != 0 && id.serial != 0 }
+
+priv fn by_key(a: inspection.Entity, b: inspection.Entity) -> std.Ordering {
+    if a.birth_run == b.birth_run { a.serial.cmp(b.serial) }
+    else { a.birth_run.cmp(b.birth_run) }
+}
+
+priv fn earlier(a: inspection.Entity, b: inspection.Entity) -> bool { by_key(a, b) is .Less }
+
+/// Publish one tick at a time after joining workers. Within a source
+/// preserve emission order. Reject late sources instead of reordering.
+pub struct Signals<E: Copy + Eq> {
+    priv limit: u64
+    priv tick: u64 = 0
+    priv rows: Vec<Signal<E>>
+}
+
+pub fn Signals.new<E: Copy + Eq>(limit: u64) -> Signals<E> {
+    Signals { limit, rows: Vec.with_capacity(limit) }
+}
+
+pub fn Signals.begin<E: Copy + Eq>(mut s: Signals<E>, tick: u64) {
+    s.rows.clear()
+    s.tick = tick
+}
+
+pub fn Signals.emit<E: Copy + Eq>(mut s: Signals<E>, source: inspection.Entity, event: E) -> bool {
+    let n = s.rows.len()
+    if n == s.limit || !valid_key(source) || (n != 0 && earlier(source, s.rows[n-1].source)) { return false }
+    s.rows.push(Signal { tick: s.tick, source, event })
+    true
+}
+
+pub fn Signals.read<E: Copy + Eq>(s: Signals<E>) -> [Signal<E>] { s.rows.view_of() }

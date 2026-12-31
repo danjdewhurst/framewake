@@ -1,0 +1,157 @@
+namespace decisions
+
+/// Supply only live births. A replacement at the same cell gets a fresh key.
+@derive(Copy, Eq)
+pub struct Target { pub id: inspection.Entity, pub at: framewake.Vec2 }
+
+/// Resolve a 2D handle and its game-owned recording key in the same world.
+/// A recycled slot cannot inherit the previous owner's target identity.
+pub fn Target.resolve(world: framewake.World, keys: framewake.Components<inspection.Entity>,
+                      handle: framewake.Entity) -> Option<Target> {
+    let id = keys.get(world, handle)?
+    if !valid_key(id) { return .None }
+    .Some(Target { id, at: world.position(handle)? })
+}
+
+@derive(Copy, Eq)
+pub struct Senses {
+    pub sight: u32
+    pub hearing: u32 = 0
+}
+
+@derive(Copy, Eq)
+pub struct Observation {
+    pub target: Target
+    pub range: u32
+    pub seen: bool
+    pub heard: bool
+    pub distance: Option<u64>
+    pub next: Option<framewake.Vec2>
+}
+
+@derive(Eq)
+pub struct Selection {
+    pub seen: u32 = 0
+    pub heard: u32 = 0
+    pub detected: u32 = 0
+    pub reachable: u32 = 0
+    pub tied: u32 = 0
+    pub best: Option<Observation> = .None
+}
+
+/// All guards read the same fields. Replace the live target list only
+/// between ticks. Prepare another scene when changing the terrain.
+pub struct Scene {
+    priv terrain: framewake.Grid
+    priv fields: Vec<framewake.Grid>
+    priv targets: Vec<Target>
+    priv pending: Vec<Target>
+}
+
+// Each target can require a complete 65,536-cell grid and BFS queue.
+pub const MAX_TARGETS: u64 = 32
+
+/// Reserve one field per possible target, initially with no live births.
+pub fn Scene.reserve(move terrain: framewake.Grid, capacity: u64) -> Option<Scene> {
+    if capacity > MAX_TARGETS { return .None }
+    let fields: Vec<framewake.Grid> = Vec.with_capacity(capacity)
+    for _ in 0u64..capacity { fields.push(terrain.clone()) }
+    .Some(Scene {
+        terrain: move terrain, fields: move fields
+        targets: Vec.with_capacity(capacity), pending: Vec.with_capacity(capacity)
+    })
+}
+
+/// Start with space for exactly this many targets.
+pub fn Scene.new(move terrain: framewake.Grid, targets: [Target]) -> Option<Scene> {
+    let s = Scene.reserve(move terrain, targets.len())?
+    if !s.set_targets(targets) { return .None }
+    .Some(move s)
+}
+
+/// Replace the complete roster. Reject an invalid or duplicate birth, a
+/// solid or outside cell, or excess capacity before touching any live route.
+pub fn Scene.set_targets(mut s: Scene, targets: [Target]) -> bool {
+    if targets.len() > s.fields.len() { return false }
+    s.pending.clear()
+    for target in targets {
+        if !valid_key(target.id) || !s.terrain.passable(target.at) { return false }
+        s.pending.push(target)
+    }
+    s.pending.sort_by { a, b => by_key(a.id, b.id) }
+    for i in 1u64..s.pending.len() {
+        if s.pending[i-1].id == s.pending[i].id { return false }
+    }
+    for i in 0u64..s.pending.len() {
+        // Fields depend on the cell, never on the birth that occupies it.
+        // Every field has the same terrain validated above.
+        if i >= s.targets.len() || s.targets[i].at != s.pending[i].at {
+            assert s.fields[i].route_to(s.pending[i].at)
+        }
+    }
+    std.mem.swap(mut s.pending, mut s.targets)
+    true
+}
+
+pub fn Scene.passable(s: Scene, at: framewake.Vec2) -> bool { s.terrain.passable(at) }
+
+// Both endpoints are open. The grid area bound makes each difference
+// at most 65,535. Compare integer times to the next vertical and horizontal
+// crossings. At an exact corner both side cells must also be clear.
+priv fn clear(s: Scene, from: framewake.Vec2, to: framewake.Vec2, dx: u64, dy: u64) -> bool {
+    let sx = if from.x < to.x { 1i32 } else { -1 }
+    let sy = if from.y < to.y { 1i32 } else { -1 }
+    let at = from
+    let x = dy
+    let y = dx
+    while at != to {
+        let cross_x = x <= y
+        let cross_y = y <= x
+        if cross_x && cross_y &&
+            (!s.passable(framewake.Vec2 { x: at.x+sx, y: at.y }) ||
+             !s.passable(framewake.Vec2 { x: at.x, y: at.y+sy })) { return false }
+        if cross_x { at.x += sx; x += dy*2 }
+        if cross_y { at.y += sy; y += dx*2 }
+        if !s.passable(at) { return false }
+    }
+    true
+}
+
+/// Report all candidates, including unseen and unreachable ones. Choose
+/// the shortest route among detected targets. Birth order breaks path ties.
+pub fn Scene.scan(s: Scene, at: framewake.Vec2, senses: Senses,
+                  observe: Observation -> ()) -> Option<Selection> {
+    if !s.passable(at) { return .None }
+    .Some(perceive(s, at, senses, observe))
+}
+
+priv fn perceive(s: Scene, at: framewake.Vec2, senses: Senses, observe: Observation -> ()) -> Selection {
+    let result = Selection {}
+    let shortest = std.u64.MAX
+    for i in 0u64..s.targets.len() {
+        let target = s.targets[i]
+        let field = s.fields[i]
+        let dx = (std.num.max(at.x, target.at.x)-std.num.min(at.x, target.at.x)).to_u64()
+        let dy = (std.num.max(at.y, target.at.y)-std.num.min(at.y, target.at.y)).to_u64()
+        let range = (dx+dy).to_u32()
+        let q = Observation {
+            target, range, seen: range <= senses.sight && clear(s, at, target.at, dx, dy)
+            heard: range <= senses.hearing, distance: field.distance(at), next: field.next_step(at)
+        }
+        observe(q)
+        if q.seen { result.seen += 1 }
+        if q.heard { result.heard += 1 }
+        if !q.seen && !q.heard { continue }
+        result.detected += 1
+        let .Some(d) = q.distance else { continue }
+        result.reachable += 1
+        if d < shortest {
+            result.best = .Some(q)
+            result.tied = 1
+            shortest = d
+        } else if d == shortest {
+            result.tied += 1
+        }
+    }
+    result
+}
