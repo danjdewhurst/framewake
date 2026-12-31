@@ -153,6 +153,13 @@ The report counts same, changed and unknown for each domain and locates
 the first and last change. Missing observations and unpaired tails count
 as unknown. An equal final state cannot erase an earlier change.
 
+For a known, trusted checkpoint, [paired Motion and Crossing](../rebuild/README.md#resume-two-active-runners)
+use `Run.copy_prefix(boundary, fresh_run, build, limits)`. It copies
+observations and restores the roster without executing the previous rule.
+The game validates the handoff and owns the suffix replay. Copying alone
+makes no claim that a new build can reproduce past steps. Use `Run.open`
+for full verification.
+
 ## FWRN version 1
 
 All integers are little endian. Counts and lengths are unsigned 32-bit

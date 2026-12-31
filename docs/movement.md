@@ -164,6 +164,21 @@ one-way surface counts. This bounds the work of checking wide bodies
 and long sweeps. The table uses `8 × (columns + 1) × (rows + 1)` bytes,
 at most 1,048,592 bytes in addition to the run. It stays out of the file.
 
+### Share terrain across runners
+
+Use `framewake.MovementTerrain.new(move map, ticks)` when several
+controllers use the same static map. Pass the whole tape length, even
+when resuming near its end. This selects the index policy above. It
+does not reserve a history or cap the number of steps.
+
+Use `terrain.map()` for a read-only view, including when sampling spawn
+contacts. Use `terrain.motion(position, size, requested)` for the same
+sweep as `TileMap.motion` with the shared index. To apply a movement rule,
+call `terrain.trace(pose, size, rules, buttons)` for each runner.
+Carry each runner's own controller into the next tick. A rising runner
+and one landing on a ledge can have the same position and different
+contacts. See the [paired player](../live/paired.blood) for an example.
+
 ## Find another time to jump
 
 Call `recording.jump_options(press_tick)` after a press expires or a

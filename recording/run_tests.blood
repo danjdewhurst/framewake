@@ -35,6 +35,8 @@ test "an empty world, exact budgets and immutable decoded history" {
     assert r.used() == limit && !r.record(2, b"", empty)
     let .Some(archived) = Run.decode(r.encode(), limit) else { assert false; return }
     assert archived.seeds() == seeds && archived.encode() == r.encode()
+    let .Some(empty_fork) = archived.copy_prefix(2, 2, 1, limit) else { assert false; return }
+    assert empty_fork.used() == limit && empty_fork.seeds() == seeds
     assert !archived.record(2, b"", empty)
     let .Some(diff) = archived.compare(r) else { assert false; return }
     assert diff.inputs.same == 2 && diff.lifecycle.same == 3 && diff.facts.same == 3
@@ -150,4 +152,40 @@ test "ordered batches affect restored game data even when field and event covera
     assert trial.header().version == target && cursor.into_game().value[0] == 4
     let .Some(again) = verified.seek(0) else { assert false; return }
     assert again.game().value[0] == 1 && verified.run().encode() == bytes
+}
+
+test "a trusted handoff copies only the prefix and keeps its producer and live keys" {
+    let seeds = [Seed { stream: 1, state: 712 }]
+    let initial = sample([Fact.Created(id(1)), Fact.Created(id(2))], [row(2, 1, .I32(9))], b"a")
+    let .Some(play) = Run.start(sample_header(), seeds, budget(), initial) else { assert false; return }
+    assert play.record(0, b"x", sample([Fact.Removed(id(2))], [row(1, 1, .U32(4))], b""))
+    assert play.record(1, b"y", sample([Fact.Removed(id(1))], [], b"b"))
+    let bytes = play.encode()
+    let .Some(r) = Run.decode(bytes, budget()) else { assert false; return }
+    assert r.copy_prefix(3, 2, 2, budget()) is .None
+    assert r.copy_prefix(1, 1, 2, budget()) is .None
+    assert r.copy_prefix(1, 2, 0, budget()) is .None
+    for small in [Limits { ticks: 0, ..budget() }, Limits { data: 1, ..budget() },
+                  Limits { facts: 2, ..budget() }, Limits { fields: 1, ..budget() }] {
+        assert r.copy_prefix(1, 2, 2, small) is .None
+    }
+    // Compare the bulk copy with rebuilding the same prefix one mark at a time.
+    for cut in 0u64..=r.end() {
+        let .Some(copy) = r.copy_prefix(cut, 3, 2, budget()) else { assert false; return }
+        let .Some(reference) = reserve(copy.header(), seeds, budget()) else { assert false; return }
+        for i in 0u64..=cut {
+            let .Some(b) = r.at(i) else { assert false; return }
+            assert append(mut reference, b.at.run, b.at.version.build, b.inputs, b.observed)
+        }
+        assert copy.encode() == reference.encode()
+    }
+    let .Some(next) = r.copy_prefix(1, 3, 2, budget()) else { assert false; return }
+    assert next.end() == 1 && next.header().version.build == 2
+    let .Some(prefix) = next.at(1) else { assert false; return }
+    assert prefix.at.run == 1 && prefix.at.version.build == 1 && prefix.inputs == b"x"
+    assert !next.record(1, b"y", sample([Fact.Removed(id(2))], [], b"c"))
+    assert next.record(1, b"y", sample([Fact.Removed(id(1))], [], b"c"))
+    let .Some(last) = next.at(2) else { assert false; return }
+    assert last.at.run == 3 && last.at.version.build == 2
+    assert r.encode() == bytes
 }

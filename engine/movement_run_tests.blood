@@ -1,5 +1,26 @@
 namespace framewake
 
+test "shared movement terrain uses the recorder thresholds and agrees with direct sweeps" {
+    let size = xy(1, 1)
+    let rules = Movement { speed: 300, gravity: 0, jump_speed: 1 }
+    let right = Buttons { right: true }
+    for width in [256i32, 257] {
+        let .Some(map) = TileMap.new(width, 1, size, Vec2 {}, 0) else { assert false; return }
+        assert map.set(xy(width-1, 0), Tile { solid: true })
+        let .Some(control) = Controller.start_tiles(Vec2 {}, size, map) else { assert false; return }
+        let pose = MovementPose { at: Vec2 {}, control }
+        let .Some(direct) = control.trace_tiles(pose.at, size, map, rules, right) else { assert false; return }
+        assert direct.next.motion.wall && direct.next.motion.velocity.x == width-2
+        for ticks in [63u64, 64] {
+            let terrain = MovementTerrain.new(map.fork(), ticks)
+            assert !terrain.counts.is_empty() == (width == 257 && ticks == 64)
+            assert terrain.map().columns() == width
+            assert terrain.trace(pose, size, rules, right) == .Some(direct)
+            assert terrain.trace(pose, Vec2 {}, rules, right) is .None
+        }
+    }
+}
+
 test "movement run validates the initial body and rules even with no ticks" {
     let size = xy(1, 1)
     let start = Vec2 {}

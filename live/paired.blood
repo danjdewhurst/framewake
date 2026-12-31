@@ -1,0 +1,135 @@
+namespace live
+
+// A second runner follows three ticks behind. The first three ticks leave it
+// at spawn. Thereafter the head of this FIFO drives its next production step.
+// A queued neutral input and a queued jump edge both consume exactly one tick.
+@derive(Eq)
+priv struct Runners {
+    leader: State
+    follower: State
+    queue: [u8; 3] = [0; 3]
+}
+
+priv fn inputs_of(scene: Scene) -> [framewake.Buttons] {
+    match scene {
+        .Crossing(doc) => doc.inputs.view_of()
+        .Motion { inputs, .. } => inputs.view_of()
+    }
+}
+
+priv const PAIR_CROSSING: u32 = 4
+priv const PAIR_MOTION: u32 = 5
+
+priv fn game_id(scene: Scene) -> u32 {
+    match scene { .Motion { .. } => PAIR_MOTION, .Crossing(_) => PAIR_CROSSING }
+}
+
+priv fn initial_pair(scene: Scene) -> Option<Runners> {
+    let actor = match scene {
+        .Crossing(doc) => {
+            let s = doc.course.initial()?
+            state(s.position, s.controller, 0)
+        }
+        .Motion { terrain, start, size, rules, .. } => {
+            if rules.speed < 0 || rules.gravity < 0 || rules.jump_speed <= 0 { return .None }
+            state(start, framewake.Controller.start_tiles(start, size, terrain.map())?, 0)
+        }
+    }
+    .Some(Runners { leader: actor, follower: actor })
+}
+
+priv fn controller_of(s: State) -> framewake.Controller {
+    framewake.Controller {
+        motion: framewake.PlatformMotion {
+            velocity: framewake.Vec2 { x: s.vx, y: s.vy }
+            grounded: s.grounded, ceiling: s.ceiling, wall: s.wall
+        }
+        grace: s.grace, pending: s.pending, jumped: s.jumped
+    }
+}
+
+priv fn ended(s: Runners) -> bool { s.leader.outcome != 0 || s.follower.outcome != 0 }
+
+// The previous contacts and buffered press belong to this actor. Resampling
+// from its position would change a jump through a one-way ledge.
+priv fn advance_actor(scene: Scene, s: State, tick: u64, buttons: framewake.Buttons) -> Option<State> {
+    let position = framewake.Vec2 { x: s.x, y: s.y }
+    let controller = controller_of(s)
+    match scene {
+        .Motion { terrain, size, rules, .. } => {
+            let pose = framewake.MovementPose { at: position, control: controller }
+            let next = terrain.trace(pose, size, rules, buttons)?.next
+            .Some(state(position.plus(next.motion.velocity), next, 0))
+        }
+        .Crossing(doc) => {
+            let previous = if tick == 0 { framewake.Buttons {} } else { doc.inputs[tick-1] }
+            let before = crossing.Sample { position, controller, buttons: previous, outcome: .Playing }
+            let next = doc.course.advance(before, doc.rules, buttons)?
+            .Some(crossing_state(next))
+        }
+    }
+}
+
+priv fn Runners.advance(s: Runners, scene: Scene, tick: u64) -> Option<Runners> {
+    if ended(s) || tick >= inputs_of(scene).len() { return .None }
+    let input = inputs_of(scene)[tick]
+    let leader = advance_actor(scene, s.leader, tick, input)?
+    let follower = s.follower
+    if tick >= s.queue.len() {
+        let due = framewake.Buttons.from_mask(s.queue[0].to_u64())?
+        follower = advance_actor(scene, follower, tick-s.queue.len(), due)?
+    }
+    .Some(Runners { leader, follower, queue: [s.queue[1], s.queue[2], input.mask()] })
+}
+
+priv struct Paired {
+    scene: Scene
+    run: recording.Run
+    selected: u64
+    // The executable only owns steps after its handoff. The older prefix
+    // remains in the archive but belongs to the earlier implementation.
+    start: u64 = 0
+}
+
+priv fn open_pair(r: Recording, selected: u64) -> Option<Paired> {
+    let source = source_of(r)?
+    let scene = decode_scene(source, r.end())?
+    let s = initial_pair(scene)?
+    let run = start_pair(scene, source, s)?
+    let pair = Paired { scene: move scene, run: move run, selected }
+    if !play_pair(mut pair, move s) || pair.run.end() != r.end() || selected > r.end() { return .None }
+    // Independently check both actors against ordinary, single-player play.
+    for i in 0u64..=r.end() {
+        let saved = runners(pair.run, i)?
+        if saved.leader != sample(r, i) || saved.follower != sample(r, i-std.num.min(i, 3)) {
+            return .None
+        }
+    }
+    .Some(move pair)
+}
+
+priv fn play_pair(mut p: Paired, move initial: Runners) -> bool {
+    let s = move initial
+    let bytes: Vec<u8> = Vec.with_capacity(PAIR_BYTES)
+    for tick in p.run.end()..inputs_of(p.scene).len() {
+        if ended(s) { break }
+        let .Some(after) = s.advance(p.scene, tick) else { return false }
+        if !record_pair(mut p.run, tick, after, s.queue[0], mut bytes) { return false }
+        s = move after
+    }
+    true
+}
+
+// A failed comparison leaves the displayed selection and the archive intact.
+priv fn step_pair(mut p: Paired, ticks: u64) -> bool {
+    if ticks == 0 || ticks > p.run.end()-p.selected { return false }
+    let .Some(current) = runners(p.run, p.selected) else { return false }
+    for tick in p.selected..p.selected+ticks {
+        let .Some(next) = current.advance(p.scene, tick) else { return false }
+        let .Some(saved) = runners(p.run, tick+1) else { return false }
+        if saved != next { return false }
+        current = move next
+    }
+    p.selected += ticks
+    true
+}

@@ -1,0 +1,161 @@
+namespace live
+
+@derive(Eq, std.Json)
+priv struct PairSelection {
+    game: u32
+    run: u64
+    start: u64
+    boundary: u64
+    end: u64
+    leader: State
+    follower: State
+    queue: Vec<u8>
+}
+
+@derive(std.Json)
+priv struct PairAnswer {
+    ok: bool
+    error: str
+    trial: bool
+    state: PairSelection
+    archive_crc: Option<u32>
+}
+
+@derive(std.Json)
+priv struct Difference { boundary: u64, actor: str, field: str, before: i64, after: i64 }
+
+@derive(std.Json)
+priv struct PairMigration {
+    version: u32
+    selected: u64
+    previous_run: u64
+    current_run: u64
+    previous_end: u64
+    current_end: u64
+    checked_through: u64
+    first_difference: Option<Difference>
+    archive_crc: u32
+}
+
+priv fn bit(b: bool) -> i64 { if b { 1 } else { 0 } }
+
+priv const STATE_FIELDS: [str; 11] = [
+    "x", "y", "vx", "vy", "grace", "pending", "grounded", "ceiling", "wall", "jumped", "outcome"
+]
+
+priv fn values(s: State) -> [i64; 11] {
+    [s.x.to_i64(), s.y.to_i64(), s.vx.to_i64(), s.vy.to_i64(), s.grace.to_i64(), s.pending.to_i64(),
+     bit(s.grounded), bit(s.ceiling), bit(s.wall), bit(s.jumped), s.outcome.to_i64()]
+}
+
+priv fn difference(boundary: u64, a: Runners, b: Runners) -> Option<Difference> {
+    for (actor, x, y) in [("leader", a.leader, b.leader), ("follower", a.follower, b.follower)] {
+        let before = values(x)
+        let after = values(y)
+        for i in 0u64..STATE_FIELDS.len() {
+            if before[i] != after[i] {
+                return .Some(Difference {
+                    boundary, actor: actor.clone(), field: STATE_FIELDS[i].clone(), before: before[i], after: after[i]
+                })
+            }
+        }
+    }
+    .None
+}
+
+priv fn crc(bytes: [u8]) -> u32 { std.bytes.load_u32_le(bytes, bytes.len()-4) }
+
+priv fn resume_pair(bytes: [u8], selected: u64, fresh: u32) -> Option<(Paired, PairMigration)> {
+    let (p, old) = load_pair(bytes, selected, fresh)?
+    let diff = old.compare(p.run)?
+    if diff.inputs.changed != 0 || diff.facts.changed != 0 { return .None }
+    let first: Option<Difference> = .None
+    if diff.snapshots.first is .Some(at) {
+        if at <= selected { return .None }
+        first = .Some(difference(at, runners(old, at)?, runners(p.run, at)?)?)
+    }
+    let report = PairMigration {
+        version: 2, selected, previous_run: old.header().run, current_run: p.run.header().run
+        previous_end: old.end(), current_end: p.run.end(), checked_through: diff.common_through
+        first_difference: move first, archive_crc: crc(bytes)
+    }
+    .Some((move p, move report))
+}
+
+// This protocol is emitted by the same version of the local worker.
+// A canonical round trip also rejects duplicate or unrecognised members.
+priv fn answer(text: str) -> Option<PairAnswer> {
+    let a = std.json.decode<PairAnswer>(text) ?? return .None
+    if a.trial || a.ok != (a.error == "") || a.state.run == 0 || (a.state.game != PAIR_MOTION && a.state.game != PAIR_CROSSING) ||
+        a.state.queue.len() != 3 || a.state.start > a.state.boundary ||
+        a.state.boundary > a.state.end || a.state.end > 36_000 || std.json.encode(a) != text {
+        return .None
+    }
+    for mask in a.state.queue { if mask > 7 { return .None } }
+    .Some(move a)
+}
+
+/// Check the previewed actors and queue again before accepting the executable.
+pub fn same_pair(last: str, inspected: str, fresh: u32) -> bool {
+    let .Some(a) = answer(last) else { return false }
+    let .Some(b) = answer(inspected) else { return false }
+    b.ok && b.archive_crc is .None && b.state.run == fresh.to_u64() && a.state == b.state
+}
+
+/// Compare the original checkpoint reply with the candidate inspection.
+/// A matching boundary number alone could hide a lost inbox.
+pub fn valid_pair(previous: str, hello: str, current: str, fresh: u32) -> bool {
+    let .Some(a) = answer(previous) else { return false }
+    let .Some(b) = answer(current) else { return false }
+    let .Ok(m) = try std.json.decode<PairMigration>(hello) else { return false }
+    let x = a.state
+    let y = b.state
+    if !a.ok || !b.ok || b.archive_crc is .Some || std.json.encode(m) != hello ||
+        m.version != 2 || m.selected != x.boundary ||
+        m.current_run != fresh.to_u64() || m.current_run != y.run || m.previous_run != x.run ||
+        m.current_run <= m.previous_run ||
+        m.previous_end != x.end || m.current_end != y.end || y.start != x.boundary ||
+        m.checked_through != std.num.min(x.end, y.end) || m.checked_through <= m.selected ||
+        a.archive_crc != .Some(m.archive_crc) || y.game != x.game || y.boundary != x.boundary ||
+        x.leader != y.leader || x.follower != y.follower || x.queue != y.queue { return false }
+    if m.first_difference is .Some(d) {
+        if (d.actor != "leader" && d.actor != "follower") || d.boundary <= m.selected ||
+            d.boundary > m.checked_through || d.before == d.after { return false }
+        for name in STATE_FIELDS { if d.field == name { return true } }
+        return false
+    }
+    x.end == y.end
+}
+
+priv fn execute_pair(mut p: Paired, line: str, mut checksum: Option<u32>) -> str needs { std.sys.Fs } {
+    if line == "inspect" || line == "pause" || line == "quit" { return "" }
+    let parts = std.text.split_once(line, " ") ?? return "bad_command"
+    let arg = parts.after.trim()
+    if parts.before == "checkpoint" || parts.before == "save" {
+        let data = p.run.encode()
+        let result = write_new(arg, data)
+        if result == "" { checksum = .Some(crc(data)) }
+        return result
+    }
+    let n = std.num.parse_u64(arg) ?? return "bad_number"
+    if parts.before == "step" { return if step_pair(mut p, n) { "" } else { "cannot_step" } }
+    if parts.before != "rewind" { return "bad_command" }
+    if n == 0 || n > p.selected-p.start { return "cannot_rewind" }
+    p.selected -= n
+    ""
+}
+
+priv fn pair_reply(mut p: Paired, bytes: std.bytes.Bytes) -> bool
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let line = (bytes.to_str() ?? "").trim()
+    let archive_crc: Option<u32> = .None
+    let error = if bytes.len() > 4096 { "too_long" } else { execute_pair(mut p, line, mut archive_crc) }
+    let .Some(s) = runners(p.run, p.selected) else { return true }
+    let state = PairSelection {
+        game: game_id(p.scene), run: p.run.header().run, start: p.start, boundary: p.selected, end: p.run.end()
+        leader: s.leader, follower: s.follower, queue: s.queue[..].to_vec()
+    }
+    let answer = PairAnswer { ok: error == "", error: move error, trial: false, state: move state, archive_crc }
+    std.sys.Stdio.write_out("${std.json.encode(answer)}\n")?
+    answer.ok && line == "quit"
+}

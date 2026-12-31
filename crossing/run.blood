@@ -53,7 +53,8 @@ pub fn Run.history(r: Run) -> [Sample] { r.samples.view_of() }
 pub fn Run.current(r: Run) -> Sample { r.samples[r.ticks()] }
 pub fn Run.timeline(r: Run) -> view framewake.Timeline { r.timeline }
 
-priv fn Course.outcome(level: Course, p: framewake.Vec2, grounded: bool) -> Outcome {
+/// Classify a resolved position after a tick. Initial samples are always Playing.
+pub fn Course.outcome(level: Course, p: framewake.Vec2, grounded: bool) -> Outcome {
     if p.y >= level.fall_y { return .Fell }
     let beacon = level.beacon
     if grounded && p.y.to_i64() + level.size.y.to_i64() == beacon.y.to_i64() &&

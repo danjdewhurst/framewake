@@ -3,9 +3,17 @@ namespace live
 priv const HELP: str = r#"Usage: live RECORDING.fwmr
        live --studio PROJECT.json
        live --resume CHECKPOINT
-Start paused at Motion spawn or the saved Studio selection. Send one command per line. Each reply is JSON.
-  inspect | pause       Show the current pose and next input
+       live --paired RECORDING.fwmr
+       live --paired --studio PROJECT.json
+       live --resume-pair FILE.fwrn BOUNDARY FRESH_RUN
+Send one command per line. Each reply is JSON.
+  inspect | pause       Show the paused state
   step N | rewind N     Replay or go back N ticks
+  quit                  End the session without saving further changes
+Paired runners
+  checkpoint FILE       Save a new FWRN file. Keep the selected boundary separately.
+  save FILE             Same as checkpoint
+Single player
   branch                Keep the current boundary for discard
   grace N               Replay the trial with N ticks of jump grace
   input MASK            Play one input on the trial (left 1, right 2, jump 4)
@@ -14,7 +22,6 @@ Start paused at Motion spawn or the saved Studio selection. Send one command per
   save FILE             Save a trial to a new FWMR file or Studio project
   compare               Compare both complete recordings
   discard               Restore the original and its selected boundary
-  quit                  End the session without saving further changes
 "#
 
 priv fn execute(mut s: Session, command: str) -> str needs { std.sys.Fs, std.sys.Stdio } {
@@ -67,22 +74,38 @@ priv fn reply(mut s: Session, bytes: std.bytes.Bytes) -> bool
 
 // Drain overlong requests through their newline so a suffix cannot become
 // a second command. EOF also terminates a final non-empty line.
-fn serve(mut s: Session) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    let line = std.bytes.Bytes.with_capacity(4097)
-    let chunk = std.bytes.Bytes.with_capacity(4096)
+priv struct Commands {
+    line: std.bytes.Bytes
+    chunk: std.bytes.Bytes
+    index: u64 = 0
+}
+
+priv fn Commands.new() -> Commands {
+    Commands { line: std.bytes.Bytes.with_capacity(4097), chunk: std.bytes.Bytes.with_capacity(4096) }
+}
+
+priv fn Commands.next(mut c: Commands) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    c.line.clear()
     loop {
-        chunk.clear()
-        if std.sys.Stdio.read_in_max(mut chunk, 4096)? == 0 {
-            if line.len() > 0 { let _ = reply(mut s, line)? }
-            return
+        for byte in c.chunk.view_of()[c.index..] {
+            c.index += 1
+            if byte == '\n' { return true }
+            if c.line.len() <= 4096 { c.line.push_byte(byte) }
         }
-        for byte in chunk.view_of() {
-            if byte == '\n' {
-                if reply(mut s, line)? { return }
-                line.clear()
-            } else if line.len() <= 4096 { line.push_byte(byte) }
-        }
+        c.chunk.clear()
+        c.index = 0
+        if std.sys.Stdio.read_in_max(mut c.chunk, 4096)? == 0 { return c.line.len() > 0 }
     }
+}
+
+fn serve(mut s: Session) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let commands = Commands.new()
+    while commands.next()? { if reply(mut s, commands.line)? { return } }
+}
+
+priv fn serve_pair(mut p: Paired) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let commands = Commands.new()
+    while commands.next()? { if pair_reply(mut p, commands.line)? { return } }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
@@ -94,6 +117,30 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         }
         std.sys.Stdio.write_out("${std.json.encode(report)}\n") ?? return 2
         serve(mut s) ?? return 2
+        return 0
+    }
+    if args.len() == 4 && args[0] == "--resume-pair" {
+        let data = std.sys.Fs.read_regular_bounded(args[1], PAIR_FILE_LIMIT) ?? return 1
+        let selected = std.num.parse_u64(args[2]) ?? return 1
+        let fresh = std.num.parse_u32(args[3]) ?? return 1
+        let .Some((p, report)) = resume_pair(data.view_of(), selected, fresh) else {
+            std.sys.Stdio.eprintln("Incompatible paired run or rejected replay. Keep the original.")
+            return 1
+        }
+        std.sys.Stdio.write_out("${std.json.encode(report)}\n") ?? return 2
+        serve_pair(mut p) ?? return 2
+        return 0
+    }
+    if args.len() >= 2 && args[0] == "--paired" {
+        let p = {
+            let source = if args.len() == 3 && args[1] == "--studio" {
+                Session.studio(args[2]) ?? return 1
+            } else if args.len() == 2 {
+                Session.open(flight.terrain.load_run(args[1]) ?? return 1)
+            } else { return 1 }
+            open_pair(source.active(), source.boundary()) ?? return 1
+        }
+        serve_pair(mut p) ?? return 2
         return 0
     }
     if args.len() == 2 && args[0] == "--studio" {

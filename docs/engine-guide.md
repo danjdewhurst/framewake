@@ -124,9 +124,11 @@ Run `./windpost-player` from the [Linux package](../release/linux.md#windpost) o
 ### Try a code change without restarting
 
 For Motion and Crossing, [try a full headless rebuild](../rebuild/README.md).
-Keep the original process paused, compare the recorded history through
-your selection and choose whether to keep the new process. For a small
-in-process rule experiment, use the flight example below.
+Keep the original process paused and choose whether to keep the new
+process. The single-player tool checks history through the selection.
+[Paired runners](../rebuild/README.md#resume-two-active-runners) restore
+both actors and their pending controls, then compare the future tick by
+tick. For a small in-process rule experiment, use the flight example below.
 
 On 64-bit Linux, run `BLOOD_OFFLINE=1 ./reload/run.sh --dev --live` from a trusted source checkout. Press Enter to try a new acceleration rule on a branch of the paused flight. [Edit the rule](../reload/README.md) and press Enter again. The host rebuilds it, reports the first different world boundary and restores the original flight. Enter **q** to resume the original.
 

@@ -1,0 +1,219 @@
+namespace live
+
+// FWRN carries both active actors, their inbox, the actual buttons and
+// the order of dispatch. Only the origin also carries the immutable source.
+// Reuse the source and mask codecs of the ordinary Motion and Studio paths.
+priv const ACTOR_BYTES: u64 = 26
+priv const PAIR_BYTES: u64 = 2*ACTOR_BYTES+3
+priv const SOURCE_LIMIT: u64 = 1_000_000
+// FWRN header and checksum, then a mark, snapshot, button and at most three events.
+priv const PAIR_FILE_LIMIT: u64 = SOURCE_LIMIT+60+36_001*(29+PAIR_BYTES+1+3*29)
+priv const PAIR_SCHEMA: u32 = 1
+
+priv fn budget(ticks: u64, source: u64) -> recording.Limits {
+    recording.Limits { ticks, data: source+(PAIR_BYTES+1)*(ticks+1), facts: 3*(ticks+1), fields: 0 }
+}
+
+priv fn actor(serial: u64) -> inspection.Entity { inspection.Entity { birth_run: 1, serial } }
+
+priv fn save_actor(mut out: Vec<u8>, s: State) {
+    for word in [s.x, s.y, s.vx, s.vy] { out.push_u32_le(word.to_u32()) }
+    out.push_u32_le(s.grace)
+    out.push_u32_le(s.pending)
+    let mask = 0u8
+    if s.grounded { mask |= 1 }
+    if s.ceiling { mask |= 2 }
+    if s.wall { mask |= 4 }
+    if s.jumped { mask |= 8 }
+    out.push(mask)
+    out.push(s.outcome)
+}
+
+// The step check reads two fixed-size records every tick. Validate the
+// whole record before loading its six words, contact mask and outcome.
+priv fn read_actor(data: [u8]) -> Option<State> {
+    if data.len() != ACTOR_BYTES { return .None }
+    let mask = data[24]
+    let outcome = data[25]
+    if mask > 15 || outcome > 2 { return .None }
+    .Some(State {
+        x: std.bytes.load_u32_le(data, 0).to_i32(), y: std.bytes.load_u32_le(data, 4).to_i32()
+        vx: std.bytes.load_u32_le(data, 8).to_i32(), vy: std.bytes.load_u32_le(data, 12).to_i32()
+        grace: std.bytes.load_u32_le(data, 16), pending: std.bytes.load_u32_le(data, 20), outcome
+        grounded: mask&1 != 0, ceiling: mask&2 != 0, wall: mask&4 != 0, jumped: mask&8 != 0
+    })
+}
+
+priv fn snapshot(mut out: Vec<u8>, s: Runners) {
+    out.clear()
+    save_actor(mut out, s.leader)
+    save_actor(mut out, s.follower)
+    out.push_bytes(s.queue)
+}
+
+@inline(always)
+priv fn runners(r: recording.Run, at: u64) -> Option<Runners> {
+    let boundary = r.at(at)?
+    let bytes = boundary.observed.snapshot
+    if bytes.len() < PAIR_BYTES || (at != 0 && bytes.len() != PAIR_BYTES) { return .None }
+    let inbox = 2*ACTOR_BYTES
+    let leader = read_actor(bytes[..ACTOR_BYTES])?
+    let follower = read_actor(bytes[ACTOR_BYTES..inbox])?
+    let queue = [bytes[inbox], bytes[inbox+1], bytes[inbox+2]]
+    .Some(Runners { leader, follower, queue })
+}
+
+priv fn coverage() -> recording.Coverage { recording.Coverage { fields: false, events: true } }
+
+priv fn roster() -> [recording.Fact; 2] {
+    [recording.Fact.Created(actor(1)), recording.Fact.Created(actor(2))]
+}
+
+priv fn start_pair(scene: Scene, source: Source, initial: Runners) -> Option<recording.Run> {
+    let text = std.json.encode(source)
+    if text.len() > SOURCE_LIMIT { return .None }
+    let data: Vec<u8> = Vec.with_capacity(PAIR_BYTES+text.len())
+    snapshot(mut data, initial)
+    data.push_bytes(text)
+    let version = inspection.Version {
+        game: game_id(scene), build: 1, schema: PAIR_SCHEMA, content: std.num.max(1u32, std.hash.crc32(text))
+    }
+    let header = recording.Header { version, run: 1, interval: 1 }
+    let facts = roster()
+    recording.Run.start(header, [], budget(inputs_of(scene).len(), text.len()), recording.Observation {
+        coverage: coverage(), facts: facts[..], fields: [], snapshot: data.view_of()
+    })
+}
+
+// Deliver the leader's command, schedule a copy for the follower and
+// dispatch the event due now. The first three ticks have no due event.
+priv fn events(input: u8, due: u8) -> [recording.Fact; 3] {
+    [
+        recording.Fact.Event { kind: 1, entity: .Some(actor(1)), value: input.to_i64() },
+        recording.Fact.Event { kind: 2, entity: .Some(actor(2)), value: input.to_i64() },
+        recording.Fact.Event { kind: 1, entity: .Some(actor(2)), value: due.to_i64() }
+    ]
+}
+
+priv fn record_pair(mut run: recording.Run, tick: u64, after: Runners, due: u8, mut data: Vec<u8>) -> bool {
+    snapshot(mut data, after)
+    let input = after.queue[2]
+    let facts = events(input, due)
+    let n = if tick < 3 { 2u64 } else { 3 }
+    run.record(tick, [input], recording.Observation {
+        coverage: coverage(), facts: facts[..n], fields: [], snapshot: data.view_of()
+    })
+}
+
+priv fn compatible_step(scene: Scene, before: State, s: State) -> bool {
+    let from = framewake.Vec2 { x: before.x, y: before.y }
+    let to = framewake.Vec2 { x: s.x, y: s.y }
+    let motion = controller_of(s).motion
+    if from.plus(motion.velocity) != to { return false }
+    let rules = match scene {
+        .Motion { terrain, size, rules, .. } => {
+            if s.outcome != 0 { return false }
+            if terrain.motion(from, size, motion.velocity) != .Some(motion) {
+                // A ceiling can stop a rise at zero displacement, directly
+                // over a one-way ledge. Zero alone loses the requested sign.
+                if motion.velocity.y != 0 || motion.grounded { return false }
+                let rising = framewake.Vec2 { x: motion.velocity.x, y: -1 }
+                if terrain.motion(from, size, rising) != .Some(motion) { return false }
+            }
+            rules
+        }
+        .Crossing(doc) => {
+            // Recheck the resolved displacement against the course, without
+            // asking the new controller to reproduce the old movement rule.
+            let c = doc.course
+            if framewake.platform_motion(from, c.size, motion.velocity, c.solids) != .Some(motion) ||
+                outcome_code(c.outcome(to, motion.grounded)) != s.outcome { return false }
+            doc.rules
+        }
+    }
+    s.grace <= rules.grace && s.pending <= rules.buffer &&
+        (!s.jumped || (s.grace == 0 && s.pending == 0)) &&
+        (s.grace == 0 || (s.pending == 0 && !s.grounded))
+}
+
+// These are private transfers from an already verified game. Validate the
+// entire envelope, roster, producer stamps, input order and queue without
+// running the candidate rule on steps owned by its predecessor.
+priv fn read_pair(r: recording.Run) -> Option<Scene> {
+    let h = r.header()
+    let v = h.version
+    if h.interval != 1 || v.schema != PAIR_SCHEMA || h.run != v.build.to_u64() ||
+        r.at(r.end())?.at.run != h.run ||
+        r.seeds().len() != 0 || r.used().fields != 0 { return .None }
+    let origin = r.at(0)?
+    let saved = origin.observed.snapshot
+    if saved.len() <= PAIR_BYTES || saved.len()-PAIR_BYTES > SOURCE_LIMIT { return .None }
+    let text = std.text.from_utf8_slice(saved[PAIR_BYTES..]) ?? return .None
+    if std.num.max(1u32, std.hash.crc32(text)) != v.content { return .None }
+    let source = std.json.decode<Source>(text) ?? return .None
+    if std.json.encode(source) != text { return .None }
+    let scene = decode_scene(source, r.end())?
+    // Crossing's public document reader allows extra fields. A private
+    // handoff must also round-trip the nested document without losing any.
+    if source is .Crossing { scene: encoded } {
+        let .Crossing(doc) = scene else { return .None }
+        if doc.encode()? != encoded { return .None }
+    }
+    if game_id(scene) != v.game || origin.at.run != 1 || origin.observed.facts != roster() ||
+        !valid_history(r, scene) { return .None }
+    .Some(move scene)
+}
+
+priv fn valid_history(r: recording.Run, scene: Scene) -> bool {
+    if inputs_of(scene).len() < r.end() { return false }
+    let .Some(initial) = initial_pair(scene) else { return false }
+    let before = initial.clone()
+    // Replay the evidence three ticks behind without rerunning either
+    // controller. Keep the four boundaries spanning the follower's step.
+    let leaders = [initial.leader; 4]
+    let producers = [1u64; 4]
+    for i in 0u64..=r.end() {
+        let .Some(b) = r.at(i) else { return false }
+        let .Some(s) = runners(r, i) else { return false }
+        if b.at.run != b.at.version.build.to_u64() || b.observed.coverage != coverage() ||
+            (i < r.end() && ended(s)) { return false }
+        if i == 0 {
+            if s != initial { return false }
+        } else {
+            let input = inputs_of(scene)[i-1].mask()
+            let facts = events(input, before.queue[0])
+            let n = if i <= 3 { 2u64 } else { 3 }
+            if b.inputs != [input] || b.observed.facts != facts[..n] ||
+                s.queue != [before.queue[1], before.queue[2], input] ||
+                !compatible_step(scene, before.leader, s.leader) { return false }
+            // Waiting at spawn is not a played tick, even on the beacon.
+            if i <= 3 {
+                if s.follower != initial.follower { return false }
+            } else {
+                // The queue already proves both actors received the same
+                // buttons. After a handoff their states or builds may differ.
+                let from = (i-4)%4
+                let to = (i-3)%4
+                if producers[to] == b.at.run && leaders[from] == before.follower {
+                    if leaders[to] != s.follower { return false }
+                } else if !compatible_step(scene, before.follower, s.follower) { return false }
+            }
+        }
+        leaders[i%4] = s.leader
+        producers[i%4] = b.at.run
+        before = move s
+    }
+    ended(before) || r.end() == inputs_of(scene).len()
+}
+
+priv fn load_pair(bytes: [u8], selected: u64, fresh: u32) -> Option<(Paired, recording.Run)> {
+    let old = recording.Run.decode(bytes, budget(36_000, SOURCE_LIMIT))?
+    if selected >= old.end() || fresh <= old.header().version.build { return .None }
+    let scene = read_pair(old)?
+    let initial = runners(old, selected)?
+    let source_size = old.at(0)?.observed.snapshot.len()-PAIR_BYTES
+    let run = old.copy_prefix(selected, fresh.to_u64(), fresh, budget(inputs_of(scene).len(), source_size))?
+    let p = Paired { scene: move scene, run: move run, selected, start: selected }
+    if !play_pair(mut p, move initial) || !valid_history(p.run, p.scene) { return .None }
+    .Some((move p, move old))
+}
