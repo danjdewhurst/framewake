@@ -1,0 +1,6 @@
+Package {
+    name: "causeweb"
+    deps: [Dep { name: "inspection" }, Dep { name: "watchpost" }]
+    caps: []
+    ffi: Ffi { symbols: ["fw_causes"] }
+}

@@ -54,7 +54,7 @@ pub enum Rejection {
     Version, Stale, UnknownField, ReadOnly, Type, Range, Duplicate, Size, InvalidState, Malformed
 }
 
-priv fn Kind.valid(k: Kind) -> bool {
+fn Kind.valid(k: Kind) -> bool {
     match k {
         .I32 { min, max } => min <= max
         .U32 { min, max } => min <= max

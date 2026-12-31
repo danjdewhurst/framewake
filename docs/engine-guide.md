@@ -61,6 +61,7 @@ failed jump offline and lists the checks for new development tools.
 | [Recorded game runs](game-runs.md) | Keep game snapshots, ordered inputs, entity lifetimes, events and original field values across builds. Verify the run before seeking or branching. |
 | [Scene transitions](scenes.md) | Prepare a replacement, commit it on a recorded tick and retire the old resources. Carry a player across two levels and back. |
 | [Gameplay events](events.md) | [Explain a Firefly tick](../starter/README.md#explain-a-tick-or-find-an-event-offline) and find contacts, pickups, losses and wins without moving either flight. |
+| [Field causes](causes.md) | Follow a health loss back to a hit, a visibility query and a firing rule in Studio or JSON. |
 | [World checkpoints](../engine/checkpoint.blood) | Copy allocation state and entity data. Compare slots in stable order, independent of packed rows. |
 | [Game checkpoints](../starter/README.md#restore-a-flight-in-memory) | Restore Firefly's world, actors, sensors, score and outcome together. Reject an invalid snapshot before changing the game. |
 | [Archives](../engine/archive.blood) | Validates and loads a new timeline with explicit memory and replay limits. |

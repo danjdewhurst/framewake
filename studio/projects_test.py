@@ -415,12 +415,14 @@ def delayed_open(browser):
     page.evaluate("""() => {
         const load = WebAssembly.instantiate
         WebAssembly.instantiate = async function(...args) {
+            WebAssembly.instantiate = load
+            document.documentElement.dataset.pending = "module"
             await new Promise(resolve => window.loadProjects = resolve)
             return load.apply(this, args)
         }
     }""")
     page.click("#browseProjects")
-    page.wait_for_function("!!window.loadProjects")
+    expect(page.locator("html")).to_have_attribute("data-pending", "module")
     page.click("#play")
     expect(page.locator("#play")).to_have_attribute("aria-label", "Pause")
     page.evaluate("loadProjects()")
@@ -449,20 +451,30 @@ def delayed_open(browser):
     document = Path(saved.value.path()).read_bytes()
     page.fill("#tick", "19")
     page.press("#tick", "Enter")
-    for name, content in [("late.fwrn", data), ("late.fw.json", document)]:
+    for name, content in [("late.fwrn", data), ("late.fw.json", document), ("cause.fw.json", document)]:
         page.evaluate("""() => {
             const read = File.prototype.arrayBuffer
             File.prototype.arrayBuffer = async function() {
                 File.prototype.arrayBuffer = read
                 const bytes = await read.call(this)
+                document.documentElement.dataset.pending = "file"
                 return new Promise(resolve => window.finishRead = () => resolve(bytes))
             }
+            delete document.documentElement.dataset.pending
             window.finishRead = null
         }""")
         with page.expect_file_chooser() as picker:
             page.click("#open")
         picker.value.set_files({"name": name, "mimeType": "application/octet-stream", "buffer": content})
-        page.wait_for_function("!!window.finishRead")
+        expect(page.locator("html")).to_have_attribute("data-pending", "file")
+        if name == "cause.fw.json":
+            page.click("#projectMenu")
+            page.click("#causeOpen")
+            expect(page.locator("#causeInfo")).to_contain_text("Replayed here")
+            page.keyboard.press("Escape")
+            page.evaluate("async () => { finishRead(); await new Promise(requestAnimationFrame) }")
+            expect(page.locator("#tick")).to_have_value("19")
+            continue
         page.click("#browseProjects")
         page.locator("#deskGames").select_option("1")
         if name.endswith(".fwrn"):

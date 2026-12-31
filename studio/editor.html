@@ -56,6 +56,8 @@
                 <button id="import">Import trial recording</button>
                 <button id="pin">Make trial the original</button>
                 <button id="reset">Restore original as trial</button>
+                <hr>
+                <button id="causeOpen"><svg><use href="#branch"/></svg>Field causes</button>
                 <button id="mobileHelp">Help and shortcuts</button>
             </div>
         </div>
@@ -274,6 +276,45 @@
         <button id="clipExport" class="accent">Export APNG</button>
     </div>
 </dialog>
+<dialog id="causeDialog" aria-labelledby="causeHeading">
+    <form method="dialog" class="bar sectionTitle">
+        <h2 id="causeHeading"><svg><use href="#branch"/></svg>Field causes</h2>
+        <button class="icon flat" aria-label="Close field causes"><svg><use href="#cross"/></svg></button>
+    </form>
+    <div class="bar causeTools">
+        <select id="causeExample" aria-label="Choose a trace">
+            <option value="hit">Watchpost · Hit in cover</option>
+            <option value="duck">Watchpost · Duck in cover</option>
+            <option value="short">Watchpost · Last 7 records</option>
+            <option value="late">Watchpost · Start at tick 6</option>
+            <option value="file" disabled hidden>Imported file</option>
+        </select>
+        <input type="file" id="causeFile" accept=".json,.fwrn,application/json" hidden>
+        <button id="causeLoad" title="Open a field trace (.json) or Watchpost run (.fwrn)"><svg><use href="#folder"/></svg>Open file</button>
+        <button id="causeSave" class="accent" disabled><svg><use href="#export"/></svg>Save JSON</button>
+    </div>
+    <p id="causeStatus" role="status"></p>
+    <div id="causeContents" hidden>
+        <p id="causeInfo"></p>
+        <div class="causeGrid">
+            <div class="causePicker">
+                <div class="bar segment" role="group" aria-label="Filter decisions">
+                    <button id="causeChanges">Changes</button><button id="causeAll">All</button>
+                </div>
+                <input type="search" id="causeFilter" aria-label="Find entity, field or system" placeholder="Find entity, field or system" maxlength="96">
+                <div id="causeRecords" role="group" aria-label="Recorded decisions"></div>
+                <div id="causeInference"></div>
+            </div>
+            <section aria-labelledby="causeTitle">
+                <div class="bar sectionTitle">
+                    <h3 id="causeTitle" tabindex="-1">Cause chain</h3>
+                    <button id="causeBack" class="flat small" hidden></button>
+                </div>
+                <ol id="causeSteps" tabindex="0" aria-label="Follow causes from effect to origin"></ol>
+            </section>
+        </div>
+    </div>
+</dialog>
 <dialog id="reviewDialog" aria-labelledby="reviewHeading">
     <form method="dialog" class="bar sectionTitle">
         <h2 id="reviewHeading">Problem report</h2>
@@ -299,6 +340,7 @@
 </dialog>
 @@PROJECT_VIEW@@
 <script type="application/octet-stream" id="projectWasm">@@PROJECTS@@</script>
+<script type="application/octet-stream" id="causeEngine">@@CAUSES@@</script>
 <script type="application/octet-stream" id="wasm">@@ENGINE@@</script>
 <script type="application/octet-stream" id="playerTemplate">@@TEMPLATE@@</script>
 <script type="text/plain" id="licenses">@@NOTICES@@</script>

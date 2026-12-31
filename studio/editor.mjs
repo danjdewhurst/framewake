@@ -297,6 +297,7 @@ async function startStudio() {
     on("timelineFile", () => download(engine.archive(player.run.doc), "application/octet-stream", stem() + "-" + side + ".fwtl"))
     on("picture", picture)
     on("capture", picture)
+    setupCauses(editor, beginOpen)
     setupClip(editor, engine, stem, clip => apply(() => project.setClip(clip), player.tick, side))
     on("review", () => {
         try {

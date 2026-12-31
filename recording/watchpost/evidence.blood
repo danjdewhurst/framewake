@@ -1,0 +1,125 @@
+namespace watchpost
+
+// These IDs are shared with the recording. All three subjects live for
+// the whole run. Sentry serials 2 and 3 resolve in that order.
+const HEALTH: u32 = 1
+const POSITION: u32 = 2
+priv const READY: u32 = 1
+priv const VISIBLE: u32 = 2
+priv const HIT: u32 = 3
+priv const AVOIDABLE: u32 = 4
+
+fn version() -> inspection.Version { inspection.Version { game: 3, build: 1, schema: 1, content: 1 } }
+fn key(run: u64, serial: u64) -> inspection.Entity { inspection.Entity { birth_run: run, serial } }
+
+priv fn flag(id: u32, name: str) -> inspection.Field {
+    inspection.Field { id, component: "Targeting", name: name.clone(), unit: "", kind: .Bool }
+}
+
+priv fn sentry(run: u64, serial: u64, name: str) -> inspection.Subject {
+    inspection.Subject { id: key(run, serial), name: name.clone(), fields: [
+        flag(READY, "Ready"), flag(VISIBLE, "Clear sight"), flag(HIT, "Hit"), flag(AVOIDABLE, "Duck could help")
+    ] }
+}
+
+priv fn schema(run: u64) -> Option<inspection.Schema> {
+    inspection.Schema.new(version(), run, [
+        inspection.Subject { id: key(run, 1), name: "Runner", fields: [
+            inspection.Field { id: HEALTH, component: "Vitals", name: "Health", unit: "HP", kind: .I32 { min: 0, max: MAX_HEALTH } },
+            inspection.Field { id: POSITION, component: "Position", name: "X", unit: "tiles", kind: .I32 { min: 0, max: 12 } }
+        ] },
+        sentry(run, 2, "West sentry"), sentry(run, 3, "East sentry")
+    ])
+}
+
+priv fn number(name: str) -> inspection.Parameter {
+    inspection.Parameter { name: name.clone(), kind: .I32 { min: 0, max: 100 } }
+}
+
+priv fn bit(name: str) -> inspection.Parameter { inspection.Parameter { name: name.clone(), kind: .Bool } }
+
+priv fn systems() -> Vec<inspection.Producer> {
+    [
+        inspection.Producer { id: 1, name: "Firing rule", rule: "Check sight at the first tick and every period after it.",
+            inputs: [number("First tick"), number("Period"), number("Delay")] },
+        inspection.Producer { id: 2, name: "Visibility query",
+            rule: "The wall blocks sight if the midpoint lies on or between its edges.", inputs: [
+            number("Sentry X"), number("Runner X"), number("Wall left"), number("Wall right")
+        ] },
+        inspection.Producer { id: 3, name: "Hit test",
+            rule: "A marked shot follows the runner. Duck behind the wall on impact to escape.",
+            inputs: [number("Runner X"), bit("Behind wall"), bit("Ducked")] },
+        inspection.Producer { id: 4, name: "Damage", rule: "Subtract shot power from health, down to zero.",
+            inputs: [number("Power")] },
+        inspection.Producer { id: 5, name: "Medkit", rule: "Use the kit once to recover missing health.",
+            inputs: [bit("Use kit"), bit("Available"), number("Restore"), number("Maximum")] },
+        inspection.Producer { id: 6, name: "Dodge estimate", rule: "Assumes the same position with a different button.",
+            inputs: [bit("Behind wall"), bit("Ducked")] }
+    ]
+}
+
+@derive(Copy)
+priv struct Lock { due: u64, sight: inspection.Parent }
+
+pub struct Recorder {
+    priv trace: inspection.Causes
+    priv locks: [Option<Lock>; 2] = [.None; 2]
+    priv failed: bool = false
+}
+
+pub fn Recorder.new(run: u64, start: u64, limit: u64) -> Option<Recorder> {
+    if start > LIMIT { return .None }
+    let s = schema(run)?
+    let origin = s.stamp(start, 0)
+    let trace = inspection.Causes.new(move s, systems(), origin, limit)?
+    .Some(Recorder { trace: move trace })
+}
+
+pub fn Recorder.causes(r: Recorder) -> Option<view inspection.Causes> {
+    if r.failed { return .None }
+    .Some(r.trace)
+}
+
+// A rejected observation invalidates the diagnostic, never the game.
+priv fn emit(mut r: Recorder, tick: u64, serial: u64, system: u32, field: u32, value: inspection.Value,
+             before: Option<inspection.Value>, inputs: [inspection.Value], parent: inspection.Parent,
+             evidence: inspection.Evidence) -> inspection.Parent {
+    let at = r.trace.origin()
+    at.boundary = tick
+    let output = inspection.Row { entity: key(at.run, serial), field, value }
+    let decision = inspection.Decision { system, output, before, inputs, parent, evidence }
+    if r.trace.record(at, decision) is .Some(id) { return .From(id) }
+    r.failed = true
+    .Missing
+}
+
+fn Recorder.aim(mut r: Recorder, g: Runner, i: u64, interval: u64, gun: i32, clear: bool) {
+    // Only the ready branch runs the query.
+    let rule = emit(mut r, g.tick, i+2, 1, READY, .Bool(true), .None,
+                    [inspection.Value.I32(FIRST_SHOT.to_i32()), .I32(interval.to_i32()), .I32(DELAY.to_i32())], .Root, .Observed)
+    let sight = emit(mut r, g.tick, i+2, 2, VISIBLE, .Bool(clear), .None,
+                     [inspection.Value.I32(gun), .I32(g.x), .I32(WALL_LEFT), .I32(WALL_RIGHT)], rule, .Observed)
+    if clear { r.locks[i] = .Some(Lock { due: g.due[i], sight }) }
+}
+
+fn Recorder.impact(mut r: Recorder, g: Runner, i: u64, q: Impact, power: i32, before: i32) {
+    // A recorder can be absent for an entire impact and the next shot.
+    // Only link the sight query that scheduled this particular impact.
+    let lock: inspection.Parent = .Missing
+    if r.locks[i] is .Some(order) && order.due == g.tick { lock = order.sight }
+    r.locks[i] = .None
+    let contact = emit(mut r, g.tick, i+2, 3, HIT, .Bool(q.hit()), .None,
+                    [inspection.Value.I32(g.x), .Bool(q.covered), .Bool(q.ducked)], lock, .Observed)
+    if !q.hit() { return }
+    let damage = emit(mut r, g.tick, 1, 4, HEALTH, .I32(g.health), .Some(.I32(before)),
+                      [inspection.Value.I32(power)], contact, .Observed)
+    // Only a hypothetical alternative. No extra gameplay step took place.
+    let _ = emit(mut r, g.tick, i+2, 6, AVOIDABLE, .Bool(q.covered && !q.ducked), .None,
+                 [inspection.Value.Bool(q.covered), .Bool(q.ducked)], damage, .Inferred)
+}
+
+fn Recorder.heal(mut r: Recorder, g: Runner, before: i32, command: u8, available: bool) {
+    let _ = emit(mut r, g.tick, 1, 5, HEALTH, .I32(g.health), .Some(.I32(before)),
+                 [inspection.Value.Bool(command == 'H'), .Bool(available), .I32(REPAIR), .I32(MAX_HEALTH)],
+                 .Root, .Observed)
+}

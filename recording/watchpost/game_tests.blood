@@ -1,0 +1,177 @@
+namespace watchpost
+
+priv fn report(commands: str, limit: u64, first: u64) -> Option<inspection.CauseReport> {
+    let saved = record(1, commands)?
+    let json = replay(saved, limit, first)?
+    inspection.CauseReport.decode(json)
+}
+
+test "two hits on tick six follow their own visibility queries and firing rules" {
+    let .Some(r) = report(DEMO, 11, 0) else { assert false; return }
+    assert r.entries.len() == 11 && r.evicted == 0 && r.end == 8 && r.capture == .Replay
+    for i in 0u64..2 {
+        let sentry = key(1, i+2)
+        let rule = r.entries[i*2]
+        let sight = r.entries[i*2+1]
+        let hit = r.entries[4+3*i]
+        let damage = r.entries[5+3*i]
+        let estimate = r.entries[6+3*i]
+        assert rule.tick == 2 && rule.system == 1 && rule.output.entity == sentry && rule.parent == .Root
+        assert rule.inputs[1] == .I32(if i == 0 { 8 } else { 10 }) && rule.inputs[2] == .I32(4)
+        assert sight.tick == 2 && sight.system == 2 && sight.output.entity == sentry && sight.output.value == .Bool(true)
+        assert sight.parent == .Recorded(rule.sequence) && sight.inputs[1] == .I32(4)
+        assert hit.tick == 6 && hit.system == 3 && hit.output.entity == sentry && hit.output.value == .Bool(true)
+        assert hit.parent == .Recorded(sight.sequence)
+        assert hit.inputs[0] == .I32(7) && hit.inputs[1] == .Bool(true) && hit.inputs[2] == .Bool(false)
+        assert damage.tick == 6 && damage.system == 4 && damage.parent == .Recorded(hit.sequence)
+        assert damage.output.entity == key(1, 1) && damage.output.field == HEALTH && damage.evidence == .Observed
+        assert damage.before == .Some(.I32(if i == 0 { 100 } else { 80 }))
+        assert damage.output.value == .I32(if i == 0 { 80 } else { 50 })
+        assert estimate.evidence == .Inferred && estimate.parent == .Recorded(damage.sequence)
+    }
+    let heal = r.entries[10]
+    assert heal.tick == 7 && heal.before == .Some(.I32(50)) && heal.output.value == .I32(100)
+}
+
+test "identical final health does not erase the earlier difference or prove identical game state" {
+    let .Some(demo) = record(1, DEMO) else { assert false; return }
+    let .Some(other) = record(2, DODGE) else { assert false; return }
+    let limits = recording.Limits { ticks: LIMIT, data: 256, facts: 32, fields: 32 }
+    let .Some(a) = recording.Run.decode(demo, limits) else { assert false; return }
+    let .Some(b) = recording.Run.decode(other, limits) else { assert false; return }
+    for n in 0u64..=8 {
+        let .Some(left) = a.at(n) else { assert false; return }
+        let .Some(right) = b.at(n) else { assert false; return }
+        assert left.observed.fields[0].value == .I32(if n == 7 { 50 } else { 100 })
+        assert right.observed.fields[0].value == .I32(100)
+        if n == 7 {
+            assert left.observed.facts.len() == 2 && right.observed.facts.len() == 0
+            assert left.observed.facts[0] == .Event { kind: 1, entity: .Some(key(1, 2)), value: 20 }
+            assert left.observed.facts[1] == .Event { kind: 1, entity: .Some(key(1, 3)), value: 30 }
+        }
+    }
+    let .Some(dodge) = report(DODGE, 64, 0) else { assert false; return }
+    assert dodge.entries.len() == 6 && dodge.entries[4].output.value == .Bool(false)
+    assert dodge.entries[5].inputs[2] == .Bool(true) && dodge.entries[5].before is .None
+    assert a.encode() == demo && b.encode() == other
+}
+
+test "two hits and a repair can leave every recorded boundary at full health" {
+    let .Some(bytes) = record(1, "...RRRH") else { assert false; return }
+    let .Some(tape) = recording.Run.decode(bytes, limits()) else { assert false; return }
+    for i in 0u64..=7 {
+        let .Some(b) = tape.at(i) else { assert false; return }
+        assert b.observed.fields[0].value == .I32(100)
+        if i == 7 { assert b.observed.facts.len() == 3 }
+    }
+    let .Some(text) = replay(bytes, 11, 0) else { assert false; return }
+    let .Some(r) = inspection.CauseReport.decode(text) else { assert false; return }
+    let health = [100i32, 80, 50, 100]
+    let indices = [5u64, 8, 10]
+    for i in 0u64..3 {
+        let e = r.entries[indices[i]]
+        assert e.tick == 6 && e.output.entity == key(1, 1) && e.output.field == HEALTH
+        assert e.before == .Some(.I32(health[i])) && e.output.value == .I32(health[i+1])
+    }
+    assert r.entries[10].inputs[0] == .Bool(true) && r.entries[10].inputs[1] == .Bool(true)
+    assert r.entries[10].parent == .Root
+}
+
+test "partial capture distinguishes a missing lock from an evicted one" {
+    let .Some(late) = report(DEMO, 64, 6) else { assert false; return }
+    assert late.origin.boundary == 6 && late.evicted == 0 && late.entries.len() == 7
+    assert late.entries[0].parent == .Missing && late.entries[3].parent == .Missing
+    assert late.entries[1].parent == .Recorded(1)
+    let .Some(short) = report(DEMO, 7, 0) else { assert false; return }
+    assert short.evicted == 4 && short.entries[0].sequence == 5
+    assert short.entries[0].parent == .Evicted(2) && short.entries[3].parent == .Evicted(4)
+    assert short.entries[1].parent == .Recorded(5)
+    let .Some(one) = report(DEMO, 1, 0) else { assert false; return }
+    assert one.evicted == 10 && one.entries[0].sequence == 11
+    let .Some(none) = report(DEMO, 8, 8) else { assert false; return }
+    assert none.entries.is_empty() && none.origin.boundary == none.end
+}
+
+test "resuming after a missed impact never links the next hit to the previous shot" {
+    let .Some(log) = Recorder.new(1, 0, 64) else { assert false; return }
+    let logs = [move log]
+    let off: [Recorder; 0] = []
+    let game = Runner.new()
+    let reference = Runner.new()
+    for tick in 0u64..15 {
+        let expected = reference.step('.', mut off)
+        let count = if tick <= 2 || tick == 14 { 1u64 } else { 0 }
+        assert game.step('.', mut logs[..count]) == expected && game == reference
+    }
+    let .Some(trace) = logs[0].causes() else { assert false; return }
+    let .Some(text) = trace.encode("Gaps", .Live, 15) else { assert false; return }
+    let .Some(r) = inspection.CauseReport.decode(text) else { assert false; return }
+    assert r.entries.len() == 7 && r.entries[4].tick == 14
+    assert r.entries[4].parent == .Missing
+    assert r.entries[5].parent == .Recorded(r.entries[4].sequence)
+}
+
+test "all commands use the same production step with tracing off, on, full or rejected" {
+    let .Some(full) = Recorder.new(1, 0, 1024) else { assert false; return }
+    let .Some(tiny) = Recorder.new(1, 0, 1) else { assert false; return }
+    let .Some(stale) = Recorder.new(1, LIMIT, 8) else { assert false; return }
+    let logs = [move full, move tiny, move stale]
+    let off: [Recorder; 0] = []
+    let states = [Runner.new(); 3]
+    let original = Runner.new()
+    let commands: [u8] = "...RRR.HLRD"
+    let allocs = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    for tick in 0u64..LIMIT {
+        let command = if tick < commands.len() { commands[tick] } else { '.' }
+        let expected = original.step(command, mut off)
+        assert expected is .Some
+        for i in 0u64..3 {
+            let actual = states[i].step(command, mut logs[i..i+1])
+            assert actual == expected && states[i] == original
+        }
+    }
+    assert std.perf.heap_allocs() == allocs && std.perf.buffer_copies() == copies
+    assert original.step('.', mut off) is .None && original.tick == LIMIT
+    assert logs[2].causes() is .None
+    let .Some(all) = logs[0].causes() else { assert false; return }
+    let .Some(last) = logs[1].causes() else { assert false; return }
+    assert all.issued() == last.issued() && last.evicted() == all.issued()-1
+    assert all.writes(key(1, 1), HEALTH).len() >= 3
+}
+
+test "wall edges, blocked locks, exposed duck, death, exit and rejected commands" {
+    assert visible(1, 6) && !visible(1, 7) && !visible(2, 10) && visible(2, 11)
+    let .Some(blocked) = report("RRR....", 64, 0) else { assert false; return }
+    assert blocked.entries.len() == 4 && blocked.entries[1].output.value == .Bool(false)
+    assert blocked.entries[3].output.value == .Bool(false)
+    let .Some(exposed) = report("......D", 64, 0) else { assert false; return }
+    assert exposed.entries[8].output.value == .I32(50)
+    let off: [Recorder; 0] = []
+    let g = Runner.new()
+    assert g.step('?', mut off) is .None && g == Runner.new()
+    for _ in 0u64..17 { assert g.step('.', mut off) is .Some }
+    assert g.health == 0 && g.step('H', mut off) is .None && g.tick == 17
+    assert record(1, "RRRRRRRR") is .Some && record(1, "RRRRRRRR.") is .None
+    assert record(1, "R?") is .None && record(0, DEMO) is .None
+    assert record(1, Vec.filled<u8>(65, 'R')) is .None
+    let .Some(empty) = report("", 1, 0) else { assert false; return }
+    assert empty.end == 0 && empty.entries.is_empty()
+}
+
+test "refuse corrupt, incompatible and internally inconsistent runs before reporting any suffix" {
+    let .Some(saved) = record(3, DEMO) else { assert false; return }
+    assert replay(saved, 0, 0) is .None && replay(saved, 1025, 0) is .None && replay(saved, 64, 9) is .None
+    assert replay(saved[..saved.len()-1], 64, 0) is .None
+    let end = saved.len()-4
+    // Version, first saved health, last saved X and last button. Even
+    // a structurally valid file must reproduce the observations from zero.
+    for offset in [8u64, 12, 16, 20, 56+29+3*17+21, end-5, end-1] {
+        let data = saved[..end].to_vec()
+        data[offset] += 1
+        let crc = std.hash.crc32(data)
+        data.push_u32_le(crc)
+        assert replay(data, 64, 6) is .None
+    }
+    assert replay(saved, 64, 6) is .Some
+}

@@ -1,0 +1,88 @@
+namespace watchpost
+
+pub const DEMO: str = "...RRR.H"
+pub const DODGE: str = "...RRRDH"
+pub const LIMIT: u64 = 64
+const WALL_LEFT: i32 = 4
+const WALL_RIGHT: i32 = 6
+const FIRST_SHOT: u64 = 2
+const DELAY: u64 = 4
+const MAX_HEALTH: i32 = 100
+const REPAIR: i32 = 50
+
+// The runner and two sentries move on opposite banks. The wall is halfway
+// between them. Test twice the intersection X to keep both edges inclusive.
+fn visible(gun: i32, x: i32) -> bool {
+    let crossing = gun+x
+    crossing < 2*WALL_LEFT || crossing > 2*WALL_RIGHT
+}
+
+@derive(Copy, Eq)
+pub struct Runner {
+    pub tick: u64 = 0
+    pub x: i32 = 4
+    pub health: i32 = MAX_HEALTH
+    pub kit: bool = true
+    priv due: [u64; 2] = [std.u64.MAX; 2]
+}
+
+pub fn Runner.new() -> Runner { Runner {} }
+
+// Indexed by sentry serial. Both can hit the runner on one tick.
+@derive(Copy, Eq)
+pub struct Changes {
+    pub hits: [i32; 2] = [0i32; 2]
+    pub restored: i32 = 0
+}
+
+@derive(Copy)
+struct Impact { covered: bool, ducked: bool }
+
+fn Impact.hit(q: Impact) -> bool { !(q.covered && q.ducked) }
+
+/// Move, resolve the marked shots in serial order, then use the kit.
+/// A mark follows the player. Duck in cover on impact to break it.
+/// Supply an empty slice to omit tracing or a single recorder to enable it.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Runner.step(mut g: Runner, command: u8, mut log: [Recorder]) -> Option<Changes> {
+    if log.len() > 1 || g.tick >= LIMIT || g.health == 0 || g.x == 12 { return .None }
+    match command {
+        'L' => g.x = std.num.max(0, g.x-1)
+        'R' => g.x += 1
+        '.' => {}
+        'D' => {}
+        'H' => {}
+        _ => return .None
+    }
+    let changes = Changes {}
+    for i in 0u64..2 {
+        let gun = i.to_i32()+1
+        let interval = if i == 0 { 8u64 } else { 10 }
+        let ready = g.tick >= FIRST_SHOT && (g.tick-FIRST_SHOT)%interval == 0
+        if ready {
+            let clear = visible(gun, g.x)
+            if clear { g.due[i] = g.tick+DELAY }
+            if log.len() != 0 { log[0].aim(g, i, interval, gun, clear) }
+        }
+        if g.due[i] != g.tick { continue }
+        g.due[i] = std.u64.MAX
+        let impact = Impact { covered: !visible(gun, g.x), ducked: command == 'D' }
+        let power = if i == 0 { 20i32 } else { 30 }
+        let before = g.health
+        if impact.hit() {
+            g.health = std.num.max(0, before-power)
+            changes.hits[i] = before-g.health
+        }
+        if log.len() != 0 { log[0].impact(g, i, impact, power, before) }
+    }
+    let has_kit = g.kit
+    if command == 'H' && has_kit && g.health > 0 && g.health < MAX_HEALTH {
+        let before = g.health
+        g.health = std.num.min(MAX_HEALTH, before+REPAIR)
+        g.kit = false
+        changes.restored = g.health-before
+        if log.len() != 0 { log[0].heal(g, before, command, has_kit) }
+    }
+    g.tick += 1
+    .Some(changes)
+}
