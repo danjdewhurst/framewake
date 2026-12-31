@@ -1,0 +1,127 @@
+namespace doors
+
+// Keep the opaque Blood handle inside the host. A JavaScript completion
+// carries a session-local ticket so a delayed callback cannot complete a
+// later request for the very same catalogue entry.
+priv struct Host { session: Session, ticket: u64 = 0, clock: framewake.Clock = framewake.Clock {} }
+priv const MAX_SAFE_RUN: u64 = 9_007_199_254_740_991
+
+@export("doors_open")
+pub fn open_session(game: u32, owner: u64, bytes: [u8]) -> u64 {
+    if bytes.len() > MAX_BYTES { return 0 }
+    let new = if bytes.len() == 0 { Session.new(game, owner) } else { Session.decode(game, owner, bytes) }
+    let .Some(session) = move new else { return 0 }
+    if session.latest > MAX_SAFE_RUN { return 0 }
+    std.hot.box_new(Host { session: move session })
+}
+
+@export("doors_close")
+pub fn close(id: u64) -> bool { std.hot.try_box_drop<Host>(id) }
+
+priv fn output(data: [u8], mut out: [u8]) -> i32 {
+    if data.len() > out.len() { return -1 }
+    for i in 0u64..data.len() { out[i] = data[i] }
+    data.len().to_i32()
+}
+
+@export("doors_query")
+pub fn query(id: u64, mut out: [u8]) -> i32 {
+    let .Some(host) = std.hot.try_box_take<Host>(id) else { return -1 }
+    defer std.hot.box_put(id, move host)
+    let .Some(report) = host.session.report() else { return -1 }
+    output(report, mut out)
+}
+
+@export("doors_save")
+pub fn save(id: u64, original: bool, mut out: [u8]) -> i32 {
+    let .Some(host) = std.hot.try_box_take<Host>(id) else { return -1 }
+    defer std.hot.box_put(id, move host)
+    let run = if original { host.session.original() } else { host.session.run() }
+    output(run.encode(), mut out)
+}
+
+@export("doors_paint")
+pub fn frame(id: u64, mut pixels: [u32]) -> bool {
+    let .Some(host) = std.hot.try_box_take<Host>(id) else { return false }
+    defer std.hot.box_put(id, move host)
+    host.session.paint(mut pixels)
+}
+
+@export("doors_seek")
+pub fn seek(id: u64, boundary: u32) -> bool {
+    let .Some(host) = std.hot.try_box_take<Host>(id) else { return false }
+    defer std.hot.box_put(id, move host)
+    host.session.seek(boundary.to_u64())
+}
+
+@export("doors_action")
+pub fn action(id: u64, op: u32) -> bool {
+    let .Some(host) = std.hot.try_box_take<Host>(id) else { return false }
+    defer std.hot.box_put(id, move host)
+    if op < 16 { return host.session.move_player(op.to_u8()) }
+    match op {
+        16 => host.session.enter(.Travel, true)
+        17 => host.session.enter(.Restart, true)
+        18 => host.session.step()
+        20 => host.session.discard()
+        _ => false
+    }
+}
+
+// The host allocates across replacements. The session also checks its own
+// history so a refused or stale request cannot change the selected run.
+@export("doors_branch")
+pub fn branch(id: u64, fresh: u64) -> bool {
+    if fresh > MAX_SAFE_RUN { return false }
+    let .Some(host) = std.hot.try_box_take<Host>(id) else { return false }
+    defer std.hot.box_put(id, move host)
+    host.session.branch_as(fresh)
+}
+
+@export("doors_load")
+pub fn load(id: u64, tick: u32, restart: bool, mut out: [u32]) -> u64 {
+    if out.len() != 5 { return 0 }
+    let .Some(host) = std.hot.try_box_take<Host>(id) else { return 0 }
+    defer std.hot.box_put(id, move host)
+    if host.ticket == std.u64.MAX { return 0 }
+    let kind: scenes.Kind = if restart { .Restart } else { .Travel }
+    let .Some(h) = host.session.load(tick.to_u64(), kind) else { return 0 }
+    let .Some(q) = host.session.loading(h) else { return 0 }
+    let art = artwork(q.scene)
+    out[0] = q.scene.project.to_u32()
+    out[1] = q.scene.id.to_u32()
+    out[2] = q.scene.revision.to_u32()
+    out[3] = art.id.to_u32()
+    out[4] = art.revision.to_u32()
+    host.ticket += 1
+    host.ticket
+}
+
+@export("doors_complete")
+pub fn complete(id: u64, ticket: u64, project: u32, key: u32, revision: u32) -> bool {
+    let .Some(host) = std.hot.try_box_take<Host>(id) else { return false }
+    defer std.hot.box_put(id, move host)
+    let .Some(h) = host.session.pending() else { return false }
+    let part = inspection.Asset { project: project.to_u64(), id: key.to_u64(), revision: revision.to_u64() }
+    host.ticket == ticket && host.session.complete(h, part)
+}
+
+@export("doors_finish")
+pub fn finish(id: u64, ticket: u64, commit: bool) -> bool {
+    let .Some(host) = std.hot.try_box_take<Host>(id) else { return false }
+    defer std.hot.box_put(id, move host)
+    let .Some(h) = host.session.pending() else { return false }
+    if host.ticket != ticket { return false }
+    if commit { host.session.commit(h) } else { host.session.cancel(h) }
+}
+
+// Review at a quarter of game speed. Keep catch-up debt across frames.
+// A pause, seek or focus change starts a new wall-clock interval.
+@export("doors_clock")
+pub fn clock(id: u64, elapsed_ns: i64) -> i32 {
+    let .Some(host) = std.hot.try_box_take<Host>(id) else { return -1 }
+    defer std.hot.box_put(id, move host)
+    if elapsed_ns < 0 { host.clock = framewake.Clock {}; return 0 }
+    let hz = if host.session.in_trial() { 60u16 } else { 15 }
+    host.clock.advance_hz(elapsed_ns.to_u64(), hz, 8).to_i32()
+}

@@ -1,0 +1,50 @@
+namespace doors
+
+// Mote shares three lantern circuits across the two ponds. In the second
+// pond the centre of circuit 2 is above the water, on the return route.
+priv fn pond(key: inspection.Asset) -> Option<Level> {
+    if key.id == 1 {
+        return .Some(Level { key, door: framewake.Vec2 { x: 104, y: 100 }, map: .Pond(.None) })
+    }
+    let change = mote.LanternMove.new(1, 212, 92)?
+    .Some(Level { key, door: framewake.Vec2 { x: 148, y: 92 }, map: .Pond(.Some(change)) })
+}
+
+priv fn valid_pond(id: u64, door: framewake.Vec2, change: Option<mote.LanternMove>) -> bool {
+    if id == 1 { return door == (framewake.Vec2 { x: 104, y: 100 }) && change is .None }
+    door == (framewake.Vec2 { x: 148, y: 92 }) && change is .Some(edit) && edit.id() == 1 &&
+        mote.lamp_with(1, change) == .Some(framewake.Vec2 { x: 212, y: 92 })
+}
+
+priv fn spawn_spirit(id: u64, tick: u64, carried: Option<Player>) -> Option<Player> {
+    let p = mote.start()
+    p.tick = tick
+    if id == 2 { p.position = framewake.Vec2 { x: 256, y: 92 } }
+    if carried is .Some(previous) {
+        let .Spirit(old) = previous else { return .None }
+        p.lit = old.lit
+        if id == 1 { p.position = framewake.Vec2 { x: 120, y: 100 } }
+    }
+    .Some(.Spirit(p))
+}
+
+priv fn fly(player: Player, change: Option<mote.LanternMove>, mask: u8) -> Option<Player> {
+    let .Spirit(before) = player else { return .None }
+    if mask > 15 { return .None }
+    let after = before
+    let input = mote.Input {
+        left: mask & 1 != 0, right: mask & 2 != 0, up: mask & 4 != 0, down: mask & 8 != 0
+    }
+    if !after.step_with(input, change) { return .None }
+    .Some(.Spirit(after))
+}
+
+priv fn flight(tick: u64) -> u8 {
+    let input = mote.demo(tick)
+    let bits = 0u8
+    if input.left { bits |= 1 }
+    if input.right { bits |= 2 }
+    if input.up { bits |= 4 }
+    if input.down { bits |= 8 }
+    bits
+}

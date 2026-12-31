@@ -1,0 +1,176 @@
+namespace doors
+
+/// An immutable recorded route and, optionally, one independently writable
+/// prefix. A live load belongs only to the trial. The original can be read
+/// and exported throughout a failed load, step, seek or replacement.
+pub struct Session {
+    priv archive: recording.Verified<Game>
+    priv stops: Vec<u64>
+    priv current: Game
+    priv selected: u64 = 0
+    priv trial: Option<recording.Run> = .None
+    priv latest: u64
+    priv revision: u64 = 1
+}
+
+priv fn begin(move original: recording.Run, game: u32, owner: u64) -> Option<Session> {
+    let current = initial(game, owner)?
+    let archive = verify(move original, game)?
+    let latest = archive.run().header().run
+    let stops: Vec<u64> = []
+    for boundary in 1u64..=archive.run().end() {
+        let input = archive.run().at(boundary)?.inputs
+        if input.len() == 3 && input[0] == ENTER { stops.push(boundary-1) }
+        if stops.len() == 2 { break }
+    }
+    .Some(Session { archive: move archive, current: move current, latest, stops: move stops })
+}
+
+pub fn Session.new(game: u32, owner: u64) -> Option<Session> {
+    begin(demo(game, false)?, game, owner)
+}
+
+/// Open only a complete recording from this pair of catalogues. Verify
+/// every observation, including the future, before exposing the selection.
+pub fn Session.decode(game: u32, owner: u64, bytes: [u8]) -> Option<Session> {
+    begin(recording.Run.decode(bytes, limits(LIMIT))?, game, owner)
+}
+
+pub fn Session.boundary(s: Session) -> u64 { s.current.state.tick }
+pub fn Session.in_trial(s: Session) -> bool { s.trial is .Some }
+pub fn Session.original(s: Session) -> view recording.Run { s.archive.run() }
+
+pub fn Session.run(s: Session) -> view recording.Run {
+    if s.trial is .Some(t) { return t }
+    s.original()
+}
+
+/// The live run owns the whole selection. Prefix observations retain
+/// their original producer in the archive, including after a seek.
+pub fn Session.stamp(s: Session) -> inspection.Stamp {
+    let owner = s.run().header()
+    inspection.Stamp { version: owner.version, run: owner.run, boundary: s.boundary(), revision: s.revision }
+}
+
+pub fn Session.active(s: Session) -> Option<scenes.Handle> { s.current.resources.active() }
+pub fn Session.pending(s: Session) -> Option<scenes.Handle> { s.current.resources.pending() }
+
+pub fn Session.can_enter(s: Session) -> bool {
+    let .Some(h) = s.active() else { return false }
+    let .Some(level) = layout(s.current.resources, h) else { return false }
+    at_door(s.current.state, level)
+}
+
+pub fn Session.paint(s: Session, mut pixels: [u32]) -> bool { paint(s.current.state, s.current.resources, mut pixels) }
+
+priv fn install(mut s: Session, move candidate: Game, run: u64) -> bool {
+    if s.revision == std.u64.MAX { return false }
+    let .Some(h) = candidate.resources.active() else { return false }
+    let .Some(level) = layout(candidate.resources, h) else { return false }
+    let .Some(roster) = schema(candidate.state, level, run) else { return false }
+    if !s.current.resources.restore(move candidate.resources) { return false }
+    s.current.state = candidate.state
+    s.current.roster = move roster
+    s.current.live = move candidate.live
+    s.revision += 1
+    true
+}
+
+priv fn select_original(mut s: Session, boundary: u64) -> bool {
+    let .Some(cursor) = s.archive.seek(boundary) else { return false }
+    let next = cursor.into_game()
+    install(mut s, move next, s.original().header().run)
+}
+
+/// Seeking cannot silently replace a trial. Discard it explicitly first.
+pub fn Session.seek(mut s: Session, boundary: u64) -> bool {
+    !s.in_trial() && select_original(mut s, boundary)
+}
+
+pub fn Session.branch(mut s: Session) -> bool {
+    if s.latest == std.u64.MAX { return false }
+    s.branch_as(s.latest+1)
+}
+
+/// When exporting siblings from separate processes, allocate fresh IDs
+/// across those processes too. Refuse an owner already used in this session.
+pub fn Session.branch_as(mut s: Session, fresh: u64) -> bool {
+    if s.in_trial() || fresh <= s.latest || s.boundary() >= LIMIT { return false }
+    let selected = s.boundary()
+    let .Some(cursor) = s.archive.seek(selected) else { return false }
+    let .Some(trial) = cursor.fork(fresh, limits(LIMIT)) else { return false }
+    let next = cursor.into_game()
+    if !install(mut s, move next, fresh) { return false }
+    s.trial = .Some(move trial)
+    s.selected = selected
+    s.latest = fresh
+    true
+}
+
+pub fn Session.discard(mut s: Session) -> bool {
+    let selected = s.selected
+    if !s.in_trial() || !select_original(mut s, selected) { return false }
+    s.trial = .None
+    true
+}
+
+/// Play one original input. A restored checkpoint has no incoming events
+/// in the game itself. Read run().at(boundary) for the historical facts.
+pub fn Session.step(mut s: Session) -> bool {
+    if s.in_trial() { return false }
+    let .Some(b) = s.archive.run().at(s.boundary()+1) else { return false }
+    let expected = b.observed
+    apply(mut s.current, b.at.run, b.inputs, expected.snapshot.len() != 0, .None) { actual =>
+        actual.facts == expected.facts && actual.fields == expected.fields && actual.snapshot == expected.snapshot
+    }
+}
+
+priv fn write(mut s: Session, input: [u8], staged: Option<scenes.Handle>) -> bool {
+    let .Some(r) = std.mem.replace(mut s.trial, .None) else { return false }
+    defer s.trial = .Some(move r)
+    record(mut s.current, mut r, input, staged)
+}
+
+/// The two native control masks retain opposite directions. Crossing bit
+/// 2 is a jump edge. Mote uses bits 2 and 3 for up and down.
+pub fn Session.move_player(mut s: Session, mask: u8) -> bool {
+    write(mut s, [mask], .None)
+}
+
+pub fn Session.load(mut s: Session, tick: u64, kind: scenes.Kind) -> Option<scenes.Handle> {
+    if !s.in_trial() || kind == .Open { return .None }
+    let q = request(s.current.state, if kind == .Restart { RESTART } else { ENTER }, tick)?
+    let active = s.active()
+    s.current.resources.load(active, q, [artwork(q.scene)])
+}
+
+pub fn Session.complete(mut s: Session, h: scenes.Handle, key: inspection.Asset) -> bool {
+    supply(mut s.current.resources, h, key)
+}
+
+pub fn Session.cancel(mut s: Session, h: scenes.Handle) -> bool {
+    s.current.resources.cancel(h)
+}
+
+pub fn Session.loading(s: Session, h: scenes.Handle) -> Option<scenes.Request> {
+    if s.pending() != .Some(h) { return .None }
+    s.current.resources.request(h)
+}
+
+pub fn Session.art(s: Session, h: scenes.Handle) -> Option<inspection.Asset> {
+    .Some(artwork(s.loading(h)?.scene))
+}
+
+pub fn Session.commit(mut s: Session, h: scenes.Handle) -> bool {
+    let .Some(q) = s.loading(h) else { return false }
+    write(mut s, command(q), .Some(h))
+}
+
+/// Synchronous convenience for the embedded games. The lower-level calls
+/// allow the host to prepare a future tick while the old game keeps moving.
+pub fn Session.enter(mut s: Session, kind: scenes.Kind, art_first: bool) -> bool {
+    let .Some(h) = s.load(s.boundary(), kind) else { return false }
+    if fill(mut s.current.resources, h, art_first) && s.commit(h) { return true }
+    let _ = s.cancel(h)
+    false
+}

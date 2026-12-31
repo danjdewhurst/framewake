@@ -1,0 +1,132 @@
+namespace doors
+
+// Keep the recorded state separate from the two live resource slots.
+// A rejected tick can change scratch but never the published observation.
+priv struct Game {
+    state: State
+    resources: scenes.Runtime<Part>
+    roster: inspection.Schema
+    live: Evidence
+    scratch: Evidence = Evidence {}
+}
+
+priv fn resources(key: inspection.Asset, tick: u64, owner: u64) -> Option<scenes.Runtime<Part>> {
+    let r = scenes.Runtime.new<Part>(key.project, owner)?
+    let h = prepare(mut r, scenes.Request { tick, kind: .Open, scene: key }, false)?
+    if !r.activate(h, tick, { => true }) { return .None }
+    .Some(move r)
+}
+
+priv fn ready(move r: scenes.Runtime<Part>, move s: State, run: u64) -> Option<Game> {
+    let level = layout(r, r.active()?)?
+    let roster = schema(s, level, run)?
+    let live = Evidence { incoming: s.tick == 0 }
+    if s.tick == 0 { created(mut live, s, roster) }
+    if !capture(mut live, s, level, roster, true) { return .None }
+    .Some(Game { state: move s, resources: move r, roster: move roster, live: move live })
+}
+
+priv fn initial(game: u32, owner: u64) -> Option<Game> {
+    if game != MOTE && game != CROSSING { return .None }
+    let r = resources(asset(game, 1), 0, owner)?
+    let s = spawn(layout(r, r.active()?)?, 0, 1, .None)?
+    ready(move r, move s, 1)
+}
+
+priv fn restore(at: inspection.Stamp, bytes: [u8]) -> Option<Game> {
+    if at.version != version(at.version.game) || at.boundary > LIMIT { return .None }
+    let src = std.bytes.Reader.new(bytes)
+    let tick = src.u64_le()?
+    let entered = src.u64_le()?
+    let birth_run = src.u64_le()?
+    let scene = asset(at.version.game, src.u8()?.to_u64())
+    if tick != at.boundary || entered > tick || birth_run == 0 || birth_run > at.run ||
+        scene.revision != src.u8()?.to_u64() || !known(scene) ||
+        (entered == 0 && (scene.id != 1 || birth_run != 1)) { return .None }
+    let r = resources(scene, tick, 1)?
+    let level = layout(r, r.active()?)?
+    let player = read_player(mut src, tick, level)?
+    let s = State { tick, scene, entered, birth_run, player }
+    if src.remaining() != 0 || (tick == 0 && (at.run != 1 || s != spawn(level, 0, 1, .None)?)) { return .None }
+    ready(move r, move s, at.run)
+}
+
+priv fn request(s: State, op: u8, tick: u64) -> Option<scenes.Request> {
+    if tick < s.tick || tick >= LIMIT { return .None }
+    let kind: scenes.Kind = match op { ENTER => scenes.Kind.Travel, RESTART => .Restart, _ => return .None }
+    let scene = if op == RESTART { s.scene } else { asset(s.scene.project.to_u32(), 3-s.scene.id) }
+    .Some(scenes.Request { tick, kind, scene })
+}
+
+priv fn command(q: scenes.Request) -> [u8; 3] {
+    [if q.kind == .Restart { RESTART } else { ENTER }, q.scene.id.to_u8(), q.scene.revision.to_u8()]
+}
+
+priv fn change(s: State, batch: [u8]) -> Option<scenes.Request> {
+    if batch.len() != 3 { return .None }
+    let q = request(s, batch[0], s.tick)?
+    if command(q) != batch { return .None }
+    .Some(q)
+}
+
+priv fn play(mut g: Game, mask: u8, save: bool, accept: (recording.Observation) -> bool) -> bool {
+    let .Some(h) = g.resources.active() else { return false }
+    let .Some(level) = layout(g.resources, h) else { return false }
+    let .Some(next) = movement(g.state, level, mask) else { return false }
+    g.scratch.facts.clear()
+    g.scratch.incoming = true
+    played(mut g.scratch, g.state, next)
+    if !capture(mut g.scratch, next, level, g.roster, save) || !accept(observed(g.scratch)) { return false }
+    std.mem.swap(mut g.live, mut g.scratch)
+    g.state = next
+    true
+}
+
+priv fn activate(mut g: Game, h: scenes.Handle, q: scenes.Request, run: u64, save: bool,
+                 accept: (recording.Observation) -> bool) -> bool {
+    if g.resources.request(h) != .Some(q) || g.resources.pending() != .Some(h) { return false }
+    let .Some(old) = g.resources.active() else { return false }
+    let .Some(previous) = layout(g.resources, old) else { return false }
+    let restart = q.kind == .Restart
+    if !restart && !at_door(g.state, previous) { return false }
+    let .Some(level) = layout(g.resources, h) else { return false }
+    let carry: Option<Player> = if restart { .None } else { .Some(g.state.player) }
+    let .Some(next) = spawn(level, g.state.tick+1, run, carry) else { return false }
+    let .Some(roster) = schema(next, level, run) else { return false }
+    g.scratch.facts.clear()
+    g.scratch.incoming = true
+    leaving(mut g.scratch, g.state, g.roster, next, restart)
+    created(mut g.scratch, next, roster)
+    if !capture(mut g.scratch, next, level, roster, save) { return false }
+    let candidate = observed(g.scratch)
+    if !g.resources.activate(h, g.state.tick, { => accept(candidate) }) { return false }
+    std.mem.swap(mut g.live, mut g.scratch)
+    g.roster = move roster
+    g.state = next
+    true
+}
+
+// Only the command and its tick enter FWRN. Replay reconstructs content by
+// key. Live hosts can provide a previously staged handle in either order.
+priv fn apply(mut g: Game, run: u64, inputs: [u8], save: bool, staged: Option<scenes.Handle>,
+              accept: (recording.Observation) -> bool) -> bool {
+    if g.state.tick >= LIMIT { return false }
+    if inputs.len() == 1 { return staged is .None && play(mut g, inputs[0], save, accept) }
+    let .Some(q) = change(g.state, inputs) else { return false }
+    if staged is .Some(h) { return activate(mut g, h, q, run, save, accept) }
+    let .Some(h) = prepare(mut g.resources, q, false) else { return false }
+    if activate(mut g, h, q, run, save, accept) { return true }
+    let _ = g.resources.cancel(h)
+    false
+}
+
+impl recording.Game for Game {
+    fn load(at: inspection.Stamp, seeds: [recording.Seed], bytes: [u8]) -> Option<Self> {
+        if seeds.len() != 0 { return .None }
+        restore(at, bytes)
+    }
+    fn advance(mut g: Self, at: inspection.Stamp, inputs: [u8], save: bool) -> bool {
+        at.boundary == g.state.tick+1 && apply(mut g, at.run, inputs, save, .None, { _ => true })
+    }
+    fn observe(g: Self) -> recording.Observation { observed(g.live) }
+}

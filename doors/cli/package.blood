@@ -1,0 +1,6 @@
+Package {
+    name: "doorway"
+    entry: "doorway.main"
+    deps: [Dep { name: "doors", caps: [.Stdio] }]
+    caps: [.Env, .Stdio]
+}

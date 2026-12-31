@@ -1,0 +1,158 @@
+namespace scenes
+
+/// A handle belongs to one runtime. Supply a fresh, nonzero owner per live
+/// runtime. Neither word belongs in a checkpoint or a recording.
+@derive(Copy, Eq)
+pub struct Handle { priv owner: u64, priv generation: u64 }
+
+/// Open an empty runtime (including a checkpoint). Travel changes the scene.
+/// Restart builds a fresh instance of exactly the same content revision.
+@derive(Copy, Eq)
+pub enum Kind { Open, Travel, Restart }
+
+@derive(Copy, Eq)
+pub struct Request { pub tick: u64, pub kind: Kind, pub scene: inspection.Asset }
+
+/// Each game decides how to validate its decoded level and supporting assets.
+/// The runtime checks the exact catalogue keys before calling this function.
+pub trait Resource {
+    fn valid(resource: Self, expected: inspection.Asset) -> bool
+}
+
+@derive(Copy)
+priv struct Item<T> { key: inspection.Asset, data: T }
+
+/// One active scene and at most one replacement. Each owns its resources.
+/// Loading, cancellation and callback order never advance a simulation.
+priv struct Scene<T> {
+    handle: Handle
+    request: Request
+    items: Vec<Item<T>>
+    expected: Vec<inspection.Asset>
+}
+
+pub struct Runtime<T> {
+    priv project: u64
+    priv owner: u64
+    priv generation: u64 = 0
+    priv active: Option<Scene<T>> = .None
+    priv loading: Option<Scene<T>> = .None
+}
+
+/// Keep the owner unique until all handles and callbacks from the old runtime have retired.
+pub fn Runtime.new<T>(project: u64, owner: u64) -> Option<Runtime<T>> {
+    if project == 0 || owner == 0 { return .None }
+    .Some(Runtime { project, owner })
+}
+
+pub fn Runtime.active<T>(r: Runtime<T>) -> Option<Handle> {
+    if r.active is .Some(s) { .Some(s.handle) } else { .None }
+}
+
+pub fn Runtime.pending<T>(r: Runtime<T>) -> Option<Handle> {
+    if r.loading is .Some(s) { .Some(s.handle) } else { .None }
+}
+
+priv fn lookup<T>(r: Runtime<T>, handle: Handle) -> Option<view Scene<T>> {
+    if r.active is .Some(s) && s.handle == handle { return .Some(s) }
+    if r.loading is .Some(s) && s.handle == handle { return .Some(s) }
+    .None
+}
+
+pub fn Runtime.request<T>(r: Runtime<T>, handle: Handle) -> Option<Request> {
+    .Some(lookup(r, handle)?.request)
+}
+
+pub fn Runtime.ready<T>(r: Runtime<T>, handle: Handle) -> bool {
+    let .Some(s) = lookup(r, handle) else { return false }
+    s.items.len() == s.expected.len()
+}
+
+/// Never expose a partial bundle. A cancelled, retired or foreign handle
+/// cannot recover even an asset shared with the current scene.
+pub fn Runtime.get<T>(r: Runtime<T>, handle: Handle, key: inspection.Asset) -> Option<view T> {
+    let s = lookup(r, handle)?
+    if s.items.len() != s.expected.len() { return .None }
+    for i in 0u64..s.items.len() {
+        if s.items[i].key == key { return .Some(s.items[i].data) }
+    }
+    .None
+}
+
+priv fn valid_key(project: u64, key: inspection.Asset) -> bool {
+    key.project == project && key.id != 0 && key.revision != 0
+}
+
+/// Request the level itself and up to 63 other assets, once each. The
+/// caller chooses the commit tick before any completions are delivered.
+pub fn Runtime.load<T>(mut r: Runtime<T>, source: Option<Handle>, request: Request,
+                       dependencies: [inspection.Asset]) -> Option<Handle> {
+    if r.loading is .Some || r.active() != source || r.generation == std.u64.MAX ||
+        !valid_key(r.project, request.scene) || dependencies.len() > 63 { return .None }
+    if r.active is .Some(s) {
+        if request.kind == .Open || request.tick < s.request.tick ||
+            (s.request.kind != .Open && request.tick == s.request.tick) ||
+            (request.kind == .Restart && request.scene != s.request.scene) ||
+            (request.kind == .Travel && request.scene.id == s.request.scene.id) { return .None }
+    } else if request.kind != .Open { return .None }
+    let expected: Vec<inspection.Asset> = Vec.with_capacity(dependencies.len()+1)
+    expected.push(request.scene)
+    for key in dependencies {
+        if !valid_key(r.project, key) { return .None }
+        for prior in expected { if prior.id == key.id { return .None } }
+        expected.push(key)
+    }
+    r.generation += 1
+    let handle = Handle { owner: r.owner, generation: r.generation }
+    r.loading = .Some(Scene { handle, request, items: Vec.with_capacity(expected.len()), expected: move expected })
+    .Some(handle)
+}
+
+/// A refused completion drops the supplied object and leaves the previous
+/// accepted parts intact. Cancel a failed load to release those as well.
+pub fn Runtime.complete<T: Resource + std.Storable>(mut r: Runtime<T>, handle: Handle,
+                                    key: inspection.Asset, move value: T) -> bool {
+    let .Some(s) = std.mem.replace(mut r.loading, .None) else { return false }
+    defer r.loading = .Some(move s)
+    if s.handle != handle || !s.expected.contains(key) { return false }
+    for item in s.items { if item.key == key { return false } }
+    if !Resource.valid(value, key) { return false }
+    s.items.push(Item { key, data: move value })
+    true
+}
+
+pub fn Runtime.cancel<T>(mut r: Runtime<T>, handle: Handle) -> bool {
+    if r.pending() != .Some(handle) { return false }
+    r.loading = .None
+    true
+}
+
+/// Prepare game state on a copy. Append its observation in accept. There
+/// is no fallible operation between an accepted write and retirement.
+pub fn Runtime.activate<T: std.Storable>(mut r: Runtime<T>, handle: Handle, tick: u64, accept: () -> bool) -> bool {
+    let .Some(s) = r.loading else { return false }
+    if s.handle != handle || s.items.len() != s.expected.len() || s.request.tick != tick || !accept() { return false }
+    r.active = std.mem.replace(mut r.loading, .None)
+    true
+}
+
+/// A validated seek or discard brings its own loaded scene. Issue a fresh
+/// local handle even when restoring the exact same recorded boundary.
+pub fn Runtime.restore<T>(mut r: Runtime<T>, move other: Runtime<T>) -> bool {
+    if other.project != r.project || other.loading is .Some ||
+        r.generation == std.u64.MAX { return false }
+    let .Some(s) = move other.active else { return false }
+    r.generation += 1
+    r.loading = .None
+    s.handle = Handle { owner: r.owner, generation: r.generation }
+    r.active = .Some(move s)
+    true
+}
+
+/// Explicit shutdown. During replacement, activate retires the old level.
+/// Require the caller to cancel any outstanding load before shutting down.
+pub fn Runtime.unload<T>(mut r: Runtime<T>, handle: Handle) -> bool {
+    if r.loading is .Some || r.active() != .Some(handle) { return false }
+    r.active = .None
+    true
+}

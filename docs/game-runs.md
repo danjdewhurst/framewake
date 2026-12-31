@@ -9,6 +9,9 @@ the current game no longer accepts the save.
 FWRN is a separate format. Existing Mote, Crossing and 3D files keep their
 own readers. [Game projects in Studio](../studio/PROJECTS.md) also use
 FWRN. They have a different game schema from the Pond example below.
+The Pond example below stays in one level. To record the
+player across a level change, see [Mote and Crossing round trips](scenes.md)
+and the [two-build checks](scenes.md#reproduce-the-checks).
 
 ## Try a run offline
 
@@ -131,6 +134,11 @@ and [order-sensitive counter](../recording/run_tests.blood).
    A refusal leaves the original available to read. The successful
    playback starts at the end. `seek(n)` loads the closest checkpoint and
    checks at most interval minus one inputs before replacing the selection.
+   If a session consumes many cursors, pass a separate candidate to
+   `run.verify<MyGame>(current_version, allow_old_build)`. It performs the
+   same checks and takes ownership even on refusal. On success,
+   `verified.run()` lends the immutable archive and `verified.seek(n)` creates
+   a fresh playback at that boundary using the same game and target version.
 9. Use `playback.fork(fresh_run, limits)` for an independent writable
    prefix. The owner manages the run namespace across sibling branches.
    After success, `playback.into_game()` transfers the selected game.

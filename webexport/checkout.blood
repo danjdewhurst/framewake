@@ -4,10 +4,10 @@ priv fn render(work: str, game: str, paths: [str])
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
     match game {
         "studio" => studio(work, paths)?
-        "inspector" => {
-            let wasm = module(work, game, "inspector")?
-            let page = shell("inspector", ("index", "inspector"), notices(".")?)?
-            let html = fill(fill(page, "WASM", wasm)?, "SCRIPT", scripts("inspector", ["engine", "inspector"])?)?
+        "inspector" | "doors" => {
+            let wasm = module(work, game, game)?
+            let page = shell(game, ("index", game.clone()), notices(".")?)?
+            let html = fill(fill(page, "WASM", wasm)?, "SCRIPT", scripts(game, ["engine", game.clone()])?)?
             publish(prepare(work, game, html, paths)?)?
         }
         "tidewatch" => tidewatch_page(work, paths)?

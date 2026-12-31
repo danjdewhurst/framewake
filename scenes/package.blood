@@ -1,0 +1,5 @@
+Package {
+    name: "scenes"
+    deps: [Dep { name: "inspection" }]
+    caps: []
+}

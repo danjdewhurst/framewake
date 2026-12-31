@@ -1,0 +1,66 @@
+namespace doors
+
+// Static geometry comes from the exact content revision. Save game state,
+// including the producer of surviving local births, never a runtime handle.
+priv fn checkpoint(mut bytes: Vec<u8>, s: State) {
+    bytes.push_u64_le(s.tick)
+    bytes.push_u64_le(s.entered)
+    bytes.push_u64_le(s.birth_run)
+    bytes.push(s.scene.id.to_u8())
+    bytes.push(s.scene.revision.to_u8())
+    let pos = position(s)
+    bytes.push_u32_le(pos.x.to_u32())
+    bytes.push_u32_le(pos.y.to_u32())
+    match s.player {
+        .Spirit(p) => bytes.push_u64_le(p.lit)
+        .Courier { sample, jumps } => {
+            let c = sample.controller
+            bytes.push_u32_le(jumps)
+            bytes.push_u32_le(c.motion.velocity.x.to_u32())
+            bytes.push_u32_le(c.motion.velocity.y.to_u32())
+            bytes.push_u32_le(c.grace)
+            bytes.push_u32_le(c.pending)
+            bytes.push(sample.buttons.mask())
+            bytes.push(outcome(sample).to_u8())
+            let bits = 0u8
+            if c.motion.grounded { bits |= 1 }
+            if c.motion.ceiling { bits |= 2 }
+            if c.motion.wall { bits |= 4 }
+            if c.jumped { bits |= 8 }
+            bytes.push(bits)
+        }
+    }
+}
+
+priv fn read_player(mut src: std.bytes.Reader, tick: u64, level: Level) -> Option<Player> {
+    let pos = framewake.Vec2 { x: src.u32_le()?.to_i32(), y: src.u32_le()?.to_i32() }
+    if level.key.project == 1 {
+        let lit = src.u64_le()?
+        if lit >= (1u64 << mote.LAMPS) || pos.x < mote.INSET || pos.x > mote.WIDTH-mote.INSET ||
+            pos.y < mote.INSET || pos.y > mote.HEIGHT-mote.INSET { return .None }
+        return .Some(.Spirit(mote.State { position: pos, tick, lit }))
+    }
+    let .Harbour(course) = level.map else { return .None }
+    let jumps = src.u32_le()?
+    let v = framewake.Vec2 { x: src.u32_le()?.to_i32(), y: src.u32_le()?.to_i32() }
+    let grace = src.u32_le()?
+    let pending = src.u32_le()?
+    let buttons = framewake.Buttons.from_mask(src.u8()?.to_u64())?
+    let result: crossing.Outcome = match src.u8()? { 0 => .Playing, 1 => .Fell, 2 => .Arrived, _ => return .None }
+    let flags = src.u8()?
+    let rules = crossing.movement(3)
+    if flags > 15 || jumps.to_u64() > tick || grace > rules.grace || pending > rules.buffer ||
+        v.x < -rules.speed || v.x > rules.speed || v.y < -rules.jump_speed || v.y > 64 ||
+        pos.x < -4096 || pos.x > 4096 || pos.y < 0 || pos.y > 324 ||
+        (result == .Fell) != (pos.y >= course.fall_y) { return .None }
+    let motion = framewake.PlatformMotion {
+        velocity: v, grounded: flags & 1 != 0, ceiling: flags & 2 != 0, wall: flags & 4 != 0
+    }
+    let contacts = framewake.Controller.start(pos, course.size, course.solids)?.motion
+    if contacts.grounded != motion.grounded || contacts.ceiling != motion.ceiling || contacts.wall != motion.wall {
+        return .None
+    }
+    let controller = framewake.Controller { motion, grace, pending, jumped: flags & 8 != 0 }
+    let sample = crossing.Sample { position: pos, controller, buttons, outcome: result }
+    .Some(.Courier { sample, jumps })
+}

@@ -10,7 +10,8 @@ import tempfile
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = ("engine", "inspection", "minimal/game", "recording", "recording/pond")
+PACKAGES = ("engine", "inspection", "minimal/game", "recording", "recording/pond",
+            "scenes", "doors", "doors/cli", "crossing", "draw", "sound", "minimal/scene")
 
 
 def build(root, entry, path):
@@ -139,6 +140,40 @@ def check(first, second, inspect, out):
     print(result)
 
 
+def check_levels(work, out):
+    # A caller can forget to bump the content revision. Move only the
+    # second spawn. All inputs still work and the final states agree.
+    original = build(work, "doorway.main", work / "doors-original")
+    change(work / "doors/mote.blood", "x: 256, y: 92", "x: 258, y: 92")
+    change(work / "doors/crossing.blood", "x: 294, y: 144", "x: 297, y: 144")
+    moved = build(work, "doorway.main", work / "doors-moved")
+    results = {}
+    for game, door, end in (("mote", 40, 137), ("crossing", 56, 177)):
+        first = invoke(original, game, "record")
+        second = invoke(moved, game, "record", "art-first")
+        a = list(map(json.loads, invoke(original, game, "trace", data=first).splitlines()))
+        b = list(map(json.loads, invoke(moved, game, "trace", data=second).splitlines()))
+        assert len(a) == len(b) == end+1
+        assert all(x["inputs"] == y["inputs"] for x, y in zip(a, b))
+        rows = [i for i in range(end+1) if a[i]["rows"] != b[i]["rows"]]
+        facts = [i for i in range(end+1) if a[i]["facts"] != b[i]["facts"]]
+        assert rows == list(range(door+1, door+56)), (game, rows)
+        assert facts == ([59, 60] if game == "mote" else []), (game, facts)
+        assert a[0] == b[0] and a[end] == b[end]
+        # The prefix can change executable. A disagreement anywhere in
+        # the original future must still block a seek or an early fork.
+        for source, other, run in ((original, moved, first), (moved, original, second)):
+            prefix = invoke(source, game, "fork", door, 2, data=run)
+            assert invoke(other, game, "trace", data=prefix) == invoke(source, game, "trace", data=prefix)
+            invoke(other, game, "seek", 0, data=run, refused=True)
+            invoke(other, game, "seek", end, data=run, refused=True)
+            invoke(other, game, "fork", door, 2, data=run, refused=True)
+            assert invoke(source, game, "record") == run
+        results[game] = dict(checked_through=end, first_changed=rows[0], last_changed=rows[-1],
+                             changed_field_boundaries=len(rows), changed_facts_at=facts)
+    (out / "levels.json").write_text(json.dumps(results, indent=2) + "\n")
+
+
 def main():
     if len(sys.argv) != 2 or not __debug__:
         raise SystemExit("usage: python3 -IB recording/check_builds.py NEW_DIRECTORY")
@@ -154,6 +189,7 @@ def main():
                 (target / source.name).write_bytes(source.read_bytes())
         (work / "workspace.blood").write_text(
             'Workspace { toolchain: "0.0.25", members: ' + json.dumps(PACKAGES) + ' }\n')
+        check_levels(work, out)
         inspect = build(ROOT, "inspect.main", work / "inspect")
         first = build(work, "pond.main", work / "first")
         change(work / "recording/pond/game.blood", "priv const BUILD: u32 = 1", "priv const BUILD: u32 = 2")

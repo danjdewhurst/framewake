@@ -100,6 +100,11 @@ packs use a file and keep its credits when you move it.
 [Inspect Mote and Crossing](inspection.md) with the same offline tool.
 Pick an entity, apply several edits together and compare the next tick.
 
+## Change levels during play
+
+[Follow two recorded round trips](scenes.md) in Mote and Crossing.
+Prepare a level, cancel or enter it, then try the return journey on a branch.
+
 ## Search the 2D API
 
 [Find a name or a working example](authoring.md#search-the-2d-api) in the checkout. Try a fixed clock, a replay branch, drawing or stale entity handles.

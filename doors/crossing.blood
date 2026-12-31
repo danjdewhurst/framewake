@@ -1,0 +1,53 @@
+namespace doors
+
+// The courier crosses the first gap in the original harbour. The causeway
+// on the other side requires a leftward jump over a different gap.
+priv fn piers(key: inspection.Asset) -> Level {
+    if key.id == 1 {
+        return Level { key, door: framewake.Vec2 { x: 222, y: 192 }, map: .Harbour(crossing.Course.harbour()) }
+    }
+    let course = crossing.Course {
+        spawn: framewake.Vec2 { x: 294, y: 144 }, size: framewake.Vec2 { x: 12, y: 16 }
+        beacon: framewake.Vec2 { x: 60, y: 160 }, fall_y: 260
+        solids: [
+            framewake.Solid { position: framewake.Vec2 { x: 24, y: 160 }, size: framewake.Vec2 { x: 180, y: 22 } },
+            framewake.Solid { position: framewake.Vec2 { x: 240, y: 160 }, size: framewake.Vec2 { x: 170, y: 22 } }
+        ]
+    }
+    Level { key, door: framewake.Vec2 { x: 138, y: 152 }, map: .Harbour(move course) }
+}
+
+priv fn valid_piers(id: u64, door: framewake.Vec2, c: crossing.Course) -> bool {
+    // Compatibility includes exact geometry. A different but playable
+    // course cannot stand in for the revision used by a recording.
+    let canonical = piers(asset(CROSSING, id))
+    let .Harbour(reference) = canonical.map else { return false }
+    if door != canonical.door || c.size != reference.size || c.spawn != reference.spawn ||
+        c.beacon != reference.beacon || c.fall_y != reference.fall_y ||
+        c.solids != reference.solids || !c.valid() { return false }
+    let p = door.plus(framewake.Vec2 { x: -6, y: -8 })
+    let .Some(at) = framewake.Controller.start(p, c.size, c.solids) else { return false }
+    at.motion.grounded
+}
+
+priv fn spawn_courier(id: u64, c: crossing.Course, carried: Option<Player>) -> Option<Player> {
+    let sample = c.initial()?
+    let jumps = 0u32
+    if carried is .Some(previous) {
+        let .Courier { jumps: count, .. } = previous else { return .None }
+        jumps = count
+        if id == 1 {
+            sample.position = framewake.Vec2 { x: 234, y: 184 }
+            sample.controller = framewake.Controller.start(sample.position, c.size, c.solids)?
+        }
+    }
+    .Some(.Courier { sample, jumps })
+}
+
+priv fn run_courier(player: Player, c: crossing.Course, mask: u8) -> Option<Player> {
+    let .Courier { sample, jumps } = player else { return .None }
+    let buttons = framewake.Buttons.from_mask(mask.to_u64())?
+    let next = c.advance(sample, crossing.movement(3), buttons)?
+    let count = if next.controller.jumped { jumps+1 } else { jumps }
+    .Some(.Courier { sample: next, jumps: count })
+}

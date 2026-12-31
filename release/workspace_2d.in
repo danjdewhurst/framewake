@@ -2,7 +2,7 @@ Workspace {
     toolchain: "0.0.25"
     members: [
         "engine",
-        "recording", "recording/pond",
+        "recording", "recording/pond", "scenes", "doors", "doors/cli",
         "example", "ledges/model", "ledges/web", "motion/web", "bench", "crossing", "draw", "sound", "assets", "tools",
         "desktop", "player", "studio", "tidewatch", "logbook", "tidewatch-web",
         "tidewatch-player", "starter/game", "starter/headless", "starter/scene",

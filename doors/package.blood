@@ -1,0 +1,11 @@
+Package {
+    name: "doors"
+    deps: [
+        Dep { name: "scenes" }, Dep { name: "inspection" }, Dep { name: "recording" }
+        Dep { name: "framewake" }, Dep { name: "draw" }
+        Dep { name: "mote" }, Dep { name: "motescene" }
+        Dep { name: "crossing", caps: [.Stdio] }
+    ]
+    caps: [.Stdio]
+    ffi: Ffi { symbols: ["doors_*"] }
+}

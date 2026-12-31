@@ -59,6 +59,7 @@ failed jump offline and lists the checks for new development tools.
 | [Schedule](../engine/schedule.blood) | Applies velocity changes before movement. A late change or stale handle rejects the whole batch for that tick. |
 | [Indexed replay](replay.md) | Store typed inputs and a game checkpoint every 120 ticks. [Firefly](../starter/game/session.blood) can seek to a boundary by replaying at most 119 inputs. |
 | [Recorded game runs](game-runs.md) | Keep game snapshots, ordered inputs, entity lifetimes, events and original field values across builds. Verify the run before seeking or branching. |
+| [Scene transitions](scenes.md) | Prepare a replacement, commit it on a recorded tick and retire the old resources. Carry a player across two levels and back. |
 | [Gameplay events](events.md) | [Explain a Firefly tick](../starter/README.md#explain-a-tick-or-find-an-event-offline) and find contacts, pickups, losses and wins without moving either flight. |
 | [World checkpoints](../engine/checkpoint.blood) | Copy allocation state and entity data. Compare slots in stable order, independent of packed rows. |
 | [Game checkpoints](../starter/README.md#restore-a-flight-in-memory) | Restore Firefly's world, actors, sensors, score and outcome together. Reject an invalid snapshot before changing the game. |

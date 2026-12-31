@@ -89,12 +89,36 @@ pub fn Run.open<G: Game>(r: Run, target: inspection.Version, allow: (u32) -> boo
     .Some(Playback { source: r, target, boundary: r.end(), game: move game })
 }
 
+/// Own the exact archive checked by G. A session can keep this after it
+/// consumes a cursor's game without borrowing or copying the original run.
+pub struct Verified<G> {
+    priv source: Run
+    priv target: inspection.Version
+}
+
+pub fn Run.verify<G: Game>(move r: Run, target: inspection.Version, allow: (u32) -> bool) -> Option<Verified<G>> {
+    if r.open<G>(target, allow) is .None { return .None }
+    .Some(Verified<G> { source: move r, target })
+}
+
+pub fn Verified.run<G>(v: Verified<G>) -> view Run { v.source }
+
+priv fn from_checkpoint<G: Game>(r: Run, boundary: u64) -> Option<G> {
+    if boundary > r.end() { return .None }
+    let start = boundary-boundary%r.header.interval.to_u64()
+    replay<G>(r, start, boundary, false)
+}
+
+/// Recheck the checkpoint and suffix with the same game used at open.
+pub fn Verified.seek<G: Game>(v: Verified<G>, boundary: u64) -> Option<Playback<G>> {
+    let game = from_checkpoint<G>(v.source, boundary)?
+    .Some(Playback { source: v.source, target: v.target, boundary, game: move game })
+}
+
 /// Loads the closest checkpoint and compares the suffix. On refusal the
 /// selection, previous game and original observations are untouched.
 pub fn Playback.seek<G: Game>(mut p: Playback<G>, boundary: u64) -> bool {
-    if boundary > p.source.end() { return false }
-    let start = boundary-boundary%p.source.header.interval.to_u64()
-    let .Some(candidate) = replay<G>(p.source, start, boundary, false) else { return false }
+    let .Some(candidate) = from_checkpoint<G>(p.source, boundary) else { return false }
     p.game = move candidate
     p.boundary = boundary
     true
