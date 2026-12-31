@@ -65,7 +65,8 @@ priv fn studio(work: str, paths: [str])
         let code = scripts("studio", [
             "engine", "effects", "runtime", "project", "tracks", "movement", "inspector", "scene", "inputs", "clip",
             "frames", "project_engine", "project_inspector", "project_view",
-            "causes/engine", "causes/panel", "level_store", "level_input", "level_view", "editor"
+            "causes/engine", "causes/panel", "level_store", "level_input",
+            "level_templates", "level_takes", "level_view", "editor"
         ])?
         let page = fill(fill(editor, "ENGINE", wasm)?, "TEMPLATE", std.enc.base64_str(template, .Standard))?
         publish(prepare(work, "framewake", fill(page, "SCRIPT", code)?, [])?)?

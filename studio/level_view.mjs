@@ -14,6 +14,8 @@ function setupLevels(player, beginOpen, projectsEngine) {
     const scene = () => state().files.find(f => f.id === state().active)
     const input = levelInput({get: () => editor, selected, send, edit, flush, render, warn, save, close, frameUpdate,
         blocked: () => saving})
+    const templates = levelTemplates({get: () => editor, selected, send, edit, flush, ask, tell, pending: () => draft})
+    const takes = levelTakes({get: () => editor, engine: () => engine, beginOpen, warn, tell})
     function tell(text, error = false) {
         const box = el("lvNotice")
         clearTimeout(timer)
@@ -148,6 +150,7 @@ function setupLevels(player, beginOpen, projectsEngine) {
                 row.append(fold)
             }
             if (n.taken) button.append(make("small", "Taken"))
+            if (n.locked) button.append(make("small", "Locked"))
             button.onclick = () => {
                 input.pause()
                 if (flush()) send({Select: {id: n.id}})
@@ -182,7 +185,7 @@ function setupLevels(player, beginOpen, projectsEngine) {
         const group = n.kind === "Group"
         el("lvIcon").hidden = group
         if (!group) el("lvIcon").getContext("2d").putImageData(icons.get(n.kind), 0, 0)
-        el("lvKind").textContent = n.kind
+        el("lvKind").textContent = n.locked ? "Locked gate" : n.kind
         el("lvLive").textContent = author ? "" : n.taken ? "Collected" : "Live"
         el("lvLabel").value = n.name
         el("lvLabel").readOnly = !author
@@ -304,6 +307,8 @@ function setupLevels(player, beginOpen, projectsEngine) {
         files()
         tree()
         inspect()
+        templates.render()
+        takes.render()
         keep()
         frameUpdate()
         input.show()
@@ -341,6 +346,9 @@ function setupLevels(player, beginOpen, projectsEngine) {
         input.cancel()
         el("lvNotice").hidden = true
         el("lvFileActions").open = false
+        el("lvTemplates").open = false
+        el("lvFrom").replaceChildren()
+        el("lvInto").replaceChildren()
         render()
         old?.close()
         desk.scrollTop = 0

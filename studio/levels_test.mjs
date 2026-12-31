@@ -26,6 +26,7 @@ async function route(trace) {
     if (trace) process.stdout.write(JSON.stringify(JSON.parse(text(original))) + "\n")
     editor.send("Play")
     const nanos = i => Math.ceil(i*1e9/60)
+    const frames = []
     for (let i = 0; i <= 193; ++i) {
         if (i) {
             const held = i <= 28 ? 2 : i <= 56 ? 4 : i <= 144 ? 2 : i <= 172 ? 8 : 2
@@ -37,11 +38,30 @@ async function route(trace) {
         assert.equal(state.status.collected, Number(i >= 21) + Number(i >= 93) + Number(i >= 165))
         assert.deepEqual(editor.state, state, "Live report at boundary " + i)
         editor.paint(pixels)
+        frames.push({status: state.status, image: Buffer.from(pixels)})
         if (trace) {
             process.stdout.write(JSON.stringify(state) + "\n")
             if (!process.stdout.write(Buffer.from(pixels))) await once(process.stdout, "drain")
         }
     }
+    const file = editor.recording()
+    if (trace) process.stdout.write(Buffer.from(file))
+    assert.throws(() => levels.replay(file.slice(0,-4)))
+    const replay = levels.replay(file)
+    const rendered = new Uint8ClampedArray(pixels.length)
+    for (const at of [193, 43, 42, 0, ...frames.keys()]) {
+        const result = replay.seek(at, rendered)
+        assert.equal(result.end, 193)
+        assert.deepEqual(result.status, frames[at].status)
+        assert(frames[at].image.equals(Buffer.from(rendered.buffer)), "Replay image at tick " + at)
+    }
+    assert.throws(() => replay.seek(194, rendered))
+    assert.throws(() => replay.seek(2**32, rendered))
+    assert.throws(() => replay.seek(1, rendered.subarray(4)))
+    assert(replay.close())
+    assert(!replay.close())
+    assert.throws(() => replay.seek(0, rendered))
+    assert.deepEqual(editor.recording(), file)
     assert.deepEqual(editor.projectFile(), original)
     assert.equal(editor.send("Stop").selected, start.selected)
     assert.deepEqual(editor.projectFile(), original)
@@ -181,5 +201,14 @@ else {
     assert.deepEqual(roundtrip.projectFile(),fullFile)
     assert.equal(roundtrip.state.nodes.at(-1).id,2064)
     assert(full.close() && roundtrip.close())
+    const linked = {...JSON.parse(text(fullFile)),framewake_project:3, library:{
+        templates:[17], instances:Array.from({length:2047},(_,i)=>({
+            members:[{source:17, id:i+18, overrides:["Name","X","Y"]}]
+        }))
+    }}
+    assert(Buffer.byteLength(JSON.stringify(linked,null,2)) > LEVEL_FILE_LIMIT)
+    const dense = levels.open(asFile(linked))
+    assert.deepEqual(JSON.parse(text(dense.projectFile())),linked)
+    assert(dense.close())
     console.log("Studio levels passed. All 194 route boundaries, files, migration, commands, save conflicts and field selection.")
 }

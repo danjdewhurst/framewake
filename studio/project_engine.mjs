@@ -71,7 +71,7 @@ export async function createProjects(wasm) {
             throw error
         }
     }
-    // Use disjoint halves of the existing scratch area when a request
+    // Use disjoint regions of the existing scratch area when a request
     // needs input and output at once. Always refresh views after Wasm calls.
     const input = scratch + LEVEL_FILE_LIMIT
     function writeLevel(value) {
@@ -84,7 +84,7 @@ export async function createProjects(wasm) {
     function level(mode, data, source = 0n) {
         const id = api.project_level_open(mode, BigInt(nextProjectRun++), source, input, writeLevel(data))
         if (!id) throw new Error(mode === 2 || mode === 4 ? "Use a project name of 1 to 40 characters." :
-            "Cannot open this project. Check the format, scene IDs, parent links and bounds.")
+            "Cannot open this project. Check the format, scene IDs, parent links, template sources and bounds.")
         const close = () => Boolean(api.project_level_close(id))
         const query = (kind, scene = 0) => api.project_level_query(id, kind, scene, scratch, LEVEL_FILE_LIMIT)
         try {
@@ -95,7 +95,7 @@ export async function createProjects(wasm) {
                 const error = api.project_level_command(id, input, encode({at, action}))
                 if (error) throw new Error([
                     "", "The scene changed. Select the object again.",
-                    "No change made. Check the name, dimensions, group and player position.",
+                    "No change made. Check the name, dimensions, group and player position. Keep template branches intact.",
                     "This project can hold 16 scenes and 128 objects per scene.",
                     "Place one player clear of walls and thorns to play this scene.",
                     "Pause or stop play before making this change.", "That object or scene is no longer here."
@@ -107,6 +107,12 @@ export async function createProjects(wasm) {
                 get state() { return state },
                 edit: (op, at) => send({Edit: {0: op}}, at),
                 fork: name => level(4, name, id),
+                inheritance: () => json(query(5)),
+                recording() {
+                    const size = query(6)
+                    if (size <= 0) throw new Error("Cannot save the complete playtest. Start a new run.")
+                    return read(size).slice()
+                },
                 projectFile: () => read(query(1)).slice(),
                 sceneFile(scene = state.active) {
                     if (!state.files.some(item => item.id === scene)) throw new Error("Unknown scene.")
@@ -162,9 +168,27 @@ export async function createProjects(wasm) {
             throw error
         }
     }
+    function replay(data) {
+        const id = api.project_take_open(input, writeLevel(data))
+        if (!id) throw new Error("This is not a complete, compatible scene playtest.")
+        return {
+            close: () => Boolean(api.project_take_close(id)),
+            seek(tick, target) {
+                if (!Number.isSafeInteger(tick) || tick < 0 || tick > 0xffffffff ||
+                    !(target instanceof Uint8ClampedArray) || target.length % 4 || target.length > LEVEL_FILE_LIMIT)
+                    throw new RangeError("Invalid playtest tick or image.")
+                const size = api.project_take_frame(id, tick, input, target.length / 4, scratch, LEVEL_FILE_LIMIT)
+                if (size <= 0) throw new Error("Cannot replay this tick.")
+                const frame = json(size)
+                target.set(new Uint8Array(api.memory.buffer, input, target.length))
+                return frame
+            }
+        }
+    }
     return {
         games, open,
         levels: {
+            replay,
             create: name => level(2, name),
             example: () => level(3, ""),
             open: (file, local = false) => level(local ? 1 : 0, file)

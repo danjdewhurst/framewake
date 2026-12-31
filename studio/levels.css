@@ -216,7 +216,7 @@ html:has(#levelDesk[open]) { overflow: hidden }
     #lvMonitor { order: 1; padding-bottom: 8px; background: var(--bg); z-index: 2; border-bottom: 1px solid var(--line) }
     #lvTray, #lvRun { order: 2 }
     #lvStream { order: 3 }
-    #lvKeep { order: 4 }
+    #lvKeep, #lvTemplates { order: 4 }
     #lvTree { order: 5 }
     #lvFiles { order: 6 }
     #lvTips { order: 7 }
@@ -272,9 +272,9 @@ html:has(#levelDesk[open]) { overflow: hidden }
     #lvName { max-width: 26vw }
     #lvLayout { display: grid; grid-template-columns: minmax(0,1fr) minmax(212px,37vw); max-width: none; gap: 9px; padding: 9px }
     #lvCentre, #lvLeft, #lvRight { display: contents }
-    #lvMonitor { grid-area: 1 / 1 / 8; position: sticky; top: 3px; align-self: start; min-width: 0 }
+    #lvMonitor { grid-area: 1 / 1 / 9; position: sticky; top: 3px; align-self: start; min-width: 0 }
     #lvScreen { max-width: min(100%,max(112px,calc((100dvh - 172px)*16 / 9))) }
-    #lvRun, #lvStream, #lvKeep, #lvTray, #lvTree, #lvFiles, #lvTips { grid-area: auto / 2; padding: 9px }
+    #lvRun, #lvStream, #lvKeep, #lvTemplates, #lvTray, #lvTree, #lvFiles, #lvTips { grid-area: auto / 2; padding: 9px }
     #lvMonitor .history button { width: 26px }
     #lvPalette { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px }
     #lvTray .lvHeading { flex-wrap: wrap; gap: 4px }
@@ -289,3 +289,36 @@ html:has(#levelDesk[open]) { overflow: hidden }
     #lvCaption { margin-top: 4px; font-size: 11px }
     #lvActions svg { display: none }
 }
+#lvLock, #lvOpenTake { width: 100%; min-height: 34px; font-size: 12px }
+#lvLock[aria-pressed=true] { background: #432d31; border-color: #704447; color: #ffc9bb }
+#lvOpenTake { justify-content: start; margin-top: 5px; color: var(--mint); padding-inline: 9px }
+#lvLinkState { color: var(--mint); float: right; font-size: 12px }
+#lvLibrary, #lvPlacement, #lvLinked { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px }
+#lvLibrary { margin-top: 12px }
+#lvLibrary button { font-size: 12px; padding-inline: 8px }
+#lvPlacement { order: 1; padding-top: 12px; border-top: 1px solid var(--edge) }
+#lvPlacement label { color: var(--muted); font-size: 12px }
+#lvPlacement select { min-width: 0; height: 36px; width: 100%; color: var(--ink); text-overflow: ellipsis }
+#lvGoTo { white-space: normal; height: auto; overflow-wrap: anywhere; color: var(--mint); text-align: left; justify-content: start }
+#lvPromptNote { overflow-wrap: anywhere }
+#lvFields label {
+    display: flex; align-items: center; min-height: 38px; gap: 8px; padding-block: 5px;
+    border-bottom: 1px solid var(--line); font-size: 12px; cursor: pointer;
+}
+#lvFields input { width: 17px; height: 17px; flex: none; accent-color: var(--mint) }
+#lvFields span { flex: 1; overflow-wrap: anywhere; color: var(--ink) }
+#lvFields small { display: block; margin-top: 4px; font-size: 11px; color: var(--muted) }
+#lvFields strong { color: var(--muted); font-size: 11px; font-weight: 550 }
+#lvFields [data-local=true] strong { color: var(--mint) }
+#lvTransfer, #lvArchive, #lvReplayButtons, #lvTrace { flex-wrap: wrap; gap: 6px }
+#lvTransfer button { flex: 1 0 auto }
+#lvArchive { margin-top: 12px; gap: 12px }
+#lvTakeNote { color: var(--muted); font-size: 12px; flex: 1 1 140px }
+#lvReplay { width: min(94vw,820px); max-height: 92dvh; padding: clamp(12px,3vw,22px); overflow: auto }
+#lvOriginal { overflow-wrap: anywhere; font: 12px/1.5 var(--mono); color: var(--soft) }
+#lvReplayFrame { display: block; width: 100%; image-rendering: pixelated; margin-block: 14px; border-radius: 6px }
+#lvTrace { justify-content: space-between; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px }
+#lvReplayTick { color: var(--mint) }
+#lvSeek { width: 100%; margin: 7px 0; height: 32px; accent-color: var(--mint) }
+#lvReplayButtons button { font-size: 12px; padding-inline: 10px; min-height: 38px }
+#lvReplayPlay { min-width: 76px }
