@@ -34,7 +34,7 @@ priv fn producer(id: u32, name: str, rule: str, move inputs: Vec<inspection.Para
 
 priv fn recorder(q: decisions.Squad, limit: u64) -> Option<inspection.Causes> {
     if q.boundary() == 0 { return .None }
-    let version = inspection.Version { game: 6, build: 1, schema: 1, content: 1 }
+    let version = inspection.Version { game: 404, build: 1, schema: 1, content: 1 }
     let subjects: Vec<inspection.Subject> = []
     for g in q.guards() {
         subjects.push(inspection.Subject { id: g.id, name: "Guard ${g.id.serial}", fields: [

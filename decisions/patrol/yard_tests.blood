@@ -49,7 +49,7 @@ test "on-demand replay of every prefix matches the two guards and a hand-checked
             assert text.contains("Tick $tick -> boundary ${tick+1}")
             let .Some(json) = trace(q, 32) else { assert false; return }
             let .Some(r) = inspection.CauseReport.decode(json) else { assert false; return }
-            assert r.capture == .Replay && r.origin.version.game == 6 && r.origin.run == 1
+            assert r.capture == .Replay && r.origin.version.game == 404 && r.origin.run == 1
             assert r.origin.boundary == tick && r.end == tick+1 && r.evicted == 0
             let start = r.entries.len()-events[tick]
             for i in 0u64..events[tick] {

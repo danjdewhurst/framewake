@@ -79,7 +79,7 @@ exit code 1. A failed output write returns 2. Discard partial output.
 
 [After, inspect Guard 2's hit on a phone](decisions-hit-after.png).
 
-The [adapter](../decisions/patrol/causes.blood) assigns game 6 and run 1.
+The [adapter](../decisions/patrol/causes.blood) assigns game 404 and run 1.
 All fixture births are in that run. Target serial zero means no target.
 States are Patrol 0, Blocked 1, Chase 2 and Attack 3. Sequence numbers
 order the replay evidence by guard, then the signals by publication order.
