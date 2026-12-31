@@ -22,6 +22,42 @@ test "profile saves reopen, invalid data preserves controls and the run writer r
     }
 }
 
+test "save preflight rejects profile aliases and occupied names without leaving files" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let .Some(o) = parse(["--save", "./beacon-bay.fwam"]) else { assert false; return }
+        assert !can_save(o)
+        assert !can_save(Options { profile: "/x", save: "/x" })
+        assert !can_save(Options { profile: "/./x", save: "/x" })
+        assert !can_save(Options { save: "/missing/run" })
+        assert can_save(Options { profile: "/x" })
+        assert can_save(Options { profile: "/x", save: "/run" })
+        assert std.sys.Fs.list("/")?.is_empty()
+        // The target can become occupied after preflight.
+        std.sys.Fs.symlink("/missing", "/run")?
+        assert !can_save(Options { save: "/run" }) && !write_new("/run", b"late")
+        assert std.sys.Fs.read_link("/run")? == "/missing" && std.sys.Fs.list("/")?.len() == 1
+        assert write_new("/existing", b"keep")
+        assert !can_save(Options { save: "/existing" }) && !write_new("/existing", b"late")
+        assert std.sys.Fs.read("/existing")? == b"keep" && std.sys.Fs.list("/")?.len() == 2
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+priv layer ShortWrite: std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        std.sys.Fs.write_all(fd, bytes[..bytes.len/2])?
+        fail std.sys.IoError { kind: .Other { code: std.os.ENOSPC }, path: "/run" }
+    }
+    ..
+}
+
+test "a failed write leaves neither a partial run nor a staging file" {
+    provide { std.sys.MemFs, ShortWrite, std.sys.Stdio.Capture } {
+        assert !write_new("/run", b"partial")
+        assert std.sys.Fs.list("/")?.is_empty() && std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
 test "SDL coordinates, axis limits and pad codes match the browser convention" {
     assert coordinate(0.0f32.to_bits(), 360) == 0
     assert coordinate(0.5f32.to_bits(), 360) == 180

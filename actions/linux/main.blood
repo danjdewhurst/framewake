@@ -52,16 +52,44 @@ priv fn store_profile(mut p: bay.Session, path: str) needs { std.sys.Fs, std.sys
     p.stored(ok)
 }
 
-priv fn write_new(path: str, data: [u8]) -> bool needs { std.sys.Fs } {
-    let .Ok(file) = try std.sys.Fs.open(path, .CreateNew) else { return false }
+// A remap can create the profile during play. Compare resolved names even
+// when both files are absent, including the default profile and ./ aliases.
+priv fn can_save(o: Options) -> bool needs { std.sys.Fs } {
+    if o.save.is_empty() { return true }
+    if std.sys.Fs.exists(o.save) ?? true { return false }
+    let run = std.sys.Fs.resolve(o.save) ?? return false
+    if !o.profile.is_empty() {
+        let profile = std.sys.Fs.resolve(o.profile) ?? return false
+        if run == profile { return false }
+    }
+    // Also check the parent and write access without reserving the run name.
+    let .Ok(probe) = try std.sys.AtomicFile.create(o.save, 0o644) else { return false }
+    probe.abort()
+    true
+}
+
+// Close the complete recording before publishing it. A competing
+// writer after preflight keeps its file, even if it created a symlink.
+priv fn write_new(path: str, data: [u8]) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let .Ok(stage) = try std.sys.AtomicFile.create(path, 0o644) else { return false }
+    let (tmp, file) = std.sys.AtomicFile.into_parts(move stage)
+    defer {
+        if (try std.sys.Fs.remove_os(tmp)) is .Err(_) {
+            std.sys.Stdio.eprintln("Cannot remove temporary file ${tmp.display_safe()}")
+        }
+    }
     let written = try std.sys.Fs.write_all(file, data)
     let closed = try std.sys.Fs.close(move file)
-    written is .Ok && closed is .Ok
+    if written is .Err(_) || closed is .Err(_) { return false }
+    let source = tmp.to_str() ?? return false
+    let options = std.sys.CopyOptions { overwrite: .FailIfExists }
+    let size = std.sys.Fs.copy_file_with(source, path, options) ?? return false
+    size == data.len
 }
 
 priv fn finish(p: bay.Session, o: Options, pixels: [u32]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if !o.save.is_empty() && !write_new(o.save, p.save()) {
-        return error("Cannot write ${o.save}. Choose a new file. A failed write can leave a partial file.")
+        return error("Cannot save the recording to ${o.save}. Choose a new file.")
     }
     if o.png {
         let .Some(bytes) = draw.encode_png(bay.WIDTH, bay.HEIGHT, pixels) else { return 1 }
@@ -129,6 +157,9 @@ pub fn main() -> u8 {
             }
             let .Some(o) = parse(args) else {
                 return error("usage: bayplay [--profile FILE] [--open RUN] [--save NEW] [--smoke [--png]] | --verify RUN")
+            }
+            if !can_save(o) {
+                return error("Cannot use --save ${o.save}. Choose a new writable path separate from the controls file.")
             }
             let .Some(p) = bay.Session.new() else { return 1 }
             if !o.profile.is_empty() && !load_profile(mut p, o.profile) {

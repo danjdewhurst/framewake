@@ -30,11 +30,15 @@ blood build bayplay.main --release -o "$out/bayplay"
 "$out/bayplay" --profile "$out/controls.fwam" --save "$out/sail.fwrn"
 ```
 
-Close the window to save. Choose a **new** run path each time. A failed
-write can leave a partial file. Omit `--save` for a session with only
-in-memory replay. The default controls file is `beacon-bay.fwam` in the
-current directory. Changes replace that file atomically. If a profile is
-invalid, keep it and give `--profile` a fresh path.
+Close the window to save. Choose a **new** run path separate from the
+controls file. The Linux player checks the paths before opening the window.
+It writes the recording to a temporary file and publishes it only when
+complete. If another program takes the name during play, the save fails
+and the other file stays intact. Omit `--save` for in-memory replay only.
+
+The default controls file is `beacon-bay.fwam` in the current directory.
+Changes replace that file atomically. If a profile is invalid, keep it
+and give `--profile` a fresh path.
 
 In the same shell, build the single offline page. To build only the web
 version, run the setup lines above through `printf`, then this block.
@@ -183,9 +187,10 @@ including the 153 action samples and 154 states. It replays each host's
 file on the other host, checks a browser profile on Linux and compares
 the final live and replay pixels at 360 × 392. A second browser run fills
 all 7,200 ticks. Linux checks every boundary and the browser rejects an
-oversized file while keeping the full run. The checks also cover conflicts,
-storage failure, hotplug, focus, touch and scrolling. Omit `--shots` to skip
-writing captures. All views are new and use synthetic data.
+oversized file while keeping the full run. The checks also cover save path
+conflicts, storage failure, gamepad handoffs, hotplug, mouse button chords,
+focus, touch and scrolling. Omit `--shots` to skip writing captures. All
+views are new and use synthetic data.
 
 The scripted browser route controls the frame clock and Gamepad API.
 A second check uses the browser clock. The SDL route sends synthetic

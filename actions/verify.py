@@ -456,6 +456,16 @@ def verify(app, exe, html, work, shots):
     path = work / "desktop.fwrn"
     live = native("--smoke", "--save", path, "--png")
     compare("SDL", path.read_bytes(), expected)
+    # An unavailable driver proves invalid destinations fail before SDL starts.
+    alias = work / "alias"
+    alias.symlink_to(work, target_is_directory=True)
+    for args in [("--profile", "x", "--save", "x"), ("--profile", "x", "--save", alias / "x"),
+                 ("--save", "./beacon-bay.fwam"), ("--save", path), ("--save", "missing/run")]:
+        result = subprocess.run([exe, *args], cwd=work, capture_output=True, timeout=5,
+                                env=dict(os.environ, SDL_VIDEODRIVER="unavailable"))
+        assert result.returncode == 1 and b"Cannot use --save" in result.stderr, (args, result.stderr)
+    assert set(work.iterdir()) == {path, alias} and path.read_bytes() == expected
+    print("Linux refused conflicting, existing and unavailable save paths before opening SDL")
     if shots:
         (shots / "desktop.png").write_bytes(live)
     browser = Browser(app, html, work, shots)
