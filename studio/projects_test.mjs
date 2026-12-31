@@ -13,6 +13,12 @@ assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])
 assert(!readFileSync("target/crossing.html", "utf8").includes("projectWasm"))
 const projects = await createProjects(wasm)
 const open = projects.open
+// A host can recreate the wrapper while an older view still has a request.
+const first = open(1), other = (await createProjects(wasm)).open(1)
+const original = other.query()
+assert.throws(() => other.send({Stage: {mask: 1}}, first.state.at), /Selection changed/)
+assert.deepEqual(other.query(), original)
+assert(first.close() && other.close())
 assert.deepEqual(projects.games.map(g => g.game), ["Mote", "Crossing"])
 assert.throws(() => open(0))
 for (const file of [new Uint8Array(), new Uint8Array(PROJECT_FILE_LIMIT+1), Buffer.from("FWRN")])

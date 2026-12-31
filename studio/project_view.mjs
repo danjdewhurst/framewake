@@ -1,10 +1,10 @@
-function setupGameProjects(player) {
+function setupGameProjects(player, beginOpen) {
     const desk = el("projectDesk"), picker = el("deskGames"), watch = el("deskWatch")
     const frame = el("deskFrame")
     const sessions = new Map(), subjects = new Map(), nodes = new Map()
     const inspector = projectInspector(send, pause)
     const loop = createFrameLoop(animate, pause)
-    let engine, project, context, image, playing = false, opening = false, timer, fileCount = 0
+    let engine, project, context, image, playing = false, opening, timer, fileCount = 0
     function tell(text, error = false) {
         clearTimeout(timer)
         const notice = el("deskNotice")
@@ -205,9 +205,7 @@ function setupGameProjects(player) {
         if (desk.open && !desk.contains(document.activeElement)) el("deskScrub").focus({preventScroll: true})
     }
 
-    let loadingFile
     function display(key) {
-        loadingFile = null
         pause()
         const candidate = sessions.get(key) ?? engine.open(Number(key))
         sessions.set(key, candidate)
@@ -231,16 +229,18 @@ function setupGameProjects(player) {
         display(key)
     }
     let previousTitle
+    async function loadEngine() {
+        const instance = await createProjects(studioBytes(el("projectWasm").textContent))
+        for (const item of instance.games) picker.append(new Option(item.game + " · " + item.name, item.id))
+        engine = instance
+    }
     async function show(data) {
-        if (player.live || opening) return
-        opening = true
+        if (player.live) return
+        const current = beginOpen()
         player.pause()
         try {
-            if (!engine) {
-                engine = await createProjects(studioBytes(el("projectWasm").textContent))
-                for (const item of engine.games) picker.append(new Option(item.game + " · " + item.name, item.id))
-            }
-            if (player.live || document.querySelector("dialog[open]")) return
+            if (!engine) await (opening ??= loadEngine().finally(() => { opening = null }))
+            if (!current() || player.live || document.querySelector("dialog[open]")) return
             // Replay may have resumed while the lazy module was loading.
             player.pause()
             previousTitle = document.title
@@ -248,10 +248,10 @@ function setupGameProjects(player) {
             else display(picker.value)
             desk.showModal()
             el("deskScrub").focus({preventScroll: true})
-        } catch (error) { failed(error) }
-        finally { opening = false }
+        } catch (error) { if (current()) failed(error) }
     }
     picker.onchange = () => {
+        beginOpen()
         try { display(picker.value) }
         catch (error) { failed(error) }
     }
@@ -267,7 +267,7 @@ function setupGameProjects(player) {
         }
     }
     desk.onclose = () => {
-        loadingFile = null
+        if (desk.open) return
         pause()
         document.title = previousTitle
         if (document.activeElement === document.body) el("projectMenu").focus()
@@ -282,15 +282,13 @@ function setupGameProjects(player) {
         if (!item) return
         // A later file selection, project switch or close supersedes
         // this read. A stale result must not open a tab or raise an error.
-        loadingFile = item
+        const current = beginOpen()
         try {
             if (item.size > PROJECT_FILE_LIMIT) throw new Error("Choose a file up to 4 MiB.")
             const data = new Uint8Array(await item.arrayBuffer())
-            if (desk.open && loadingFile === item) importFile(data)
+            if (desk.open && current()) importFile(data)
         } catch (error) {
-            if (desk.open && loadingFile === item) failed(error)
-        } finally {
-            if (loadingFile === item) loadingFile = null
+            if (desk.open && current()) failed(error)
         }
     }
     function save(pair, trial = false) {

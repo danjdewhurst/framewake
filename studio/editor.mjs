@@ -33,7 +33,7 @@ async function startStudio() {
     const moduleText = el("wasm").textContent
     const engine = await createEngine(studioBytes(moduleText))
     const project = createProject(engine)
-    let side = "trial", tab = "inspect", showGhost = false, returnTo = null, loading = false
+    let side = "trial", tab = "inspect", showGhost = false, returnTo = null
     const ghost = el("other").getContext("2d")
     const ghostImage = ghost.createImageData(WIDTH, HEIGHT)
     // Device observations are local to the current pair of reconstructed runs.
@@ -47,7 +47,14 @@ async function startStudio() {
         get side() { return side }, get tab() { return tab },
         get editable() { return side === "trial" && !player.live }
     }
-    const gameProjects = setupGameProjects(player)
+    // Both pickers and project navigation supersede earlier asynchronous opens.
+    let pendingOpen
+    function beginOpen() {
+        const request = {}
+        pendingOpen = request
+        return () => request === pendingOpen
+    }
+    const gameProjects = setupGameProjects(player, beginOpen)
     const tracks = setupTracks(editor), inspector = setupInspector(editor, engine)
     const inputs = setupInputs(editor), scene = setupScene(editor)
     function draw() {
@@ -229,7 +236,7 @@ async function startStudio() {
         download(engine.png(), "image/png", stem() + "-" + side + "-" + player.tick + ".png")
     }
     function open(asTrial) {
-        if (player.live || loading) return
+        if (player.live) return
         player.pause()
         const file = el("file")
         file.accept = asTrial ? ".json,application/json" : ".json,.fwrn,.fwtrial,application/json"
@@ -237,12 +244,13 @@ async function startStudio() {
         file.onchange = async () => {
             const item = file.files[0]
             if (!item) return
+            const current = beginOpen()
             try {
-                loading = true
                 const binary = !asTrial && /\.(fwrn|fwtrial)$/i.test(item.name)
                 const limit = asTrial ? BYTES : binary ? PROJECT_FILE_LIMIT : PROJECT_BYTES
                 if (item.size > limit) throw new Error("File exceeds the size limit.")
                 const data = new Uint8Array(await item.arrayBuffer())
+                if (!current()) return
                 if (player.live) throw new Error("Finish the take before opening a file.")
                 if (el("clipDialog").open) throw new Error("Close the clip before opening a file.")
                 if (binary) return await gameProjects(data)
@@ -257,8 +265,7 @@ async function startStudio() {
                     select(location.view, location.boundary)
                 }
                 notice(asTrial ? "Trial loaded. Original is unchanged." : "Opened " + project.name + ".")
-            } catch (err) { failure(err) }
-            finally { loading = false }
+            } catch (err) { if (current()) failure(err) }
         }
         file.click()
     }

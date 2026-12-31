@@ -2,6 +2,9 @@
 // code, scripts or URLs are read from a project file.
 export const PROJECT_FILE_LIMIT = 4194304
 
+// Commands carry the run number. Never reuse it when a host replaces a wrapper.
+let nextProjectRun = 1
+
 export async function createProjects(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
     api.__wasm_call_ctors()
@@ -21,14 +24,13 @@ export async function createProjects(wasm) {
     }
     const json = n => JSON.parse(decoder.decode(read(n)), exact)
     const games = json(api.project_list(scratch, PROJECT_FILE_LIMIT))
-    let next = 1
     function open(source) {
         const file = source instanceof Uint8Array
         if (file && (!source.length || source.length > PROJECT_FILE_LIMIT))
             throw new RangeError("Choose a nonempty file up to 4 MiB.")
         if (!file && !games.some(item => item.id === source)) throw new Error("Unknown game.")
         if (file) bytes(source.length).set(source)
-        const id = api.project_open(file ? 0 : source, BigInt(next++), scratch, file ? source.length : 0)
+        const id = api.project_open(file ? 0 : source, BigInt(nextProjectRun++), scratch, file ? source.length : 0)
         if (!id) throw new Error("Incompatible or damaged project. The previous run is unchanged.")
         const query = kind => api.project_query(id, kind, scratch, PROJECT_FILE_LIMIT)
         const close = () => Boolean(api.project_close(id))

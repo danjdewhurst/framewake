@@ -440,6 +440,40 @@ def delayed_open(browser):
     page.evaluate("() => { window.acceptRead(); return window.slowFile }")
     expect(page.locator("#deskGames")).to_have_value("2")
     expect(page.locator("#deskGames option")).to_have_count(2)
+
+    # The editor and the project picker share the same navigation history.
+    # Hold a real File read across opening the desk and returning to Editor.
+    page.click("#deskBack")
+    with page.expect_download() as saved:
+        page.click("#save")
+    document = Path(saved.value.path()).read_bytes()
+    page.fill("#tick", "19")
+    page.press("#tick", "Enter")
+    for name, content in [("late.fwrn", data), ("late.fw.json", document)]:
+        page.evaluate("""() => {
+            const read = File.prototype.arrayBuffer
+            File.prototype.arrayBuffer = async function() {
+                File.prototype.arrayBuffer = read
+                const bytes = await read.call(this)
+                return new Promise(resolve => window.finishRead = () => resolve(bytes))
+            }
+            window.finishRead = null
+        }""")
+        with page.expect_file_chooser() as picker:
+            page.click("#open")
+        picker.value.set_files({"name": name, "mimeType": "application/octet-stream", "buffer": content})
+        page.wait_for_function("!!window.finishRead")
+        page.click("#browseProjects")
+        page.locator("#deskGames").select_option("1")
+        if name.endswith(".fwrn"):
+            page.click("#deskBack")
+        page.evaluate("async () => { finishRead(); await new Promise(requestAnimationFrame) }")
+        expect(page.locator("#deskGames option")).to_have_count(2)
+        if name.endswith(".json"):
+            expect(page.locator("#projectDesk")).to_be_visible()
+            page.click("#deskBack")
+        expect(page.locator("#projectDesk")).not_to_be_visible()
+        expect(page.locator("#tick")).to_have_value("19")
     page.close()
 
 
