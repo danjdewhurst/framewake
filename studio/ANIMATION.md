@@ -38,7 +38,8 @@ the page. A reload starts again with the demo.
    and 100 health. Try moving backwards and forwards over either marker.
    A seek reads a result without delivering an event.
 5. Use **Save take** on each side. **Discard edits** returns to the
-   original. It clears the edit history after confirmation.
+   original sequence at the boundary before your first edit. It clears
+   the edit history after confirmation.
 
 The transport uses a 60 Hz timeline. The number is the boundary after
 processing a cue. A cue at 41 applies during the step from 40 to 41.

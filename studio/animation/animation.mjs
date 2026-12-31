@@ -48,6 +48,7 @@ async function startAnimation() {
     const takes = [engine.preview(engine.demo())]
     let index = 0, serial = takes[0].project.take, original = true
     let at = 41, sequenceAt = 41, solo = -1, bone = 3, rig = false
+    let originalAt = at
     let preview, clock, frameRequest, activeEdge, pending = 0
     const take = () => takes[original ? 0 : index]
     const project = () => take().project
@@ -125,6 +126,7 @@ async function startAnimation() {
         // Both sequence and clip must validate before publishing the edit.
         const next = engine.preview(data)
         const prepared = after < 0 ? undefined : engine.preview(data,after)
+        if (!index) originalAt = solo < 0 ? at : sequenceAt
         takes.splice(index+1)
         takes.push(next)
         if (takes.length > 26) takes.splice(1,1)
@@ -469,14 +471,14 @@ async function startAnimation() {
             note("Requested "+link.download+". Check your downloads before closing.")
         } catch(e) { note(e.message,true) }
     }
-    function replace(next) {
+    function replace(next, position = 41) {
         takes.splice(0,takes.length,next)
         original=true
         index=0
         serial=next.project.take
         pending++
         note()
-        switchView(-1,41)
+        switchView(-1,position)
     }
     const upload=byId("upload")
     upload.onchange=async()=>{
@@ -508,7 +510,7 @@ async function startAnimation() {
         pause()
         if(confirm("Discard all edits and return to the original take?")) {
             const last=serial
-            replace(takes[0])
+            replace(takes[0], originalAt)
             serial=last
         }
     }

@@ -302,6 +302,23 @@ def playback(page):
         assert download(page) == original
 
 
+def discard(page):
+    loc = page.locator
+    seek(page,96)
+    before = download(page)
+    loc("#new").click()
+    loc("#apply").click()
+    seek(page,7)
+    page.once("dialog",lambda d:d.dismiss())
+    loc("#reset").click()
+    expect(loc("#at")).to_have_value("7")
+    page.once("dialog",lambda d:d.accept())
+    loc("#reset").click()
+    expect(loc("#at")).to_have_value("96")
+    expect(loc("#trial")).to_be_disabled()
+    assert download(page) == before
+
+
 def author(page):
     loc = page.locator
     options = loc("#options")
@@ -450,6 +467,9 @@ if __name__ == "__main__":
         failures=[]
         page=open_page(browser,1440,960,failures,observe=True)
         playback(page)
+        page.close()
+        page=open_page(browser,1440,960,failures)
+        discard(page)
         page.close()
         page=open_page(browser,1440,960,failures)
         author(page)
