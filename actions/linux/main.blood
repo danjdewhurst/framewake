@@ -1,7 +1,7 @@
 namespace bayplay
 
 priv struct Options {
-    profile: str = "beacon-bay.fwam"
+    profile: str = ""
     open: str = ""
     save: str = ""
     smoke: bool = false
@@ -18,7 +18,7 @@ priv fn parse(args: [str]) -> Option<Options> {
         if flag == "--png" && !o.png { o.png = true; continue }
         if i == args.len || args[i].is_empty() { return .None }
         match flag {
-            "--profile" => o.profile = args[i].clone()
+            "--profile" if o.profile.is_empty() => o.profile = args[i].clone()
             "--open" if o.open.is_empty() => o.open = args[i].clone()
             "--save" if o.save.is_empty() => o.save = args[i].clone()
             _ => return .None
@@ -26,6 +26,10 @@ priv fn parse(args: [str]) -> Option<Options> {
         i += 1
     }
     if o.png && !o.smoke { return .None }
+    // The route generator uses fixed bindings. Playback may open a remap
+    // explicitly, but automated runs never read the user's default file.
+    if o.smoke && o.open.is_empty() && !o.profile.is_empty() { return .None }
+    if !o.smoke && o.profile.is_empty() { o.profile = "beacon-bay.fwam" }
     .Some(move o)
 }
 
@@ -127,7 +131,7 @@ pub fn main() -> u8 {
                 return error("usage: bayplay [--profile FILE] [--open RUN] [--save NEW] [--smoke [--png]] | --verify RUN")
             }
             let .Some(p) = bay.Session.new() else { return 1 }
-            if !o.smoke && !load_profile(mut p, o.profile) {
+            if !o.profile.is_empty() && !load_profile(mut p, o.profile) {
                 return error("Cannot load ${o.profile}. Keep it and use --profile with a new path.")
             }
             if !o.open.is_empty() {

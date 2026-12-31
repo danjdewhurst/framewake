@@ -33,6 +33,9 @@ test "SDL coordinates, axis limits and pad codes match the browser convention" {
     assert pad_button(4) == -1 && pad_button(15) == -1
     assert parse(["--smoke", "--open", "run", "--save", "out", "--png"]) is .Some
     assert parse(["--png"]) is .None && parse(["--save"]) is .None
+    assert parse(["--smoke", "--profile", "file"]) is .None
+    assert parse(["--smoke", "--open", "run", "--profile", "file"]) is .Some
+    assert parse(["--profile", "file", "--profile", "other"]) is .None
 }
 
 priv extern service TestEnv {
