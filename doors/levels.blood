@@ -10,7 +10,7 @@ priv const RESTART: u8 = 17
 // Keep the game IDs and common field IDs from inspector. This schema has a
 // different input codec and an explicit two-level content catalogue.
 priv fn version(game: u32) -> inspection.Version {
-    inspection.Version { game, build: 1, schema: 2, content: 2 }
+    inspection.Version { game, build: 1, schema: 3, content: 2 }
 }
 
 priv fn asset(game: u32, id: u64) -> inspection.Asset {

@@ -142,7 +142,9 @@ active scene and at most one pending replacement. The game supplies the
 resource type, catalogue, persistence rules and recording operation.
 
 1. Construct `scenes.Runtime.new<T>(project, owner)`. Give each live
-   runtime a distinct nonzero owner. Use exact `inspection.Asset` keys
+   runtime a distinct nonzero owner. Each new runtime starts its own
+   generation counter. Do not reuse the owner while an old handle or
+   callback could still arrive. Use exact `inspection.Asset` keys
    with nonzero project, ID and revision. Keep handles within the runtime
    that issued them. Keep a separate namespace for recorded entity keys.
 2. Call `load(source, request, dependencies)` with the current handle or
@@ -179,7 +181,7 @@ A host with GPU resources must complete any work using them before release.
 
 The [game adapter](../doors/game.blood) uses [FWRN](game-runs.md) version
 1. The game IDs are 1 for Mote and 2 for Crossing. Both use build 1, schema
-2, content 2, no random streams and checkpoints every 16 ticks. Each
+3, content 2, no random streams and checkpoints every 16 ticks. Each
 ordinary input is one mask byte. A travel or restart has three bytes,
 `[16 or 17, destination ID, revision]`. No load or cancel enters the file.
 

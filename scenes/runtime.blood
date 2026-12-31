@@ -39,6 +39,7 @@ pub struct Runtime<T> {
     priv loading: Option<Scene<T>> = .None
 }
 
+/// Keep the owner unique until all handles and callbacks from the old runtime have retired.
 pub fn Runtime.new<T>(project: u64, owner: u64) -> Option<Runtime<T>> {
     if project == 0 || owner == 0 { return .None }
     .Some(Runtime { project, owner })

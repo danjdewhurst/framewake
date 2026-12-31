@@ -142,9 +142,12 @@ for (const [name, game, first, end] of [["mote", 1, 40, 137], ["crossing", 2, 56
 
     // Mutate the header and repair the checksum. The old session must never
     // be replaced with an incompatible game, build, schema or content set.
+    // Studio records both games under schema 2. Even when the content
+    // is otherwise compatible a Doors reader must reject that schema.
+    assert.equal(file.readUInt32LE(16), 3)
     for (const offset of [8, 12, 16, 20]) {
         const changed = Buffer.from(file)
-        changed.writeUInt32LE(99, offset)
+        changed.writeUInt32LE(offset === 16 ? 2 : 99, offset)
         changed.writeUInt32LE(crc32(changed.subarray(0, -4)), changed.length-4)
         assert.throws(() => open(game, changed))
         native(name, ["seek", 0], changed, true)
