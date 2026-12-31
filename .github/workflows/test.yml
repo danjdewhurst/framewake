@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Test scratch cleanup
+        run: bash .agents/test-scratch.sh
       # Seed native compilation from the exact base. Never restore test
       # verdicts, workspace state or executables. A miss builds from source.
       - name: Restore Blood objects from the base commit

@@ -58,6 +58,10 @@ For each new non-Blood runtime dependency, name it in the PR. Explain why the av
 
 Keep the simulation small enough to read end to end. Introduce a boundary when two real callers need it or when it keeps a platform effect out of the simulation. Prefer explicit data and typed operations. Avoid a general plugin system until there is a second implementation to support.
 
+Run disposable checks from the repository root with `bash .agents/with-scratch.sh command [args...]`. Put generated projects, test databases and build output under the command’s private `$TMPDIR`. Keep the command in the foreground and stop its servers before it exits. The helper removes that directory on exit. Send interrupts to the foreground process group. A forced kill can leave files behind. For manual runs, remove only scratch directories you created after the last comparison.
+
+Reuse installed SDKs and dependency caches when the check permits it. For cold builds or isolation tests, set cache paths inside the private directory. Copy required evidence to the intended destination before exit. Preserve user files, shared caches and worktrees.
+
 Explain why a constraint exists near the code that enforces it. Put cross-cutting decisions here and runnable instructions in the README. Update stale guidance in place. Keep research notes, local binaries, benchmark scratch output and machine-specific paths out of the repository.
 
 ## Commit messages

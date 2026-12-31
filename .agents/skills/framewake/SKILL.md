@@ -46,18 +46,19 @@ at a shared boundary. Keep missing observations unknown.
 ## Reproduce a failed jump
 
 For a reproducible fixture, run the following from the repository root
-with Blood and Clang. Keep the printed directory for comparison.
+with Blood and Clang. Compare both recordings in one temporary directory. Copy any recordings
+you need to keep before the final `EOF`.
 
 ```sh
-set -e
-out=$(mktemp -d)
-printf '%s\n' "$out"
+bash .agents/with-scratch.sh bash -e <<'EOF'
+out=$TMPDIR
 blood build flight.terrain.main --release -o "$out/motion"
 "$out/motion" --record "$out/fall.fwmr"
 "$out/motion" --jump "$out/fall.fwmr" 12
 "$out/motion" --retry "$out/fall.fwmr" grace 1 "$out/trial.fwmr"
 "$out/motion" --explain "$out/fall.fwmr" "$out/trial.fwmr"
 "$out/motion" --jump "$out/trial.fwmr" 12
+EOF
 ```
 
 Find the first changed field. In this fixture grace differs at boundary
