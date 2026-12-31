@@ -175,6 +175,32 @@ def replay(page):
     page.click("#stop")
     original = save(page)
     assert original == native("example")
+    # Follow the guide. Applying an untouched one-way shape is a no-op.
+    page.click("#tiles [data-id='17']")
+    page.click("#editSprite")
+    page.click("#apply")
+    expect(loc("#undo")).to_be_disabled()
+    assert save(page) == original
+    page.click("#editSprite")
+    loc("#kind").select_option("Solid")
+    page.click("#apply")
+    changed = save(page)
+    source = native("trace", original).splitlines()
+    rows = native("trace", changed).splitlines()
+    assert next(i for i, pair in enumerate(zip(source, rows)) if pair[0] != pair[1]) == 37
+    assert json.loads(rows[37])["ceiling"]
+    loc("#timeline").evaluate("n => {n.value = 48; n.dispatchEvent(new Event('input'))}")
+    expect(loc("#pose")).to_have_text("115, 130 · Grounded")
+    page.click("#stop")
+    page.click("#undo")
+    assert save(page) == original
+    upload(page, original)
+    expect(loc("#title")).to_have_text("pass")
+    loc("#timeline").evaluate("n => {n.value = 48; n.dispatchEvent(new Event('input'))}")
+    expect(loc("#pose")).to_have_text("115, 98 · Grounded")
+    page.click("#stop")
+    page.click("#new")
+    page.click("#example")
     page.click("#play")
     page.keyboard.down("ArrowRight")
     expect(loc("#tick")).to_have_text(re.compile(r"^([5-9]|[1-9][0-9]+) / 600$"))

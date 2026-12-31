@@ -20,8 +20,13 @@ let activeFrame, movePivot = true, shapeDrag, sheet, sheetSerial = 0
 const propertiesOf = () => {
     const settings = {kind:$("kind").value}
     for (const input of all("#properties input")) settings[input.name] = input.valueAsNumber
-    if (settings.kind === "OneWay") settings.height = 1
-    if (settings.kind === "Clear") Object.assign(settings,{x:0,y:0,width:activeFrame.width,height:activeFrame.height})
+    // One-way movement uses only the top edge. Preserve the stored depth
+    // on Apply, shrinking it only if the new top would put it out of bounds.
+    if (settings.kind === "OneWay") settings.height = Math.min(settings.height, activeFrame.height - settings.y)
+    if (settings.kind === "Clear") {
+        const {x,y,width,height} = activeFrame.settings
+        Object.assign(settings,{x,y,width,height})
+    }
     return settings
 }
 function positionBox(node, rect, area) {
