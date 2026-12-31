@@ -32,6 +32,8 @@ fn Layout.initial(l: Layout, spawn: Cell) -> Option<framewake.Controller> {
 
 fn Editor.start(mut e: Editor, replay: bool, tick: u64) -> Option<Error> {
     if e.run is .Some(old) { if !old.replay || !replay { return .Some(.Locked) } }
+    // Keep must be able to commit any valid take. Replay needs no undo slot.
+    if !replay && e.past.len() == MAX_GROUPS { return .Some(.Full) }
     if tick > e.inputs.len() { return .Some(.Invalid) }
     let controller = e.layout.initial(e.spawn) ?? return .Some(.Blocked)
     let world = framewake.World.new(1)
@@ -71,14 +73,14 @@ pub fn Editor.step(mut e: Editor, input: u8) -> bool {
     r.step(e.layout, e.inputs, input)
 }
 
-/// The host latches jump edges. Keep an edge across sub-tick frames and
-/// consume it once. The clock retains any debt beyond eight ticks.
+/// Process the whole interval before an input edge can change its mask.
+/// Even an arbitrarily late callback has at most one short tape to fill.
 pub fn Editor.advance(mut e: Editor, nanos: u64, input: u8) -> bool {
     if input > 7 { return false }
     let .Some(r) = std.mem.replace(mut e.run, .None) else { return false }
     defer { e.run = .Some(move r) }
     r.press |= input&4
-    let ticks = r.clock.advance(nanos, 8)
+    let ticks = r.clock.advance(nanos, MAX_TICKS)
     for _ in 0u64..ticks {
         if r.played.len() == MAX_TICKS || (r.replay && r.played.len() == e.inputs.len()) { break }
         if !r.step(e.layout, e.inputs, input&3) { return false }

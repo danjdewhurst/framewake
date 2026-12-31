@@ -41,6 +41,8 @@ continues to open its own project files.
    lower floor at (115, 130).
 5. Choose **Stop** and **Undo**. **Save level** downloads a `.fwterrain` file.
    Check that it finished. Reopen it with **Open** and replay to 48 again.
+   The browser cannot confirm a download. The dot and the exit warning
+   stay until you open a level or undo back to the original.
 
 ![After — the runner lands on the one-way bridge at boundary 48](../docs/studio-terrain-contacts-after.png)
 
@@ -48,10 +50,15 @@ continues to open its own project files.
 to move. Press Space to jump. Touch controls appear during play. **Pause**
 and choose **Keep run** to replace the saved inputs in memory. Undo restores
 the old ones. **Stop** discards the attempt. Focus loss pauses playback
-and clears held buttons. A paused live step uses no buttons.
+and clears held buttons. A paused live step uses no buttons. Tab to a
+play control and press Enter or Space to send a single tick of input.
 
-A run holds up to 600 ticks at 60 Hz. The clock retains any debt beyond eight
-ticks per browser frame. Replay applies the saved buttons to the current
+A run holds up to 600 ticks at 60 Hz. Each input change and pause
+advances the old buttons through that instant, even between display
+frames. Late frames catch up to the end of the tape at most. A live
+recording needs one free undo step. A replay needs none.
+
+Replay applies the saved buttons to the current
 level from the start. Edits can change the result. Download the original
 before an edit if you need both versions. The file carries one level and
 its input sequence.
@@ -229,5 +236,6 @@ output checks and browser presentation.
 
 The [offline browser test](terrain/play_test.py) covers keyboard and touch
 input, scrolling, focus loss, cancellation, capacity, rejected edits,
-downloads and reload. Pass a new directory as its argument to save the
+interrupted downloads and reload. A controlled clock compares the
+recorded buttons with and without intermediate frames. Pass a new directory as its argument to save the
 guide captures. All views on this page are new.

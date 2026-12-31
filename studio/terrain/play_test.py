@@ -377,6 +377,11 @@ def full_history(page):
         page.keyboard.press("Enter")
         page.keyboard.press("Delete")
     expect(page.locator("#capacity")).to_contain_text("0 steps")
+    expect(page.locator("#play")).to_be_disabled()
+    page.click("#replay")
+    expect(page.locator("#stop")).to_be_visible()
+    page.click("#stop")
+    page.locator("#scene").focus()
     assert count(page) == 0
     page.keyboard.press("Enter")
     expect(page.locator("#message")).to_contain_text("History is full")
@@ -386,6 +391,7 @@ def full_history(page):
     page.click("#redo")
     assert count(page) == 0
     data = save(page)
+    page.once("dialog", lambda dialog: dialog.accept())
     upload(page, data)
     expect(page.locator("#capacity")).to_contain_text("128 steps")
     expect(page.locator("#undo")).to_be_disabled()
@@ -409,10 +415,17 @@ def touch(page, width):
     box = loc("#viewport").bounding_box()
     start = box["x"] + box["width"]*.8
     y = box["y"] + box["height"]*.7
+    # Wait out inertial panning. Otherwise the tap intended for Fit
+    # can stop the scroll without activating the button.
+    loc("#viewport").evaluate("""node => {
+        node.addEventListener("scrollend", () => { node.dataset.scrolled = "yes" }, {once:true})
+    }""")
     for kind, x in [("touchStart", start), ("touchMove", start-60), ("touchMove", start-120), ("touchEnd", 0)]:
         cdp.send("Input.dispatchTouchEvent", dict(type=kind, touchPoints=[dict(x=x,y=y)] if x else []))
+    expect(loc("#viewport")).to_have_attribute("data-scrolled", "yes")
     assert loc("#viewport").evaluate("node => node.scrollLeft") > 50
     loc("#zoom").tap()
+    expect(loc("#pan")).to_be_hidden()
     loc("#layer2 .pickLayer").tap()
     expect(loc("#active")).to_have_text("Front")
     if width < 760:
@@ -450,6 +463,103 @@ def touch(page, width):
     expect(loc("#guide")).to_be_visible()
     loc("#guide button").tap()
     layout(page, True)
+
+
+def live_timing(browser, errors):
+    page = open_page(browser, 1440, 900, errors)
+    # Check the actual tape through the independent native reader. On a
+    # 60 Hz clock a press from 25 to 45 ms should span only boundary 2.
+    for frames, up, end, wanted in [
+        ([17, 34, 50], 45, 50, [0, 2, 0]),
+        ([50], 45, 50, [0, 2, 0]),
+        ([], 45, 100, [0, 2, 0, 0, 0, 0]),
+        ([], 325, 350, [0] + [2]*18 + [0, 0]),
+    ]:
+        page.evaluate("""([frames, up, end]) => {
+            const now = performance.now.bind(performance), raf = window.requestAnimationFrame
+            let frame, time = 0
+            try {
+                performance.now = () => time
+                window.requestAnimationFrame = fn => {frame = fn; return 1}
+                const play = document.getElementById("play")
+                play.click()
+                const events = frames.map(t => [t, "frame"]).concat([[25,"keydown"],[up,"keyup"]])
+                for (const [at, kind] of events.sort((a,b) => a[0]-b[0])) {
+                    time = at
+                    if (kind === "frame") frame(at)
+                    else document.body.dispatchEvent(new KeyboardEvent(kind,{code:"KeyD",bubbles:true}))
+                }
+                time = end
+                play.click()
+                document.getElementById("keep").click()
+            } finally {
+                performance.now = now
+                window.requestAnimationFrame = raf
+            }
+        }""", [frames, up, end])
+        tape = [json.loads(row)["input"] for row in native("trace", save(page)).splitlines()[1:]]
+        assert tape == wanted, (frames, tape, wanted)
+        page.click("#new")
+        page.click("#example")
+    # A focused pad button should emit one tick per assistive activation.
+    page.evaluate("""() => {
+        window.originalFrame = window.requestAnimationFrame
+        window.time = 0
+        performance.now = () => window.time
+        window.requestAnimationFrame = fn => { window.sendFrame = fn; return 1 }
+        document.getElementById("play").click()
+    }""")
+    left = page.locator("#pad [data-mask='1']")
+    left.focus()
+    page.keyboard.press("Enter")
+    page.evaluate("window.sendFrame(window.time = 50)")
+    page.keyboard.press("Space")
+    page.evaluate("window.sendFrame(window.time = 100)")
+    page.locator("#pad [data-mask='2']").evaluate("b => b.click()")
+    page.evaluate("window.sendFrame(window.time = 150)")
+    page.evaluate("document.getElementById('play').click(); document.getElementById('keep').click()")
+    page.evaluate("() => { delete performance.now; window.requestAnimationFrame = window.originalFrame }")
+    tape = [json.loads(row)["input"] for row in native("trace", save(page)).splitlines()[1:]]
+    assert tape == [1, 0, 0, 1, 0, 0, 2, 0, 0], tape
+    page.context.close()
+
+
+def interrupted_save(browser, errors):
+    page = open_page(browser, 1440, 900, errors)
+    stroke(page, (1, 0), (3, 0))
+    changed = canvas(page)
+    page.evaluate("""() => {
+        HTMLAnchorElement.prototype.click = () => {}
+        window.confirm = () => { window.warned = true; return false }
+    }""")
+    page.click("#save")
+    assert page.locator("#dirty").is_visible()
+    assert page.evaluate("!dispatchEvent(new Event('beforeunload', {cancelable: true}))")
+    upload(page, native("blank"))
+    page.wait_for_function("window.warned")
+    assert canvas(page) == changed
+    page.context.close()
+
+
+def collision_switch(browser, errors):
+    page = open_page(browser, 1440, 900, errors)
+    page.click("#tiles [data-id='19']")
+    page.click("#openAtlas")
+    page.click("#shape")
+    page.locator("#frame").select_option("20")
+    assert page.locator("#pivot").get_attribute("aria-pressed") == "true"
+    page.click("#shape")
+    box = page.locator("#sprite").bounding_box()
+    page.mouse.move(box["x"] + 2, box["y"] + 2)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"]/2, box["y"] + box["height"]/2)
+    page.mouse.up()
+    page.click("#apply")
+    props = json.loads(native("manifest", save(page)))["frames"][19]["settings"]
+    assert props["kind"] == "Solid" and 0 < props["width"] < 16
+    page.click("#undo")
+    assert save(page) == native("example")
+    page.context.close()
 
 
 def delayed_events(browser, errors):
@@ -503,6 +613,9 @@ def main():
     errors = []
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        live_timing(browser, errors)
+        interrupted_save(browser, errors)
+        collision_switch(browser, errors)
         delayed_events(browser, errors)
         page = open_page(browser, 1440, 900, errors)
         capture(page, "map")

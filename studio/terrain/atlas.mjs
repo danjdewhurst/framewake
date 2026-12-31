@@ -65,6 +65,8 @@ function inspectFrame(id) {
     canvas.getContext("2d").drawImage(packed,f.x,f.y,f.width,f.height,0,0,f.width,f.height)
     positionBox($("packedCursor"),f,manifest)
     reveal($("packedView"),$("packedCursor"))
+    shapeDrag = null
+    if (f.settings.kind === "Clear") movePivot = true
     $("kind").value = f.settings.kind
     for (const input of all("#properties input")) {
         const axis = input.name.endsWith("x") || input.name === "width" ? f.width : f.height

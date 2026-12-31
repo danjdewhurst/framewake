@@ -158,6 +158,10 @@ function keydown(e) {
         else { cancelStroke(); if (pan) setTool(tool) }
         return
     }
+    if (live() && e.target.closest("button[data-mask]") && (code === "Space" || e.key === "Enter")) {
+        if (e.repeat) e.preventDefault()
+        return
+    }
     if (live() && directions[code]) {
         e.preventDefault()
         if (running && !e.repeat) press(code,directions[code])
@@ -209,7 +213,7 @@ function bindBrush() {
     scene.onfocus = () => { if (editing()) cursor(point) }
     scene.onblur = cancelStroke
     document.addEventListener("keydown",keydown)
-    document.addEventListener("keyup", e => buttons.delete(e.code))
+    document.addEventListener("keyup", e => lift(e.code))
     for (const b of all("#brushes button")) b.onclick = () => setTool(b.dataset.tool)
     $("zoom").onclick = () => setZoom(!zoom)
     $("pan").onclick = () => { cancelStroke(); pan = !pan; updateTool() }

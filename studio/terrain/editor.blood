@@ -17,6 +17,7 @@ pub enum Action {
     Replay
     Seek { tick: u64 }
     Step { input: u8 }
+    Pulse { input: u8 }
     Release
     Stop
     Keep
@@ -154,6 +155,14 @@ pub fn Editor.apply(mut e: Editor, action: Action) -> Option<Error> {
                 if e.tape(copy) is .Some(err) { return .Some(err) }
             }
             e.run = .None
+            return .None
+        }
+        .Pulse { input } => {
+            if input == 0 || input > 7 { return .Some(.Invalid) }
+            let .Some(run) = std.mem.replace(mut e.run, .None) else { return .Some(.Invalid) }
+            defer { e.run = .Some(move run) }
+            if run.replay || run.played.len() == MAX_TICKS { return .Some(.Locked) }
+            run.press |= input
             return .None
         }
         .Release => {

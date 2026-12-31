@@ -22,7 +22,6 @@ const finished = () => sample.tick === sample.duration
 const current = () => manifest.frames.find(f => f.id === selected)
 const buttons = new Map()
 const directions = {ArrowLeft:1,KeyA:1,ArrowRight:2,KeyD:2,Space:4,ArrowUp:4,KeyW:4}
-let jump = false
 
 function message(value, error = false) {
     const modal = $("sliceDialog").open ? $("sliceDialog") : $("atlas")
@@ -53,8 +52,8 @@ function save() {
         const base = $("title").textContent.replace(/[^a-zA-Z0-9_-]+/g,"-").slice(0,64).toLowerCase()
         const bytes = editor.save()
         download(bytes, (base || "level") + ".fwterrain")
-        saved = bytes
-        mark(false)
+        // anchor.click cannot confirm a successful write. Keep the
+        // original comparison bytes and the warning until a file opens.
     } catch (err) { fail(err) }
 }
 function replace(next, name) {
@@ -81,7 +80,7 @@ async function openLevel() {
         const data = await file.arrayBuffer()
         if (request !== openRequest || !editing() || drag || document.querySelector("dialog[open]")) return
         const next = engine.open(new Uint8Array(data))
-        if (dirty && !confirm("Replace this level? Edits since the last download will be lost.")) {
+        if (dirty && !confirm("Replace the edited level? Check that your download finished first.")) {
             next.close()
             return
         }
@@ -213,7 +212,7 @@ function state() {
     $("world").dataset.play = lock
     $("play").querySelector("span").textContent = running ? "Pause" : lock ? "Resume" : "Play"
     icon($("play"),running ? "pauseIcon" : "playIcon")
-    $("play").disabled = lock && finished()
+    $("play").disabled = lock ? finished() : !report.groups
     $("replay").hidden = lock
     $("stop").hidden = !lock
     $("keep").hidden = !live() || running
@@ -236,6 +235,7 @@ function readout() {
         s.y >= scene.height || s.x < -10 || s.x >= scene.width ? "Off map" : "Airborne"
     text("pose",`${s.x}, ${s.y} · ${contact}`)
     const info = editing() ? (s.blocked ? "The runner starts inside a solid. Move Start or erase the tile." :
+        !report.groups ? "Undo a change or save and reopen the level to record a new run." :
         "Play to record a run, or replay the saved path.") : live() ?
         (running ? "Move with ← → or A D. Press Space to jump." : "Keep these inputs or stop to discard.") :
         (finished() ? "Replay complete. Scrub to inspect a tick." : running ?
@@ -244,32 +244,37 @@ function readout() {
 }
 function release() {
     buttons.clear()
-    jump = false
     for (const b of all("#pad button")) b.classList.remove("held")
     if (editor && !editing()) editor.command("Release")
 }
-function pause() {
+function freeze() {
     cancelAnimationFrame(raf)
     running = false
     release()
     state()
 }
-function playFrame(now) {
-    if (!running) return
+// Sample the old held buttons through this event before changing them.
+// A frame timestamp may precede Play, Resume or the latest input event.
+function advanceTo(now = performance.now()) {
+    if (!running) return false
     try {
-        // The frame timestamp may precede Play or Resume.
         const time = Math.max(lastTime,Math.round(now*1e6))
-        let mask = jump ? 4 : 0
-        for (const bits of buttons.values()) mask |= bits & 3
+        let mask = 0
+        for (const bits of buttons.values()) mask |= bits
         editor.advance(time-lastTime,mask)
         lastTime = time
-        jump = false
+        const tick = sample.tick
         sample = editor.sample()
-        draw()
-        readout()
-        if (finished()) pause()
-        else raf = requestAnimationFrame(playFrame)
-    } catch (err) { pause(); fail(err) }
+        if (sample.tick !== tick) { draw(); readout() }
+        if (finished()) freeze()
+    } catch (err) { freeze(); fail(err) }
+    return running
+}
+function pause() {
+    if (advanceTo()) freeze()
+}
+function playFrame(now) {
+    if (advanceTo(now)) raf = requestAnimationFrame(playFrame)
 }
 function play(replay = false) {
     cancelStroke()
@@ -307,11 +312,19 @@ function seek(tick) {
         draw()
     } catch (err) { readout(); fail(err) }
 }
-function press(code,mask) {
-    buttons.set(code,mask)
-    if (mask === 4) jump = true
+function press(code,mask,pulse = false) {
+    if (!live() || !advanceTo()) return
+    if (pulse || mask === 4) editor.command({Pulse:{input:mask}})
+    else buttons.set(code,mask)
+}
+function lift(code) {
+    if (buttons.has(code) && advanceTo()) buttons.delete(code)
 }
 for (const btn of all("#pad button")) {
+    btn.onclick = e => {
+        // A keyboard or assistive click has no pointer press to release.
+        if (e.detail === 0) press(btn, +btn.dataset.mask, true)
+    }
     btn.onpointerdown = e => {
         if (e.button !== 0 || !running) return
         e.preventDefault()
@@ -320,7 +333,7 @@ for (const btn of all("#pad button")) {
         btn.classList.add("held")
     }
     btn.onlostpointercapture = e => {
-        buttons.delete(e.pointerId)
+        lift(e.pointerId)
         btn.classList.remove("held")
     }
 }
