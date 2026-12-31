@@ -19,6 +19,10 @@ async function route(trace) {
     const editor = levels.example()
     const original = editor.projectFile()
     const start = editor.query()
+    assert.equal(start.at.version.game, 6)
+    const foreign = {...start.at, version: {...start.at.version, game: 3}}
+    assert.throws(() => editor.send("Play", foreign), /scene changed/)
+    assert.deepEqual(editor.query(), start)
     if (trace) process.stdout.write(JSON.stringify(JSON.parse(text(original))) + "\n")
     editor.send("Play")
     const nanos = i => Math.ceil(i*1e9/60)

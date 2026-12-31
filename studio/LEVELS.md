@@ -75,7 +75,7 @@ A scene is 384 × 216 pixels. The limits are 16 scenes per project, 128 objects 
 
 ## Use the editor without a browser
 
-The [levels package](levels/package.blood) has no platform capabilities. Start with `levels.Editor.new`, `open` or `example`. Give each editor a different positive instance number. Send a [typed command](levels/editor.blood) with the current `stamp()`. Rejected commands keep the old stamp, selection, live state and history. The [native editing tests](levels/editor_tests.blood) include complete examples.
+The [levels package](levels/package.blood) has no platform capabilities. Start with `levels.Editor.new`, `open` or `example`. Give each editor a different positive instance number. Send a [typed command](levels/editor.blood) with the current `stamp()`. Scene builder uses [inspection game ID](../docs/inspection.md#use-the-blood-api) 6 and schema 2. Rejected commands keep the old stamp, selection, live state and history. The [native editing tests](levels/editor_tests.blood) include complete examples.
 
 The [tree operations](levels/tree.blood) use stable IDs and contiguous branches. Duplication and scene import share one ID remapping pass. These are independent copies. The [file schema](levels/files.blood) currently has no linked templates, tile layers, portals between scenes or 3D objects.
 

@@ -116,6 +116,18 @@ test "capacity, bounded history, stable pick order and extreme inputs" {
     assert !edit(mut e,.AddScene { name: "Too many" })
 }
 
+test "builder stamps use game 6 and refuse Watchpost's game ID even at the same revision" {
+    let .Some(s) = Editor.example(1) else { assert false; return }
+    let at = s.stamp()
+    assert at.version.game == 6 && at.version.schema == FORMAT
+    let other = at
+    other.version.game = 3
+    let before = s.report()
+    assert s.apply(Command { at: other, action: .Play }) == .Some(.Stale)
+    assert !s.acknowledge(other) && s.report() == before
+    assert act(mut s,.Play) && s.stamp().version == at.version
+}
+
 test "inspector changes validate as one command and reject foreign stamps" {
     let .Some(s) = Editor.new("Wildwood", 9) else { assert false; return }
     assert add(mut s,.Group,0,0) && add(mut s,.Tree,8,8)

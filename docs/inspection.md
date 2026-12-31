@@ -99,7 +99,8 @@ and [a batch across two component stores](../inspector/components_tests.blood).
    meanings or compatible content changes. The samples use game 1 for
    Mote, 2 for Crossing and 3 for [Watchpost](causes.md). The [paired
    players](../rebuild/README.md#resume-two-active-runners) use 4 for
-   Crossing and 5 for Motion. The other version numbers start at 1.
+   Crossing and 5 for Motion. The [Scene builder](../studio/LEVELS.md)
+   uses 6. The other version numbers start at 1.
    Reject mismatches before interpreting a value.
 3. Keep the current `schema.stamp(boundary, revision)` with the game.
    Advance the boundary after each successful tick. Change the revision

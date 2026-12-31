@@ -107,7 +107,7 @@ fn Editor.taken(s: Editor, i: u64) -> bool { !s.editing() && s.live.taken[i] }
 
 pub fn Editor.stamp(s: Editor) -> inspection.Stamp {
     inspection.Stamp {
-        version: inspection.Version { game: 3, build: 1, schema: FORMAT, content: 1 }
+        version: inspection.Version { game: 6, build: 1, schema: FORMAT, content: 1 }
         run: s.instance, boundary: s.live.status.tick, revision: s.revision
     }
 }
