@@ -1,0 +1,148 @@
+namespace scenery3d
+
+const NODES: u64 = 4096
+const DRAWS: u64 = 16384
+const TRIANGLES: u64 = 2000000
+
+/// Parent and mesh are authored IDs. Zero denotes absence.
+pub struct Node {
+    pub id: u32
+    pub parent: u32
+    pub mesh: u32
+    pub local: scene3d.Affine
+    pub world: scene3d.Affine
+    pub first: u64
+    pub count: u64
+    pub parent_address: u32
+}
+
+@derive(Copy, std.Json)
+pub struct Point { pub x: f64, pub y: f64, pub z: f64 }
+
+@derive(Copy, std.Json)
+pub struct Extent { pub min: Point, pub max: Point }
+
+struct Tree {
+    nodes: Vec<Node>
+    extent: Extent
+    draws: u64 = 0
+    triangles: u64 = 0
+}
+
+priv struct Visit {
+    used: Vec<bool>
+    seen: Vec<bool>
+    ids: Set<u32>
+    tree: Tree
+}
+
+priv fn transform(node: std.json.Value) -> Option<scene3d.Affine> {
+    let t = [0.0f64; 3]
+    let s = [1.0f64; 3]
+    let q = [0.0f64,0.0,0.0,1.0]
+    if node.get_view("translation") is .Some(a) && !vector(a,-1e6,1e6,mut t) { return .None }
+    if node.get_view("scale") is .Some(a) && !vector(a,-1e4,1e4,mut s) { return .None }
+    if node.get_view("rotation") is .Some(a) && !vector(a,-1.0,1.0,mut q) { return .None }
+    for scale in s { if scale.abs() < 1e-6 { return .None } }
+    let x = q[0]
+    let y = q[1]
+    let z = q[2]
+    let w = q[3]
+    let d = x*x+y*y+z*z+w*w
+    if (d-1.0).abs() > 0.00001 { return .None }
+    let k = 2.0/d
+    .Some(scene3d.Affine {
+        x: scene3d.Vector { x: (1.0-k*(y*y+z*z))*s[0], y: k*(x*y+z*w)*s[0], z: k*(x*z-y*w)*s[0] }
+        y: scene3d.Vector { x: k*(x*y-z*w)*s[1], y: (1.0-k*(x*x+z*z))*s[1], z: k*(y*z+x*w)*s[1] }
+        z: scene3d.Vector { x: k*(x*z+y*w)*s[2], y: k*(y*z-x*w)*s[2], z: (1.0-k*(x*x+y*y))*s[2] }
+        t: scene3d.Vector { x: t[0], y: t[1], z: t[2] }
+    })
+}
+
+priv fn inside(v: scene3d.Vector) -> bool {
+    v.x.abs() <= 1e9 && v.y.abs() <= 1e9 && v.z.abs() <= 1e9
+}
+
+// Use referenced corners, including repeated instances. Transforming the
+// eight corners of a local AABB overestimates the bounds of a rotated mesh.
+priv fn extend(mut tree: Tree, m: scene3d.Affine, part: Primitive) -> bool {
+    tree.draws += 1
+    tree.triangles += part.indices.len()/3
+    if tree.draws > DRAWS || tree.triangles > TRIANGLES { return false }
+    for i in part.indices {
+        let p = part.vertices[i.to_u64()].position
+        let v = m.direction(scene3d.Vector { x: p.x, y: p.y, z: p.z }).plus(m.t)
+        if !inside(v) { return false }
+        tree.extent.min.x = std.num.min(tree.extent.min.x,v.x)
+        tree.extent.min.y = std.num.min(tree.extent.min.y,v.y)
+        tree.extent.min.z = std.num.min(tree.extent.min.z,v.z)
+        tree.extent.max.x = std.num.max(tree.extent.max.x,v.x)
+        tree.extent.max.y = std.num.max(tree.extent.max.y,v.y)
+        tree.extent.max.z = std.num.max(tree.extent.max.z,v.z)
+    }
+    true
+}
+
+priv fn walk(mut v: Visit, nodes: std.json.Value, key: std.json.Value, parent_address: u32,
+             depth: u64, meshes: [Mesh], parts: [Primitive]) -> Option<u32> {
+    let row = index(key,nodes.len())?
+    if depth > 64 || v.seen[row] { return .None }
+    v.seen[row] = true
+    let n = nodes.at_view(row)?
+    if !only(n,["name","extras","mesh","children","translation","scale","rotation"]) { return .None }
+    let number = id(n)?
+    if !v.ids.insert(number) { return .None }
+    let local = transform(n)?
+    let parent = 0u32
+    let world = local.clone()
+    if parent_address != 0 {
+        let ancestor = v.tree.nodes[parent_address.to_u64()-1]
+        parent = ancestor.id
+        world = ancestor.world.compose(local)
+    }
+    if !inside(world.x) || !inside(world.y) || !inside(world.z) || !inside(world.t) ||
+       world.inverse() is .None { return .None }
+    let mesh = 0u32
+    let first = 0u64
+    let count = 0u64
+    if n.get_view("mesh") is .Some(ref) {
+        let i = index(ref,meshes.len())?
+        v.used[i] = true
+        mesh = meshes[i].id
+        first = meshes[i].first
+        count = meshes[i].count
+        for j in first..first+count {
+            if !extend(mut v.tree,world,parts[j]) { return .None }
+        }
+    }
+    v.tree.nodes.push(Node { id: number, parent, mesh, local: move local, world: move world,
+                             first, count, parent_address })
+    let address = v.tree.nodes.len().to_u32()
+    if n.get_view("children") is .Some(children) {
+        if !array(children,nodes.len()) { return .None }
+        for i in 0u64..children.len() {
+            if walk(mut v,nodes,children.at_view(i)?,address,depth+1,meshes,parts) is .None { return .None }
+        }
+    }
+    .Some(address)
+}
+
+fn hierarchy(root: std.json.Value, meshes: [Mesh], parts: [Primitive]) -> Option<Tree> {
+    let nodes = root.get_view("nodes")?
+    let roots = root.get_view("scenes")?.at_view(0)?.get_view("nodes")?
+    if !array(nodes,NODES) || !array(roots,nodes.len()) { return .None }
+    let extent = Extent {
+        min: Point { x: 1e9, y: 1e9, z: 1e9 }
+        max: Point { x: -1e9, y: -1e9, z: -1e9 }
+    }
+    let visit = Visit {
+        tree: Tree { nodes: Vec.with_capacity(nodes.len()), extent: move extent }
+        used: Vec.filled(meshes.len(),false), seen: Vec.filled(nodes.len(),false), ids: Set.new<u32>()
+    }
+    for i in 0u64..roots.len() {
+        if walk(mut visit,nodes,roots.at_view(i)?,0,1,meshes,parts) is .None { return .None }
+    }
+    if visit.tree.nodes.len() != nodes.len() { return .None }
+    for used in visit.used { if !used { return .None } }
+    .Some(move visit.tree)
+}

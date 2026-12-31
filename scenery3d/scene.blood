@@ -1,0 +1,166 @@
+namespace scenery3d
+
+pub const SOURCE_LIMIT: u64 = 33554432
+pub const PACK_LIMIT: u64 = 67108864
+
+@derive(Copy, std.Json)
+pub struct Options {
+    pub mipmaps: bool = true
+    pub compress: bool = true
+}
+
+@derive(std.Json)
+pub struct Summary {
+    pub key: inspection.Asset
+    pub source: str
+    pub licence: str
+    pub credit: str
+    pub options: Options
+    pub nodes: u64
+    pub meshes: u64
+    pub primitives: u64
+    pub vertices: u64
+    pub stored: u64
+    pub draws: u64
+    pub triangles: u64
+    pub materials: u64
+    pub textures: u64
+    pub rgba_bytes: u64
+    pub bounds: Extent
+}
+
+pub struct Scene {
+    priv report: Summary
+    priv nodes: Vec<Node>
+    priv meshes: Vec<Mesh>
+    priv parts: Vec<Primitive>
+    priv surfaces: Vec<Material>
+    priv images: Vec<Texture>
+}
+
+pub fn Scene.summary(s: Scene) -> view Summary { s.report }
+pub fn Scene.nodes(s: Scene) -> [Node] { s.nodes.view_of() }
+pub fn Scene.meshes(s: Scene) -> [Mesh] { s.meshes.view_of() }
+pub fn Scene.primitives(s: Scene) -> [Primitive] { s.parts.view_of() }
+pub fn Scene.materials(s: Scene) -> [Material] { s.surfaces.view_of() }
+pub fn Scene.textures(s: Scene) -> [Texture] { s.images.view_of() }
+
+/// Save a reference to an authored object across exports. A caller that
+/// needs the original bytes must compare the full asset key as well.
+@derive(Copy, Eq, std.Json)
+pub enum Kind { Node, Mesh, Material }
+
+@derive(Copy, Eq, std.Json)
+pub struct Reference { pub project: u64, pub scene: u64, pub kind: Kind, pub id: u32 }
+
+pub fn Scene.resolve(s: Scene, r: Reference) -> Option<u64> {
+    if s.report.key.project != r.project || s.report.key.id != r.scene { return .None }
+    match r.kind {
+        .Node => for i in 0u64..s.nodes.len() { if s.nodes[i].id == r.id { return .Some(i) } },
+        .Mesh => for i in 0u64..s.meshes.len() { if s.meshes[i].id == r.id { return .Some(i) } },
+        .Material => for i in 0u64..s.surfaces.len() { if s.surfaces[i].id == r.id { return .Some(i) } }
+    }
+    .None
+}
+
+pub struct Invalid { pub reason: str }
+
+priv fn text(v: std.json.Value, field: str) -> Option<str> {
+    let s = v.get_view(field)?.as_str_view()?
+    if s.len() > 512 || s.trim().is_empty() { return .None }
+    for byte in std.bytes.of_str(s) { if byte < 32 || byte == 127 { return .None } }
+    .Some(s.to_owned())
+}
+
+priv fn provenance(h: Header) -> Option<Summary> {
+    let root = h.json
+    let list = root.get_view("scenes")?
+    if !array(list,1) || index(root.get_view("scene")?,1)? != 0 { return .None }
+    let scene = list.at_view(0)?
+    if !only(scene,["nodes","name","extras"]) { return .None }
+    let extras = scene.get_view("extras")?
+    if !only(extras,["fw_project","fw_id","fw_source","fw_licence","fw_credit"]) { return .None }
+    let key = inspection.Asset {
+        project: positive(extras,"fw_project")?.to_u64()
+        id: positive(extras,"fw_id")?.to_u64()
+        revision: 0
+    }
+    .Some(Summary {
+        key, source: text(extras,"fw_source")?, licence: text(extras,"fw_licence")?, credit: text(extras,"fw_credit")?
+        options: h.options, nodes: 0, meshes: 0, primitives: 0, vertices: 0, stored: 0, draws: 0,
+        triangles: 0, materials: 0, textures: 0, rgba_bytes: 0
+        bounds: Extent { min: Point { x: 0.0, y: 0.0, z: 0.0 }, max: Point { x: 0.0, y: 0.0, z: 0.0 } }
+    })
+}
+
+priv fn bake(h: Header, data: [u8], spans: [Block], images: [Texture], mut out: std.bytes.Bytes) -> bool {
+    let mips = if h.options.mipmaps { 1u32 } else { 0 }
+    let codec = if h.options.compress { 2u32 } else { 0 }
+    out.push_u32_le(MAGIC)
+    out.push_u32_le(mips+codec)
+    out.push_u32_le(h.length.to_u32())
+    out.push_u32_le((h.start-28).to_u32())
+    out.push_u32_le(0)
+    out.push_bytes(data[20..h.start-8])
+    for b in spans {
+        if b.image is .Some(i) {
+            write_texture(mut out,images[i],h.options.compress)
+        } else {
+            out.push_u32_le(b.source_size.to_u32())
+            out.push_bytes(data[b.start..b.end])
+        }
+        if out.len()+4 > PACK_LIMIT { return false }
+    }
+    let sum = std.hash.crc32(out.view_of())
+    out.push_u32_le(sum)
+    true
+}
+
+priv fn parse(data: [u8], baked: bool, options: Options, mut out: std.bytes.Bytes) -> Scene fails { Invalid } {
+    let .Some(h) = header(data,baked,options) else {
+        fail Invalid { reason: "Expected a bounded static glTF 2.0 GLB or a valid FWS2 pack. Export without extensions, Draco, Meshopt or BasisU." }
+    }
+    let .Some(report) = provenance(h) else { fail Invalid { reason: "Expected one scene with project, ID, source, licence and credit." } }
+    let .Some(spans) = blocks(h,data) else { fail Invalid { reason: "Invalid embedded buffer or overlapping views." } }
+    let .Some((materials,images)) = surfaces(h,data,mut spans) else {
+        fail Invalid { reason: "Invalid material, sampler or texture. Use embedded RGB or RGBA PNGs within the pixel budget." }
+    }
+    let .Some((meshes,parts)) = geometry(h.json,data,materials.len(),mut spans) else {
+        fail Invalid { reason: "Invalid geometry. Check accessor ranges, normals, tangents, UVs, indices and mesh limits." }
+    }
+    let .Some(tree) = hierarchy(h.json,meshes,parts) else {
+        fail Invalid { reason: "Invalid node, ID, hierarchy, transform or submitted geometry budget." }
+    }
+    if !baked && !bake(h,data,spans,images,mut out) { fail Invalid { reason: "Output exceeds the 64 MiB pack limit." } }
+    let digest = if baked { std.hash.blake3(data) } else { std.hash.blake3(out.view_of()) }
+    report.key.revision = std.num.max(1u64,std.bytes.load_u64_le(digest,0))
+    report.nodes = tree.nodes.len()
+    report.meshes = meshes.len()
+    report.primitives = parts.len()
+    report.draws = tree.draws
+    report.triangles = tree.triangles
+    report.materials = materials.len()
+    report.textures = images.len()
+    for image in images { report.rgba_bytes += image.rgba.len() }
+    for p in parts {
+        report.vertices += p.vertices.len()
+        report.stored += p.indices.len()/3
+    }
+    report.bounds = move tree.extent
+    Scene {
+        report: move report, nodes: move tree.nodes, meshes: move meshes, parts: move parts
+        surfaces: move materials, images: move images
+    }
+}
+
+/// Build a complete independent candidate. The caller owns publication.
+pub fn convert(glb: [u8], options: Options) -> Vec<u8> fails { Invalid } {
+    let out = std.bytes.Bytes.new()
+    let _ = parse(glb,false,options,mut out)?
+    out.into_vec()
+}
+
+pub fn load(pack: [u8]) -> Scene fails { Invalid } {
+    let out = std.bytes.Bytes.new()
+    parse(pack,true,Options {},mut out)?
+}

@@ -1,0 +1,64 @@
+namespace scenery3d
+
+/// Base colour and emissive RGB are sRGB. Alpha and packed material
+/// parameters are linear. Normal maps need a unit direction after filtering.
+@derive(Copy, Eq, std.Json)
+pub enum Channel { Colour, Parameters, Normal }
+
+priv fn linear(x: f64) -> f64 {
+    if x <= 0.04045 { return x/12.92 }
+    ((x+0.055)/1.055).pow(2.4)
+}
+
+priv fn srgb(x: f64) -> f64 {
+    if x <= 0.0031308 { return x*12.92 }
+    1.055*x.pow(1.0/2.4)-0.055
+}
+
+priv fn byte(x: f64) -> u8 {
+    if x <= 0.0 { return 0 }
+    if x >= 1.0 { return 255 }
+    (255.0*x+0.5).to_u8()
+}
+
+fn half(n: u64) -> u64 { if n > 1 { n/2 } else { 1 } }
+
+fn reduce(src: [u8], w: u64, h: u64, channel: Channel) -> Vec<u8> {
+    if w == 0 || h == 0 || w > 2048 || h > 2048 || src.len() != w*h*4 { return [] }
+    let out: Vec<u8> = Vec.with_capacity(half(w)*half(h)*4)
+    let table = [0.0f64; 256]
+    for k in 0u64..256 {
+        table[k] = if channel == .Colour { linear(k.to_f64()/255.0) } else { k.to_f64()/255.0 }
+    }
+    for y in 0u64..half(h) {
+        for x in 0u64..half(w) {
+            let avg = [0.0f64; 4]
+            for j in 0u64..2 {
+                for i in 0u64..2 {
+                    let at = 4*(((2*y+j)%h)*w + (2*x+i)%w)
+                    for k in 0u64..3 { avg[k] += 0.25*table[src[at+k].to_u64()] }
+                    avg[3] += src[at+3].to_f64()/1020.0
+                }
+            }
+            if channel == .Colour {
+                for k in 0u64..3 { avg[k] = srgb(avg[k]) }
+            } else if channel == .Normal {
+                let v = camera3d.vec(2.0*avg[0]-1.0,2.0*avg[1]-1.0,2.0*avg[2]-1.0)
+                let dir = if v.dot(v) < 1e-12 { camera3d.vec(0.0,0.0,1.0) } else { v.unit() }
+                avg[0] = 0.5*(dir.x+1.0)
+                avg[1] = 0.5*(dir.y+1.0)
+                avg[2] = 0.5*(dir.z+1.0)
+            }
+            for value in avg { out.push(byte(value)) }
+        }
+    }
+    move out
+}
+
+test "mip colours average light, alpha and parameters stay linear, normals stay unit length" {
+    let strip = [0u8,0,0,0,255,255,255,255]
+    assert reduce(strip,2,1,.Colour) == [188u8,188,188,128]
+    assert reduce(strip,1,2,.Parameters) == [128u8,128,128,128]
+    assert reduce(strip,2,1,.Normal) == [128u8,128,255,128]
+    assert reduce([255u8,128,128,255,128,255,128,255],1,2,.Normal) == [218u8,218,128,255]
+}

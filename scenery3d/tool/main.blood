@@ -1,0 +1,58 @@
+namespace scenery
+
+const USAGE: str = "scenery check SOURCE.glb [raw|zlib] [base|mips]\nscenery build SOURCE.glb PACK [raw|zlib] [base|mips]\nscenery inspect PACK\nscenery restore BACKUP PACK"
+
+priv fn settings(args: [str]) -> scenery3d.Options fails { scenery3d.Invalid } {
+    let opt = scenery3d.Options {}
+    let usage = scenery3d.Invalid { reason: USAGE }
+    if args.len() > 2 { fail usage }
+    if args.len() > 0 {
+        opt.compress = match args[0] { "raw" => false, "zlib" => true, _ => fail usage }
+    }
+    if args.len() == 2 {
+        opt.mipmaps = match args[1] { "base" => false, "mips" => true, _ => fail usage }
+    }
+    opt
+}
+
+priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { scenery3d.Invalid, std.sys.IoError } {
+    let usage = scenery3d.Invalid { reason: USAGE }
+    if args.len() < 2 { fail usage }
+    let cmd = args[0]
+    let check = cmd == "check"
+    let inspect = cmd == "inspect"
+    let restore = cmd == "restore"
+    if (!check && !inspect && !restore && cmd != "build") || (inspect && args.len() != 2) ||
+       (restore && args.len() != 3) || (!check && !inspect && args.len() < 3) { fail usage }
+    let file = args[1]
+    let pack = if restore || inspect {
+        std.sys.Fs.read_regular_bounded_nofollow(file,scenery3d.PACK_LIMIT)?.into_vec()
+    } else {
+        let opt = settings(args[if check { 2u64 } else { 3u64 }..])?
+        let data = std.sys.Fs.read_regular_bounded_nofollow(file,scenery3d.SOURCE_LIMIT)?
+        scenery3d.convert(data.view_of(),opt)?
+    }
+    // Exercise the public reader before touching any file.
+    let scene = scenery3d.load(pack)?
+    let report = std.json.encode(scene.summary())
+    if inspect || check { return move report }
+    let status = publish(file,args[2],pack,scene.summary())?
+    "{\"scene\":$report,\"publication\":${std.json.encode(status)}}"
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args: Vec<str> = []
+    for raw in std.os.args_bytes() {
+        let .Ok(s) = try raw.to_str() else { std.sys.Stdio.eprintln("Expected UTF-8 arguments."); return 1 }
+        args.push(move s)
+    }
+    let report = try { command(args)? } catch {
+        scenery3d.Invalid { reason } => { std.sys.Stdio.eprintln(reason); return 1 }
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("$kind at $path"); return 1 }
+    }
+    if (try std.sys.Stdio.write_out("$report\n")) is .Err(_) {
+        std.sys.Stdio.eprintln("Command completed but could not write the report.")
+        return 2
+    }
+    0
+}
