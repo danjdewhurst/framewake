@@ -416,6 +416,12 @@ def player_clock_and_hold(browser, out):
     page.add_init_script("""{
         performance.now = () => 100
         window.requestAnimationFrame = fn => { window.present = fn; return 1 }
+        const instantiate = WebAssembly.instantiate
+        WebAssembly.instantiate = async (...args) => {
+            const result = await instantiate(...args)
+            window.playerMemory = result.instance.exports.memory
+            return result
+        }
     }""")
     page.goto((out / "pocket.html").as_uri())
     expect(page.locator("main")).to_be_visible()
@@ -487,6 +493,22 @@ def player_clock_and_hold(browser, out):
         const event = new KeyboardEvent("keydown", {code:"ArrowDown", repeat:true, cancelable:true})
         return !window.dispatchEvent(event)
     }""")
+    # A new reset can start before a cancelled promise's continuation runs.
+    # Keep replies pending and count workers separately from Wasm storage.
+    warm, end, started, stopped = page.evaluate("""() => {
+        let started = 0, stopped = 0
+        window.Worker = class { postMessage() { ++started } terminate() { ++stopped } }
+        function batch() {
+            for (let i = 0; i < 16; ++i) {
+                document.getElementById("reset").click()
+                document.getElementById("cancel").click()
+            }
+            return playerMemory.buffer.byteLength
+        }
+        return [batch(), batch(), started, stopped]
+    }""")
+    assert warm == end and started == stopped == 32, (warm, end, started, stopped)
+    expect(page.locator("#at")).to_have_text("Boundary 51 / 1200")
     assert not errors, errors
     page.close()
 

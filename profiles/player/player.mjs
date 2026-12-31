@@ -27,11 +27,14 @@ function readLevel(name, file, signal) {
     let worker
     try { worker = new Worker(url) } finally { URL.revokeObjectURL(url) }
     return new Promise((resolve, reject) => {
-        signal.onabort = () => reject(new Error("Cancelled."))
+        signal.onabort = () => { worker.terminate(); reject(new Error("Cancelled.")) }
         worker.onerror = () => reject(new Error("Cannot read " + name))
         worker.onmessage = event => event.data ? resolve(event.data) : worker.onerror()
         worker.postMessage(source)
-    }).finally(() => { signal.onabort = null; worker.terminate() })
+    }).finally(() => {
+        signal.onabort = null
+        if (!signal.aborted) worker.terminate()
+    })
 }
 
 async function start() {
@@ -132,8 +135,9 @@ async function start() {
         const job = pending
         pending = null
         job.controller.abort()
-        // A reset or game switch owns a separate player, closed by open().
-        if (!job.opening) api.fw_tour_finish(id, job.ticket, false)
+        // Release the staged player before another reset can reserve one.
+        if (job.candidate) api.fw_tour_close(job.candidate)
+        else api.fw_tour_finish(id, job.ticket, false)
         pause()
         state = status()
         note("Load cancelled. The active level is unchanged.")
@@ -183,12 +187,11 @@ async function start() {
         if (pending) return false
         if (id) pause()
         const job = pending = {controller: new AbortController()}
-        let candidate = 0n
         try {
             const name = preset.assets[i]
             const route = bytes(name + ".fwrn", 262144)
             memory(route.length).set(route)
-            candidate = api.fw_tour_open(scratch, manifest.length, i, ++owner, data, route.length)
+            const candidate = job.candidate = api.fw_tour_open(scratch, manifest.length, i, ++owner, data, route.length)
             if (!candidate) throw new Error("Cannot verify the recording.")
             const ticket = api.fw_tour_begin(candidate, 0)
             if (!ticket) throw new Error("Cannot reserve the first level.")
@@ -205,7 +208,7 @@ async function start() {
                 !api.fw_tour_finish(candidate, ticket, true)) throw new Error("Cannot open the first level.")
             if (id) api.fw_tour_close(id)
             id = candidate
-            candidate = 0n
+            job.candidate = 0n
             index = i
             canvas.width = name === "mote" ? 320 : 480
             canvas.height = name === "mote" ? 180 : 270
@@ -220,8 +223,8 @@ async function start() {
             note(error.message + " The active level is unchanged.", true)
             return false
         } finally {
-            if (candidate) api.fw_tour_close(candidate)
             if (pending === job) {
+                if (job.candidate) api.fw_tour_close(job.candidate)
                 pending = null
                 if (state) update()
             }
