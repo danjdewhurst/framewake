@@ -99,6 +99,13 @@ test "perception and target selection match geometry and relaxation on all three
     }
 }
 
+// Equal path lengths can still point in opposite directions.
+priv fn readings(scene: Scene, at: framewake.Vec2) -> Vec<Observation> {
+    let rows: Vec<Observation> = []
+    let _ = scene.scan(at,Senses { sight: 20 }) { q => rows.push(q) }
+    move rows
+}
+
 test "route fields follow cells through roster rotations, moves and shared goals" {
     let .Some(map) = framewake.Grid.new(8,8) else { assert false; return }
     let .Some(s) = Scene.reserve(move map,MAX_TARGETS) else { assert false; return }
@@ -124,6 +131,15 @@ test "route fields follow cells through roster rotations, moves and shared goals
     assert report.reachable == MAX_TARGETS.to_u32()
     let .Some(best) = report.best else { assert false; return }
     assert best.target.id.serial == 100
+    let .Some(clear) = framewake.Grid.new(8,8) else { assert false; return }
+    let .Some(fresh) = Scene.new(move clear,targets) else { assert false; return }
+    assert !s.set_targets([targets[0],targets[0]])
+    for x in 0i32..8 {
+        for y in 0i32..8 {
+            let from = framewake.Vec2 { x, y }
+            assert readings(s,from) == readings(fresh,from)
+        }
+    }
     assert s.refresh([]) == .Some(0)
     assert s.refresh(targets) == .Some(0)
 }
