@@ -91,6 +91,7 @@ test "a reduced Mote failure uses the played mask and cannot reopen with a forge
     let item = std.json.encode(result)
     let .Some(opened) = open_failure(item, 10) else { assert false; return }
     assert opened.selection().entity == id(12) && opened.selection().boundary == 71
+    assert open_failure(item.replace("\"name\":", "\"other\":1,\"name\":"), 11) is .None
     assert open_failure(item.replace("\"tick\":71", "\"tick\":70"), 11) is .None
     assert open_failure(item.replace("\"first\":72", "\"first\":73"), 11) is .None
     assert open_failure(item.replace("\"actual\":{\"Bool\":{\"0\":false", "\"actual\":{\"Bool\":{\"0\":true"), 11) is .None

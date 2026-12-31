@@ -152,7 +152,8 @@ checkpoint, including unused input after a terminal step, and selected
 observations in compact JSON. `expected[0]` corresponds to `observe.first`.
 Values follow the selected field order. Events exclude initial entity births.
 Keep the generated encoding. The reader rejects changed key order,
-duplicate keys and extra data. Cases use the fixed Mote and Crossing rosters.
+duplicate keys and extra data in case files. Studio also reads reports
+whose JSON keys were reordered by a build tool. Cases use the fixed Mote and Crossing rosters.
 The [runner](../studio/projects/suite.blood) checks the content version
 and a CRC32 of built-in simulation level data and recorded settings.
 A separate length and CRC32 check the input. These checks detect accidental

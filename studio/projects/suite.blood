@@ -245,7 +245,7 @@ fn open_failure(bytes: [u8], instance: u64) -> Option<Project> {
     if bytes.len() > inspection.MAX_BYTES { return .None }
     let text = std.text.from_utf8_slice(bytes) ?? return .None
     let .Ok(item) = try std.json.decode<Outcome>(text) else { return .None }
-    if std.json.encode(item) != text || item.status != "failure" { return .None }
+    if item.status != "failure" || !inspection.exact_json(text, item) { return .None }
     let .Some(c) = item.repro else { return .None }
     let .Some(first) = item.first else { return .None }
     if !consistent(item, first) || item.target != .Some(c.target) || c.observe.first != first.boundary ||
