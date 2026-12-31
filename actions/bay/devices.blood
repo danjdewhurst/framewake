@@ -31,7 +31,7 @@ pub fn Session.axis(mut p: Session, slot: u64, axis: i32, value: i32) {
     let previous = p.sticks[index]
     p.sticks[index] = raw
     let bit = 1u64 << index
-    if !p.focused || p.gated & bit != 0 {
+    if !p.focused || p.refresh_settings || p.gated & bit != 0 {
         if centered_stick(p, raw) { p.gated &= (std.u64.MAX ^ bit) }
         else { p.gated |= bit }
         return
@@ -53,7 +53,7 @@ pub fn Session.axis(mut p: Session, slot: u64, axis: i32, value: i32) {
 /// Send ordered keyboard scancodes or standard gamepad button edges.
 /// Only a fresh down can navigate. The hosts discard auto-repeats.
 pub fn Session.button(mut p: Session, d: actionmap.Device, slot: u64, code: i32, down: bool) {
-    if !p.focused || slot >= actionmap.SLOTS || (d != .Pad && d != .Key) ||
+    if !p.focused || p.refresh_settings || slot >= actionmap.SLOTS || (d != .Pad && d != .Key) ||
         (d == .Pad && p.pads & (1u64 << slot) == 0) { return }
     let menu_key = (d == .Key && (code == 40 || code == 41)) || (d == .Pad && code == 9)
     if p.panel != .Play || menu_key {
@@ -135,7 +135,7 @@ priv fn click(mut p: Session, d: actionmap.Device, x: i32, y: i32) {
 /// Capture each press by instance, not by its final pixel. Releasing
 /// outside the canvas or cancelling one contact cannot strand another.
 pub fn Session.contact(mut p: Session, d: actionmap.Device, slot: u64, phase: Contact, x: i32, y: i32) {
-    if !p.focused || slot >= actionmap.SLOTS || (d != .Pointer && d != .Touch) { return }
+    if !p.focused || p.refresh_settings || slot >= actionmap.SLOTS || (d != .Pointer && d != .Touch) { return }
     let index = if d == .Touch { slot+actionmap.SLOTS } else { slot }
     let prior = p.contacts[index]
     if phase != .Down && prior == -1 { return }

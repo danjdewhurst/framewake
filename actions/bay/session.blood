@@ -19,6 +19,7 @@ pub struct Session {
     priv focused: bool = true
     priv panel: Panel = .Play
     priv confirmation_shown: bool = false
+    priv refresh_settings: bool = false
     priv cursor: i32 = 0
     priv device: actionmap.Device = .Key
     priv editing: actionmap.Device = .Key
@@ -60,6 +61,9 @@ pub fn Session.configure(mut p: Session, bytes: [u8]) -> bool {
         p.clash = 0
         p.confirmation_shown = false
     }
+    // Before the next paint, the old dialog's buttons can occupy the
+    // same pixels as controls in the imported profile.
+    if p.panel == .Settings { p.refresh_settings = true }
     p.stored(true)
     neutral(mut p)
     true

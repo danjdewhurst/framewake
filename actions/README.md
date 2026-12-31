@@ -122,7 +122,9 @@ or within 5% of centre, whichever is wider. During play, the configured
 dead zone and sensitivity apply even to small movements.
 
 Importing controls cancels pending binding, swap and reset prompts.
-A rejected file leaves the prompt intact. At the end of a run, the
+A rejected file keeps the current bindings. Opening a file picker can
+move focus away and cancel a pending binding or swap before the file
+is read. At the end of a run, the
 highlights and axis indicator keep showing the final recorded sample,
 even after a focus change or a visit to Controls.
 

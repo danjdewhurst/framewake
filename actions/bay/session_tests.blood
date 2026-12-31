@@ -249,10 +249,24 @@ test "a controls import invalidates an outstanding binding choice only on succes
     assert p.configure(newer)
     assert p.panel == .Settings && !p.confirmation_shown && !p.dirty()
     tap(mut p, .Key, 40)
+    assert p.panel == .Settings && !p.dirty()
+    p.presented()
+    tap(mut p, .Key, 40)
     assert p.panel == .Listen && p.settings() == newer
     assert p.configure(newer) && p.panel == .Settings && !p.dirty()
+    p.presented()
     press(mut p, .Pointer, field(9))
     p.presented()
     assert p.panel == .Defaults && p.configure(newer)
     assert p.panel == .Settings && !p.confirmation_shown && p.settings() == newer
+    // Both old answers now overlap the Stick row.
+    for d in [actionmap.Device.Pointer, .Touch] {
+        for i in 0i32..2 {
+            press(mut p, d, answer(i))
+            assert p.settings() == newer && !p.dirty()
+        }
+    }
+    p.presented()
+    press(mut p, .Touch, field(6))
+    assert p.settings() != newer && p.dirty()
 }
