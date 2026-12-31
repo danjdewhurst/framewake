@@ -163,3 +163,42 @@ test "landing and reaching the beacon on the same tick retain both stops after r
     assert copy.next_stop(100) == .Some(50)
     assert act(mut copy, .Discard) && copy.active().encode() == original
 }
+
+test "explanations use the active game's rule and recorded input, including on a staged selection" {
+    let .Some(p) = Project.new(1, 1) else { assert false; return }
+    assert p.apply(workbench.Command { at: p.stamp(), action: .Seek { boundary: 71 } }) is .None
+    assert p.apply(workbench.Command { at: p.stamp(), action: .Stage { mask: 1 } }) is .None
+    let before = p.report()
+    let .Some(light) = p.explain() else { assert false; return }
+    assert light.contains("\"tick\":71,\"input\":2,\"boundary\":72")
+    assert light.contains("\"distance_squared\":64,\"threshold_squared\":64,\"lit_this_step\":true")
+    assert p.report() == before
+    let edit = workbench.Action.Edit { rows: [setting(1, 11, 1)] }
+    assert p.apply(workbench.Command { at: p.stamp(), action: move edit }) is .None
+    let .Some(dark) = p.explain() else { assert false; return }
+    assert dark.contains("\"distance_squared\":64,\"threshold_squared\":1,\"lit_this_step\":false")
+    assert dark.contains("\"events\":[]")
+    let .Some(q) = Project.new(2, 2) else { assert false; return }
+    assert q.apply(workbench.Command { at: q.stamp(), action: .Seek { boundary: 29 } }) is .None
+    let .Some(jumped) = q.explain() else { assert false; return }
+    assert jumped.contains("\"support\":\"grace\",\"jump\":\"press\"")
+    assert q.apply(workbench.Command { at: q.stamp(), action: jump(0) }) is .None
+    let .Some(missed) = q.explain() else { assert false; return }
+    assert missed.contains("\"support\":\"unsupported\",\"jump\":\"none\"")
+    assert q.apply(workbench.Command { at: q.stamp(), action: .Seek { boundary: 39 } }) is .None
+    assert q.explain() is .None
+}
+
+test "custom recordings accept zero through 1024 valid inputs and reject mixed games" {
+    assert game_id("MOTE") == .Some(1) && game_id("Crossing") == .Some(2)
+    assert game_id("unknown") is .None
+    let .Some(empty) = Project.new(1, 1, .Some([])) else { assert false; return }
+    assert empty.selection().boundary == 0 && empty.explain() is .None
+    let .Some(full) = Project.new(1, 2, .Some(Vec.filled<u8>(1024, 0))) else { assert false; return }
+    let .Some(c) = empty.compare_originals(full) else { assert false; return }
+    assert c.observed.unmatched_right == 1024 && c.observed.fields.same == 1
+    let .Some(other) = Project.new(2, 3, .Some([1, 2, 4])) else { assert false; return }
+    assert empty.compare_originals(other) is .None
+    assert Project.new(1, 4, .Some(Vec.filled<u8>(1025, 0))) is .None
+    assert Project.new(1, 5, .Some([16])) is .None && Project.new(2, 6, .Some([8])) is .None
+}

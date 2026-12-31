@@ -40,6 +40,10 @@ pub fn query(handle: u64, kind: u32, mut out: [u8]) -> i32 {
             let .Some(data) = p.save_trial() else { return -1 }
             copy(data, mut out)
         }
+        5 => {
+            let .Some(data) = p.explain() else { return -1 }
+            copy(data, mut out)
+        }
         _ => -1
     }
 }

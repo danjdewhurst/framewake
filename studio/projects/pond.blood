@@ -52,6 +52,19 @@ pub fn pond_source() -> Option<workbench.Source> {
 
 priv fn latest(g: Pond) -> mote.State { g.poses[g.poses.len()-1] }
 
+priv fn controls(mask: u8) -> mote.Input {
+    mote.Input { left: mask & 1 != 0, right: mask & 2 != 0, up: mask & 4 != 0, down: mask & 8 != 0 }
+}
+
+impl workbench.Trace for Pond {
+    fn decision(g: Pond, tick: u64, mask: u8) -> Option<str> {
+        if tick >= g.poses.len()-1 || mask > 15 { return .None }
+        let step = g.poses[tick].trace_with_radius(controls(mask), g.change, g.radius)?
+        if step.result != g.poses[tick+1] { return .None }
+        .Some(motetape.step_json(.Some(move step)))
+    }
+}
+
 impl workbench.Game for Pond {
     fn start(data: workbench.Source) -> Option<Self> {
         let radius = integer(data, 1, 11)?
@@ -70,7 +83,7 @@ impl workbench.Game for Pond {
     }
 
     fn step(mut g: Self, mask: u8, mut events: Vec<recording.Fact>) -> bool {
-        let input = mote.Input { left: mask & 1 != 0, right: mask & 2 != 0, up: mask & 4 != 0, down: mask & 8 != 0 }
+        let input = controls(mask)
         let after = latest(g)
         let before = after.lit
         if !after.step_with_radius(input, g.change, g.radius) { return false }

@@ -133,7 +133,13 @@ test "a trial radius uses the same inclusive boundary and refuses invalid settin
     let normal = original
     assert !smaller.step_with_radius(Input {}, .None, 0)
     assert !smaller.step_with_radius(Input {}, .None, std.i32.MAX)
+    assert smaller.trace_with_radius(Input {}, .None, 0) is .None
+    assert smaller.trace_with_radius(Input {}, .None, std.i32.MAX) is .None
+    let .Some(trace) = original.trace_with_radius(Input {}, .None, 7) else { assert false; return }
+    let .Some(check) = trace.check_lamp(0) else { assert false; return }
+    assert check.distance_squared == 64 && check.threshold_squared == 49 && !check.lit_this_step
     assert smaller == original && smaller.step_with_radius(Input {}, .None, 7)
+    assert smaller == trace.result
     assert normal.step_with_radius(Input {}, .None, 8) && original.step(Input {})
     assert normal == original && normal.lit == 1 && smaller.lit == 0
 }

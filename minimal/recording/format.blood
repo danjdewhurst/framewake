@@ -145,7 +145,7 @@ priv fn observation_json(value: Option<mote.State>) -> str {
     "{\"tick\":${s.tick},\"x\":${s.position.x},\"y\":${s.position.y},\"lit\":${s.lit}}"
 }
 
-priv fn step_json(value: Option<mote.Step>) -> str {
+pub fn step_json(value: Option<mote.Step>) -> str {
     let .Some(step) = value else { return "null" }
     let json = "{\"requested\":{\"x\":${step.requested.x},\"y\":${step.requested.y}}"
     json.push(",\"clamped\":{\"x\":${step.clamped.x},\"y\":${step.clamped.y}},\"lamps\":[")
