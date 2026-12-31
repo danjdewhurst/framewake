@@ -204,9 +204,30 @@ async function startAnimation() {
         }
     }
 
+    // Keep the exact tick on the horizontal axis and Tab through the
+    // buttons in time order. Only the ruler width determines packing,
+    // so a taller track cannot retrigger the resize observer.
+    const tracks = byId("tracks")
+    const packPoints = new ResizeObserver(([{contentRect}])=>{
+        const point = tracks.querySelector(".point")
+        if (!point) return
+        const spacing = point.offsetWidth + 2
+        for (const rail of tracks.querySelectorAll(".rail")) {
+            const next = []
+            for (const key of rail.querySelectorAll(".point")) {
+                const x = parseFloat(key.style.left) * contentRect.width / 100
+                let row = next.findIndex(free=>free<=x)
+                if (row < 0) row = next.length
+                next[row] = x + spacing
+                key.style.setProperty("--row",row)
+            }
+            if (next.length) rail.style.setProperty("--rows",next.length)
+        }
+    })
+
     function renderTimeline() {
-        const tracks=byId("tracks")
         const span=Math.max(1,end())
+        packPoints.disconnect()
         tracks.replaceChildren()
         byId("timelineTitle").textContent=mode()
         byId("hint").textContent=solo<0 ?
@@ -225,6 +246,7 @@ async function startAnimation() {
             return rail
         }
         const ruler=lane(solo<0?"Tick":"Local",true)
+        packPoints.observe(ruler)
         const count=Math.min(end(),6)
         for(let i=0; i<=count; i++) {
             const tick=Math.round(i*end()/Math.max(1,count))

@@ -52,6 +52,54 @@ def seek(page, at):
     expect(page.locator("#scrub")).to_have_value(str(at))
 
 
+def point_pair(page, first, second, touch):
+    # Tap the actual centres. A forced click or dispatchEvent would miss
+    # one button covering its neighbour. Tab order stays chronological.
+    buttons = []
+    for label, tick in [first, second]:
+        point = page.locator(f'.point[aria-label="{label} at {tick}"]')
+        point.scroll_into_view_if_needed()
+        box = point.bounding_box()
+        x, y = box["x"] + box["width"]/2, box["y"] + box["height"]/2
+        assert point.evaluate("(p,[x,y]) => document.elementFromPoint(x,y) === p", [x,y]), (label,tick)
+        if touch:
+            page.touchscreen.tap(x,y)
+        else:
+            page.mouse.click(x,y)
+        expect(page.locator("#at")).to_have_value(str(tick))
+        buttons.append(point)
+    buttons[0].focus()
+    page.keyboard.press("Enter")
+    expect(page.locator("#at")).to_have_value(str(first[1]))
+    page.keyboard.press("Tab")
+    expect(buttons[1]).to_be_focused()
+    page.keyboard.press("Space")
+    expect(page.locator("#at")).to_have_value(str(second[1]))
+
+
+def adjacent_keys(page):
+    loc = page.locator
+    loc("#clips button").first.click()
+    loc("#edit-settings").click()
+    loc("#options input").last.fill("180")
+    loc("#apply").click()
+    for tick in [6,7]:
+        seek(page,tick)
+        loc("#edit-keys").click()
+        loc("#options input").last.fill(str(tick))
+        loc("#apply").click()
+        loc("#edit-sprites").click()
+        loc("#options select").select_option(str(tick-5))
+        loc("#apply").click()
+        loc("#edit-marks").click()
+        loc("#apply").click()
+    for width, height in [(1440,960), (320,568)]:
+        page.set_viewport_size({"width":width, "height":height})
+        for a,b in [("Arm","Arm"), ("Cell 1","Cell 2"), ("Step","Step")]:
+            point_pair(page, (a,6), (b,7), width == 320)
+        width_ok(page)
+
+
 def rates(page, shots):
     # Drive the actual transport without depending on the display refresh.
     # Read every visible decision and compare matching frames byte for byte
@@ -279,6 +327,7 @@ def responsive(page, width):
     width_ok(page)
     if width==390:
         save(page,"phone")
+    point_pair(page, ("Attack",34), ("Hit",41), True)
     loc("#rig").tap()
     loc("#previous").tap()
     expect(loc("#health")).to_have_text("100")
@@ -308,6 +357,9 @@ if __name__ == "__main__":
         page=open_page(browser,1440,960,failures)
         playback(page)
         author(page)
+        page.close()
+        page=open_page(browser,1440,960,failures,True)
+        adjacent_keys(page)
         page.close()
         print("Offline Chrome",browser.version,"animation, branching, 30/60/144 Hz and stalls passed",flush=True)
         for w,h in [(390,844),(320,568),(568,320),(768,1024),(1024,768)]:

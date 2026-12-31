@@ -43,7 +43,9 @@ the page. A reload starts again with the demo.
 The transport uses a 60 Hz timeline. The number is the boundary after
 processing a cue. A cue at 41 applies during the step from 40 to 41.
 Boundary zero shows the initial pose. Click a state bar or diamond to
-seek, drag the slider or type a boundary. Space plays or pauses when no
+seek, drag the slider or type a boundary. Crowded diamonds stack in rows
+at their exact ticks. Tab moves through each track in time order. Press
+Enter or Space on a diamond to seek. Space plays or pauses when no
 control has focus. Arrow keys step outside inputs and selectors.
 
 ## Author a clip
