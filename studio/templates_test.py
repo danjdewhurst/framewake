@@ -203,11 +203,13 @@ if __name__ == "__main__":
     with sync_playwright() as driver:
         browser = driver.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
         for w, h in ((1440, 960), (390, 844), (320, 568), (568, 320)):
-            page = browser.new_page(offline=True, viewport=dict(width=w, height=h), has_touch=w < 900, is_mobile=w < 900)
+            context = browser.new_context(offline=True, viewport=dict(width=w, height=h),
+                                          has_touch=w < 900, is_mobile=w < 900)
+            page = context.new_page()
             errors = []
             open_studio(page, errors)
             exercise(page, w < 900)
             assert not errors, errors
             print(w, h, "nested placement, local fields, undo, reload and original playtest passed")
-            page.close()
+            context.close()
         browser.close()
