@@ -146,6 +146,17 @@ def verify(page, root, wake, report, captures, width, touch):
     find("#deskGames").select_option("1")
     expect(find("#deskFailure")).to_be_hidden()
     expect(at).to_have_value("18")
+    if width == 1440:
+        open_file(page, "#deskOpen", root/"many/report.json", touch)
+        expect(find("#deskCounts")).to_have_text("0 passed · 128 failed · 0 missing")
+        expect(find("#deskCase option")).to_have_count(128)
+        expect(at).to_have_value("1023")
+        find("#deskCase").select_option("127")
+        expect(find("#deskCase")).to_have_value("127")
+        expect(at).to_have_value("1023")
+        activate("#deskFailedResult")
+        expect(at).to_have_value("1024")
+        check_layout(page)
 
 
 def main():

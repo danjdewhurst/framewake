@@ -7,7 +7,7 @@ import {existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
 import {tmpdir} from "node:os"
 import {join, resolve} from "node:path"
 import {crc32} from "node:zlib"
-import {createProjects} from "../studio/project_engine.mjs"
+import {createProjects, PROJECT_FILE_LIMIT} from "../studio/project_engine.mjs"
 
 const wake = resolve(process.argv[2] ?? "target/wake")
 const html = resolve("target/framewake.html"), host = resolve("tools/suite.mjs")
@@ -44,7 +44,7 @@ const fields = (serial, field, value) =>
     ({Fields: {rows: [{entity: {birth_run: 1, serial}, field, value}]}})
 
 try {
-    for (const dir of ["cases", "gaps", "ok", "limits"]) mkdirSync(path(dir))
+    for (const dir of ["cases", "gaps", "ok", "limits", "failures"]) mkdirSync(path(dir))
     studio("record", "mote", "mote.fwrn")
     studio("record", "crossing", "crossing.fwrn")
     edit("mote", 71, "turn", {Input: {mask: 1}})
@@ -185,6 +185,21 @@ try {
     const full = run("limits", "full", 0)
     assert.equal(full.pass, 128)
     assert(full.cases.every(c => c.fields.same === 1025 && c.events.same === 1025))
+    // Every failure must retain the entire input prefix at the last boundary.
+    edit("1024", 1023, "last-step", {Input: {mask: 2}})
+    suite(0, "save", "last-step.fwtrial", "last-step.fwcase")
+    for (const name of names) linkSync(path("last-step.fwcase"), path("failures/"+name+".fwcase"))
+    const many = run("failures", "many", 1)
+    assert.equal(many.failure, 128)
+    assert(many.cases.every(c => c.first.tick === 1023 && c.first.boundary === 1024 && c.repro.inputs === 1024))
+    const largest = read("many/report.json")
+    assert(largest.length <= PROJECT_FILE_LIMIT)
+    const {failed} = game.failureList(largest)
+    assert.equal(failed.length, 128)
+    const last = game.openFailure(failed[127])
+    assert.equal(last.state.at.boundary, 1023)
+    assert.equal(last.state.end, 1024)
+    assert(last.close())
     writeFileSync(path("limits/extra.fwcase"), "")
     assert.equal(suite(2, "run", "limits", "excess").code, "limit")
     exec(process.execPath, [host, "limits", "excess", html], 2)
