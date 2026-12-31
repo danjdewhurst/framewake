@@ -97,6 +97,14 @@ test "SDL2 routes the virtual controller, simultaneous contacts, focus and tap e
             let .Some(p) = bay.Session.new() else { assert false; return }
             let .Some(pad) = attach(lib) else { assert false; return }
             assert drain(mut d, mut p) && find_pad(d, pad.id.to_i32()) is .Some
+            // Opening the device can queue initial axis events.
+            for _ in 0..8 {
+                assert drain(mut d, mut p)
+                if !d.redraw { break }
+            }
+            assert !d.redraw
+            assert send(pad, desktop.Event { kind: 0x200, state: 3 })
+            assert drain(mut d, mut p) && d.redraw && p.end() == 0
             assert desktop.Host.key(79) == 1
             assert send(pad, desktop.Event { kind: 0x200, state: 13 })
             assert desktop.Host.key(44) == 1

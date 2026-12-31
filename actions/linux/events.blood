@@ -19,6 +19,7 @@ priv struct Devices {
     poll: u64, open: u64, joystick: u64, instance: u64, close: u64
     pads: Vec<Pad> = Vec.filled<Pad>(actionmap.SLOTS, Pad {})
     fingers: [Option<Finger>; 8] = [.None; 8]
+    redraw: bool = false
 }
 
 priv fn devices(lib: u64) -> Option<Devices> needs { desktop.SDL } {
@@ -148,6 +149,7 @@ priv fn touch(mut d: Devices, mut p: bay.Session, e: desktop.Event) {
 
 priv fn drain(mut d: Devices, mut p: bay.Session) -> bool needs { desktop.SDL, Controllers } {
     let e = desktop.Event {}
+    d.redraw = false
     while desktop.SDL.event(d.poll, mut e) != 0 {
         match e.kind {
             0x400 | 0x401 | 0x402 => mouse(mut p, e)
@@ -157,10 +159,13 @@ priv fn drain(mut d: Devices, mut p: bay.Session) -> bool needs { desktop.SDL, C
                 514 => return false
                 513 => { d.fingers = [.None; 8]; p.focus(false) }
                 512 => p.focus(true)
-                0 | 515 => {}
+                0 => continue
+                515 => {}
                 scan => p.button(.Key, 0, std.i32.abs(scan), scan > 0)
             }
         }
+        // Menus, focus, exposure and resize can change a frame without a tick.
+        d.redraw = true
     }
     true
 }

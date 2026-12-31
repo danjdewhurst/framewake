@@ -133,8 +133,9 @@ priv fn window(mut p: bay.Session, o: Options) -> u8
         let now = desktop.Host.now()
         let ms = if o.smoke { if n%3 == 2 { 16u32 } else { 17 } } else { (now-previous).to_u32() }
         previous = now
-        if !p.advance(ms) || !p.paint(mut pixels) || desktop.Host.present(pixels) != 0 {
-            return error("Cannot advance or draw this run")
+        if !p.advance(ms) { return error("Cannot advance this run") }
+        if (d.redraw || p.state().tick != before) && (!p.paint(mut pixels) || desktop.Host.present(pixels) != 0) {
+            return error("Cannot draw this run")
         }
         if o.smoke {
             if p.state().tick != before+1 { return error("Expected one tick at $n") }
