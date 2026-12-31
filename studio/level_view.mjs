@@ -372,9 +372,9 @@ function setupLevels(player, beginOpen, projectsEngine) {
         try {
             engine = (await projectsEngine()).levels
             if (!current() || player.live || document.querySelector("dialog[open]")) return
+            player.pause()
             if (playtest) return takes.open(data)
             const candidate = data ? engine.open(data) : null
-            player.pause()
             previousTitle = document.title
             desk.showModal()
             if (!editor) install(candidate || engine.example())

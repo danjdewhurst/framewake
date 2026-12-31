@@ -7,7 +7,7 @@ import sys
 from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from levels_test import capture, download, layout, open_studio, upload
+from levels_test import capture, download, enter, layout, local as open_saved, open_studio, upload
 
 
 def scene_data():
@@ -141,6 +141,10 @@ def exercise(page, touch):
     expect(loc("#lvSaved")).to_have_text("Saved here")
     page.reload()
     expect(loc("#tick")).to_have_value("38")
+    enter(page, touch)
+    open_saved(page, "The tide gates")
+    assert download(page) == updated
+    click("#lvBack")
     upload(page, updated, "#open")
     expect(loc("#lvName")).to_have_text("The tide gates")
     scene("Old quay")
@@ -187,9 +191,27 @@ def exercise(page, touch):
     errors = []
     try:
         open_studio(other, errors)
+        # Resume the underlying recording while the second tab loads the
+        # project module. It must pause again before the modal opens.
+        if not touch:
+            other.evaluate("""() => {
+                const load = WebAssembly.instantiate
+                WebAssembly.instantiate = async function(...args) {
+                    WebAssembly.instantiate = load
+                    document.documentElement.dataset.pending = "module"
+                    await new Promise(resolve => window.loadProjects = resolve)
+                    return load.apply(this, args)
+                }
+            }""")
         for screen in (page, other):
             upload(screen, take, "#open", "gate.fwrn")
+            if screen is other and not touch:
+                expect(screen.locator("html")).to_have_attribute("data-pending", "module")
+                screen.click("#play")
+                expect(screen.locator("#play")).to_have_attribute("aria-label", "Pause")
+                screen.evaluate("loadProjects()")
             expect(screen.locator("#lvReplay")).to_be_visible()
+            expect(screen.locator("#play")).to_have_attribute("aria-label", "Play")
             screen.locator("#lvSeek").press("End")
             assert screen.locator("#lvReplayFrame").evaluate("c => c.toDataURL()") == pixels
             screen.locator("#lvReplayClose").click()

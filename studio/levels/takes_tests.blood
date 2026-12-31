@@ -30,12 +30,19 @@ test "an archived win replays its resolved door even after the source locks" {
     assert t.paint(mut other) && other == pixels
     assert s.stamp() == at && s.status().gate == .Sealed
     assert Take.open(file.view_of()[..file.len()-1]) is .None
-    file[24] ^= 1
-    let n = file.len()-4
-    let crc = std.hash.crc32(file.view_of()[..n])
-    file.truncate(n)
-    file.push_u32_le(crc)
-    assert Take.open(file.view_of()) is .None
+    // Write boundary 11's fields at boundary 10, then reconverge. Run.encode
+    // writes a valid envelope and checksum for this contradictory evidence.
+    let limit = recording.Limits { ticks: 33, data: 65536, fields: 170, facts: 1 }
+    let .Some(run) = recording.Run.decode(file.view_of(),limit) else { assert false; return }
+    let .Some(first) = run.at(0) else { assert false; return }
+    let .Some(copy) = recording.Run.start(run.header(),[],run.used(),first.observed) else { assert false; return }
+    for i in 1u64..34 {
+        let .Some(at) = run.at(if i == 10 { 11u64 } else { i }) else { assert false; return }
+        assert copy.record(i-1,at.inputs,at.observed)
+    }
+    let altered = copy.encode()
+    assert altered != file && recording.Run.decode(altered.view_of(),limit).is_some()
+    assert Take.open(altered.view_of()) is .None
 }
 
 test "refuse incomplete takes after a live transform or an exhausted input buffer" {
