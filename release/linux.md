@@ -14,11 +14,15 @@ Run one of the following commands.
 ./framewake new ../my-game
 ./framewake new ../my-platformer --template windpost
 ./framewake new ../my-pond --template minimal
+./framewake new ../my-depot --template blank
 ```
 
 The first command creates Firefly. The second creates Windpost with the
 terrain and recording workshop. The third creates Mote, a small game about
 lighting lanterns. Each game includes rules, tests, a guide and engine packages.
+The fourth command creates a blank project with local engine packages,
+recording and inspection tools, a clock test and a guide. Add your own
+Blood files to `../my-depot/game`.
 The generator refuses existing paths. If a
 write fails, inspect the partial directory and use a fresh name.
 

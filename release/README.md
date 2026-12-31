@@ -754,12 +754,12 @@ with the game tools. In the full build it also checks the experimental
 GLB importer against the Python reference, including invalid files and failed writes. The tested
 executable runs with an empty search path.
 
-The packaged generator creates Firefly, Windpost and Mote projects with
-an empty executable search path. The check compares each project with its
-source inventory, builds its native programs and checks the recordings
-and still images. Mote must replay from tick 120 and light the last lantern
-at tick 124. The embedded Mote module must pass the input, timing and
-rendering tests and finish the same route at tick 124. The generated
+The packaged generator creates a blank project and the Firefly, Windpost
+and Mote games with an empty executable search path. The check compares
+each project with its source inventory. It builds the games' native programs
+and checks the recordings and still images. Mote must replay from tick 120
+and light the last lantern at tick 124. The embedded Mote module must pass
+the input, timing and rendering tests and finish the same route at tick 124. The generated
 project checks every demo state and RGBA frame against native output.
 
 The generated demo reads the saved settings from `far-lantern.mote`.
