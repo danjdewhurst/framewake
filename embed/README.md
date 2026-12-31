@@ -158,5 +158,7 @@ passes. Browser compositing and display were outside the interval.
 Each row measures one viewer. With both embedded viewers in the same
 document, the median for one pair of seeks, draws and readbacks was
 8.99 ms. The paired test alternated which viewer went first and checked
-the same 12 images against Lookout. Software rendering varied with host
-load. Test the intended number and size of viewers on the target GPU.
+the same 12 images against Lookout. Repeating on the shared host gave
+4.93 and 4.83 ms for Gantry, 9.22 and 9.44 ms for Blood Rush, and
+13.37 ms for the pair. Test the intended number and size of viewers on
+the target GPU.
