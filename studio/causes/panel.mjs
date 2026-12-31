@@ -17,7 +17,7 @@ function setupCauses(editor, beginOpen) {
         const id = output.entity
         const subject = current.report.subjects.find(s => s.id.birth_run === id.birth_run && s.id.serial === id.serial)
         const field = subject.fields.find(f => f.id === output.field)
-        const system = current.report.systems.find(s => s.id === entry.system)
+        const system = current.systems.get(entry.system)
         const result = (before ? value(before) + " → " : "") + value(output.value) + (field.unit ? " " + field.unit : "")
         return {subject, field, system, result}
     }
@@ -168,7 +168,14 @@ function setupCauses(editor, beginOpen) {
         const {report, replayed} = read
         const {entries, origin, end, evicted} = report
         const changes = entries.filter(e => e.evidence === "Observed" && e.before && value(e.before) !== value(e.output.value))
-        current = {...read, changes, source}
+        // The ID identifies a producer. Imported labels can repeat.
+        const systems = new Map()
+        for (const system of report.systems) {
+            const duplicate = report.systems.some(s => s.id !== system.id && s.name === system.name)
+            const name = duplicate ? system.name + " (" + system.id + ")" : system.name
+            systems.set(system.id, {...system, name})
+        }
+        current = {...read, changes, source, systems}
         history.length = 0
         picker.value = source
         filter.value = ""

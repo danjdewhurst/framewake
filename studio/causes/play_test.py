@@ -138,6 +138,15 @@ def desktop(page):
     expect(page.locator("#causeStatus")).to_contain_text("262,144")
     assert other == download(page)
 
+    # Producer IDs distinguish systems that share a display name.
+    twins = json.loads(original)
+    twins["systems"][2]["name"] = twins["systems"][3]["name"]
+    load(page, "same-label.json", json.dumps(twins).encode())
+    expect(page.locator("#causeSteps")).to_contain_text("Damage (4)")
+    expect(page.locator("#causeSteps")).to_contain_text("Damage (3)")
+    expect(page.locator("#causeRecords")).to_contain_text("Damage (4)")
+    assert json.loads(download(page)) == twins
+
     # A separate live game uses asset revisions, unsigned parameters and
     # an unknown cause. No Watchpost labels or inferred values are needed.
     custom = json.loads(original)

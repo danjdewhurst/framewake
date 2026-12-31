@@ -58,9 +58,12 @@ priv fn systems() -> Vec<inspection.Producer> {
     ]
 }
 
+@derive(Copy)
+priv struct Lock { due: u64, sight: inspection.Parent }
+
 pub struct Recorder {
     priv trace: inspection.Causes
-    priv locks: [inspection.Parent; 2] = [.Missing; 2]
+    priv locks: [Option<Lock>; 2] = [.None; 2]
     priv failed: bool = false
 }
 
@@ -96,12 +99,15 @@ fn Recorder.aim(mut r: Recorder, g: Runner, i: u64, interval: u64, gun: i32, cle
                     [inspection.Value.I32(FIRST_SHOT.to_i32()), .I32(interval.to_i32()), .I32(DELAY.to_i32())], .Root, .Observed)
     let sight = emit(mut r, g.tick, i+2, 2, VISIBLE, .Bool(clear), .None,
                      [inspection.Value.I32(gun), .I32(g.x), .I32(WALL_LEFT), .I32(WALL_RIGHT)], rule, .Observed)
-    if clear { r.locks[i] = sight }
+    if clear { r.locks[i] = .Some(Lock { due: g.due[i], sight }) }
 }
 
 fn Recorder.impact(mut r: Recorder, g: Runner, i: u64, q: Impact, power: i32, before: i32) {
-    let lock = r.locks[i]
-    r.locks[i] = .Missing
+    // A recorder can be absent for an entire impact and the next shot.
+    // Only link the sight query that scheduled this particular impact.
+    let lock: inspection.Parent = .Missing
+    if r.locks[i] is .Some(order) && order.due == g.tick { lock = order.sight }
+    r.locks[i] = .None
     let contact = emit(mut r, g.tick, i+2, 3, HIT, .Bool(q.hit()), .None,
                     [inspection.Value.I32(g.x), .Bool(q.covered), .Bool(q.ducked)], lock, .Observed)
     if !q.hit() { return }

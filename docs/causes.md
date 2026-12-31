@@ -136,6 +136,7 @@ capture calls](../recording/watchpost/evidence.blood) and
 
 1. Declare the roster and fields. Give each `Producer` a unique nonzero
    ID, a name and up to four ordered, typed parameters. A rule is optional.
+   If names repeat, Studio shows the producer IDs beside the names.
    Reserve `Causes.new(move schema, move systems, origin, limit)` before
    play. The origin stamp names the versions, run, first tick and revision.
 2. Keep the trace outside saved game state. Pass the input stamp and a
@@ -143,6 +144,9 @@ capture calls](../recording/watchpost/evidence.blood) and
    value for a write, inputs, evidence and one explicit parent. Use
    `.From(id)` to carry the returned `CauseId` across ticks. Use `.Root`
    for an independent decision or `.Missing` for unavailable evidence.
+   Match a delayed action to the query that scheduled it. Watchpost
+   checks the due tick, so resuming a paused trace cannot attribute a
+   new hit to a shot that already landed.
 3. A rejection leaves the buffer and sequence unchanged. Check the result.
    Invalidate incomplete diagnostics without changing gameplay. The game
    chooses which rules to instrument. Watchpost records ready firing

@@ -92,6 +92,25 @@ test "partial capture distinguishes a missing lock from an evicted one" {
     assert none.entries.is_empty() && none.origin.boundary == none.end
 }
 
+test "resuming after a missed impact never links the next hit to the previous shot" {
+    let .Some(log) = Recorder.new(1, 0, 64) else { assert false; return }
+    let logs = [move log]
+    let off: [Recorder; 0] = []
+    let game = Runner.new()
+    let reference = Runner.new()
+    for tick in 0u64..15 {
+        let expected = reference.step('.', mut off)
+        let count = if tick <= 2 || tick == 14 { 1u64 } else { 0 }
+        assert game.step('.', mut logs[..count]) == expected && game == reference
+    }
+    let .Some(trace) = logs[0].causes() else { assert false; return }
+    let .Some(text) = trace.encode("Gaps", .Live, 15) else { assert false; return }
+    let .Some(r) = inspection.CauseReport.decode(text) else { assert false; return }
+    assert r.entries.len() == 7 && r.entries[4].tick == 14
+    assert r.entries[4].parent == .Missing
+    assert r.entries[5].parent == .Recorded(r.entries[4].sequence)
+}
+
 test "all commands use the same production step with tracing off, on, full or rejected" {
     let .Some(full) = Recorder.new(1, 0, 1024) else { assert false; return }
     let .Some(tiny) = Recorder.new(1, 0, 1) else { assert false; return }
