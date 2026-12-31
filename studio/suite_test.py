@@ -158,7 +158,7 @@ def main():
         root = Path(tmp)/"fixtures"
         subprocess.run(["node", "tools/suite_test.mjs", wake, root], check=True, timeout=90)
         report = json.loads((root/"report/report.json").read_bytes())
-        (root/"formatted.json").write_text(json.dumps(report, indent=2))
+        (root/"formatted.json").write_text(json.dumps(report, indent=2, sort_keys=True))
         bad = json.loads((root/"report/report.json").read_bytes())
         bad["cases"][0]["first"]["tick"] += 1
         (root/"bad.json").write_text(json.dumps(bad))
