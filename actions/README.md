@@ -84,6 +84,11 @@ or click a row to select it. Use the chevrons to change a setting.
    from 25% to 200%. The defaults are left, 15% and 100%. Choose **Done**.
    **Reset controls** asks before restoring all defaults.
 
+For **Swap**, **Reset controls** and **New run**, wait for the question to
+appear. Then press Enter or A again, or select the on-screen answer.
+Presses queued before the question appears cannot confirm it, even if
+they come from another device.
+
 The browser saves remaps locally when it can. Local file storage varies
 by browser and file location. Under **Transfer controls**, use **Save
 controls** and **Open controls** to keep or move the same 96-byte FWAM
@@ -188,9 +193,10 @@ file on the other host, checks a browser profile on Linux and compares
 the final live and replay pixels at 360 × 392. A second browser run fills
 all 7,200 ticks. Linux checks every boundary and the browser rejects an
 oversized file while keeping the full run. The checks also cover save path
-conflicts, storage failure, gamepad handoffs, hotplug, mouse button chords,
-focus, touch and scrolling. Omit `--shots` to skip writing captures. All
-views are new and use synthetic data.
+conflicts, storage failure, gamepad handoffs, simultaneous confirmations,
+hotplug, mouse button chords, releases after the final tick, focus, touch
+and scrolling. Omit `--shots` to skip writing captures. All views are new
+and use synthetic data.
 
 The scripted browser route controls the frame clock and Gamepad API.
 A second check uses the browser clock. The SDL route sends synthetic

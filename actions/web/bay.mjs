@@ -88,6 +88,7 @@ function start(api) {
         if (!api.bay_paint(id, scratch, area)) throw Error("Cannot paint")
         const pixels = new Uint8ClampedArray(api.memory.buffer, scratch, area * 4)
         ctx.putImageData(new ImageData(pixels, width, height), 0, 0)
+        api.bay_presented(id)
         const n = api.bay_help(id, scratch, 512)
         if (n <= 0 || n > 512) throw Error("Missing prompts")
         update(item("help"), decoder.decode(new Uint8Array(api.memory.buffer, scratch, n)))

@@ -172,6 +172,7 @@ test "the last signal freezes the tick and replay uses only recorded actions" {
     press(mut p, .Pointer, answer(0))
     assert p.save() == saved
     press(mut p, .Pointer, option(3))
+    p.presented()
     press(mut p, .Pointer, answer(1))
     assert p.state() == State {} && p.end() == 0 && verify(p.save()) == .Some(0)
 }

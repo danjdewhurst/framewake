@@ -74,6 +74,11 @@ pub fn paint(id: u64, mut pixels: [u32]) -> bool {
     p.paint(mut pixels)
 }
 
+@export("bay_presented")
+pub fn presented(id: u64) {
+    std.hot.with_box_mut<bay.Session, ()>(id) { p => p.presented() }
+}
+
 priv fn put(data: [u8], mut out: [u8]) -> i32 {
     if data.len > out.len { return -1 }
     for i in 0u64..data.len { out[i] = data[i] }

@@ -301,6 +301,51 @@ class Browser:
         assert len(data) == 96 and data[:4] == b"FWAM"
         return data
 
+    def confirmations(self):
+        self.open()
+        p = self.page
+
+        def both():
+            # One poll sees both presses. Holding through another frame
+            # and releasing must not count as a fresh confirmation.
+            p.evaluate("""
+                pad.buttons[0].pressed = other.buttons[0].pressed = true
+                frame()
+                frame()
+                pad.buttons[0].pressed = other.buttons[0].pressed = false
+                frame()
+            """)
+
+        p.keyboard.press("ArrowRight")
+        p.evaluate("pad.connected = other.connected = true; frame(17)")
+        self.keys("Escape", "ArrowUp")
+        both()
+        assert "Start a new run?" in self.text("help") and self.text("position") == "1 tick"
+        # Cancel and reopen the same prompt. A touch queued behind the
+        # keyboard events must not reuse the previous dialog's frame.
+        p.keyboard.press("Escape")
+        p.keyboard.press("Enter")
+        self.click(248, 235, True)
+        p.evaluate("frame()")
+        assert "Start a new run?" in self.text("help") and self.text("position") == "1 tick"
+        p.evaluate("push(0)")
+        assert self.text("position") == "0 ticks" and "Sail" in self.text("help")
+
+        p.evaluate("for (const b of [9,13,0,13,0]) push(b)")
+        both()
+        assert "A already controls Signal" in self.text("help")
+        assert not p.evaluate("localStorage.getItem('framewake.beacon-bay.controls.1')")
+        p.evaluate("push(0)")
+        assert "Left on A" in self.text("help")
+        swapped = self.profile()
+        p.evaluate("for (const b of [12,12,12]) push(b)")
+        both()
+        assert "Reset all controls?" in self.text("help") and self.profile() == swapped
+        p.evaluate("push(0)")
+        assert struct.unpack_from("<5I", self.profile(), 36) == (14, 15, 12, 13, 0)
+        p.evaluate("localStorage.removeItem('framewake.beacon-bay.controls.1')")
+        print("New run, swap and reset required a fresh press after the dialog appeared")
+
     def remaps(self):
         self.open()
         p = self.page
@@ -310,6 +355,8 @@ class Browser:
         self.keys("Escape")
         assert "Left on Left" in self.text("help")
         self.keys("Enter", "ArrowRight", "Enter")
+        assert "already controls Right" in self.text("help")
+        self.keys("Enter")
         assert "Left on Right" in self.text("help")
         self.keys(*["ArrowDown"]*4, "Enter", "j", "Escape")
         assert "Press J" in self.text("help")
@@ -505,6 +552,7 @@ def verify(app, exe, html, work, shots):
         browser.handoff()
         browser.mouse_buttons()
         print("Two-pad handoffs, opposing axes and mouse chords in both button orders passed")
+        browser.confirmations()
         browser.remaps()
         # Load the browser's swapped directions, X action and right-stick
         # profile in SDL. Playback never consults it to resolve an input.

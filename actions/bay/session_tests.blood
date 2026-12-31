@@ -86,6 +86,9 @@ test "keyboard remaps reject conflicts, confirm swaps and persist without alteri
     tap(mut p, .Key, 41)
     assert p.panel == .Settings && p.settings() == original
     for key in [40i32, 79, 40] { tap(mut p, .Key, key) }
+    assert p.panel == .Swap && !p.dirty() && p.settings() == original
+    p.presented()
+    tap(mut p, .Key, 40)
     assert p.panel == .Settings && p.dirty()
     assert binding(p, .Key, 0) == 79 && binding(p, .Key, 1) == 80
     for key in [81i32, 40, 7, 41] { tap(mut p, .Key, key) }
@@ -134,6 +137,14 @@ test "d-pad, stick and face buttons operate settings, including restore and canc
     assert p.controls.response() == tuning
     press(mut p, .Pointer, field(9))
     press(mut p, .Pointer, answer(1))
+    assert p.panel == .Defaults && p.controls.response() == tuning
+    p.presented()
+    p.focus(false)
+    p.focus(true)
+    tap(mut p, .Key, 40)
+    assert p.panel == .Defaults && p.controls.response() == tuning
+    p.presented()
+    press(mut p, .Pointer, answer(1))
     assert p.settings() == original
 }
 
@@ -144,6 +155,7 @@ test "touch and pointer zones can swap actions independently and restore on relo
     assert p.panel == .Listen
     press(mut p, .Touch, pad(0))
     assert p.panel == .Swap
+    p.presented()
     press(mut p, .Touch, answer(1))
     press(mut p, .Touch, field(10))
     let .Some(fresh) = Session.new() else { assert false; return }

@@ -122,6 +122,29 @@ test "SDL2 routes the virtual controller, simultaneous contacts, focus and tap e
             }
             assert p.end() == 153 && p.state().won() && p.state().x == 151000 && p.state().y == 107500
             assert bay.verify(p.save()) == .Some(153)
+
+            // Two controllers press A on New run. Queue Enter behind
+            // them too. None can confirm a dialog that has yet to appear.
+            let .Some(first) = attach(lib) else { assert false; return }
+            let .Some(second) = attach(lib) else { assert false; return }
+            assert drain(mut d, mut p)
+            assert find_pad(d, first.id.to_i32()) is .Some && find_pad(d, second.id.to_i32()) is .Some
+            let saved = p.save()
+            for scan in [41i32, -41, 82, -82] { assert desktop.Host.key(scan) == 1 }
+            for device in [first, second] {
+                assert send(device, desktop.Event { kind: 0x651, window: device.id })
+            }
+            assert desktop.Host.key(40) == 1 && desktop.Host.key(-40) == 1
+            assert drain(mut d, mut p) && d.redraw && p.advance(17)
+            assert p.help().starts_with("Start a new run?") && p.save() == saved
+            let pixels = Vec.filled<u32>((bay.WIDTH*bay.HEIGHT).to_u64(), 0)
+            assert present(mut p, mut pixels)
+            for device in [first, second] {
+                assert send(device, desktop.Event { kind: 0x652, window: device.id })
+            }
+            assert drain(mut d, mut p) && p.save() == saved
+            assert send(second, desktop.Event { kind: 0x651, window: second.id })
+            assert drain(mut d, mut p) && p.end() == 0 && p.ready()
         }
     }
 }

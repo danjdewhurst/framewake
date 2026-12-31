@@ -100,6 +100,12 @@ priv fn finish(p: bay.Session, o: Options, pixels: [u32]) -> u8 needs { std.sys.
     0
 }
 
+priv fn present(mut p: bay.Session, mut pixels: [u32]) -> bool needs { desktop.Host } {
+    if !p.paint(mut pixels) || desktop.Host.present(pixels) != 0 { return false }
+    p.presented()
+    true
+}
+
 priv fn window(mut p: bay.Session, o: Options) -> u8
     needs { desktop.Host, desktop.SDL, Controllers, Virtual, std.sys.Stdio, std.sys.Fs } {
     if desktop.Host.open(c"Beacon Bay", bay.WIDTH, bay.HEIGHT) < 0 { return 1 }
@@ -115,8 +121,7 @@ priv fn window(mut p: bay.Session, o: Options) -> u8
         if demo is .None { return error("Cannot attach the virtual controller") }
     }
     let pixels = Vec.filled<u32>((bay.WIDTH*bay.HEIGHT).to_u64(), 0)
-    if !drain(mut d, mut p) || !p.advance(0) || !p.paint(mut pixels) ||
-        desktop.Host.present(pixels) != 0 { return 1 }
+    if !drain(mut d, mut p) || !p.advance(0) || !present(mut p, mut pixels) { return 1 }
     let previous = desktop.Host.now()
     let count = if demo is .Some(_) { 153u64 } else { p.end() }
     let n = 0u64
@@ -134,7 +139,7 @@ priv fn window(mut p: bay.Session, o: Options) -> u8
         let ms = if o.smoke { if n%3 == 2 { 16u32 } else { 17 } } else { (now-previous).to_u32() }
         previous = now
         if !p.advance(ms) { return error("Cannot advance this run") }
-        if (d.redraw || p.state().tick != before) && (!p.paint(mut pixels) || desktop.Host.present(pixels) != 0) {
+        if (d.redraw || p.state().tick != before) && !present(mut p, mut pixels) {
             return error("Cannot draw this run")
         }
         if o.smoke {

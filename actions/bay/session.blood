@@ -18,6 +18,7 @@ pub struct Session {
     priv rebase: bool = false
     priv focused: bool = true
     priv panel: Panel = .Play
+    priv confirmation_shown: bool = false
     priv cursor: i32 = 0
     priv device: actionmap.Device = .Key
     priv editing: actionmap.Device = .Key
@@ -73,6 +74,7 @@ priv fn neutral(mut p: Session) {
 pub fn Session.focus(mut p: Session, active: bool) {
     if p.focused == active { return }
     p.focused = active
+    p.confirmation_shown = false
     if p.panel == .Listen || p.panel == .Swap { p.panel = .Settings }
     neutral(mut p)
 }
