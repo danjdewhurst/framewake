@@ -142,6 +142,21 @@ pub fn MovementRecording.jump_options(r: MovementRecording, press_tick: u64) -> 
 pub fn MovementRecording.retime_jump(r: MovementRecording, press_tick: u64, new_tick: u64) -> Option<MovementRecording>
 [fn] framewake.MovementRun.jump_attempt
 pub fn MovementRun.jump_attempt(r: MovementRun, tick: u64) -> Option<JumpAttempt>
+[struct] framewake.MovementTerrain
+pub struct MovementTerrain
+namespace framewake;
+/// Static terrain shared by independent controllers. Own the map with its
+/// collision index so a later tile edit cannot invalidate the counts.
+pub struct MovementTerrain {
+    priv map: TileMap
+    priv counts: Vec<TileCount>
+}
+[fn] framewake.MovementTerrain.map
+pub fn MovementTerrain.map(t: MovementTerrain) -> view TileMap
+[fn] framewake.MovementTerrain.new
+pub fn MovementTerrain.new(move map: TileMap, ticks: u64) -> MovementTerrain
+[fn] framewake.MovementTerrain.trace
+pub fn MovementTerrain.trace(t: MovementTerrain, pose: MovementPose, size: Vec2, rules: Movement, buttons: Buttons) -> Option<MovementTrace>
 [enum] framewake.ReductionError
 pub enum ReductionError
 namespace framewake;

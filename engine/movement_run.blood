@@ -26,6 +26,34 @@ pub fn MovementRun.record(map: TileMap, start: Vec2, size: Vec2, rules: Movement
 
 priv const MAX_MOVEMENT_TICKS: u64 = 36000
 
+// Use total tape length even for a short suffix. A broad body can scan
+// the whole map on every step. Small maps and short tapes use direct sweeps.
+priv fn movement_counts(map: TileMap, ticks: u64) -> Vec<TileCount> {
+    if ticks >= 64 && map.columns() * map.rows() > 256 { count_tiles(map) } else { [] }
+}
+
+/// Static terrain shared by independent controllers. Own the map with its
+/// collision index so a later tile edit cannot invalidate the counts.
+pub struct MovementTerrain {
+    priv map: TileMap
+    priv counts: Vec<TileCount>
+}
+
+/// The expected tick count selects the same index policy as MovementRun.
+/// It does not allocate a history or limit the number of steps.
+pub fn MovementTerrain.new(move map: TileMap, ticks: u64) -> MovementTerrain {
+    let counts = movement_counts(map, ticks)
+    MovementTerrain { map: move map, counts: move counts }
+}
+
+pub fn MovementTerrain.map(t: MovementTerrain) -> view TileMap { t.map }
+
+/// Trace one tick from the saved pose, including its one-way contacts.
+pub fn MovementTerrain.trace(t: MovementTerrain, pose: MovementPose, size: Vec2,
+                             rules: Movement, buttons: Buttons) -> Option<MovementTrace> {
+    trace_tile_step(pose.control, pose.at, size, t.map, rules, buttons, t.counts)
+}
+
 // Share the production tick with the archive reader. A mismatched recording
 // can stop at the first differing pose without constructing the rest of the run.
 priv struct MovementWriter {
@@ -61,11 +89,7 @@ priv fn movement_writer(map: TileMap, size: Vec2, rules: Movement,
     let pose = run.poses[run.inputs.len()]
     let world = World.new(1)
     let runner = world.spawn(pose.at, .Some(pose.control.motion.velocity))?
-    // Keep the same index policy after branching. Even a short suffix
-    // can scan the whole map on each step when the body spans many cells.
-    let counts: Vec<TileCount> = if ticks >= 64 && ticks > run.inputs.len() && map.columns() * map.rows() > 256 {
-        count_tiles(map)
-    } else { [] }
+    let counts = if ticks > run.inputs.len() { movement_counts(map, ticks) } else { [] }
     .Some(MovementWriter {
         world: move world, runner, size, rules, run: move run, counts: move counts
     })

@@ -27,9 +27,9 @@ priv fn initial_pair(scene: Scene) -> Option<Runners> {
             let s = doc.course.initial()?
             state(s.position, s.controller, 0)
         }
-        .Motion { map, start, size, rules, .. } => {
+        .Motion { terrain, start, size, rules, .. } => {
             if rules.speed < 0 || rules.gravity < 0 || rules.jump_speed <= 0 { return .None }
-            state(start, framewake.Controller.start_tiles(start, size, map)?, 0)
+            state(start, framewake.Controller.start_tiles(start, size, terrain.map())?, 0)
         }
     }
     .Some(Runners { leader: actor, follower: actor })
@@ -53,9 +53,10 @@ priv fn advance_actor(scene: Scene, s: State, tick: u64, buttons: framewake.Butt
     let position = framewake.Vec2 { x: s.x, y: s.y }
     let controller = controller_of(s)
     match scene {
-        .Motion { map, size, rules, .. } => {
-            let c = controller.resolve_tiles(position, size, map, rules, buttons)?
-            .Some(state(position.plus(c.motion.velocity), c, 0))
+        .Motion { terrain, size, rules, .. } => {
+            let pose = framewake.MovementPose { at: position, control: controller }
+            let next = terrain.trace(pose, size, rules, buttons)?.next
+            .Some(state(position.plus(next.motion.velocity), next, 0))
         }
         .Crossing(doc) => {
             let previous = if tick == 0 { framewake.Buttons {} } else { doc.inputs[tick-1] }
@@ -89,7 +90,7 @@ priv struct Paired {
 
 priv fn open_pair(r: Recording, selected: u64) -> Option<Paired> {
     let source = source_of(r)?
-    let scene = decode_scene(source)?
+    let scene = decode_scene(source, r.end())?
     let s = initial_pair(scene)?
     let run = start_pair(scene, source, s)?
     let pair = Paired { scene: move scene, run: move run, selected }

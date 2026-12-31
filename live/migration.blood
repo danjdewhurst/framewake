@@ -76,12 +76,12 @@ priv fn track(r: Recording) -> Option<Track> {
 priv enum Scene {
     Crossing(crossing.Document)
     Motion {
-        map: framewake.TileMap, start: framewake.Vec2, size: framewake.Vec2
+        terrain: framewake.MovementTerrain, start: framewake.Vec2, size: framewake.Vec2
         rules: framewake.Movement, inputs: Vec<framewake.Buttons>
     }
 }
 
-priv fn decode_scene(source: Source) -> Option<Scene> {
+priv fn decode_scene(source: Source, shared_ticks: u64) -> Option<Scene> {
     match source {
         .Crossing { scene } => {
             let doc = crossing.Document.decode(scene)?
@@ -94,7 +94,7 @@ priv fn decode_scene(source: Source) -> Option<Scene> {
             for mask in masks { inputs.push(framewake.Buttons.from_mask(mask.to_u64())?) }
             let rules = framewake.Movement { speed, gravity, jump_speed, grace, buffer }
             .Some(.Motion {
-                map: move map, start: framewake.Vec2 { x, y }
+                terrain: framewake.MovementTerrain.new(move map, shared_ticks), start: framewake.Vec2 { x, y }
                 size: framewake.Vec2 { x: width, y: height }, rules, inputs: move inputs
             })
         }
@@ -102,10 +102,11 @@ priv fn decode_scene(source: Source) -> Option<Scene> {
 }
 
 priv fn reconstruct(source: Source) -> Option<Recording> {
-    match decode_scene(source)? {
+    // The single-player recorder builds its own index.
+    match decode_scene(source, 0)? {
         .Crossing(doc) => .Some(.Crossing(Take.play(move doc)?))
-        .Motion { map, start, size, rules, inputs } => {
-            .Some(.Motion(framewake.MovementRecording.record(map, start, size, rules, inputs)?))
+        .Motion { terrain, start, size, rules, inputs } => {
+            .Some(.Motion(framewake.MovementRecording.record(terrain.map(), start, size, rules, inputs)?))
         }
     }
 }

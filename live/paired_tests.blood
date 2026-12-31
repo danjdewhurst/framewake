@@ -24,6 +24,19 @@ priv fn paired_crossing() -> Option<Paired> {
     open_pair(.Crossing(move game), 30)
 }
 
+test "fixed-width actor records round-trip signed motion and reject partial or trailing bytes" {
+    let actor = State {
+        x: std.i32.MIN, y: -1, vx: std.i32.MAX, vy: -3, grace: 0, pending: std.u32.MAX
+        grounded: true, ceiling: false, wall: true, jumped: false, outcome: 2
+    }
+    let data: Vec<u8> = []
+    save_actor(mut data, actor)
+    assert data.len() == ACTOR_BYTES && read_actor(data) == .Some(actor)
+    for n in 0u64..ACTOR_BYTES { assert read_actor(data[..n]) is .None }
+    data.push(0)
+    assert read_actor(data) is .None
+}
+
 test "restore two active couriers and dispatch a queued jump once after the handoff" {
     let .Some(p) = paired_crossing() else { assert false; return }
     let data = p.run.encode()
@@ -49,8 +62,8 @@ test "Crossing rejects impossible contacts and beacon outcomes even with a repai
     // A false floor under the airborne leader at 30 would grant grace at 31.
     // Check earlier and later observations too, including both actors at the beacon.
     for (at, byte, mask) in [
-        (30u64, 24u64, 1u8), (30, 26+24, 1), (10, 24, 2), (31, 26+24, 4),
-        (341, 25, 2), (341, 26+25, 2)
+        (30u64, 24u64, 1u8), (30, ACTOR_BYTES+24, 1), (10, 24, 2), (31, ACTOR_BYTES+24, 4),
+        (341, 25, 2), (341, ACTOR_BYTES+25, 2)
     ] {
         let .Some(b) = p.run.at(at) else { assert false; return }
         let saved = b.observed.snapshot
@@ -126,7 +139,7 @@ test "refuse incompatible state, a changed target, an invalid contact and a dama
         }
         if edit == 1 { snapshot[24] = 16 }
         if edit == 2 { snapshot[PAIR_BYTES-1] ^= 4 }
-        if edit == 3 { snapshot[26+25] = 3 }
+        if edit == 3 { snapshot[ACTOR_BYTES+25] = 3 }
         if edit == 4 { input[0] ^= 1 }
         if edit == 5 { snapshot[0] ^= 1 }
         if edit == 6 { snapshot[16] = 255 }
@@ -171,7 +184,7 @@ test "reject a checkpoint if restoring it would discard part of the source docum
     let .Some(text) = doc.encode() else { assert false; return }
     let source = Source.Crossing { scene: text.replace("\"version\":1", "\"version\":1,\"new_rule\":1") }
     // Normal project import tolerates an unknown field. A transfer does not.
-    let .Some(scene) = decode_scene(source) else { assert false; return }
+    let .Some(scene) = decode_scene(source, doc.inputs.len()) else { assert false; return }
     let .Some(initial) = initial_pair(scene) else { assert false; return }
     let .Some(run) = start_pair(scene, source, initial) else { assert false; return }
     let p = Paired { scene: move scene, run: move run, selected: 30 }
@@ -207,12 +220,54 @@ test "a matching cursor cannot hide a lost queue, changed actor, stale report or
     }
 }
 
-test "the maximum Motion tape fits the paired archive budget and restores the last playable tick" {
-    let .Some(m) = fixture(36_000) else { assert false; return }
+test "paired Motion preserves rising and landing at the same ledge on direct and indexed terrain" {
+    let unit = framewake.Vec2 { x: 1, y: 1 }
+    let .Some(map) = framewake.TileMap.new(40, 7, unit, framewake.Vec2 {}, 0) else { assert false; return }
+    for y in [3i32, 6] { assert map.set(framewake.Vec2 { y }, framewake.Tile { ledge: true }) }
+    let rules = framewake.Movement { speed: 1, gravity: 2, jump_speed: 3, buffer: 1 }
+    for ticks in [63u64, 64] {
+        let inputs = Vec.filled(ticks, framewake.Buttons {})
+        inputs[0].jump = true
+        inputs[2].jump = true
+        let .Some(m) = framewake.MovementRecording.record(map, framewake.Vec2 { y: 5 }, unit, rules, inputs)
+            else { assert false; return }
+        let .Some(p) = open_pair(.Motion(move m), 1) else { assert false; return }
+        let .Some(rise) = runners(p.run, 1) else { assert false; return }
+        let .Some(land) = runners(p.run, 3) else { assert false; return }
+        let .Some(next) = runners(p.run, 4) else { assert false; return }
+        assert rise.leader.y == land.leader.y && !rise.leader.grounded && land.leader.grounded
+        assert land.leader.pending == 1 && next.leader.jumped && next.follower == rise.leader
+        for at in [1u64, 3, 4, 6] {
+            let .Some((trial, report)) = resume_pair(p.run.encode(), at, 2) else { assert false; return }
+            assert report.first_difference is .None && check_suffix(mut trial, p.run)
+        }
+    }
+}
+
+priv fn check_last_tick(move m: framewake.MovementRecording) {
     let .Some(p) = open_pair(.Motion(move m), 35_999) else { assert false; return }
     let bytes = p.run.encode()
     assert bytes.len() <= PAIR_FILE_LIMIT
     let .Some((trial, report)) = resume_pair(bytes, 35_999, 2) else { assert false; return }
     assert report.checked_through == 36_000 && report.first_difference is .None
     assert step_pair(mut trial, 1) && !step_pair(mut trial, 1) && p.selected == 35_999
+}
+
+test "the maximum Motion tape fits the paired archive budget and restores the last playable tick" {
+    let .Some(m) = fixture(36_000) else { assert false; return }
+    check_last_tick(move m)
+}
+
+test "the widest Motion sweep can restore the last tick of a full tape" {
+    // Only the last cell supports the body. A direct sweep would visit
+    // all 65,536 cells every tick for each runner, even standing still.
+    let unit = framewake.Vec2 { x: 1, y: 1 }
+    let .Some(map) = framewake.TileMap.new(65_536, 1, unit, framewake.Vec2 {}, 0) else { assert false; return }
+    assert map.set(framewake.Vec2 { x: 65_535 }, framewake.Tile { solid: true })
+    let size = framewake.Vec2 { x: 65_536, y: 1 }
+    let rules = framewake.Movement { speed: 1, gravity: 1, jump_speed: 3 }
+    let inputs = Vec.filled(36_000, framewake.Buttons {})
+    let .Some(m) = framewake.MovementRecording.record(map, framewake.Vec2 { y: -1 }, size, rules, inputs)
+        else { assert false; return }
+    check_last_tick(move m)
 }
