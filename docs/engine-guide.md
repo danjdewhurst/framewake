@@ -28,7 +28,7 @@ failed jump offline and lists the checks for new development tools.
 | --- | --- |
 | [Clock](../engine/clock.blood) | Convert nanoseconds to ticks at 60 Hz with `advance` or an integer rate with `advance_hz`. Keep pending ticks and fractional progress across rate changes and catch-up limits. |
 | [Random streams](random.md) | Reproduce a level from a seed. Save a stream's state alongside the world and resume it independently on each branch. |
-| [Input actions](actions.md) | Bind keys, mouse, touch and gamepads to named actions. Keep short taps, tune analogue sticks and [replay across hosts](../actions/README.md). |
+| [Input actions](input.md) | Bind keys, mouse, touch and gamepads to named actions. Keep short taps, tune analogue sticks and [replay across hosts](../actions/README.md). |
 | [Recorded buttons](buttons.md) | Move a jump, append a tick or trim a recording. Replay the edited copy and keep the original intact. |
 | [Replay comparison](compare.md) | Check each shared boundary, find the first changed field and count differences even if the runs later agree. |
 | [Movement runs](movement.md#compare-two-runs-on-a-tile-map) | [Record a controller as you play](movement.md#record-a-live-controller). Replay the same inputs on two tile maps or with different rules. Find the first field that changed and count all differing poses. |
@@ -86,7 +86,7 @@ Set velocities before scanning and check that the scan succeeded before using th
 
 ### Test a one-pixel landing
 
-[Download Ledge lab](https://github.com/danjdewhurst/framewake/releases/download/v0.40.0/ledges.html) or [build it from source](movement.md#inspect-the-landing-in-ledge-lab). Open `ledges.html` offline. Change the width from **13 px** to **12 px**. B loses support and misses the second jump. Restore **13 px** and choose **Inspect movement** to see the landing and the jump side by side. Both runners use the same input sequence. Choose **Save map** to [keep B’s terrain](movement.md#save-the-terrain) for another game.
+[Download Ledge lab](https://github.com/danjdewhurst/framewake/releases/download/v0.42.0/ledges.html) or [build it from source](movement.md#inspect-the-landing-in-ledge-lab). Open `ledges.html` offline. Change the width from **13 px** to **12 px**. B loses support and misses the second jump. Restore **13 px** and choose **Inspect movement** to see the landing and the jump side by side. Both runners use the same input sequence. Choose **Save map** to [keep B’s terrain](movement.md#save-the-terrain) for another game.
 
 Under **Inspect movement**, choose **Save A** or **Save B** to [keep a runner’s complete recording](movement.md#save-a-runner-for-another-game).
 
@@ -100,7 +100,7 @@ Run `blood run flight.ledges.main --release` to [jump through a ledge](movement.
 
 ### Inspect a saved jump
 
-[Download Motion](https://github.com/danjdewhurst/framewake/releases/download/v0.40.0/motion.html) or [build it from source](movement.md#build-the-inspector). Open `motion.html` offline. At boundary 12 the two runners are in the same place. Only B has one tick of grace left. Step forward to see the jump separate from the fall.
+[Download Motion](https://github.com/danjdewhurst/framewake/releases/download/v0.42.0/motion.html) or [build it from source](movement.md#build-the-inspector). Open `motion.html` offline. At boundary 12 the two runners are in the same place. Only B has one tick of grace left. Step forward to see the jump separate from the fall.
 
 Motion also finds the first tick where the runners made different jump decisions. Choose **Go to tick 12** to see why only B jumped.
 
