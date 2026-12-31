@@ -1,0 +1,71 @@
+namespace lighting3d
+
+const TRIANGLE: str = r#"in vec3 corner;
+out vec2 uv;
+void main() {
+    gl_Position = vec4(corner,1.0);
+    uv = corner.xy * 0.5 + 0.5;
+}"#
+
+const READER: str = r#"in vec2 uv;
+uniform sampler2D image;
+out vec4 pixel;
+vec3 unpackLight(vec3 encoded) { return encoded/max(1.0-encoded,vec3(1.0/255.0)); }
+"#
+
+// Average a four by four footprint in linear light, retaining only the
+// energy above the threshold. The next pass blurs this quarter-size image.
+const BRIGHT: str = r#"void main() {
+    vec2 texel = 1.0/vec2(textureSize(image,0));
+    vec3 total = vec3(0.0);
+    for (int y=0;y<4;y++) for (int x=0;x<4;x++) {
+        vec3 c = unpackLight(texture(image,uv+(vec2(float(x),float(y))-1.5)*texel).rgb);
+        total += clamp(c-1.0,vec3(0.0),vec3(12.0));
+    }
+    total *= 1.0/16.0;
+    pixel = vec4(total/(1.0+total),1.0);
+}"#
+
+const FINISH: str = r#"uniform vec4 control;
+#ifdef BLOOM
+uniform sampler2D bright;
+vec3 bloom() {
+    vec2 size = vec2(textureSize(bright,0));
+    vec2 centre = uv*size-0.5;
+    vec3 sum = vec3(0.0);
+    float weights = 0.0;
+    for (int y=-2;y<=2;y++) for (int x=-2;x<=2;x++) {
+        vec2 d = vec2(float(x),float(y))-fract(centre);
+        float w = max(0.0,1.0-dot(d,d)/6.25);
+        vec3 c = texture(bright,uv+d/size).rgb;
+        sum += unpackLight(c)*w*w;
+        weights += w*w;
+    }
+    return sum / weights;
+}
+#endif
+float luma(vec3 c) { return dot(c,vec3(0.2126,0.7152,0.0722)); }
+// Filter high-contrast diagonals along the edge, leaving fast horizontal
+// and vertical gradients intact. Compute contrast before HDR inversion.
+vec3 edge(vec3 c) {
+    vec2 px = 1.0/vec2(textureSize(image,0));
+    vec3 l = texture(image,uv-vec2(px.x,0)).rgb;
+    vec3 r = texture(image,uv+vec2(px.x,0)).rgb;
+    vec3 b = texture(image,uv-vec2(0,px.y)).rgb;
+    vec3 t = texture(image,uv+vec2(0,px.y)).rgb;
+    float dx = abs(luma(r-l));
+    float dy = abs(luma(t-b));
+    float corner = min(dx,dy);
+    vec3 line = dx > dy ? t+b : l+r;
+    float weight = smoothstep(0.035,0.20,corner)*0.23;
+    return c + (line-2.0*c)*weight;
+}
+void main() {
+    vec3 c = texture(image,uv).rgb;
+    if (control.z > 0.5) c = edge(c);
+    vec3 result = unpackLight(c);
+#ifdef BLOOM
+    if (control.w > 0.0) result += control.w*bloom();
+#endif
+    pixel = vec4(displayRGB(result,control),1.0);
+}"#

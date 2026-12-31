@@ -131,3 +131,18 @@ test "a rejected transform or nonrepresentable corner invalidates the draw" {
     assert r.count() is .None
     for x in out { assert x == -1.0 }
 }
+
+test "shadow casters keep all faces even behind the presentation camera" {
+    let out = [0.0f32; 360]
+    let .Some(p) = Writer.new(out,0,origin(),forward(),0.1) else { assert false; return }
+    let centre = point(-3.0,0.0,0.0)
+    let size = point(1.0,1.0,1.0)
+    p.block(mut out,centre,size,0xffffff)
+    assert p.count() is .Some(0)
+    p.coverage = .AllFaces
+    p.block(mut out,centre,size,0xffffff)
+    assert p.count() is .Some(36)
+    for i in 0u64..36 { assert out[i*STRIDE] < 0.0 }
+    p.block(mut out,centre,size,0xffffff)
+    assert p.count() is .None
+}

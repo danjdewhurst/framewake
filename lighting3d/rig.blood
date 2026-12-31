@@ -1,0 +1,80 @@
+namespace lighting3d
+
+/// Angles in degrees, distance in tenths of a metre. The key aims at the
+/// supplied anchor. The second lamp emits in all directions.
+@derive(Copy, Eq, std.Json)
+pub struct Lamp {
+    pub yaw: i32
+    pub elevation: i32
+    pub distance: u32
+    pub colour: u32
+    pub power: u32
+}
+
+/// Linear metallic and roughness percentages. Normal 0 selects a smooth
+/// surface. 1 and 2 sample the two tangent-space images in the effect.
+@derive(Copy, Eq, std.Json)
+pub struct Surface {
+    pub colour: u32
+    pub metal: u32
+    pub rough: u32
+    pub normal: u32
+    pub strength: u32
+    pub emission: u32
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum Quality { Direct, Standard, High }
+
+@derive(Eq, std.Json)
+pub struct Rig {
+    pub deck: Surface
+    pub paint: Surface
+    pub key: Lamp
+    pub fill: Lamp
+    pub sky: u32
+    pub ground: u32
+    pub ambient: u32
+    pub swing: u32
+    pub shadows: bool
+    pub smooth: bool
+    pub exposure: u32
+    pub bloom: u32
+    pub film: bool
+    pub quality: Quality
+}
+
+fn Lamp.valid(l: Lamp) -> bool {
+    l.yaw >= -180 && l.yaw <= 180 && l.elevation >= -85 && l.elevation <= 90 &&
+        l.distance >= 10 && l.distance <= 300 && l.colour <= 0xffffff && l.power <= 2000
+}
+
+fn Surface.valid(s: Surface) -> bool {
+    s.colour <= 0xffffff && s.metal <= 100 && s.rough >= 5 && s.rough <= 100 &&
+        s.normal <= 2 && s.strength <= 200 && s.emission <= 800
+}
+
+pub fn Rig.valid(r: Rig) -> bool {
+    r.deck.valid() && r.paint.valid() && r.key.valid() && r.fill.valid() && r.sky <= 0xffffff &&
+        r.ground <= 0xffffff && r.ambient <= 300 && r.swing <= 180 &&
+        r.exposure >= 5 && r.exposure <= 400 && r.bloom <= 200
+}
+
+pub fn Quality.lower(q: Quality) -> Option<Quality> {
+    match q { .High => .Some(.Standard), .Standard => .Some(.Direct), .Direct => .None }
+}
+
+priv const RAD: f64 = 0.017453292519943295
+
+/// Derive placement from the displayed tick. Rewinding never depends on
+/// how many times the renderer has presented a frame.
+pub fn Lamp.place(l: Lamp, anchor: camera3d.Vec3, tick: u64, swing: u32) -> Option<camera3d.Camera> {
+    if !l.valid() || swing > 180 { return .None }
+    let phase = ((tick%240).to_f64()*1.5*RAD).sin()
+    let pose = camera3d.Orbit {
+        yaw: (l.yaw.to_f64()+swing.to_f64()*phase)*RAD
+        pitch: l.elevation.to_f64()*RAD
+        distance: l.distance.to_f64()/10.0
+    }
+    camera3d.orbit(anchor, pose, camera3d.Perspective { aspect: 1.0, scale: 1.05, near: 0.15, far: 80.0 })
+}

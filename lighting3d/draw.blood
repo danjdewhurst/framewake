@@ -1,0 +1,70 @@
+namespace lighting3d
+
+priv fn channel(c: u32) -> f32 {
+    let v = (c & 255).to_f64()/255.0
+    if v <= 0.04045 { (v/12.92).to_f32() } else { ((v+0.055)/1.055).pow(2.4).to_f32() }
+}
+
+priv fn colour(rgb: u32, gain: f32) -> [f32;4] {
+    [channel(rgb>>16),channel(rgb>>8),channel(rgb),gain]
+}
+
+priv fn map(s: Surface) -> [f32;4] {
+    [s.metal.to_f32()/100.0,s.rough.to_f32()/100.0,s.normal.to_f32(),s.strength.to_f32()/100.0]
+}
+
+priv fn offset(from: camera3d.Vec3, to: camera3d.Vec3, on: bool) -> [f32;4] {
+    let d = from.sub(to)
+    [d.x.to_f32(),d.y.to_f32(),d.z.to_f32(),if on { 1.0 } else { 0.0 }]
+}
+
+/// A frame supplies eye-relative geometry, its lighting anchor and the
+/// displayed tick. The effective Quality must match the live renderer.
+pub fn draw(r: effects3d.Renderer, q: Quality, rig: Rig, words: [f32],
+            anchor: camera3d.Vec3, tick: u64) -> u64 needs { effects3d.GL } fails { effects3d.Error } {
+    if !rig.valid() || words.len() < geometry3d.HEADER {
+        fail effects3d.Error { message: "Invalid light, finish or camera" }
+    }
+    let .Some(key) = rig.key.place(anchor,tick,rig.swing) else {
+        fail effects3d.Error { message: "Cannot place the key light" }
+    }
+    let .Some(projector) = key.matrix_f32() else { fail effects3d.Error { message: "Invalid projector" } }
+    let .Some(fill) = rig.fill.place(anchor,tick,0) else {
+        fail effects3d.Error { message: "Cannot place the fill light" }
+    }
+    let eye = camera3d.vec(words[16].to_f64(),words[17].to_f64(),words[18].to_f64())
+    let control = [rig.exposure.to_f32()/100.0,if rig.film { 1.0f32 } else { 0.0 },
+                   if rig.smooth { 1.0f32 } else { 0.0 },rig.bloom.to_f32()/100.0]
+    let args = [
+        effects3d.Argument { name: "projector", value: .Matrix(projector) },
+        effects3d.Argument { name: "keyDelta", value: .Vector(offset(eye,key.eye(),rig.shadows)) },
+        effects3d.Argument { name: "fillDelta", value: .Vector(offset(eye,fill.eye(),false)) },
+        effects3d.Argument { name: "keyLight", value: .Vector(colour(rig.key.colour,rig.key.power.to_f32())) },
+        effects3d.Argument { name: "fillLight", value: .Vector(colour(rig.fill.colour,rig.fill.power.to_f32())) },
+        effects3d.Argument { name: "ground", value: .Vector(colour(rig.ground,1.0)) },
+        effects3d.Argument { name: "sky", value: .Vector(colour(rig.sky,rig.ambient.to_f32()/100.0)) },
+        effects3d.Argument { name: "deck", value: .Vector(colour(rig.deck.colour,rig.deck.emission.to_f32()/100.0)) },
+        effects3d.Argument { name: "paint", value: .Vector(colour(rig.paint.colour,rig.paint.emission.to_f32()/100.0)) },
+        effects3d.Argument { name: "deckMap", value: .Vector(map(rig.deck)) },
+        effects3d.Argument { name: "paintMap", value: .Vector(map(rig.paint)) },
+        effects3d.Argument { name: "control", value: .Vector(control) }
+    ]
+    let geometry = effects3d.Geometry.Stream(words)
+    if q == .Direct {
+        return r.draw([effects3d.Batch { geometry, arguments: args }])?
+    }
+    let depth = effects3d.Batch { geometry, arguments: args[..2] }
+    let lit = effects3d.Batch { geometry, arguments: args[..11] }
+    // One clipped triangle covers the whole viewport without a diagonal seam.
+    let tri = [0.0f32;62]
+    tri[32] = -1.0
+    tri[33] = -1.0
+    tri[42] = 3.0
+    tri[43] = -1.0
+    tri[52] = -1.0
+    tri[53] = 3.0
+    let screen = effects3d.Geometry.Stream(tri)
+    let display = effects3d.Batch { geometry: screen, arguments: args[11..] }
+    if q == .High { return r.draw([depth,lit,effects3d.Batch { geometry: screen },display])? }
+    r.draw([depth,lit,display])?
+}

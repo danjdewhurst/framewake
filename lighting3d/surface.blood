@@ -1,0 +1,174 @@
+namespace lighting3d
+
+// The eye-relative stream uses tag 1 for a sky triangle, 2 for emissive
+// art, 3 for the editable deck and 4 for paint. Adding 8 keeps the object
+// visible but removes it from the shadow pass. Normals point outwards.
+const SHADOW_VERTEX: str = r#"in vec3 point;
+in float tag;
+uniform vec4 keyDelta;
+uniform mat4 projector;
+void main() {
+    gl_Position = (tag == 1.0 || tag >= 8.0)
+        ? vec4(2.0, 2.0, 2.0, 1.0)
+        : projector * vec4(point + keyDelta.xyz, 1.0);
+}"#
+
+const SHADOW_FRAGMENT: str = "out vec4 pixel; void main() { pixel = vec4(1.0); }"
+
+const LIT_VERTEX: str = r#"in vec3 position;
+in vec3 normal;
+in vec3 colour;
+in float material;
+uniform mat4 uVP;
+uniform vec4 uData[4];
+uniform mat4 projector;
+uniform vec4 keyDelta;
+out vec3 ray;
+out vec3 axis;
+out vec3 albedo;
+out vec3 world;
+out vec4 projected;
+flat out int surface;
+void main() {
+    surface = int(material) & 7;
+    albedo = colour;
+    axis = normal;
+    world = position + uData[0].xyz;
+    projected = projector * vec4(position + keyDelta.xyz, 1.0);
+    if (surface == 1) {
+        vec3 right = uData[3].xyz;
+        vec3 forward = uData[2].xyz;
+        ray = forward + (right * position.x * uData[3].w +
+              cross(right,forward) * position.y) / uData[2].w;
+        gl_Position = vec4(position.xy, 0.99999, 1.0);
+    } else {
+        ray = position;
+        gl_Position = uVP * vec4(position, 1.0);
+    }
+}"#
+
+// The HDR pass stores x/(1+x) in RGBA8. Alpha stays opaque across
+// devices. The display transform happens once after bloom and edge AA.
+const TRANSFER: str = r#"vec3 displayRGB(vec3 x, vec4 control) {
+    x *= control.x;
+    vec3 linearRGB = control.y > 0.5 ? (vec3(1.0) - exp(-x)) : x / (1.0+x);
+    return mix(12.92*linearRGB, 1.055*pow(linearRGB,vec3(1.0/2.4))-0.055,
+               step(vec3(0.0031308),linearRGB));
+}
+"#
+
+const SURFACE: str = r#"in vec3 ray;
+in vec3 axis;
+in vec3 albedo;
+in vec3 world;
+in vec4 projected;
+flat in int surface;
+uniform vec4 keyDelta;
+uniform vec4 fillDelta;
+uniform vec4 keyLight;
+uniform vec4 fillLight;
+uniform vec4 ground;
+uniform vec4 sky;
+uniform vec4 deck;
+uniform vec4 paint;
+uniform vec4 deckMap;
+uniform vec4 paintMap;
+uniform sampler2D firstNormal;
+uniform sampler2D secondNormal;
+#ifdef SHADOW
+uniform sampler2D shadowMap;
+#else
+uniform vec4 control;
+#endif
+out vec4 pixel;
+
+vec3 unitOrUp(vec3 v) {
+    float d = dot(v,v);
+    return d > 1e-10 ? v*inversesqrt(d) : vec3(0.0,1.0,0.0);
+}
+vec3 environment(vec3 direction) {
+    return mix(ground.rgb,sky.rgb,smoothstep(-0.8,0.8,direction.y));
+}
+// Stable planar coordinates for each face. bitangent = N cross T.
+vec3 mapped(vec3 n, float selection, float strength) {
+    if (selection < 0.5 || strength == 0.0) return n;
+    vec3 t = normalize(cross(abs(n.y) < 0.95 ? vec3(0,1,0) : vec3(0,0,1), n));
+    vec3 b = cross(n,t);
+    vec2 uv = fract(vec2(dot(t,world),dot(b,world)) * 0.5);
+    vec3 sampleN = selection < 1.5 ? textureLod(firstNormal,uv,0.0).xyz
+                                   : textureLod(secondNormal,uv,0.0).xyz;
+    vec3 d = sampleN * 2.0 - 1.0;
+    return unitOrUp(n*max(d.z,0.01) + (d.x*t+d.y*b)*strength);
+}
+// GGX, Schlick Fresnel and correlated Smith visibility. Positions and
+// light distances are in metres. Reject a back-facing light before the BRDF.
+vec3 illuminate(vec3 base, vec3 n, vec3 v, vec3 delta, vec4 lamp, float metal, float rough) {
+    vec3 l = unitOrUp(delta);
+    float nl = max(dot(n,l),0.0);
+    if (nl <= 0.0 || lamp.w == 0.0) return vec3(0.0);
+    vec3 h = unitOrUp(l+v);
+    float nv = max(dot(n,v),0.001);
+    float nh = clamp(dot(n,h),0.0,1.0);
+    float lh = clamp(dot(l,h),0.0,1.0);
+    float a = rough*rough;
+    float a2 = a*a;
+    float q = nh*nh*(a2-1.0)+1.0;
+    float d = a2 / (3.14159265 * q*q);
+    float visibility = 0.5 / (nl*sqrt(nv*nv*(1.0-a2)+a2) + nv*sqrt(nl*nl*(1.0-a2)+a2));
+    vec3 f0 = mix(vec3(0.04),base,metal);
+    vec3 f = f0 + (1.0-f0)*pow(1.0-lh,5.0);
+    vec3 response = (1.0-f)*base*((1.0-metal)/3.14159265) + f*(d*visibility);
+    return response * lamp.rgb * (nl*lamp.w/max(dot(delta,delta),0.25));
+}
+float visibility(vec3 n, vec3 delta) {
+    if (projected.w <= 0.0) return 0.0;
+    vec3 p = projected.xyz/projected.w;
+    if (abs(p.z) >= 1.0) return 0.0;
+    float cone = 1.0-smoothstep(0.56,0.96,dot(p.xy,p.xy));
+#ifdef SHADOW
+    if (cone == 0.0 || keyDelta.w < 0.5) return cone;
+    vec3 uv = p*0.5+0.5;
+    float bias = 0.00013 + 0.00065*(1.0-clamp(dot(n,unitOrUp(delta)),0.0,1.0));
+    vec2 stepUV = 1.0/vec2(textureSize(shadowMap,0));
+    float lit = 0.0;
+    for (int y=-1; y<=1; y++) for (int x=-1; x<=1; x++) {
+        float z = textureLod(shadowMap,uv.xy+vec2(float(x),float(y))*stepUV,0.0).r;
+        lit += step(uv.z-bias,z);
+    }
+    cone *= lit/9.0;
+#endif
+    return cone;
+}
+void main() {
+    vec3 v = unitOrUp(-ray);
+    vec3 result;
+    if (surface == 1) {
+        result = mix(ground.rgb,sky.rgb,smoothstep(-0.35,0.4,-v.y));
+        result += 0.15 * exp(-abs(v.y)*12.0);
+    } else {
+        vec4 tint = surface == 3 ? deck : paint;
+        vec4 map = surface == 3 ? deckMap : paintMap;
+        if (surface != 3 && surface != 4) {
+            tint = vec4(albedo, surface == 2 ? 3.8 : 0.0);
+            map = vec4(0.05,0.65,0.0,0.0);
+        }
+        vec3 base = clamp(tint.rgb,0.0,1.0);
+        vec3 geometric = unitOrUp(axis);
+        vec3 n = mapped(geometric,map.z,map.w);
+        vec3 spot = -keyDelta.xyz-ray;
+        vec3 fill = -fillDelta.xyz-ray;
+        float metal = map.x;
+        float rough = map.y;
+        vec3 diffuse = base*(1.0-metal)*environment(n);
+        vec3 reflection = environment(reflect(-v,n));
+        vec3 specular = mix(vec3(0.04),base,metal)*mix(reflection,environment(n),rough);
+        result = base*tint.w + (diffuse+specular)*sky.w;
+        result += illuminate(base,n,v,spot,keyLight,metal,rough) * visibility(geometric,spot);
+        result += illuminate(base,n,v,fill,fillLight,metal,rough);
+    }
+#ifdef SHADOW
+    pixel = vec4(result/(1.0+result),1.0);
+#else
+    pixel = vec4(displayRGB(result,control),1.0);
+#endif
+}"#
