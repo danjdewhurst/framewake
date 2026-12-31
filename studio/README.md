@@ -30,6 +30,10 @@ The editor build also compiles the [field cause reader](../docs/causes.md)
 into a separate Wasm module inside the HTML. Studio loads it on first use.
 Standalone Crossing exports omit it.
 
+Build [Studio Lighting](../lighting3d/README.md) separately to edit the
+materials, lamps, shadows and post-processing of two recorded 3D games.
+The 2D player and project editor keep their existing graphics requirements.
+
 ```sh
 blood build wake.main --release -o target/wake
 target/wake demo > target/harbour.json
