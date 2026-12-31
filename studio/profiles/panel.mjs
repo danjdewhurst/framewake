@@ -48,7 +48,7 @@ function setupProfiles(player, beginOpen) {
     function showFirst(p) {
         // Remember the choice per preset while its level set is unchecked.
         // Only included games belong in the saved project, in play order.
-        if (!preferred.has(p)) preferred.set(p, p.assets[0])
+        if (p.assets.length && !preferred.has(p)) preferred.set(p, p.assets[0])
         first.value = p.assets[0] ?? ""
         first.disabled = p.assets.length < 2
     }

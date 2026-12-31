@@ -48,16 +48,25 @@ def first_game(page, click, original, small):
     expect(first).to_have_value("crossing")
     crossing.uncheck()
     expect(first).to_have_value("mote")
+    crossing.check()
+    expect(first).to_have_value("crossing")
+    project = download(page, click, "profileSave", "project.json")
+    assert json.loads(project)["presets"][2]["assets"] == ["crossing", "mote"]
+
+    # A copy made with no level sets has no preference until the first check.
+    crossing.uncheck()
     mote.uncheck()
     expect(first).to_have_value("")
     expect(first).to_be_disabled()
     click("profileSave")
     expect(page.locator("#profileStatus")).to_contain_text("Select at least one asset set")
+    click("profileCopy")
     mote.check()
     crossing.check()
-    expect(first).to_have_value("crossing")
-    project = download(page, click, "profileSave", "project.json")
-    assert json.loads(project)["presets"][2]["assets"] == ["crossing", "mote"]
+    expect(first).to_have_value("mote")
+    mote.uncheck()
+    mote.check()
+    expect(first).to_have_value("mote")
     attach(page, click, "profileLoad", "project.json", project)
     expect(page.locator("#profileName")).to_have_value("check")
     expect(first).to_have_value("mote")
