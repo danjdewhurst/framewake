@@ -300,6 +300,16 @@ def playback(page):
         upload(page,original,"one.fwrn")
         expect(loc("#health")).to_have_text("90")
         assert download(page) == original
+        # A different branch from the same original needs its own take number.
+        seek(page,96)
+        loc("#signal").select_option("0")
+        loc("#cue").click()
+        expect(loc("#context")).to_have_text("Take 3")
+        expect(loc("#difference")).to_have_text("First change at boundary 96")
+        with page.expect_download() as saved:
+            loc("#save").click()
+        assert saved.value.suggested_filename == "tern-3.fwrn"
+        assert json.loads(download(page,"#export"))["take"] == 3
 
 
 def discard(page):

@@ -475,7 +475,7 @@ async function startAnimation() {
         takes.splice(0,takes.length,next)
         original=true
         index=0
-        serial=next.project.take
+        serial=Math.max(serial,next.project.take)
         pending++
         note()
         switchView(-1,position)
@@ -509,9 +509,7 @@ async function startAnimation() {
     byId("reset").onclick=()=>{
         pause()
         if(confirm("Discard all edits and return to the original take?")) {
-            const last=serial
             replace(takes[0], originalAt)
-            serial=last
         }
     }
     byId("back").onclick=()=>history(index-1)

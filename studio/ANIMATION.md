@@ -96,12 +96,14 @@ the original locks its controls until you return to Trial.
 
 ## Save and inspect
 
-**Save take** downloads a [recording](../docs/recordings.md) with its
+**Save take** downloads a [recording](../docs/game-runs.md#fwrn-version-1) with its
 source project, inputs, typed observations and marker events. **Export
 JSON** downloads editable source. Both save the selected sequence,
 including when you preview a clip alone. **Open** accepts either format.
 Opening a take makes it the new original. It does not import undo history.
-Use different names for downloads from independent projects.
+New edits use the next take number above all opened and created takes
+in this tab. Numbering starts again on page reload. Use different names
+for downloads from independent sessions.
 
 Each take has its own recording header. Tern is born at boundary zero
 with the same identity in every take. For the removed Hit,
@@ -161,7 +163,9 @@ interpolate back to the first key. Sprites step between cells.
 
 Call `player.skin()` once per pose. A [vertex](../pose2d/skin.blood)
 has an unposed position, two bone indices and a weight for the second
-bone in thousandths. The first bone gets the remainder. The two scarf
+bone in thousandths. The first bone gets the remainder. Fractional
+pixels round towards the influence with the lower bone index so shared
+vertices agree even if the influence order differs. The two scarf
 bones share the centre column equally. The browser draws eight textured
 triangles using the recorded positions.
 
