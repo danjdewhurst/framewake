@@ -134,7 +134,7 @@ blood build rebuild.main --release -o "$out/rebuild"
 | Motion | 13 | Follower at 16 | 8 | 9 | 20 |
 | Crossing | 30 | Follower at 33 | 177 | 178 | 341 |
 
-#[Before · commands](cli-before.png) · [After · commands](cli-after.png) ·
+[Before · commands](cli-before.png) · [After · commands](cli-after.png) ·
 [After · selected fields from the paired replies](cli-after-paired.png)
 
 ## What the paired process checks
