@@ -53,9 +53,11 @@ control has focus. Arrow keys step outside inputs and selectors.
 Select **Attack** to preview only that clip. Choose **Rig** to see
 the parent links and the ten weighted vertices of the scarf. The gold
 joint is the selected bone. In this view the tick number is local.
-**Back to sequence** restores the sequence cursor. If you switch to
-**Original** or undo creation of a trial-only clip, Studio also returns
-to this cursor.
+**Back to sequence** restores the sequence cursor. Switching takes keeps
+the local tick when it exists in both clips. If the other clip ends
+earlier, Studio stops at its last tick. When you preview a clip that
+exists only in Trial, choosing **Original** or undoing the clip’s creation
+takes you back to the sequence cursor.
 
 ![Attack pose, joint hierarchy, keys and marker at tick 8](../docs/animation-rig-after.png)
 

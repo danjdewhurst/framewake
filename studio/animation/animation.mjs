@@ -211,7 +211,7 @@ async function startAnimation() {
     const packPoints = new ResizeObserver(([{contentRect}])=>{
         const point = tracks.querySelector(".point")
         if (!point) return
-        const spacing = point.offsetWidth + 2
+        const spacing = point.offsetWidth + 1
         for (const rail of tracks.querySelectorAll(".rail")) {
             const next = []
             for (const key of rail.querySelectorAll(".point")) {

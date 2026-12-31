@@ -91,6 +91,12 @@ def point_pair(page, first, second, touch):
 
 def adjacent_keys(page):
     loc = page.locator
+    # The demo cues fit side by side on desktop. Shrinking the existing
+    # timeline must repack them without switching clips or reloading.
+    point_pair(page, ("Attack",34), ("Hit",41), False)
+    page.set_viewport_size({"width":320, "height":568})
+    point_pair(page, ("Attack",34), ("Hit",41), True)
+    page.set_viewport_size({"width":1440, "height":960})
     loc("#clips button").first.click()
     loc("#edit-settings").click()
     loc("#options input").last.fill("180")
@@ -310,6 +316,10 @@ def author(page):
     options.locator("input").last.fill("-90")
     loc("#apply").click()
     expect(loc("#editor")).not_to_be_visible()
+    for side in ["#original","#trial"]:
+        loc(side).click()
+        expect(loc("#timelineTitle")).to_have_text("Attack")
+        expect(loc("#at")).to_have_value("8")
     loc("#edit-sprites").click()
     options.locator("select").select_option("1")
     loc("#apply").click()
