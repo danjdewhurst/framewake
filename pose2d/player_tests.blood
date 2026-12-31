@@ -80,6 +80,12 @@ test "a shared vertex follows the bind pose and both animated influences" {
     assert skin.joints().len() == 3 && skin.joints()[2].at == Point { x: 15, y: 27 }
     assert skin.vertex(v) == .Some(Point { x: 30, y: 12 })
     assert skin.vertex(Vertex { weight: 1000, ..v }) == .Some(skin.joints()[2].at)
+    // Reversing the same influences must not split a shared edge.
+    for w in [0u32,1,333,500,999,1000] {
+        let a = Vertex { x: 36, weight: w, ..v }
+        let b = Vertex { first: 1, second: 0, weight: 1000-w, ..a }
+        assert skin.vertex(a) == skin.vertex(b)
+    }
     assert skin.vertex(Vertex { weight: 1001, ..v }) is .None
     assert skin.vertex(Vertex { second: 3, ..v }) is .None
     assert skin.vertex(Vertex { x: std.i32.MIN, ..v }) is .None

@@ -73,7 +73,11 @@ priv fn Skin.influence(s: Skin, index: u64, v: Vertex) -> Point {
 pub fn Skin.vertex(s: Skin, v: Vertex) -> Option<Point> {
     if !offset(v.x,v.y) || v.first.to_u64() >= s.size || v.second.to_u64() >= s.size ||
        v.weight > 1000 { return .None }
-    let a = s.influence(v.first.to_u64(),v)
-    let b = s.influence(v.second.to_u64(),v)
-    .Some(Point { x: mix(a.x,b.x,v.weight,1000), y: mix(a.y,b.y,v.weight,1000) })
+    // Integer interpolation rounds towards its first point. Give a shared
+    // vertex the same result on both sides of a seam regardless of order.
+    let (first,second,weight) = if v.first <= v.second { (v.first,v.second,v.weight) }
+        else { (v.second,v.first,1000-v.weight) }
+    let a = s.influence(first.to_u64(),v)
+    let b = s.influence(second.to_u64(),v)
+    .Some(Point { x: mix(a.x,b.x,weight,1000), y: mix(a.y,b.y,weight,1000) })
 }
