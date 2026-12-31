@@ -431,8 +431,8 @@ def main(tool, probe, folder):
     alternate = folder / "combined.glb"
     dest = folder / "combined.fws"
     alternate.write_bytes(encode(mapped, binary))
-    report = run(tool, "build", alternate, dest)["scene"]
-    match(mapped, binary, report, run(probe, dest), read_pack(dest.read_bytes(), mapped, binary, True, True))
+    combined_report = run(tool, "build", alternate, dest)["scene"]
+    match(mapped, binary, combined_report, run(probe, dest), read_pack(dest.read_bytes(), mapped, binary, True, True))
     reverse = permute(doc)
     alternate = folder / "reordered.glb"
     alternate.write_bytes(encode(reverse, binary))
