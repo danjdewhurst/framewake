@@ -209,12 +209,14 @@ class Browser:
         self.upload("open", native, "Verified every boundary from 0 to 153")
         self.page.evaluate("for (let i = 0; i < 51; i++) frame(50)")
         assert self.text("position") == "153 / 153 ticks"
-        self.pixels(png)
         self.shot("replay")
+        screen = "document.querySelector('canvas').toDataURL()"
+        before = self.page.evaluate(screen)
         self.page.evaluate("""dispatchEvent(new Event('blur'))
             frame()
             dispatchEvent(new Event('focus'))
             frame()""")
+        assert self.page.evaluate(screen) == before
         self.pixels(png)
         compare("Chrome replay", self.download("save", "again.fwrn").read_bytes(), native.read_bytes())
         self.click(300, 365)
