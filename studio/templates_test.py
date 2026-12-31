@@ -180,6 +180,23 @@ def exercise(page, touch):
     click("#lvReset")
     assert download(page) == updated
     layout(page)
+    click("#lvBack")
+    expect(loc("#levelDesk")).to_be_hidden()
+    # A new tab has no level editor and no cached catalogue yet.
+    other = page.context.new_page()
+    errors = []
+    try:
+        open_studio(other, errors)
+        for screen in (page, other):
+            upload(screen, take, "#open", "gate.fwrn")
+            expect(screen.locator("#lvReplay")).to_be_visible()
+            screen.locator("#lvSeek").press("End")
+            assert screen.locator("#lvReplayFrame").evaluate("c => c.toDataURL()") == pixels
+            screen.locator("#lvReplayClose").click()
+            expect(screen.locator("#levelDesk")).to_be_hidden()
+        assert not errors, errors
+    finally:
+        other.close()
 
 
 if __name__ == "__main__":

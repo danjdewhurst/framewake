@@ -58,7 +58,7 @@ function levelTakes({get, engine, beginOpen, warn, tell}) {
         take?.close()
         take = image = undefined
     }
-    dialog.onclose = release
+    dialog.onclose = () => { if (!dialog.open) release() }
     on("lvSaveTake", () => {
         try {
             download(get().recording(), "application/octet-stream", "playtest-" + get().state.status.tick + ".fwrn")
@@ -69,6 +69,27 @@ function levelTakes({get, engine, beginOpen, warn, tell}) {
         file.value = ""
         file.click()
     })
+    function open(bytes) {
+        if (dialog.open) return
+        release()
+        try {
+            take = engine().replay(bytes)
+            // Main Open can be used before the first visit to Scene
+            // builder. Read the engine's dimensions without installing a draft.
+            const sample = get() ? null : engine().example()
+            const {width, height} = (get() ?? sample).catalogue
+            sample?.close()
+            frame.width = width
+            frame.height = height
+            image = context.createImageData(width, height)
+            if (!seek(0)) return release()
+            el("lvNotice").hidden = true
+            dialog.showModal()
+        } catch (error) {
+            release()
+            throw error
+        }
+    }
     file.onchange = async () => {
         const data = file.files[0]
         if (!data) return
@@ -77,16 +98,9 @@ function levelTakes({get, engine, beginOpen, warn, tell}) {
             if (data.size > LEVEL_FILE_LIMIT) throw new Error("Choose a playtest up to 1 MiB.")
             const bytes = new Uint8Array(await data.arrayBuffer())
             if (!current() || !desk.open || dialog.open) return
-            take = engine().replay(bytes)
-            const {width, height} = get().catalogue
-            frame.width = width
-            frame.height = height
-            image = context.createImageData(width, height)
-            if (!seek(0)) return release()
-            el("lvNotice").hidden = true
-            dialog.showModal()
+            open(bytes)
         } catch (error) {
-            if (current()) { release(); warn(error) }
+            if (current()) warn(error)
         }
     }
     function render() {
@@ -97,5 +111,5 @@ function levelTakes({get, engine, beginOpen, warn, tell}) {
             status.mode === "Playing" ? "Pause within 3,600 ticks to save." :
             "Start a new run. Save within 3,600 ticks, before trying live changes."
     }
-    return {render}
+    return {render, open}
 }

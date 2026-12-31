@@ -365,13 +365,14 @@ function setupLevels(player, beginOpen, projectsEngine) {
             if (candidate !== editor) candidate.close()
         }
     }
-    async function show(data) {
+    async function show(data, playtest = false) {
         if (player.live) return
         const current = beginOpen()
         player.pause()
         try {
             engine = (await projectsEngine()).levels
             if (!current() || player.live || document.querySelector("dialog[open]")) return
+            if (playtest) return takes.open(data)
             const candidate = data ? engine.open(data) : null
             player.pause()
             previousTitle = document.title

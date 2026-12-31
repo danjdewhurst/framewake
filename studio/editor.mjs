@@ -261,6 +261,12 @@ async function startStudio() {
                 if (!current()) return
                 if (player.live) throw new Error("Finish the take before opening a file.")
                 if (el("clipDialog").open) throw new Error("Close the clip before opening a file.")
+                // The FWRN header only selects a reader. Scene playtests
+                // must still reproduce every observation before opening.
+                if (binary && /\.fwrn$/i.test(item.name) && data.length >= 12 &&
+                    new TextDecoder().decode(data.subarray(0,4)) === "FWRN" &&
+                    new DataView(data.buffer, data.byteOffset).getUint32(8,true) === 6)
+                    return await levels(data, true)
                 if (binary) return await gameProjects(data)
                 if (!asTrial) {
                     // Names can change when downloading a second copy. Use

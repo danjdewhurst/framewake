@@ -65,7 +65,7 @@ Names, X, Y, adjustable width and height, and gate locks can be inherited. Movin
 
 Use **Save playtest** while paused or after a win. A `.fwrn` file contains the resolved starting scene, each tick's movement input, position, crystal count, resets and win state. It supports up to 3,600 ticks (60 seconds). Play can continue past the limit. After a live transform or a longer run, start a new playtest to record again. A partial replay could give a different answer.
 
-**Open playtest** validates the complete file before showing a frame. It uses the stored scene, including its original object positions and gate states. Use the slider, **Previous tick**, **Next tick** or **Play**. The read-only viewer leaves the project, pending inspector edits and history alone. The revision label is the scene file's CRC32, with zero reserved. The recording has no gameplay event log. The player rebuilds the evidence under the same rules and checks all bytes.
+Use Studio’s **Open** button or **Open playtest** in Scene builder. Both check the complete file before showing a frame. It uses the stored scene, including its original object positions and gate states. Use the slider, **Previous tick**, **Next tick** or **Play**. The read-only viewer leaves the project, pending inspector edits and history alone. The revision label is the scene file's CRC32, with zero reserved. The recording has no gameplay event log. Before writing a file, Studio replays the input and compares all five fields with live observations after every tick. The reader rebuilds the evidence under the same rules and checks all bytes.
 
 ![After — previous win above the current locked door](../docs/studio-doors-replay-after.png)
 
