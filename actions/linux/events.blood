@@ -1,0 +1,166 @@
+namespace bayplay
+
+// SDL2 on little-endian Linux x86-64. The desktop host owns SDL and the
+// logical renderer. This adapter owns only open controllers and drains
+// that same event queue instead of separately polling for keys.
+priv extern service Controllers {
+    @indirect fn open(f: u64, index: i32) -> u64;
+    @indirect fn joystick(f: u64, controller: u64) -> u64;
+    @indirect fn instance(f: u64, joystick: u64) -> i32;
+}
+
+@derive(Copy)
+priv struct Pad { handle: u64 = 0, id: i32 = -1 }
+
+@derive(Copy)
+priv struct Finger { device: u64, id: u64 }
+
+priv struct Devices {
+    poll: u64, open: u64, joystick: u64, instance: u64, close: u64
+    pads: Vec<Pad> = Vec.filled<Pad>(actionmap.SLOTS, Pad {})
+    fingers: [Option<Finger>; 8] = [.None; 8]
+}
+
+priv fn devices(lib: u64) -> Option<Devices> needs { desktop.SDL } {
+    let d = Devices {
+        poll: desktop.SDL.symbol(lib, c"SDL_PollEvent")
+        open: desktop.SDL.symbol(lib, c"SDL_GameControllerOpen")
+        joystick: desktop.SDL.symbol(lib, c"SDL_GameControllerGetJoystick")
+        instance: desktop.SDL.symbol(lib, c"SDL_JoystickInstanceID")
+        close: desktop.SDL.symbol(lib, c"SDL_GameControllerClose")
+    }
+    let init = desktop.SDL.symbol(lib, c"SDL_InitSubSystem")
+    if d.poll == 0 || init == 0 || d.open == 0 || d.joystick == 0 || d.instance == 0 || d.close == 0 {
+        return .None
+    }
+    // SDL queues DEVICEADDED for each existing mapped controller at init.
+    // A missing controller backend still permits keyboard and pointer play.
+    let _ = desktop.SDL.init(init, 0x2000)
+    .Some(move d)
+}
+
+priv fn close_pads(d: Devices) needs { desktop.SDL } {
+    for pad in d.pads { if pad.handle != 0 { desktop.SDL.destroy(d.close, pad.handle) } }
+}
+
+priv fn find_pad(d: Devices, id: i32) -> Option<u64> {
+    for i in 0u64..d.pads.len() { if d.pads[i].id == id { return .Some(i) } }
+    .None
+}
+
+priv fn add(mut d: Devices, mut p: bay.Session, index: i32) needs { desktop.SDL, Controllers } {
+    let .Some(i) = find_pad(d, -1) else { return }
+    let handle = Controllers.open(d.open, index)
+    if handle == 0 { return }
+    let stick = Controllers.joystick(d.joystick, handle)
+    let id = if stick == 0 { -1 } else { Controllers.instance(d.instance, stick) }
+    if id < 0 || find_pad(d, id) is .Some(_) {
+        desktop.SDL.destroy(d.close, handle)
+        return
+    }
+    d.pads[i] = Pad { handle, id }
+    p.hotplug(i, true)
+}
+
+priv fn pad_button(button: u8) -> i32 {
+    // SDL face buttons, Start, shoulders, d-pad -> standard Gamepad indices.
+    match button {
+        0 | 1 | 2 | 3 => button.to_i32()
+        6 => 9, 9 => 4, 10 => 5
+        11 | 12 | 13 | 14 => button.to_i32()+1
+        _ => -1
+    }
+}
+
+priv fn normalized(value: i16) -> i32 {
+    let v = value.to_i32()
+    if v < 0 { (v*1000-16384)/32768 } else { (v*1000+16383)/32767 }
+}
+
+priv fn controller(mut d: Devices, mut p: bay.Session, e: desktop.Event) needs { desktop.SDL, Controllers } {
+    // which at byte 8 is a device index only for ADD. REMOVE, button
+    // and axis events carry instance IDs. Never route by a recycled index.
+    let id = e.window.to_i32()
+    if id < 0 { return }
+    if e.kind == 0x653 { add(mut d, mut p, id); return }
+    let .Some(i) = find_pad(d, id) else { return }
+    match e.kind {
+        0x654 | 0x655 => {
+            p.hotplug(i, false)
+            if e.kind == 0x654 {
+                desktop.SDL.destroy(d.close, d.pads[i].handle)
+                d.pads[i] = Pad {}
+            } else { p.hotplug(i, true) }
+        }
+        0x650 => p.axis(i, e.state.to_i32(), normalized(e.scan.to_i16()))
+        0x651 | 0x652 => {
+            let code = pad_button(e.state)
+            if code >= 0 { p.button(.Pad, i, code, e.kind == 0x651) }
+        }
+        _ => {}
+    }
+}
+
+// Read the overlapping mouse/touch fields from desktop.Event's 56-byte
+// SDL_Event. SDL_RenderSetLogicalSize already adjusted the coordinates.
+priv fn word12(e: desktop.Event) -> u32 {
+    e.state.to_u32() | (e.repeated.to_u32() << 8) | (e.padding.to_u32() << 16)
+}
+
+priv fn word24(e: desktop.Event) -> u32 {
+    e.modifiers.to_u32() | (e.unused.to_u32() << 16)
+}
+
+priv fn mouse(mut p: bay.Session, e: desktop.Event) {
+    if word12(e) == std.u32.MAX { return } // SDL_TOUCH_MOUSEID
+    if e.kind != 0x400 && e.scan.to_u8() != 1 { return }
+    let phase: bay.Contact = match e.kind { 0x400 => .Move, 0x401 => .Down, _ => .Up }
+    p.contact(.Pointer, 0, phase, e.symbol, word24(e).to_i32())
+}
+
+priv fn coordinate(bits: u32, extent: i32) -> i32 {
+    let f = std.f32.from_bits(bits)
+    if !f.is_finite() || f < 0.0 || f > 1.0 { return -1 }
+    std.num.min(extent-1, (f*extent.to_f32()).to_i32())
+}
+
+priv fn touch(mut d: Devices, mut p: bay.Session, e: desktop.Event) {
+    let device = e.window.to_u64() | (word12(e).to_u64() << 32)
+    if device == std.u64.MAX { return } // SDL_MOUSE_TOUCHID
+    let id = e.scan.to_u32().to_u64() | (e.symbol.to_u32().to_u64() << 32)
+    let contact = Finger { device, id }
+    let x = coordinate(word24(e), bay.WIDTH)
+    let y = coordinate(e.extra, bay.HEIGHT)
+    let free = actionmap.SLOTS
+    for i in 0u64..actionmap.SLOTS {
+        if d.fingers[i] is .Some(current) {
+            if current.device != device || current.id != id { continue }
+            if e.kind == 0x701 { d.fingers[i] = .None; p.contact(.Touch, i, .Up, x, y) }
+            if e.kind == 0x702 { p.contact(.Touch, i, .Move, x, y) }
+            return
+        }
+        if free == actionmap.SLOTS { free = i }
+    }
+    if e.kind != 0x700 || free == actionmap.SLOTS { return }
+    d.fingers[free] = .Some(contact)
+    p.contact(.Touch, free, .Down, x, y)
+}
+
+priv fn drain(mut d: Devices, mut p: bay.Session) -> bool needs { desktop.SDL, Controllers } {
+    let e = desktop.Event {}
+    while desktop.SDL.event(d.poll, mut e) != 0 {
+        match e.kind {
+            0x400 | 0x401 | 0x402 => mouse(mut p, e)
+            0x700 | 0x701 | 0x702 => touch(mut d, mut p, e)
+            0x650 | 0x651 | 0x652 | 0x653 | 0x654 | 0x655 => controller(mut d, mut p, e)
+            _ => match e.edge(true) {
+                514 => return false
+                513 => { d.fingers = [.None; 8]; p.focus(false) }
+                512 => p.focus(true)
+                0 | 515 => {}
+                scan => p.button(.Key, 0, std.i32.abs(scan), scan > 0)
+            }
+        }
+    }
+    true
+}

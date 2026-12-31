@@ -14,7 +14,7 @@ Workspace {
         "assetindex", "assettool",
         "scaffold/builder", "author", "webexport", "live", "rebuild",
         "inspection", "inspector", "inspector/cli",
-        "actions/map", "actions/bay",
+        "actions/map", "actions/bay", "actions/linux",
         "studio/session", "studio/levels", "studio/projects"
     ]
 }

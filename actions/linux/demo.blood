@@ -1,0 +1,59 @@
+namespace bayplay
+
+// A bounded SDL regression. Attach a virtual controller, then feed its
+// instance ID and synthetic contacts through the actual SDL event queue.
+// Only --smoke without --open attaches a device.
+priv extern service Virtual {
+    @indirect fn attach(f: u64, kind: i32, axes: i32, buttons: i32, hats: i32) -> i32;
+    @indirect fn index(f: u64, device: i32) -> i32;
+}
+
+@derive(Copy)
+priv struct Demo { push: u64, detach: u64, index: i32, id: u32 }
+
+priv fn attach(lib: u64) -> Option<Demo> needs { desktop.SDL, Virtual } {
+    let create = desktop.SDL.symbol(lib, c"SDL_JoystickAttachVirtual")
+    let detach = desktop.SDL.symbol(lib, c"SDL_JoystickDetachVirtual")
+    let instance = desktop.SDL.symbol(lib, c"SDL_JoystickGetDeviceInstanceID")
+    let push = desktop.SDL.symbol(lib, c"SDL_PushEvent")
+    if create == 0 || detach == 0 || instance == 0 || push == 0 { return .None }
+    let index = Virtual.attach(create, 1, 6, 15, 0)
+    if index < 0 { return .None }
+    let id = Virtual.index(instance, index)
+    if id < 0 { let _ = Virtual.index(detach, index); return .None }
+    .Some(Demo { push, detach, index, id: id.to_u32() })
+}
+
+priv fn send(d: Demo, event: desktop.Event) -> bool needs { desktop.SDL } {
+    let e = event
+    desktop.SDL.event(d.push, mut e) == 1
+}
+
+priv fn finger(d: Demo, id: i32, x: i32, down: bool) -> bool needs { desktop.SDL } {
+    let u = (x.to_f32()/bay.WIDTH.to_f32()).to_bits()
+    let v = (300.0f32/bay.HEIGHT.to_f32()).to_bits()
+    send(d, desktop.Event {
+        kind: if down { 0x700 } else { 0x701 }, window: 12, scan: id,
+        modifiers: u.to_u16(), unused: (u >> 16).to_u16(), extra: v
+    })
+}
+
+priv fn script(d: Demo, tick: u64) -> bool needs { desktop.Host, desktop.SDL, Virtual } {
+    match tick {
+        0 => send(d, desktop.Event { kind: 0x650, window: d.id, scan: 18841 })
+        30 => desktop.Host.key(79) == 1
+        53 => {
+            let e = desktop.Event { kind: 0x401, scan: 1, symbol: 305, modifiers: 300 }
+            send(d, e) && send(d, desktop.Event { kind: 0x402, ..e })
+        }
+        54 => finger(d, 1, 160, true)
+        80 => finger(d, 1, 160, false)
+        106 => send(d, desktop.Event { kind: 0x651, window: d.id }) &&
+               send(d, desktop.Event { kind: 0x652, window: d.id })
+        107 => Virtual.index(d.detach, d.index) == 0 && desktop.Host.key(-79) == 1 &&
+               finger(d, 1, 100, true) && finger(d, 2, 230, true)
+        137 => finger(d, 1, 100, false)
+        152 => desktop.Host.key(44) == 1 && desktop.Host.key(-44) == 1
+        _ => true
+    }
+}
