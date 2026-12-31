@@ -170,14 +170,179 @@ pub fn Replay.can_record<I: Copy, S>(r: Replay<I, S>, tick: u64) -> bool
 pub fn jump_attempt(played: [Buttons], tick: u64, control: u64 -> Controller from { control }) -> Option<JumpAttempt>
 [fn] framewake.reduce_inputs
 pub fn reduce_inputs<I: Copy + Eq>(source: [I], neutral: I, budget: u64, reproduces: [I] -> Option<bool>) -> InputReduction<I> fails { ReductionError }
+[enum] sound.Bus
+pub enum Bus
+namespace sound;
+@derive(Copy, Eq)
+pub enum Bus { Voice, Effects }
+[struct] sound.BusMix
+pub struct BusMix
+namespace sound;
+pub struct BusMix {
+    priv stream: Stream
+    priv clips: Vec<Vec<i16>>
+    priv original: Vec<Start>
+    priv trial: Option<Vec<Start>> = .None
+    priv scratch: Vec<Lanes>
+    priv volumes: Volumes
+    priv buses: Channels
+    priv listener: Point = Point { x: 0, y: 0 }
+    priv stats: Levels = Levels {}
+    priv starved: bool = false
+    priv paused: bool = false
+}
+[fn] sound.BusMix.adjust
+pub fn BusMix.adjust(mut m: BusMix, settings: Volumes, fade: u64) -> bool
+[fn] sound.BusMix.branch
+pub fn BusMix.branch(mut m: BusMix, future: [Start]) -> bool
+[fn] sound.BusMix.bytes
+pub fn BusMix.bytes(mut m: BusMix, r: Request, data: [u8]) -> bool
+[fn] sound.BusMix.cues
+pub fn BusMix.cues(m: BusMix) -> [Start]
+[fn] sound.BusMix.discard
+pub fn BusMix.discard(mut m: BusMix) -> bool
+[fn] sound.BusMix.fill
+pub fn BusMix.fill(mut m: BusMix, r: Request, samples: [i16]) -> bool
+[fn] sound.BusMix.levels
+pub fn BusMix.levels(m: BusMix) -> Levels
+[fn] sound.BusMix.listen
+pub fn BusMix.listen(mut m: BusMix, point: Point)
+[fn] sound.BusMix.new
+pub fn BusMix.new(track: Track, capacity: u64, move clips: Vec<Vec<i16>>, move starts: Vec<Start>, volumes: Volumes) -> Option<BusMix>
+[fn] sound.BusMix.pause
+pub fn BusMix.pause(mut m: BusMix, pause: bool)
+[fn] sound.BusMix.render
+pub fn BusMix.render(mut m: BusMix, mut output: [i16], connected: bool) -> bool
+[fn] sound.BusMix.request
+pub fn BusMix.request(m: BusMix, limit: u64) -> Option<Request>
+[fn] sound.BusMix.seek
+pub fn BusMix.seek(mut m: BusMix, frame: u64) -> bool
+[fn] sound.BusMix.trying
+pub fn BusMix.trying(m: BusMix) -> bool
+[fn] sound.BusMix.volumes
+pub fn BusMix.volumes(m: BusMix) -> Volumes
+[struct] sound.Emitter
+pub struct Emitter
+namespace sound;
+@derive(Copy, Eq)
+pub struct Emitter { pub at: Point, pub radius: u32 }
+[impl] sound.Eq_for_Bus
+impl Eq for sound.Bus
+[impl] sound.Eq_for_Emitter
+impl Eq for sound.Emitter
+[impl] sound.Eq_for_Levels
+impl Eq for sound.Levels
+[impl] sound.Eq_for_Loop
+impl Eq for sound.Loop
+[impl] sound.Eq_for_Point
+impl Eq for sound.Point
+[impl] sound.Eq_for_Request
+impl Eq for sound.Request
+[impl] sound.Eq_for_Start
+impl Eq for sound.Start
+[impl] sound.Eq_for_Strip
+impl Eq for sound.Strip
+[impl] sound.Eq_for_Track
+impl Eq for sound.Track
+[impl] sound.Eq_for_Volumes
+impl Eq for sound.Volumes
+[impl] sound.Json_for_Levels
+impl std.Json for sound.Levels
 [impl] sound.Json_for_Material
 impl std.Json for sound.Material
+[impl] sound.Json_for_Strip
+impl std.Json for sound.Strip
+[impl] sound.Json_for_Volumes
+impl std.Json for sound.Volumes
+[struct] sound.Levels
+pub struct Levels
+namespace sound;
+/// Totals since the last explicit seek. "starts" counts scheduled
+/// onsets, even when the output is muted or the device disappeared.
+/// Peaks measure the last returned block, after clipping.
+@derive(Copy, Eq, std.Json)
+pub struct Levels {
+    pub at: u64 = 0
+    pub queued: u64 = 0
+    pub starts: u64 = 0
+    pub missing: u64 = 0
+    pub underruns: u64 = 0
+    pub silent: u64 = 0
+    pub left: i32 = 0
+    pub right: i32 = 0
+}
+[struct] sound.Loop
+pub struct Loop
+namespace sound;
+@derive(Copy, Eq)
+pub struct Loop { pub first: u64, pub end: u64 }
+[const] sound.MAX_BLOCK
+pub const MAX_BLOCK: u64
+namespace sound;
+pub const MAX_BLOCK: u64 = 2048
+[const] sound.MAX_QUEUE
+pub const MAX_QUEUE: u64
+namespace sound;
+/// The host owns the file. The mixer keeps at most this many stereo frames.
+pub const MAX_QUEUE: u64 = 16384
+[const] sound.MAX_TIME
+pub const MAX_TIME: u64
+namespace sound;
+pub const MAX_TIME: u64 = 48000*60*60*24
 [enum] sound.Material
 pub enum Material
 namespace sound;
 /// Surface struck by an impact. Each has a body tone and a higher resonance.
 @derive(Copy, std.Json)
 pub enum Material { Wood, Stone, Metal, Glass }
+[struct] sound.Point
+pub struct Point
+namespace sound;
+@derive(Copy, Eq)
+pub struct Point { pub x: i32, pub y: i32 }
+[struct] sound.Request
+pub struct Request
+namespace sound;
+@derive(Copy, Eq)
+pub struct Request {
+    pub project: u64
+    pub asset: u64
+    pub revision: u64
+    pub epoch: u64
+    pub at: u64
+    pub source: u64
+    pub frames: u64
+    pub channels: u32
+}
+[fn] sound.Request.byte_count
+pub fn Request.byte_count(r: Request) -> u64
+[fn] sound.Request.byte_start
+pub fn Request.byte_start(r: Request) -> u64
+[struct] sound.Start
+pub struct Start
+namespace sound;
+/// A short clip may span a seek or a branch. The playback cursor is the
+/// difference between the current frame and the original start frame.
+@derive(Copy, Eq)
+pub struct Start {
+    pub frame: u64
+    pub id: u32
+    pub bus: Bus
+    pub clip: u32
+    pub gain: u32 = 100
+    pub emitter: Option<Emitter> = .None
+}
+[struct] sound.Strip
+pub struct Strip
+namespace sound;
+/// Levels, low-pass strength and ducking use 0..100, with 100 at unity
+/// for level. Muting suppresses the whole strip, including filter tails.
+@derive(Copy, Eq, std.Json)
+pub struct Strip {
+    pub level: u32 = 100
+    pub mute: bool = false
+    pub low_pass: u32 = 0
+}
 [struct] sound.Tone
 pub struct Tone
 namespace sound;
@@ -196,6 +361,37 @@ pub struct Tone {
 }
 [fn] sound.Tone.synthesize
 pub fn Tone.synthesize(t: Tone, seed: u32) -> Option<Vec<i16>>
+[struct] sound.Track
+pub struct Track
+namespace sound;
+@derive(Copy, Eq)
+pub struct Track {
+    pub project: u64
+    pub asset: u64
+    pub revision: u64
+    pub frames: u64
+    pub channels: u32
+    pub repeat: Option<Loop> = .None
+}
+[fn] sound.Track.wav
+pub fn Track.wav(project: u64, asset: u64, revision: u64, header: [u8], size: u64, repeat: Option<Loop>) -> Option<Track>
+[struct] sound.Volumes
+pub struct Volumes
+namespace sound;
+@derive(Copy, Eq, std.Json)
+pub struct Volumes {
+    pub version: u32 = 1
+    pub music: Strip = Strip {}
+    pub voice: Strip = Strip {}
+    pub effects: Strip = Strip {}
+    pub duck: u32 = 0
+}
+[fn] sound.Volumes.open
+pub fn Volumes.open(text: str) -> Option<Volumes>
+[fn] sound.Volumes.save
+pub fn Volumes.save(v: Volumes) -> Option<str>
+[fn] sound.Volumes.valid
+pub fn Volumes.valid(v: Volumes) -> bool
 [fn] sound.impact
 pub fn impact(material: Material, force: u8, seed: u64) -> Vec<i16>
 [fn] sound.jump

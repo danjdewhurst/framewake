@@ -1,0 +1,166 @@
+namespace sound
+
+/// Levels, low-pass strength and ducking use 0..100, with 100 at unity
+/// for level. Muting suppresses the whole strip, including filter tails.
+@derive(Copy, Eq, std.Json)
+pub struct Strip {
+    pub level: u32 = 100
+    pub mute: bool = false
+    pub low_pass: u32 = 0
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Volumes {
+    pub version: u32 = 1
+    pub music: Strip = Strip {}
+    pub voice: Strip = Strip {}
+    pub effects: Strip = Strip {}
+    pub duck: u32 = 0
+}
+
+pub fn Volumes.valid(v: Volumes) -> bool {
+    if v.version != 1 || v.duck > 100 { return false }
+    for strip in [v.music,v.voice,v.effects] {
+        if strip.level > 100 || strip.low_pass > 100 { return false }
+    }
+    true
+}
+
+pub fn Volumes.save(v: Volumes) -> Option<str> {
+    if !v.valid() { return .None }
+    .Some(std.json.encode(v))
+}
+
+pub fn Volumes.open(text: str) -> Option<Volumes> {
+    if text.len() > 1024 { return .None }
+    let .Ok(v) = try std.json.decode<Volumes>(text) else { return .None }
+    if !v.valid() || std.json.encode(v) != text.trim() { return .None }
+    .Some(v)
+}
+
+@derive(Copy)
+priv struct Stereo { left: i64 = 0, right: i64 = 0 }
+
+@derive(Copy)
+priv struct Fader {
+    strip: Strip
+    start: i64
+    target: i64
+    duration: i64 = 0
+    elapsed: i64 = 0
+    filter: Stereo = Stereo {}
+}
+
+priv fn level(strip: Strip) -> i64 { strip.level.to_i64()*65536/100 }
+
+priv fn Fader.new(strip: Strip) -> Fader {
+    Fader { strip, start: level(strip), target: level(strip) }
+}
+
+priv fn Fader.gain(f: Fader) -> i64 {
+    if f.elapsed >= f.duration { return f.target }
+    f.start + (f.target-f.start)*f.elapsed/f.duration
+}
+
+priv fn Fader.set(mut f: Fader, strip: Strip, frames: u64) {
+    if strip.level != f.strip.level {
+        f.start = f.gain()
+        f.target = level(strip)
+        f.elapsed = 0
+        f.duration = frames.to_i64()
+    }
+    if strip.mute || strip.low_pass == 0 { f.filter = Stereo {} }
+    f.strip = strip
+}
+
+// Q16 gains and a one-pole smoother. Preserve fractional history so
+// small signals decay all the way to silence after rounding.
+priv fn Fader.sample(mut f: Fader, value: Stereo) -> Stereo {
+    if f.elapsed < f.duration { f.elapsed += 1 }
+    if f.strip.mute { return Stereo {} }
+    let scale = f.gain()
+    let left = value.left*scale
+    let right = value.right*scale
+    if f.strip.low_pass != 0 {
+        let slow = f.strip.low_pass.to_i64()*250/100
+        left = (left*(256-slow)+f.filter.left*slow)/256
+        right = (right*(256-slow)+f.filter.right*slow)/256
+        f.filter = Stereo { left, right }
+    }
+    Stereo { left: left/65536, right: right/65536 }
+}
+
+@derive(Copy, Eq)
+pub struct Point { pub x: i32, pub y: i32 }
+
+@derive(Copy, Eq)
+pub struct Emitter { pub at: Point, pub radius: u32 }
+
+@derive(Copy, Eq)
+pub enum Bus { Voice, Effects }
+
+/// A short clip may span a seek or a branch. The playback cursor is the
+/// difference between the current frame and the original start frame.
+@derive(Copy, Eq)
+pub struct Start {
+    pub frame: u64
+    pub id: u32
+    pub bus: Bus
+    pub clip: u32
+    pub gain: u32 = 100
+    pub emitter: Option<Emitter> = .None
+}
+
+// Linear pan on X, quadratic roll-off in the plane. Gate each axis
+// before squaring so even opposite i32 limits are safe.
+priv fn weights(c: Start, listener: Point) -> Stereo {
+    let gain = c.gain.to_i64()*65536/100
+    let .Some(e) = c.emitter else { return Stereo { left: gain, right: gain } }
+    let x = e.at.x.to_i64()-listener.x.to_i64()
+    let y = e.at.y.to_i64()-listener.y.to_i64()
+    let r = e.radius.to_i64()
+    if x <= -r || x >= r || y <= -r || y >= r { return Stereo {} }
+    let range = r*r
+    let distance = x*x+y*y
+    if distance >= range { return Stereo {} }
+    gain = gain*(range-distance)/range
+    Stereo {
+        left: gain*(r-std.num.max(0i64,x))/r
+        right: gain*(r+std.num.min(0i64,x))/r
+    }
+}
+
+priv struct Channels {
+    music: Fader
+    voice: Fader
+    effects: Fader
+    reduction: i64 = 0
+    amount: i64
+}
+
+priv fn channels(v: Volumes) -> Channels {
+    Channels { music: Fader.new(v.music), voice: Fader.new(v.voice), effects: Fader.new(v.effects),
+               amount: v.duck.to_i64()*65536/100 }
+}
+
+priv fn set_channels(mut c: Channels, v: Volumes, frames: u64) {
+    c.music.set(v.music,frames)
+    c.voice.set(v.voice,frames)
+    c.effects.set(v.effects,frames)
+    c.amount = v.duck.to_i64()*65536/100
+}
+
+// Side-chain from scheduled, audible voice intervals. Ramp the ducking
+// envelope over at most 256 frames in and 4096 out to avoid abrupt jumps.
+priv fn mix_frame(mut c: Channels, song: Pair, lanes: Lanes) -> Pair {
+    let music = c.music.sample(Stereo { left: song.left.to_i64(), right: song.right.to_i64() })
+    let voice = c.voice.sample(lanes.voice)
+    let effects = c.effects.sample(lanes.effects)
+    let talking = lanes.talking && !c.voice.strip.mute && c.voice.gain() > 0
+    let target = if talking { c.amount } else { 0i64 }
+    if target > c.reduction { c.reduction = std.num.min(target,c.reduction+256) }
+    else { c.reduction = std.num.max(target,c.reduction-16) }
+    let gain = 65536-c.reduction
+    Pair { left: pcm(music.left*gain+(voice.left+effects.left)*65536),
+           right: pcm(music.right*gain+(voice.right+effects.right)*65536) }
+}

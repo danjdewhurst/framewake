@@ -11,10 +11,12 @@ priv fn render(work: str, game: str, paths: [str])
             let js = scripts(dir, ["engine", "art", "animation"])?
             publish(prepare(work, game, fill(fill(page, "WASM", wasm)?, "SCRIPT", js)?, paths)?)?
         }
-        "inspector" | "doors" => {
+        "inspector" | "doors" | "mix" => {
             let wasm = module(work, game, game)?
             let page = shell(game, ("index", game.clone()), notices(".")?)?
-            let html = fill(fill(page, "WASM", wasm)?, "SCRIPT", scripts(game, ["engine", game.clone()])?)?
+            let code = if game == "mix" { scripts(game, ["engine","transport","mix"])? }
+                       else { scripts(game, ["engine",game.clone()])? }
+            let html = fill(fill(page, "WASM", wasm)?, "SCRIPT", code)?
             publish(prepare(work, game, html, paths)?)?
         }
         "bay" => {

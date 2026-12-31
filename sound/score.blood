@@ -1,0 +1,210 @@
+namespace sound
+
+@derive(Copy)
+priv struct Lanes {
+    voice: Stereo = Stereo {}
+    effects: Stereo = Stereo {}
+    talking: bool = false
+}
+
+/// Totals since the last explicit seek. "starts" counts scheduled
+/// onsets, even when the output is muted or the device disappeared.
+/// Peaks measure the last returned block, after clipping.
+@derive(Copy, Eq, std.Json)
+pub struct Levels {
+    pub at: u64 = 0
+    pub queued: u64 = 0
+    pub starts: u64 = 0
+    pub missing: u64 = 0
+    pub underruns: u64 = 0
+    pub silent: u64 = 0
+    pub left: i32 = 0
+    pub right: i32 = 0
+}
+
+pub struct BusMix {
+    priv stream: Stream
+    priv clips: Vec<Vec<i16>>
+    priv original: Vec<Start>
+    priv trial: Option<Vec<Start>> = .None
+    priv scratch: Vec<Lanes>
+    priv volumes: Volumes
+    priv buses: Channels
+    priv listener: Point = Point { x: 0, y: 0 }
+    priv stats: Levels = Levels {}
+    priv starved: bool = false
+    priv paused: bool = false
+}
+
+priv fn valid_starts(list: [Start], clips: u64) -> bool {
+    if list.len() > 128 { return false }
+    for i in 0u64..list.len() {
+        let c = list[i]
+        if c.frame >= MAX_TIME || c.id == 0 || c.clip.to_u64() >= clips || c.gain > 100 { return false }
+        if c.emitter is .Some(e) {
+            if e.radius == 0 || e.radius > 1000000 { return false }
+        }
+        if i > 0 && list[i-1].frame > c.frame { return false }
+        for prior in 0u64..i { if list[prior].id == c.id { return false } }
+    }
+    true
+}
+
+/// Own a short mono clip bank and a bounded, sample-addressed cue sheet.
+/// Music is supplied independently by request/fill outside the audio callback.
+pub fn BusMix.new(track: Track, capacity: u64, move clips: Vec<Vec<i16>>,
+                  move starts: Vec<Start>, volumes: Volumes) -> Option<BusMix> {
+    if !volumes.valid() || clips.len() > 64 || !valid_starts(starts.view_of(),clips.len()) { return .None }
+    for clip in clips { if clip.is_empty() || clip.len() > 240000 { return .None } }
+    let stream = new_stream(track,capacity)?
+    .Some(BusMix { stream: move stream, clips: move clips, original: move starts,
+                   scratch: Vec.filled<Lanes>(MAX_BLOCK,Lanes {}), volumes, buses: channels(volumes) })
+}
+
+pub fn BusMix.request(m: BusMix, limit: u64) -> Option<Request> { stream_request(m.stream,limit) }
+pub fn BusMix.fill(mut m: BusMix, r: Request, samples: [i16]) -> bool { stream_samples(mut m.stream,r,samples) }
+pub fn BusMix.bytes(mut m: BusMix, r: Request, data: [u8]) -> bool { stream_bytes(mut m.stream,r,data) }
+pub fn BusMix.listen(mut m: BusMix, point: Point) { m.listener = point }
+pub fn BusMix.pause(mut m: BusMix, pause: bool) { m.paused = pause }
+pub fn BusMix.volumes(m: BusMix) -> Volumes { m.volumes }
+pub fn BusMix.trying(m: BusMix) -> bool { m.trial.is_some() }
+
+/// The current trial or original schedule, in playback order.
+pub fn BusMix.cues(m: BusMix) -> [Start] {
+    match m.trial {
+        .Some(list) => list.view_of()
+        .None => m.original.view_of()
+    }
+}
+
+pub fn BusMix.levels(m: BusMix) -> Levels {
+    let report = m.stats
+    report.at = m.stream.time
+    report.queued = m.stream.count
+    report
+}
+
+/// Retarget level ramps from the current gain. Other settings switch
+/// at the next sample. Reject the entire change on any invalid value.
+pub fn BusMix.adjust(mut m: BusMix, settings: Volumes, fade: u64) -> bool {
+    if !settings.valid() || fade > 480000 { return false }
+    m.volumes = settings
+    set_channels(mut m.buses,settings,fade)
+    true
+}
+
+/// Flush read-ahead, filters and ramps on an explicit transport jump.
+/// Only a deliberate seek back across an onset will schedule it again.
+pub fn BusMix.seek(mut m: BusMix, frame: u64) -> bool {
+    if !seek_stream(mut m.stream,frame) { return false }
+    m.stats = Levels {}
+    m.starved = false
+    m.buses = channels(m.volumes)
+    true
+}
+
+/// Replace future onsets only. Keep the original sheet intact, including
+/// the tails of voices which started before the branch.
+pub fn BusMix.branch(mut m: BusMix, future: [Start]) -> bool {
+    if m.trying() || future.len() > 128 { return false }
+    let next: Vec<Start> = []
+    for c in m.original {
+        if c.frame >= m.stream.time { break }
+        next.push(c)
+    }
+    for c in future {
+        if c.frame < m.stream.time { return false }
+        // Discard can rejoin the original at any frame. Retiming an ID
+        // could play it on both sides of that boundary. Use a fresh ID.
+        for saved in m.original {
+            if c.id == saved.id && c.frame != saved.frame { return false }
+        }
+        next.push(c)
+    }
+    if !valid_starts(next.view_of(),m.clips.len()) { return false }
+    m.trial = .Some(move next)
+    true
+}
+
+/// Rejoin the original at the current sample. Drop filter history from
+/// the discarded voices. Music read-ahead and volume ramps continue.
+pub fn BusMix.discard(mut m: BusMix) -> bool {
+    if !m.trying() { return false }
+    m.trial = .None
+    m.buses.effects.filter = Stereo {}
+    m.buses.voice.filter = Stereo {}
+    m.buses.reduction = 0
+    true
+}
+
+priv fn add_sample(mut dst: Stereo, frame: i64, gain: Stereo) {
+    dst.left += frame*gain.left/65536
+    dst.right += frame*gain.right/65536
+}
+
+// Clip intersections are half open. A cue on the right edge belongs
+// to the next call, whatever block size the device happens to use.
+priv fn gather(mut lanes: [Lanes], bank: [Vec<i16>], cues: [Start], at: u64, listener: Point) -> u64 {
+    let starts = 0u64
+    for cue in cues {
+        if cue.frame >= at+lanes.len() { break }
+        let clip = bank[cue.clip.to_u64()]
+        if cue.frame+clip.len() <= at { continue }
+        if cue.frame >= at { starts += 1 }
+        let gain = weights(cue,listener)
+        if gain.left == 0 && gain.right == 0 { continue }
+        let first = std.num.max(at,cue.frame)
+        let end = std.num.min(at+lanes.len(),cue.frame+clip.len())
+        for i in first..end {
+            let value = clip[i-cue.frame].to_i64()
+            if cue.bus == .Voice {
+                lanes[i-at].talking = true
+                add_sample(mut lanes[i-at].voice,value,gain)
+            } else { add_sample(mut lanes[i-at].effects,value,gain) }
+        }
+    }
+    starts
+}
+
+priv fn peak(value: i16) -> i32 {
+    if value < 0 { -value.to_i32() } else { value.to_i32() }
+}
+
+/// Render interleaved stereo at 48 kHz. With no device the clock still
+/// advances and consumes queued data. No read, allocation or platform
+/// call is required here. Pausing holds even pending fades in place.
+pub fn BusMix.render(mut m: BusMix, mut output: [i16], connected: bool) -> bool {
+    let frames = output.len()/2
+    if output.len()%2 != 0 || frames > MAX_BLOCK || (!m.paused && frames > MAX_TIME-m.stream.time) {
+        return false
+    }
+    if frames == 0 { return true }
+    m.stats.left = 0
+    m.stats.right = 0
+    if m.paused {
+        std.slice.fill(mut output,0)
+        return true
+    }
+    std.slice.fill(mut m.scratch[..frames],Lanes {})
+    let cues = match m.trial {
+        .Some(c) => c.view_of()
+        .None => m.original.view_of()
+    }
+    m.stats.starts += gather(mut m.scratch[..frames],m.clips.view_of(),cues,m.stream.time,m.listener)
+    for i in 0u64..frames {
+        let sample = next_frame(mut m.stream)
+        let missing = sample.is_none() && connected
+        if missing {
+            if !m.starved { m.stats.underruns += 1 }
+            m.stats.missing += 1
+        }
+        m.starved = missing
+        let mixed = mix_frame(mut m.buses,sample ?? Pair {},m.scratch[i])
+        if !connected { mixed = Pair {}; m.stats.silent += 1 }
+        output[2*i] = mixed.left
+        output[2*i+1] = mixed.right
+        m.stats.left = std.num.max(m.stats.left,peak(mixed.left))
+        m.stats.right = std.num.max(m.stats.right,peak(mixed.right))
+    }
+    true
+}

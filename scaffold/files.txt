@@ -40,10 +40,13 @@ engine/tile_history.blood vendor/engine/tile_history.blood
 engine/tiles.blood vendor/engine/tiles.blood
 engine/timeline.blood vendor/engine/timeline.blood
 engine/world.blood vendor/engine/world.blood
+sound/buses.blood vendor/sound/buses.blood
 sound/cues.blood vendor/sound/cues.blood
 sound/foley.blood vendor/sound/foley.blood
 sound/lib.blood vendor/sound/lib.blood
 sound/package.blood vendor/sound/package.blood
+sound/score.blood vendor/sound/score.blood
+sound/stream.blood vendor/sound/stream.blood
 sound/synth.blood vendor/sound/synth.blood
 sound/wav.blood vendor/sound/wav.blood
 starter/.gitignore .gitignore

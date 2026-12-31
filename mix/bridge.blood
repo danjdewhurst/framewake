@@ -1,0 +1,121 @@
+namespace mix
+
+// The file stays with the host. Service at most one range read at a
+// time per handle. Replacements own a new handle and a new asset key.
+@export("mix_open")
+pub fn open(asset: u64, header: [u8], size: u64, voice: [u8]) -> u64 {
+    let key = inspection.Asset { project: 1, id: asset, revision: 1 }
+    let .Some(d) = Desk.open(key,header,size,voice,SETTINGS) else { return 0 }
+    std.hot.box_new(move d)
+}
+
+@export("mix_close")
+pub fn close(id: u64) -> bool { std.hot.try_box_drop<Desk>(id) }
+
+@export("mix_request")
+pub fn request(id: u64, mut out: [u64]) -> i32 {
+    if out.len() != 5 { return -1 }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return -1 }
+    defer std.hot.box_put(id,move d)
+    let .Some(r) = d.request() else { return 0 }
+    d.pending = .Some(r)
+    out[0] = r.epoch
+    out[1] = r.at
+    out[2] = r.byte_start()
+    out[3] = r.byte_count()
+    out[4] = r.frames
+    1
+}
+
+@export("mix_fill")
+pub fn fill(id: u64, epoch: u64, at: u64, frames: u64, data: [u8]) -> bool {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return false }
+    defer std.hot.box_put(id,move d)
+    let .Some(sent) = d.pending else { return false }
+    if sent.epoch != epoch || sent.at != at || sent.frames != frames ||
+       sent.byte_count() != data.len() { return false }
+    // A read can outlast the queue. Keep only its unplayed suffix so a
+    // fast enough source can recover even when every read spans a render.
+    let skipped = std.num.max(at,d.mixer.levels().at)-at
+    if skipped >= frames { return false }
+    let .Some(r) = d.mixer.request(frames-skipped) else { return false }
+    if r.epoch != epoch || r.at != at+skipped || r.frames != frames-skipped ||
+       r.source != sent.source+skipped { return false }
+    if !d.mixer.bytes(r,data[skipped*sent.channels.to_u64()*2..]) { return false }
+    d.pending = .None
+    true
+}
+
+@export("mix_render")
+pub fn render(id: u64, mut pcm: [i16], connected: bool) -> bool {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return false }
+    defer std.hot.box_put(id,move d)
+    d.mixer.render(mut pcm,connected)
+}
+
+@export("mix_state")
+pub fn state(id: u64, mut out: [u64]) -> bool {
+    if out.len() != 13 { return false }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return false }
+    defer std.hot.box_put(id,move d)
+    let meters = d.mixer.levels()
+    out[0] = LENGTH
+    out[1] = meters.at
+    out[2] = meters.queued
+    out[3] = meters.starts
+    out[4] = meters.missing
+    out[5] = meters.underruns
+    out[6] = meters.silent
+    out[7] = meters.left.to_u64()
+    out[8] = meters.right.to_u64()
+    out[9] = if d.mixer.trying() { 1 } else { 0 }
+    // Report scheduled bells and remaining calls from the same sheet
+    // that produced the samples. This is independent of output volume.
+    out[10] = 0
+    out[11] = 0
+    out[12] = 0
+    for c in d.mixer.cues() {
+        if c.bus == .Voice {
+            if c.frame >= meters.at { out[12] = 1 }
+        } else if c.frame <= meters.at {
+            let age = meters.at-c.frame
+            if c.clip == 0 && age < WEST.to_u64() { out[10] = 1 }
+            if c.clip == 1 && age < EAST.to_u64() { out[11] = 1 }
+        }
+    }
+    true
+}
+
+@export("mix_control")
+pub fn control(id: u64, op: u32, x: i32, y: i32) -> bool {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return false }
+    defer std.hot.box_put(id,move d)
+    match op {
+        0 => x >= 0 && x.to_u64() <= LENGTH && d.mixer.seek(x.to_u64())
+        1 => { d.mixer.pause(x != 0); true }
+        2 => { d.mixer.listen(sound.Point { x, y }); true }
+        3 => d.try_quiet()
+        4 => d.mixer.discard()
+        _ => false
+    }
+}
+
+@export("mix_adjust")
+pub fn adjust(id: u64, data: [u8], fade: u64) -> bool {
+    if data.len() > 1024 { return false }
+    let .Ok(text) = try std.text.from_utf8_slice(data) else { return false }
+    let .Some(settings) = sound.Volumes.open(text) else { return false }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return false }
+    defer std.hot.box_put(id,move d)
+    d.mixer.adjust(settings,fade)
+}
+
+@export("mix_settings")
+pub fn settings(id: u64, mut out: [u8]) -> i32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return -1 }
+    defer std.hot.box_put(id,move d)
+    let text = d.mixer.volumes().save() ?? return -1
+    if text.len() > out.len() { return -1 }
+    for i in 0u64..text.len() { out[i] = text.byte(i) }
+    text.len().to_i32()
+}

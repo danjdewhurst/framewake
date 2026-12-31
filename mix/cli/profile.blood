@@ -1,0 +1,57 @@
+namespace ferry
+
+priv const BLOCK: u64 = 1024
+priv const BLOCKS: u64 = 32
+
+// Both paths receive the same mono clip at unity and centre. Render
+// identical simultaneous starts with no music, filter, duck or fade.
+// Exclude setup, verification, resampling and physical playback.
+priv fn measure(count: u32) -> bool needs { std.sys.Stdio } {
+    let tone = sound.Tone { samples: (BLOCK*BLOCKS).to_u32(), start_hz: 220, end_hz: 660,
+                            attack: 1200, release: 960, peak: 240 }
+    let .Some(clip) = tone.synthesize(1) else { return false }
+    let bank: Vec<Vec<i16>> = [move clip]
+    let left = Vec.filled<i16>(2*BLOCK*BLOCKS,0)
+    let right = left.clone()
+    let legacy: Vec<u64> = []
+    let buses: Vec<u64> = []
+    let track = sound.Track { project: 1, asset: 1, revision: 1, frames: 1, channels: 1 }
+    let sheet: Vec<sound.Start> = []
+    for i in 0u32..count { sheet.push(sound.Start { frame: 0,id: i+1,bus: .Effects,clip: 0 }) }
+    for pair in 0u64..15 {
+        let old = sound.Mixer.new(bank.view_of(),count.to_u16())
+        for _ in 0u32..count { if old.play(0,256,0).is_none() { return false } }
+        let .Some(now) = sound.BusMix.new(track,1,bank.clone(),sheet.clone(),sound.Volumes {}) else {
+            return false
+        }
+        let .Some(r) = now.request(1) else { return false }
+        if !now.fill(r,[0]) { return false }
+        for pass in 0u64..2 {
+            let first = pass == pair%2
+            let start = std.perf.now_ns()
+            for i in 0u64..BLOCKS {
+                let a = i*2*BLOCK
+                if first {
+                    if !old.mix(mut left[a..a+2*BLOCK]) { return false }
+                } else if !now.render(mut right[a..a+2*BLOCK],true) { return false }
+            }
+            let elapsed = (std.perf.now_ns()-start)/BLOCKS
+            if pair >= 4 {
+                if first { legacy.push(elapsed) } else { buses.push(elapsed) }
+            }
+        }
+        if left != right || old.playing() || now.levels().starts != count.to_u64() ||
+           now.levels().missing != 0 || now.levels().at != BLOCK*BLOCKS { return false }
+    }
+    legacy.sort()
+    buses.sort()
+    std.sys.Stdio.write_out("$count voices, ns/1024 frames, min/median/max. Mixer ${legacy[0]}/${legacy[5]}/${legacy[10]} BusMix ${buses[0]}/${buses[5]}/${buses[10]}\n") ?? return false
+    true
+}
+
+fn profile() -> u8 needs { std.sys.Stdio } {
+    for voices in [1u32,16,128] {
+        if !measure(voices) { return 1 }
+    }
+    0
+}

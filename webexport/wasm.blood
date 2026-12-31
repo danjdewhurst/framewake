@@ -60,6 +60,9 @@ priv fn required_exports(game: str) -> str fails { Problem } {
             names.push(" bay_paint bay_presented bay_save bay_load bay_stored bay_help")
         }
         "animation" => { names.push(" animation_bake") }
+        "mix" => {
+            names.push(" mix_open mix_close mix_request mix_fill mix_render mix_state mix_control mix_adjust mix_settings")
+        }
         "doors" => {
             names.push(" doors_open doors_close doors_query doors_save doors_paint doors_seek doors_action")
             names.push(" doors_branch doors_load doors_complete doors_finish doors_clock")
