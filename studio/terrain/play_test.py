@@ -147,6 +147,22 @@ def brushes(page):
     key("g")
     expect(loc("#lines")).to_be_visible()
     key("g")
+    # A zoomed canvas extends behind other controls. Never draw on a
+    # hidden part when releasing a pointer beyond the viewport.
+    key("b")
+    page.mouse.move(*point(page, 4, 3))
+    page.click("#zoom")
+    view = loc("#viewport").bounding_box()
+    scene = loc("#scene").bounding_box()
+    end = view["x"] + view["width"] + 20
+    assert end < scene["x"] + scene["width"]
+    y = view["y"] + 0.15 * view["height"]
+    page.mouse.move(view["x"] + 18, y)
+    page.mouse.down()
+    page.mouse.move(end, y, steps=3)
+    page.mouse.up()
+    assert canvas(page) == initial
+    page.click("#zoom")
 
 
 def replay(page):

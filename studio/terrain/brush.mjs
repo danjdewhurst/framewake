@@ -35,6 +35,13 @@ function setZoom(value) {
     if (sample) updateTool()
 }
 function cellAt(e) {
+    // A captured pointer can leave the viewport while still falling on a
+    // clipped part of the zoomed canvas. Cancel the whole stroke there.
+    if (zoom) {
+        const view = $("viewport"), box = view.getBoundingClientRect()
+        const x = e.clientX-box.left, y = e.clientY-box.top
+        if (x < 0 || y < 0 || x >= view.clientWidth || y >= view.clientHeight) return null
+    }
     const r = scene.getBoundingClientRect()
     const x = Math.floor((e.clientX-r.left)*report.columns/r.width)
     const y = Math.floor((e.clientY-r.top)*report.rows/r.height)
