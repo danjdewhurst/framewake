@@ -41,17 +41,22 @@ pub struct Suite {
 
 priv struct Missing { reason: str }
 
+priv fn suite_scene(game: u32) -> Option<workbench.Scene> {
+    let scene = match game {
+        1 => pond_scene()
+        2 => harbour_scene()
+        _ => return .None
+    }
+    if game != scene.version.game { return .None }
+    .Some(move scene)
+}
+
 // Start from the recorded settings and masks with this build's production
 // game. Never replace the saved expectations with reconstructed observations.
 priv fn replay(c: Case, instance: u64) -> Project fails { Missing } {
     let game = c.target.game
     if c.version != 1 { fail Missing { reason: "incompatible_case" } }
-    let scene = match game {
-        1 => pond_scene()
-        2 => harbour_scene()
-        _ => fail Missing { reason: "incompatible_game" }
-    }
-    if c.target.game != scene.version.game { fail Missing { reason: "incompatible_game" } }
+    let scene = suite_scene(game) ?? fail Missing { reason: "incompatible_game" }
     if c.target.schema != scene.version.schema { fail Missing { reason: "incompatible_schema" } }
     if c.target.build != scene.version.build { fail Missing { reason: "incompatible_build" } }
     if c.target.content != scene.version.content || assets(game, c.recording) != .Some(c.assets) {
@@ -178,12 +183,16 @@ priv fn check_case(bytes: [u8], index: u64, mut result: Outcome) {
 
 pub fn Suite.new() -> Suite { Suite {} }
 
+priv fn Suite.accepts(suite: Suite, i: u64, name: str) -> bool {
+    i < MAX_CASES && name.ends_with(".fwcase") && name.len() <= 255 &&
+        (i == 0 || suite.cases[i-1].name < name)
+}
+
 /// Supply cases in bytewise filename order. Absent bytes mean a failed
 /// file read. They still occupy a case in the report.
 pub fn Suite.add(mut suite: Suite, name: str, data: Option<[u8]>) -> bool {
     let i = suite.cases.len()
-    if i >= MAX_CASES || !name.ends_with(".fwcase") || name.len() > 255 ||
-        (i != 0 && suite.cases[i-1].name >= name) { return false }
+    if !suite.accepts(i, name) { return false }
     let result = Outcome { name: name.clone() }
     if data is .Some(bytes) { check_case(bytes, i, mut result) }
     if result.status == "failure" { suite.failure += 1 }
@@ -213,28 +222,98 @@ pub fn Suite.report(suite: Suite) -> Option<str> {
     .Some(move text)
 }
 
-// The prefix can prove the failed assertion, but it cannot reconstruct
-// the rest of the scan. Check the reported interval and the unknown tail
-// against each other before showing them alongside the reproduced step.
-priv fn consistent(item: Outcome, first: Failure) -> bool {
-    let .Some(o) = item.observe else { return false }
+// A fixed-roster take captures each selected domain up to its last boundary.
+// Bound the submitted counts before arithmetic. A zero change count alone
+// cannot establish either coverage or agreement.
+priv fn valid_counts(d: recording.Counts, selected: bool, o: Observations, stop: u64) -> bool {
+    if !selected { return d == (recording.Counts {}) }
+    let known = stop-o.first
+    if d.unknown != o.through+1-stop || d.same > known || d.changed != known-d.same { return false }
+    if d.changed == 0 { return d.first is .None && d.last is .None }
+    let .Some(first) = d.first else { return false }
+    let .Some(last) = d.last else { return false }
+    first >= o.first && first <= last && last < stop && d.changed <= last-first+1 &&
+        (first == last) == (d.changed == 1)
+}
+
+// Missing before replay has no interval or counts. A decoded but incompatible
+// case still identifies its target, unlike a file we could not read or decode.
+priv fn unavailable(item: Outcome) -> bool {
+    if item.status != "missing" || item.end is .Some || item.first_unknown is .Some ||
+        item.fields != (recording.Counts {}) || item.events != (recording.Counts {}) { return false }
+    match item.reason {
+        "unreadable" | "invalid_case" => item.target is .None
+        "incompatible_case" | "incompatible_game" | "incompatible_schema" | "incompatible_build" |
+        "changed_assets" | "truncated_input" | "changed_input" | "invalid_expectations" | "invalid_recording" =>
+            item.target is .Some
+        _ => false
+    }
+}
+
+// The prefix can prove the failed assertion, but it cannot reconstruct the
+// rest of the scan. Check the report's internal evidence before showing it.
+priv fn consistent(item: Outcome) -> bool {
+    if item.status != "failure" && (item.first is .Some || item.repro is .Some || item.artifact is .Some) {
+        return false
+    }
+    let .Some(o) = item.observe else { return unavailable(item) }
+    let .Some(target) = item.target else { return false }
+    let .Some(scene) = suite_scene(target.game) else { return false }
+    let .Some(kinds) = o.kinds(scene) else { return false }
     let .Some(end) = item.end else { return false }
+    if end > workbench.MAX_TICKS || target.build == 0 || target.schema == 0 || target.content == 0 { return false }
+    // stop is exclusive. The entire interval can lie beyond the played run.
+    let stop = std.num.max(o.first, std.num.min(end, o.through)+1)
+    let missing: Option<u64> = if stop <= o.through { .Some(stop) } else { .None }
+    if item.first_unknown != missing || !valid_counts(item.fields, !o.fields.is_empty(), o, stop) ||
+        !valid_counts(item.events, o.events, o, stop) { return false }
+    if item.fields.changed == 0 && item.events.changed == 0 {
+        if missing is .Some { return item.status == "missing" && item.reason == "unobserved" }
+        return item.status == "pass" && item.reason == "matched"
+    }
+    let .Some(first) = item.first else { return false }
+    let .Some(c) = item.repro else { return false }
     let at = first.boundary
-    if item.reason != "difference" || o.version != 1 || at < o.first || at > o.through ||
-        at > end || end > workbench.MAX_TICKS || o.through > workbench.MAX_TICKS { return false }
-    let missing: Option<u64> = if end < o.through { .Some(end+1) } else { .None }
-    if item.first_unknown != missing { return false }
+    let tick: Option<u64> = if at == 0 { .None } else { .Some(at-1) }
+    if item.status != "failure" || item.reason != "difference" || item.artifact is .None ||
+        at < o.first || at >= stop || first.tick != tick || c.target != target ||
+        c.recording.inputs.len() != at || c != reduce(c, first) { return false }
     match first.difference {
-        .Field { expected, .. } => {
+        .Field { expected, actual } => {
             if item.fields.first != .Some(at) || (item.events.first is .Some(e) && e < at) { return false }
-            for key in o.fields {
-                if key.entity == expected.entity && key.field == expected.field { return true }
+            for i in 0u64..o.fields.len() {
+                let key = o.fields[i]
+                if key.entity == expected.entity && key.field == expected.field {
+                    return expected.value != actual && kinds[i].check(expected.value) is .None &&
+                        kinds[i].check(actual) is .None
+                }
             }
             false
         }
-        .Events { .. } => o.events && item.events.first == .Some(at) &&
-            (item.fields.first is .None || (item.fields.first is .Some(f) && f > at))
+        .Events { expected, actual } => o.events && item.events.first == .Some(at) &&
+            (item.fields.first is .None || (item.fields.first is .Some(f) && f > at)) &&
+            expected != actual && valid_events(expected, scene) && valid_events(actual, scene)
     }
+}
+
+fn valid_report(bytes: [u8]) -> bool {
+    if bytes.len() > workbench.MAX_FILE { return false }
+    let text = std.text.from_utf8_slice(bytes) ?? return false
+    let .Ok(s) = try std.json.decode<Suite>(text) else { return false }
+    if s.kind != "framewake-suite" || s.version != 1 || s.cases.is_empty() || s.cases.len() > MAX_CASES ||
+        !inspection.exact_json(text, s) { return false }
+    let passed = 0u64
+    let failed = 0u64
+    for i in 0u64..s.cases.len() {
+        let item = s.cases[i]
+        if !s.accepts(i, item.name) || !consistent(item) { return false }
+        if item.status == "pass" { passed += 1 }
+        if item.status == "failure" {
+            if item.artifact != .Some("failure-${i+1}.fwcase") { return false }
+            failed += 1
+        }
+    }
+    s.pass == passed && s.failure == failed && s.missing == s.cases.len()-passed-failed
 }
 
 // Do not trust a bookmark or verdict in an imported build report. Recheck
@@ -243,11 +322,9 @@ fn open_failure(bytes: [u8], instance: u64) -> Option<Project> {
     if bytes.len() > inspection.MAX_BYTES { return .None }
     let text = std.text.from_utf8_slice(bytes) ?? return .None
     let .Ok(item) = try std.json.decode<Outcome>(text) else { return .None }
-    if item.status != "failure" || !inspection.exact_json(text, item) { return .None }
+    if item.status != "failure" || !inspection.exact_json(text, item) || !consistent(item) { return .None }
     let .Some(c) = item.repro else { return .None }
     let .Some(first) = item.first else { return .None }
-    if !consistent(item, first) || item.target != .Some(c.target) || c.observe.first != first.boundary ||
-        c.observe.through != first.boundary || c.inputs != first.boundary { return .None }
     let .Ok(project) = try replay(c, instance) else { return .None }
     let result = Outcome { name: "" }
     project.check(c, mut result)

@@ -54,14 +54,17 @@ export async function createProjects(wasm) {
         if (!id) throw new Error("This build could not reproduce the reported difference.")
         return session(id)
     }
+    function readReport(data) {
+        // Check the submitted bytes before JSON.parse can discard duplicate keys.
+        if (data instanceof Uint8Array && data.length && data.length <= PROJECT_FILE_LIMIT) {
+            bytes(data.length).set(data)
+            if (api.project_suite_valid(scratch, data.length)) return json(data.length)
+        }
+        throw new Error("Choose a version 1 Framewake suite report.")
+    }
     function failureList(data, name) {
         const report = /\.fwcase$/i.test(name) ? runSuite([{name: name.replace(/\.fwcase$/i, ".fwcase"), data}]) :
-            JSON.parse(decoder.decode(data), exact)
-        if (report?.kind !== "framewake-suite" || report.version !== 1 ||
-            !Array.isArray(report.cases) || !report.cases.length || report.cases.length > 128 ||
-            report.cases.some(c => typeof c?.name !== "string" || !["pass", "failure", "missing"].includes(c.status)) ||
-            ["pass", "failure", "missing"].some(s => report[s] !== report.cases.filter(c => c.status === s).length))
-            throw new Error("Choose a version 1 Framewake suite report.")
+            readReport(data)
         if (!report.failure) throw new Error(report.missing ?
             "Missing evidence. There is no observed difference to open." : "All cases passed. No difference to open.")
         return {report, failed: report.cases.filter(c => c.status === "failure")}

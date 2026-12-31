@@ -82,6 +82,25 @@ test "an event-only case distinguishes silence from a missing boundary after a f
     assert gap.first_unknown == .Some(40) && gap.first is .None && gap.repro is .None
 }
 
+test "imported totals must account for every selected boundary, including a wholly unplayed interval" {
+    let .Some(p) = Project.new(2, 1) else { assert false; return }
+    let plan = Observations { version: 1, first: 60, through: 62, fields: [], events: true }
+    let .Some(good) = p.save_case(.Some(plan.clone())) else { assert false; return }
+    assert p.apply(workbench.Command { at: p.stamp(), action: jump(0) }) is .None
+    let .Some(short) = p.save_case(.Some(move plan)) else { assert false; return }
+    let suite = Suite.new()
+    assert suite.add("a.fwcase", .Some(good))
+    assert suite.add("b.fwcase", .Some(short))
+    assert suite.add("c.fwcase", .None)
+    let .Some(report) = suite.report() else { assert false; return }
+    assert valid_report(report)
+    assert !valid_report(report.replace("\"pass\":1", "\"pass\":2"))
+    assert !valid_report(report.replace("\"same\":3", "\"same\":18446744073709551615"))
+    assert !valid_report(report.replace("\"same\":3,\"unknown\":0", "\"same\":2,\"unknown\":1"))
+    assert !valid_report(report.replace("\"first_unknown\":60", "\"first_unknown\":40"))
+    assert !valid_report(report.replace("\"unknown\":3", "\"unknown\":0"))
+}
+
 test "a reduced Mote failure uses the played mask and cannot reopen with a forged tick" {
     let .Some(p) = Project.new(1, 6) else { assert false; return }
     assert p.apply(workbench.Command { at: p.stamp(), action: .Seek { boundary: 71 } }) is .None

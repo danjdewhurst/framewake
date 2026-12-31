@@ -122,7 +122,9 @@ def verify(page, root, wake, report, captures, width, touch):
     activate("#deskButtons button:first-child")
     expect(find("#deskPending")).to_contain_text("Staged")
     saved = find("#deskGames").input_value()
-    for path, message in [(root/"bad.json", "could not reproduce"), (root/"missing/report.json", "Missing evidence"),
+    for path, message in [(root/"bad.json", "could not reproduce"),
+                          (root/"incomplete.json", "version 1 Framewake suite report"),
+                          (root/"missing/report.json", "Missing evidence"),
                           (root/"pass/report.json", "All cases passed")]:
         open_file(page, "#deskOpen", path, touch)
         expect(find("#deskNotice")).to_contain_text(message)
@@ -171,8 +173,12 @@ def main():
         report = json.loads((root/"report/report.json").read_bytes())
         (root/"formatted.json").write_text(json.dumps(report, indent=2, sort_keys=True))
         bad = json.loads((root/"report/report.json").read_bytes())
-        bad["cases"][0]["first"]["tick"] += 1
+        # Internally consistent, but the observed X disagrees with this build.
+        bad["cases"][0]["first"]["difference"]["Field"]["actual"]["I32"]["0"] += 1
         (root/"bad.json").write_text(json.dumps(bad))
+        incomplete = json.loads((root/"pass/report.json").read_bytes())
+        incomplete["cases"][0]["fields"].update(same=0, unknown=1)
+        (root/"incomplete.json").write_text(json.dumps(incomplete))
         browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
         print("Offline Chrome", browser.version, flush=True)
         for width, height, touch in [(1440, 900, False), (390, 844, True), (320, 568, True), (568, 320, True),

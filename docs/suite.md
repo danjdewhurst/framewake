@@ -14,9 +14,11 @@ scene settings and failed assertion for each first difference.
 Choose **Failed case** to switch between failures. Use **Boundary** to see
 the result and **Tick** to return to the input. Choose **Explain tick** to
 see the decision in the replay. At boundary zero there is no previous tick.
-Studio checks each selected difference against its embedded game before
-opening a new session. An incompatible or fixed build can refuse a stale
-report. Keep work saved before reloading. Studio holds eight imported
+Studio checks the report totals, selected fields and events, and coverage
+counts before displaying a result. It replays each selected difference
+with its embedded game before opening a new session. The report alone
+cannot replay passing cases. An incompatible or fixed build can refuse
+a stale report. Keep work saved before reloading. Studio holds eight imported
 sessions, including the distinct failures you open.
 
 ## Save the cases

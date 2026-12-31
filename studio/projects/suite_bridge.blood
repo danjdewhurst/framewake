@@ -26,6 +26,9 @@ pub fn suite_report(handle: u64, mut out: [u8]) -> i32 {
 @export("project_suite_close")
 pub fn suite_close(handle: u64) -> bool { std.hot.try_box_drop<Suite>(handle) }
 
+@export("project_suite_valid")
+pub fn suite_valid(data: [u8]) -> bool { valid_report(data) }
+
 @export("project_failure")
 pub fn failure(instance: u64, data: [u8]) -> u64 {
     if instance == 0 || instance > 9007199254740991 { return 0 }

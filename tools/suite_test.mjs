@@ -43,6 +43,75 @@ function edit(game, boundary, name, change) {
 const fields = (serial, field, value) =>
     ({Fields: {rows: [{entity: {birth_run: 1, serial}, field, value}]}})
 
+function sortedJSON(value, indent) {
+    const ordered = (_, v) => v && typeof v === "object" && !Array.isArray(v) ?
+        Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v
+    return Buffer.from(JSON.stringify(value, ordered, indent))
+}
+
+function checkReports(game, report, good, gaps) {
+    const invalid = /version 1 Framewake suite report/
+    function reject(original, edit) {
+        const r = structuredClone(original)
+        edit(r, r.cases[0])
+        assert.throws(() => game.failureList(Buffer.from(JSON.stringify(r))), invalid, String(edit))
+    }
+    for (const edit of [
+        r => r.pass++,
+        r => r.version++,
+        (r, c) => r.cases[0] = {name: c.name, status: "pass"},
+        (r, c) => c.reason = "unobserved",
+        (r, c) => c.target = null,
+        (r, c) => c.observe = null,
+        (r, c) => c.observe.fields = [],
+        (r, c) => {
+            c.observe.fields = []
+            c.observe.events = false
+            c.fields.same = c.events.same = 0
+        },
+        (r, c) => c.observe.fields[0].field = 11,
+        (r, c) => c.fields.same--,
+        (r, c) => { c.fields.same--; c.fields.unknown++ },
+        (r, c) => c.events.same = 0,
+        (r, c) => delete c.events,
+        (r, c) => c.first_unknown = 0,
+        (r, c) => c.artifact = "failure-1.fwcase",
+        (r, c) => c.fields.first = 0
+    ]) reject(good, edit)
+    for (const edit of [
+        (r, c) => c.fields.last = c.fields.first,
+        (r, c) => c.fields.changed++,
+        (r, c) => c.first.tick++,
+        (r, c) => c.first.difference.Field.actual = c.first.difference.Field.expected.value,
+        (r, c) => c.repro = null,
+        (r, c) => c.repro.expected_crc++,
+        (r, c) => c.artifact = "failure-2.fwcase",
+        r => r.cases[1].events.unknown--,
+        r => r.cases[1].fields.same++,
+        r => r.cases[1].first_unknown++,
+        r => r.cases[2].observe.fields.splice(1, 1),
+        r => r.cases[3].events.unknown++,
+        r => r.cases[4].first_unknown = null,
+        r => r.cases[4].reason = "matched",
+        r => r.cases[4].name = r.cases[3].name
+    ]) reject(report, edit)
+    reject(gaps, (r, c) => c.end = 0)
+    reject(gaps, (r, c) => c.events.same++)
+    const duplicate = JSON.stringify(good).replace('"pass":2', '"pass":0,"pass":2')
+    assert.throws(() => game.failureList(Buffer.from(duplicate)), invalid)
+    const padded = Buffer.alloc(PROJECT_FILE_LIMIT+1, 32)
+    Buffer.from(JSON.stringify(good)).copy(padded)
+    assert.throws(() => game.failureList(padded), invalid)
+    assert.throws(() => game.failureList(padded.subarray(0, PROJECT_FILE_LIMIT)), /All cases passed/)
+    assert.throws(() => game.failureList(sortedJSON(good, 2)), /All cases passed/)
+    assert.throws(() => game.failureList(sortedJSON(gaps, 2)), /Missing evidence/)
+    const {failed} = game.failureList(sortedJSON(report, 2))
+    assert.deepEqual(failed, report.cases.filter(c => c.status === "failure"))
+    const session = game.openFailure(failed[1])
+    assert.equal(session.state.at.boundary, 29)
+    assert(session.close())
+}
+
 try {
     for (const dir of ["cases", "gaps", "ok", "limits", "failures"]) mkdirSync(path(dir))
     studio("record", "mote", "mote.fwrn")
@@ -176,6 +245,7 @@ try {
     const good = run("ok", "pass", 0)
     assert.deepEqual(good.cases.map(c => c.fields.same), [1, 1025])
     assert.throws(() => game.failureList(read("pass/report.json")), /All cases passed/)
+    checkReports(game, report, good, gaps)
     assert.equal(suite(2, "run", "limits", "empty").code, "cases")
     exec(process.execPath, [host, "limits", "empty", html], 2)
     assert(!existsSync(path("empty")))
@@ -196,6 +266,7 @@ try {
     assert(largest.length <= PROJECT_FILE_LIMIT)
     const {failed} = game.failureList(largest)
     assert.equal(failed.length, 128)
+    assert.deepEqual(game.failureList(sortedJSON(many)).failed, failed)
     const last = game.openFailure(failed[127])
     assert.equal(last.state.at.boundary, 1023)
     assert.equal(last.state.end, 1024)

@@ -9,7 +9,7 @@ pub const MAX_CASE_BYTES: u64 = 524288
 @derive(Copy, Eq, std.Json)
 pub struct FieldKey { pub entity: inspection.Entity, pub field: u32 }
 
-@derive(std.Json)
+@derive(Eq, std.Json)
 pub struct Observations {
     pub version: u32
     pub first: u64
@@ -18,13 +18,13 @@ pub struct Observations {
     pub events: bool
 }
 
-@derive(std.Json)
+@derive(Eq, std.Json)
 struct Sample {
     values: Vec<inspection.Value>
     events: Vec<recording.Fact>
 }
 
-@derive(std.Json)
+@derive(Eq, std.Json)
 struct Case {
     version: u32
     target: inspection.Version
@@ -88,7 +88,7 @@ priv fn subject_in(scene: workbench.Scene, entity: inspection.Entity) -> Option<
     .None
 }
 
-priv fn Observations.kinds(o: Observations, scene: workbench.Scene) -> Option<Vec<inspection.Kind>> {
+fn Observations.kinds(o: Observations, scene: workbench.Scene) -> Option<Vec<inspection.Kind>> {
     if o.version != 1 || o.first > o.through || o.through > workbench.MAX_TICKS ||
         (o.fields.is_empty() && !o.events) || o.fields.len() > workbench.MAX_FIELDS { return .None }
     let kinds: Vec<inspection.Kind> = []
@@ -102,6 +102,16 @@ priv fn Observations.kinds(o: Observations, scene: workbench.Scene) -> Option<Ve
     .Some(move kinds)
 }
 
+fn valid_events(events: [recording.Fact], scene: workbench.Scene) -> bool {
+    if events.len() > workbench.MAX_EVENTS { return false }
+    for fact in events {
+        let .Event { kind, entity, value } = fact else { return false }
+        if kind == 0 || kind.to_u64() > scene.events.len() || value != 1 { return false }
+        if entity is .Some(e) && subject_in(scene, e) is .None { return false }
+    }
+    true
+}
+
 fn Case.valid(c: Case, scene: workbench.Scene) -> bool {
     let o = c.observe
     let .Some(kinds) = o.kinds(scene) else { return false }
@@ -111,12 +121,7 @@ fn Case.valid(c: Case, scene: workbench.Scene) -> bool {
         for i in 0u64..kinds.len() {
             if kinds[i].check(sample.values[i]) is .Some { return false }
         }
-        if (!o.events && !sample.events.is_empty()) || sample.events.len() > workbench.MAX_EVENTS { return false }
-        for fact in sample.events {
-            let .Event { kind, entity, value } = fact else { return false }
-            if kind == 0 || kind.to_u64() > scene.events.len() || value != 1 { return false }
-            if entity is .Some(e) && subject_in(scene, e) is .None { return false }
-        }
+        if (!o.events && !sample.events.is_empty()) || !valid_events(sample.events, scene) { return false }
     }
     c.expected_crc == expectations_crc(o, c.expected)
 }
