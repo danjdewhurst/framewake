@@ -4,6 +4,8 @@ Crossing runs in a single local HTML file. No server, account, network request o
 
 ![Crossing waiting to start](../docs/web-player.png)
 
+[Put a replay beside your own content](../embed/README.md) with the local web module. Open the offline catalogue to compare two recordings or orbit a 3D scene.
+
 ## Play
 
 Start a run or watch the recording that shipped with the game. Use **A/D** or the arrow keys to move, **Space** to jump, **P** to pause and **R** to start a fresh live attempt. On a touch screen hold a direction and tap Jump. Focus loss pauses the run and clears held buttons. Press Resume to continue.

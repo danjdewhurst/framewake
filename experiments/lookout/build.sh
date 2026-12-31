@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Compile just the two games, their shared renderer and the offline viewer.
 set -euo pipefail
-if [[ $# -lt 1 || -z $1 || ( $# != 1 && ( $# != 2 || $1 != --check ) ) ]]; then
-    echo "usage: bash build.sh NEW_DIRECTORY | --check [REFERENCE_SOURCE]" >&2
+web=false
+if [[ ${1:-} == --web ]]; then web=true; shift; fi
+if [[ $# -lt 1 || -z $1 || ( $web == true && $1 == --check ) ||
+      ( $# != 1 && ( $# != 2 || $1 != --check ) ) ]]; then
+    echo "usage: bash build.sh [--web] NEW_DIRECTORY | --check [REFERENCE_SOURCE]" >&2
     exit 2
 fi
 if [[ $# == 2 ]]; then reference=$(realpath -e -- "$2"); fi
@@ -71,9 +74,17 @@ if [[ $1 == --check ]]; then
     wasm gantryart gantryart
     wasm bloodrush bloodrush
 fi
-run blood build lookout --release --emit cdylib --emit-header "$bin/look.h" -o "$bin/look.so"
+if ! $web; then
+    run blood build lookout --release --emit cdylib --emit-header "$bin/look.h" -o "$bin/look.so"
+fi
 wasm lookout look
 run bash "$here/../viewerpack/build.sh" lookout "$bin"
+if $web; then
+    # Publish the exact module used by the standalone page for local embeds.
+    mkdir -- "$out"
+    cp "$bin"/{look.wasm,lookout.html,NOTICES.txt} "$out/"
+    exit 0
+fi
 run cc -std=c11 -O2 -Wall -Wextra -Werror -I"$bin" "$here/host.c" -L"$bin" \
     -l:look.so -l:libSDL2-2.0.so.0 -l:libGL.so.1 -Wl,-rpath,'$ORIGIN' -o "$bin/lookout"
 if [[ $1 == --check ]]; then

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Moonlit pond · Framewake</title>
+<style>
+    body { max-width: 620px; margin: 8vh auto; padding: 0 20px; background: #f4f4ed; color: #182927; font: 17px/1.55 system-ui, sans-serif }
+    h1 { line-height: 1.1; font-size: clamp(2rem,6vw,3rem); letter-spacing: -.04em; margin: 0 }
+    p { margin: 14px 0 26px }
+    button { margin: 18px 0; padding: 10px 16px; font: inherit; border: 1px solid; background: transparent; border-radius: 8px; color: inherit; cursor: pointer }
+</style>
+<h1>Moonlit pond</h1>
+<p>Follow the spirit as it lights each lantern. Focus the picture and use the arrow keys to step through the recording.</p>
+<div id="replay"></div>
+<button id="skip" type="button" disabled>Go to tick 72</button>
+<script type="module">
+import {mount} from "./framewake.mjs"
+
+const player = await mount(document.querySelector("#replay"),{source:"mote",tick:36})
+const skip = document.querySelector("#skip")
+skip.disabled = false
+skip.onclick = () => {
+    player.seek(72)
+    player.focus()
+}
+</script>
+<!-- notices -->
+</html>

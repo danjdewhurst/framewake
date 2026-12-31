@@ -36,6 +36,8 @@ In the same local build, choose [**Game projects**](studio/PROJECTS.md) to inspe
 
 Choose [**Scene builder**](studio/LEVELS.md) to start a blank 2D project. Reuse [nested templates](studio/LEVELS.md#change-every-door-except-one), keep local overrides and replay an earlier playtest after the level changes. Save the complete project offline.
 
+[Embed a recording in your own page](embed/README.md) or search an offline catalogue of four games. Compare the jump input at tick 29 and the courier's height at boundary 30.
+
 For a 3D jump, [open Studio 3D offline](experiments/studio3d/README.md).
 Compare two runs of Relay, replace a deck and export a playable level.
 See [3D compatibility and release checks](experiments/qualification.md)
