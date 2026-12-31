@@ -55,6 +55,12 @@ def build(out, commit, direct):
             command(parcel, "prepare", SAMPLE, out / "game.fwkit")
             shutil.copyfile(parcel, out / "parcel")
             (out / "parcel").chmod(0o755)
+            # Test the editor from this snapshot, independently of any
+            # generated pages or game recordings in the developer's tree.
+            command("blood", "build", "studio", "--target", "wasm32-unknown-unknown",
+                    "--emit", "cdylib", "--release", "-o", "target/studio.wasm")
+            command("blood", "run", "webexport.main", "--", "studio")
+            shutil.copyfile(src / "target/framewake.html", out / "framewake.html")
         for preset in project["presets"]:
             name = preset["name"]
             file = name + (".html" if preset["target"] == "html" else ".tar")

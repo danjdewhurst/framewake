@@ -202,8 +202,8 @@ need separate storage to bound the size of the HTML itself.
 
 ## Verify the example
 
-Run from a committed checkout. Build Studio as above. The independent
-checks need Python 3, Git, tar and `readelf`. The browser check also
+Run from a committed checkout. The independent checks need Python 3,
+Git, tar and `readelf` in addition to the build tools. The browser check also
 needs Playwright and Chrome. Give the first script a new directory.
 
 ```sh
@@ -213,7 +213,8 @@ target/profile-proof/parcel measure target/profile-proof/check
 ```
 
 [The build check](verify.py) takes two separate 2D source snapshots of
-`HEAD` and uses fresh caches. It rebuilds the CLI in each. It compares
+`HEAD` and uses fresh caches. It rebuilds the CLI in each and builds
+Studio from the second snapshot. It compares
 direct builds with kit exports byte for byte, including the manifests.
 It checks the exact licence documents, archive contents, bundle headers,
 checksums, Linux symbols and both native players with one and two workers.
@@ -270,7 +271,8 @@ Against the original checkout at `e6bad316`, the Studio HTML grew from
 1,994,732 to 2,260,974 bytes. It instantiates the packer only when needed.
 The standalone Crossing HTML stayed byte-identical at 599,233 bytes.
 In offline headless Chrome 159 at 1366 × 830, the median time from
-navigation to the first animation frame showing boundary 38 was 90.2 ms
+navigation to the first animation frame that read 38 from the
+boundary control was 90.2 ms
 before and 85.9 ms after. Eleven alternating fresh pages per version
 followed two warmups each. The ranges overlapped, so this run gives no
 evidence of a startup speedup. No physical display or GPU was tested.

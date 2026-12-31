@@ -29,7 +29,7 @@ def attach(page, click, button, name, data):
 
 
 def studio(page, click, out, capture, small):
-    page.goto((ROOT / "target/framewake.html").as_uri())
+    page.goto((out / "framewake.html").as_uri())
     expect(page.locator("#tick")).to_have_value("38")
     click("exportMenu")
     capture("menu")
