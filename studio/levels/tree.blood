@@ -104,11 +104,14 @@ fn Rect.contains(r: Rect, x: i32, y: i32) -> bool {
     x >= r.x && x < r.x+r.width && y >= r.y && y < r.y+r.height
 }
 
-fn Scene.pick(s: Scene, x: i32, y: i32) -> u32 {
-    let i = s.entities.len()
+// Walk the visible objects in reverse paint order. The hierarchy still
+// addresses every object by id, including crystals collected in this run.
+fn Editor.pick(s: Editor, x: i32, y: i32) -> u32 {
+    let scene = s.scene()
+    let i = scene.entities.len()
     while i > 0 {
         i -= 1
-        if s.entities[i].rect.contains(x,y) { return s.entities[i].id }
+        if !s.taken(i) && scene.entities[i].rect.contains(x,y) { return scene.entities[i].id }
     }
     0
 }

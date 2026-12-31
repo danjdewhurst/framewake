@@ -228,7 +228,7 @@ pub fn Editor.paint(s: Editor, mut pixels: [u32]) -> bool {
     let lit = if s.editing() { !scene.entities.any { e => e.kind == .Crystal } }
               else { s.status().gate == .Open }
     for i in 0u64..scene.entities.len() {
-        if !s.editing() && s.live.taken[i] { continue }
+        if s.taken(i) { continue }
         let e = scene.entities[i]
         draw_object(mut pixels,e.kind,e.rect,e.id,t,lit)
     }

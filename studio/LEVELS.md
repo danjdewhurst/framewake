@@ -46,6 +46,8 @@ Use Command in place of Ctrl on macOS. In a text field the browser handles norma
 
 **Play** makes a separate copy. The inspector follows the player. The playtest panel shows the tick, crystals, resets and gate. Choose **Pause** or select an object to inspect it. A pause on focus loss clears held controls. Click **Step** to run one tick without movement, or focus the scene and use an arrow to move for one tick.
 
+Collected crystals disappear from the canvas. You can drag the player where a crystal used to be. Select the crystal in **Objects** to inspect it.
+
 While paused, drag a wall or enter a new position and choose **Try transform**. Make all your changes before checking fields. **Live changes** refreshes with unchecked boxes after each edit. Check individual X, Y, width or height changes, even across several objects. Choose **Apply selected & stop**. The inspector selects the first object kept. Undo reverts the entire batch.
 
 If the chosen combination would leave an object outside the scene or the player inside a wall, the editor keeps the paused copy for correction. **Stop** discards the copy. Ticks, pickups, resets and unchecked fields never enter the project. **Replay** after a win starts from the authored scene.

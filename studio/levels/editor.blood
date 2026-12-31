@@ -103,6 +103,8 @@ pub fn Editor.scene(s: Editor) -> view Scene {
     s.draft.project.scenes[s.draft.active]
 }
 
+fn Editor.taken(s: Editor, i: u64) -> bool { !s.editing() && s.live.taken[i] }
+
 pub fn Editor.stamp(s: Editor) -> inspection.Stamp {
     inspection.Stamp {
         version: inspection.Version { game: 3, build: 1, schema: FORMAT, content: 1 }
@@ -248,7 +250,7 @@ priv fn Editor.dispatch(mut s: Editor, action: Action) -> Option<Error> {
             if s.editing() { s.draft.selected = id } else { s.live.selected = id }
         }
         .Pick { x, y } => {
-            let id = s.scene().pick(x,y)
+            let id = s.pick(x,y)
             if s.editing() { s.draft.selected = id } else { s.live.selected = id }
         }
         .Grid { size } => {

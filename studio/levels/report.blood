@@ -79,7 +79,7 @@ pub fn Editor.report(s: Editor) -> str {
         nodes.push(Node {
             id: e.id, parent: e.parent, name: e.name.clone(), kind: e.kind, depth
             rect: scene.bounds(i), sizable: e.kind.sizable(), up: scene.sibling(i,false) is .Some
-            down: scene.sibling(i,true) is .Some, taken: !s.editing() && s.live.taken[i]
+            down: scene.sibling(i,true) is .Some, taken: s.taken(i)
         })
     }
     let parents: Vec<u32> = []

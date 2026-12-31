@@ -37,6 +37,22 @@ test "a gate with no crystals is open and the last pickup unlocks it on the same
     assert s.status().mode == .Won && s.status().tick == 1 && s.status().gate == .Open
 }
 
+test "a collected crystal stays in the hierarchy but cannot intercept a canvas drag" {
+    let .Some(s) = Editor.new("Overlap", 1) else { assert false; return }
+    assert add(mut s,.Player,40,104) && add(mut s,.Crystal,40,104)
+    let source = s.project().encode()
+    assert act(mut s,.Pick { x: 48, y: 112 }) && s.selected() == 3
+    assert act(mut s,.Play) && s.advance(16666667,0,0) && s.status().collected == 1
+    assert act(mut s,.Pause) && act(mut s,.Select { id: 3 }) && s.selected() == 3
+    assert act(mut s,.Pick { x: 48, y: 112 }) && s.selected() == 2
+    let id = s.selected()
+    assert edit(mut s,.Transform { id, rect: Kind.Player.place(72,104,1) })
+    assert s.status().position.x == 72 && s.scene().entities[1].rect.x == 40
+    assert act(mut s,.Pick { x: 48, y: 112 }) && s.selected() == 0
+    assert act(mut s,.Stop) && s.project().encode() == source
+    assert act(mut s,.Pick { x: 48, y: 112 }) && s.selected() == 3
+}
+
 test "select specific live fields across objects and undo the whole batch" {
     let .Some(s) = Editor.new("Play", 1) else { assert false; return }
     assert add(mut s,.Player,0,0) && add(mut s,.Crystal,16,0) && add(mut s,.Wall,80,40)
