@@ -10,6 +10,11 @@ Use the [jump replay](../deckjump/README.md) to test the collision box
 against recorded controls. The [Python reference kit](https://github.com/danjdewhurst/framewake/releases/tag/assets3d-v0.1.0)
 includes the three parcel exports and the lighthouse.
 
+This small FWA1 profile still caps each scene at 256 submitted triangles.
+For larger static environments with shared meshes and material maps, use
+the [FWS2 scene importer](../../scenery3d/README.md). The two readers
+use separate formats.
+
 ![After · A red and ivory lighthouse on a quay with two mint arrows](after/beacon.png)
 
 ## Try a pack
