@@ -28,25 +28,43 @@ priv fn pad_action(p: Session, d: actionmap.Device, code: i32) -> u64 {
     0
 }
 
+// The icon always describes the clickable zone, including on the first
+// tap after a reload. If mouse and touch differ, show the other assignment
+// underneath. A key or pad hint follows the action when it moves.
 priv fn controls(p: Session, mut pixels: [u32]) {
+    let main = if p.device == .Touch { actionmap.Device.Touch } else { actionmap.Device.Pointer }
+    let alternate = if main == .Touch { actionmap.Device.Pointer } else { actionmap.Device.Touch }
     for i in 0i32..5 {
         let r = pad(i)
         let x = r.x+r.w/2
         let y = r.y
-        let pointer = p.device == .Pointer || p.device == .Touch
-        let action = if pointer { pad_action(p, p.device, i) } else { i.to_u64() }
+        let action = pad_action(p, main, i)
+        let other = pad_action(p, alternate, i)
         let active = (p.last.buttons.held | p.last.buttons.pressed) & (1u64 << action) != 0
         let fill = if active { MINT } else if action == 4 { GOLD } else { BLUE }
         let ink = if active || action == 4 { INK } else { FOAM }
         tile(mut pixels, r, fill, if action == 4 { CORAL } else { LINE })
         if action == 4 {
             if r.w > 70 { centered(mut pixels, x, y+12, "Signal", 2, ink) }
-            else { centered(mut pixels, x, y+16, "Signal", 1, ink) }
-        } else {
-            arrow(mut pixels, x, y+19, action, ink)
-        }
-        let key = if pointer { label(p.device, i) } else { label(p.device, binding(p, p.device, action)) }
-        centered(mut pixels, x, y+40, key, 1, if ink == INK { INK } else { MUTED })
+            else {
+                rect(mut pixels, x-7, y+6, 2, 14, ink)
+                rect(mut pixels, x-5, y+6, 12, 8, ink)
+                centered(mut pixels, x, y+23, "Signal", 1, ink)
+            }
+        } else { arrow(mut pixels, x, y+19, action, ink) }
+        let key = if p.device == .Pointer || p.device == .Touch { label(main, i) }
+            else { label(p.device, binding(p, p.device, action)) }
+        let hint = if ink == INK { INK } else { MUTED }
+        if action != other {
+            let verb = if alternate == .Touch { "Tap" } else { "Click" }
+            let name = if other == 4 { "Sig" }
+                else if alternate == .Pointer && other == 0 { "L" }
+                else if alternate == .Pointer && other == 1 { "R" }
+                else { p.controls.names()[other].clone() }
+            centered(mut pixels, x, y+34, key, 1, hint)
+            centered(mut pixels, x, y+47, "$verb $name", 1, ink)
+        } else if key.len == 1 { centered(mut pixels, x, y+36, key, 2, ink) }
+        else { centered(mut pixels, x, y+40, key, 1, hint) }
     }
 }
 
@@ -59,7 +77,7 @@ priv fn headline(p: Session, s: State) -> str {
     for i in 0u64..3 {
         if s.lit & (1u8 << i.to_u8()) == 0 && near(s, i) { return "Signal now!" }
     }
-    if p.device == .Pad { return if p.controls.response().right_stick { "Sail: right stick" } else { "Sail: left stick" } }
+    if p.device == .Pad { return if p.controls.response().right_stick { "Use right stick" } else { "Use left stick" } }
     "Signal near buoys"
 }
 
@@ -108,8 +126,8 @@ priv fn play_screen(p: Session, mut pixels: [u32]) {
 
 priv fn footer(p: Session, mut pixels: [u32]) {
     let prompt = match p.device {
-        .Pad => "D-pad: move   A: select   B: back"
-        .Key => "Arrows: move   Enter: select   Esc: back"
+        .Pad => "D-pad moves   A selects   B goes back"
+        .Key => "Arrows move   Enter selects   Esc goes back"
         _ => "Choose a row  /  Use < and > to adjust"
     }
     centered(mut pixels, 180, 375, prompt, 1, MUTED)
@@ -155,7 +173,12 @@ priv fn settings_screen(p: Session, mut pixels: [u32]) {
 priv fn dialog(p: Session, mut pixels: [u32]) {
     if p.panel == .Menu {
         centered(mut pixels, 180, 64, "Voyage paused", 2, GOLD)
-        for i in 0i32..4 { choice(mut pixels, option(i), menu_title(p, i), p.cursor == i) }
+        for i in 0i32..4 {
+            if i == 2 && !p.watching && p.end() == 0 {
+                tile(mut pixels, option(i), DARK, BLUE)
+                centered(mut pixels, 180, option(i).y+11, "No replay yet", 2, MUTED)
+            } else { choice(mut pixels, option(i), menu_title(p, i), p.cursor == i) }
+        }
         footer(p, mut pixels)
         return
     }
@@ -166,7 +189,7 @@ priv fn dialog(p: Session, mut pixels: [u32]) {
         let hint = match p.editing {
             .Key => "Press A-Z, an arrow or Space"
             .Pad => if p.pads == 0 { "Connect a gamepad" } else { "Press A/B/X/Y, LB/RB or the D-pad" }
-            _ => "Select the on-screen pad for this action"
+            _ => "Choose a numbered zone for this action"
         }
         centered(mut pixels, 180, 157, hint, 1, MINT)
         centered(mut pixels, 180, 181, "Esc or Start to cancel", 1, MUTED)
@@ -192,7 +215,12 @@ priv fn dialog(p: Session, mut pixels: [u32]) {
     }
     choice(mut pixels, answer(0), "Cancel", false)
     choice(mut pixels, answer(1), if swap { "Swap" } else if reset { "Reset" } else { "Start" }, true)
-    centered(mut pixels, 180, 284, if p.device == .Pad { "A: confirm   B: cancel" } else { "Enter: confirm   Esc: cancel" }, 1, MUTED)
+    let hint = match p.device {
+        .Pad => "A confirms   B cancels"
+        .Key => "Enter confirms   Esc cancels"
+        _ => "Choose a button to continue"
+    }
+    centered(mut pixels, 180, 284, hint, 1, MUTED)
 }
 
 pub fn Session.paint(p: Session, mut pixels: [u32]) -> bool {
@@ -203,4 +231,81 @@ pub fn Session.paint(p: Session, mut pixels: [u32]) -> bool {
         _ => dialog(p, mut pixels)
     }
     true
+}
+
+/// The web host exposes the same device and remapped prompts as text.
+pub fn Session.help(p: Session) -> str {
+    if !p.focused { return "Paused. Select the game to resume." }
+    let pad = p.device == .Pad
+    let pointing = p.device == .Pointer || p.device == .Touch
+    let back = if pad { "B" } else if pointing { "Cancel" } else { "Esc" }
+    if p.panel == .Menu {
+        let action = menu_title(p, p.cursor)
+        if pad { return "$action selected. D-pad to move, A to select, B to resume." }
+        if pointing { return "Choose a menu option or select Resume to keep playing." }
+        return "$action selected. Use the arrows, Enter to select or Esc to resume."
+    }
+    if p.panel == .Settings {
+        let device = device_name(p.editing)
+        let r = p.controls.response()
+        let name = match p.cursor {
+            0 => "Device"
+            6 => if r.right_stick { "Right stick" } else { "Left stick" }
+            7 => "Dead zone ${r.dead_zone}%"
+            8 => "Sensitivity ${r.sensitivity}%"
+            9 => "Reset controls"
+            10 => "Done"
+            _ => {
+                let action = (p.cursor-1).to_u64()
+                let current = label(p.editing, binding(p, p.editing, action))
+                "${p.controls.names()[action]} on $current"
+            }
+        }
+        let adjust = p.cursor == 0 || (p.cursor >= 6 && p.cursor <= 8)
+        if pointing {
+            if adjust { return "$device. $name. Use < and > to adjust. Choose Done to resume." }
+            return "$device. $name. Choose another row or Done to resume."
+        }
+        if adjust { return "$device. $name. Use left or right to adjust. $back to resume." }
+        let select = if pad { "A" } else { "Enter" }
+        return "$device. $name. Press $select to select or $back to resume."
+    }
+    if p.panel == .Listen {
+        let name = p.controls.names()[(p.cursor-1).to_u64()]
+        if p.editing == .Pointer || p.editing == .Touch {
+            return "Choose a numbered zone for $name or select Cancel."
+        }
+        if p.editing == .Pad && p.pads == 0 { return "Connect a gamepad to bind $name or select Cancel." }
+        return "Choose a new ${device_name(p.editing)} input for $name. Esc or Start cancels."
+    }
+    if p.panel == .Swap {
+        let other = p.controls.names()[p.controls.rows()[p.clash].action]
+        return "${label(p.editing,p.pending)} already controls $other. Confirm the swap or press $back to cancel."
+    }
+    if p.panel == .Restart { return "Start a new run? Confirm to clear this run or press $back to cancel." }
+    if p.panel == .Defaults { return "Reset all controls? Confirm or press $back to cancel." }
+    if p.watching {
+        let status = if ended(p) { "Replay complete" } else { "Playing saved actions" }
+        return "$status. Return resumes your live run. Again restarts playback."
+    }
+    if p.state.won() { return "All three beacons are lit. Watch the replay or save the run." }
+    if ended(p) { return "Recording full. Save this two-minute run or start another." }
+    if pointing {
+        let signal = binding(p, p.device, 4)+1
+        let verb = if p.device == .Touch { "Tap" } else { "Click" }
+        return "Hold a direction to sail. $verb zone $signal to signal beside a buoy."
+    }
+    let signal = label(p.device, binding(p, p.device, 4))
+    if pad {
+        let stick = if p.controls.response().right_stick { "right" } else { "left" }
+        return "Sail with the $stick stick. Press $signal to signal. Start opens the menu."
+    }
+    let left = label(.Key, binding(p, .Key, 0))
+    let right = label(.Key, binding(p, .Key, 1))
+    let up = label(.Key, binding(p, .Key, 2))
+    let down = label(.Key, binding(p, .Key, 3))
+    if left == "Left" && right == "Right" && up == "Up" && down == "Down" {
+        return "Sail with the arrow keys. Press $signal to signal. Esc opens the menu."
+    }
+    "$left / $right move left and right. $up / $down move up and down. Press $signal to signal. Esc opens the menu."
 }

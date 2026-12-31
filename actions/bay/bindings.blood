@@ -50,7 +50,7 @@ priv fn label(d: actionmap.Device, code: i32) -> str {
             0 => "A", 1 => "B", 2 => "X", 3 => "Y", 4 => "LB", 5 => "RB",
             12 => "D-up", 13 => "D-down", 14 => "D-left", 15 => "D-right", _ => "?"
         }
-        .Pointer | .Touch => "Pad ${code+1}"
+        .Pointer | .Touch => "Zone ${code+1}"
     }
 }
 
@@ -98,6 +98,7 @@ priv fn menu(mut p: Session, row: i32) {
         2 => {
             if p.watching { back_to_live(mut p) }
             else if p.end() > 0 { watch(mut p) }
+            else { return }
         }
         3 => {
             if p.watching { watch(mut p) }
@@ -151,8 +152,14 @@ priv fn navigate(mut p: Session, op: Nav) {
     }
     if op == .Back { menu(mut p, 0); return }
     let n = if p.panel == .Menu { 4 } else { 11 }
-    if op == .Prev { p.cursor = (p.cursor+n-1)%n; return }
-    if op == .Next { p.cursor = (p.cursor+1)%n; return }
+    if op == .Prev || op == .Next {
+        let delta = if op == .Prev { n-1 } else { 1 }
+        p.cursor = (p.cursor+delta)%n
+        if p.panel == .Menu && p.cursor == 2 && !p.watching && p.end() == 0 {
+            p.cursor = (p.cursor+delta)%n
+        }
+        return
+    }
     if p.panel == .Menu {
         if op == .Accept { menu(mut p, p.cursor) }
     } else if op == .Accept || p.cursor == 0 || (p.cursor >= 6 && p.cursor <= 8) {

@@ -171,3 +171,35 @@ test "all panels paint a complete frame with stable labels for assigned actions"
         }
     }
 }
+
+test "menu navigation re-arms with stick drift even at zero gameplay dead zone" {
+    let .Some(p) = Session.new() else { assert false; return }
+    assert p.controls.tune(actionmap.Response { dead_zone: 0 })
+    p.hotplug(0, true)
+    tap(mut p, .Pad, 9)
+    for raw in [850i32, 570, 700, 302, 670] { p.axis(0, 1, raw) }
+    assert p.cursor == 1
+    p.axis(0, 1, 290)
+    p.axis(0, 1, 690)
+    assert p.cursor == 3 // Skip the unavailable replay in an empty run.
+    tap(mut p, .Pad, 1)
+    p.axis(0, 1, 630)
+    assert p.advance(0) && p.advance(17) && p.end() == 0
+    p.axis(0, 1, 0)
+    p.axis(0, 1, 700)
+    assert p.advance(17) && p.last.y == 700
+}
+
+test "touch arrows hit the full target and a disabled replay leaves a tap intact" {
+    let .Some(p) = Session.new() else { assert false; return }
+    press(mut p, .Touch, toolbar(0))
+    press(mut p, .Touch, field(0))
+    assert p.editing == .Pointer
+    p.contact(.Touch, 0, .Down, 332, 50)
+    assert p.editing == .Touch
+    press(mut p, .Touch, field(10))
+    assert p.advance(0)
+    tap(mut p, .Key, 44)
+    press(mut p, .Pointer, toolbar(1))
+    assert p.advance(17) && p.state.pulse == 18 && !p.watching()
+}

@@ -64,8 +64,9 @@ priv fn neutral(mut p: Session) {
     p.clock = framewake.Clock {}
     p.rebase = true
     p.contacts = [-1i32; 16]
+    p.gated = 0
     for i in 0u64..32 {
-        if p.controls.response().scale(p.sticks[i]) != 0 { p.gated |= 1u64 << i }
+        if !centered_stick(p, p.sticks[i]) { p.gated |= 1u64 << i }
     }
 }
 
@@ -137,3 +138,6 @@ pub fn Session.advance(mut p: Session, ms: u32) -> bool {
     }
     true
 }
+
+pub fn Session.watching(p: Session) -> bool { p.watching }
+pub fn Session.pads(p: Session) -> bool { p.pads != 0 }

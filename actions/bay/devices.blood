@@ -17,6 +17,13 @@ pub fn Session.hotplug(mut p: Session, slot: u64, connected: bool) {
     }
 }
 
+// The menu has a fixed centre threshold. A zero gameplay dead zone must
+// not require a perfect zero to make a second selection.
+priv fn centered_stick(p: Session, raw: i32) -> bool {
+    if p.panel == .Play { p.controls.response().scale(raw) == 0 }
+    else { std.i32.abs(raw) <= 300 }
+}
+
 pub fn Session.axis(mut p: Session, slot: u64, axis: i32, value: i32) {
     if slot >= actionmap.SLOTS || axis < 0 || axis > 3 || p.pads & (1u64 << slot) == 0 { return }
     let index = slot*4+axis.to_u64()
@@ -25,7 +32,7 @@ pub fn Session.axis(mut p: Session, slot: u64, axis: i32, value: i32) {
     p.sticks[index] = raw
     let bit = 1u64 << index
     if !p.focused || p.gated & bit != 0 {
-        if p.controls.response().scale(raw) == 0 { p.gated &= (std.u64.MAX ^ bit) }
+        if centered_stick(p, raw) { p.gated &= (std.u64.MAX ^ bit) }
         else { p.gated |= bit }
         return
     }
@@ -107,7 +114,7 @@ priv fn click(mut p: Session, d: actionmap.Device, x: i32, y: i32) {
             for i in 0i32..11 {
                 if inside(field(i), x, y) {
                     p.cursor = i
-                    edit(mut p, if x < 180 { -1 } else { 1 })
+                    edit(mut p, if x < 255 { -1 } else { 1 })
                     return
                 }
             }
