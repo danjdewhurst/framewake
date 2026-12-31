@@ -319,8 +319,20 @@ def player_clock_and_hold(browser, out):
             return Number(document.getElementById("at").textContent.split(" ")[1])
         })""", times)
 
-    page.evaluate("document.getElementById('play').click()")
-    assert ticks([90, 125, 133.333, 133.334]) == [0, 0, 0, 1]
+    def press(identifier):
+        page.locator("#" + identifier).evaluate("button => button.click()")
+
+    press("play")
+    assert ticks([90, 125]) == [0, 0]
+    press("play")
+    assert ticks([500]) == [0]
+    press("play")
+    # The paused interval is free. The earlier 25 ms still count.
+    assert ticks([100, 108.333, 108.334]) == [0, 0, 1]
+    assert ticks([208.334]) == [2]  # 100 ms earns three ticks, one presented
+    press("play")
+    press("play")
+    assert ticks([100, 100, 100]) == [3, 4, 4]
     page.evaluate("""() => {
         document.getElementById("next").click()
         document.getElementById("play").click()

@@ -160,14 +160,19 @@ available for retry or cancellation.
 
 The native smoke run starts a scoped file read up to eight ticks ahead.
 The simulation may advance the old level only as far as the recorded
-transition. The interactive SDL host processes events while waiting.
+transition. The interactive SDL host processes events and redraws the
+last frame while waiting.
 Cancellation retires the ticket and joins the task before another read.
 A blocking local read can delay that join. The browser uses one disposable
 worker to decode the selected embedded level or read a chosen file.
-Cancellation terminates the worker. Pause and load waits do not add
-simulation time. Recorded playback is paced at 30 ticks/s and live play
-at 60 ticks/s, up to one tick per presentation. Batch tests run without
-pacing.
+Cancellation terminates the worker.
+
+Both players clear held buttons and unsampled taps on pause. A pause
+keeps ticks already owed and progress towards the next tick. Pauses
+and load waits add no simulation time. Taking control starts a new
+clock, as does opening a fresh recording. Recorded playback runs at
+30 ticks/s and live play at 60 ticks/s, up to one tick per presentation.
+Batch tests run without pacing.
 
 | Reserved payload | Bytes |
 | --- | ---: |

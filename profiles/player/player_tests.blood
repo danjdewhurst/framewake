@@ -63,3 +63,26 @@ test "Crossing samples a jump edge once while Mote holds Up" {
     press(mut pad, 4, false)
     assert sample(mut pad, false) == 6 && sample(mut pad, false) == 2
 }
+
+test "pause retains owed ticks and fractions but a new timeline starts with an empty clock" {
+    let .Some(r) = doors.demo(doors.MOTE, false) else { assert false; return }
+    let route = r.encode()
+    let .Some(a) = doors.bundle(doors.MOTE, 1) else { assert false; return }
+    let .Some(b) = doors.bundle(doors.MOTE, 2) else { assert false; return }
+    let .Some(p) = Player.new(manifest(route, a, b), "html", 0, 1, route) else { assert false; return }
+    let .Some(first) = p.begin(0) else { assert false; return }
+    assert p.receive(first, a) && p.finish(first, true)
+    assert p.due_ticks(100_000_000) == 1 && p.advance()
+    assert p.due_ticks(-1) == 0 && p.boundary() == 1
+    for _ in 0u64..2 { assert p.due_ticks(0) == 1 && p.advance() }
+    assert p.due_ticks(0) == 0 && p.boundary() == 3
+    assert p.due_ticks(33_333_333) == 0 && p.due_ticks(-1) == 0
+    assert p.due_ticks(1) == 1 && p.advance()
+
+    assert p.due_ticks(120_000_000) == 1 && p.advance()
+    assert p.control() && p.due_ticks(16_666_666) == 0
+    assert p.input(1, true) && p.input(1, false) && p.input(4, true)
+    let before = p.journey.coordinates()
+    assert p.due_ticks(-1) == 0 && p.due_ticks(1) == 1
+    assert p.advance() && p.journey.coordinates() == before
+}

@@ -68,7 +68,9 @@ pub fn Player.advance(mut p: Player) -> bool { p.journey.advance(sample(mut p.pa
 pub fn Player.control(mut p: Player) -> bool {
     if !p.controls() || !p.journey.take_control() { return false }
     p.manual = true
-    let _ = p.due_ticks(-1)
+    // The live branch starts here. It owes no ticks from the recording.
+    p.clock = framewake.Clock {}
+    p.pad = Pad {}
     true
 }
 
@@ -122,10 +124,10 @@ pub fn Player.finish(mut p: Player, ticket: u64, commit: bool) -> bool {
     ok
 }
 
-// A negative duration marks a pause. An outstanding load never spends
-// a tick by itself. The host decides when to consume the transition.
+// Pause releases both held and latched input. Time already earned on
+// this timeline, including fractions of a tick, still belongs to it.
 pub fn Player.due_ticks(mut p: Player, elapsed_ns: i64) -> u64 {
-    if elapsed_ns < 0 { p.clock = framewake.Clock {}; p.pad = Pad {}; return 0 }
+    if elapsed_ns < 0 { p.pad = Pad {}; return 0 }
     p.clock.advance_hz(elapsed_ns.to_u64(), if p.manual { 60 } else { 30 }, 1)
 }
 

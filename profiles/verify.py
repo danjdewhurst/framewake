@@ -226,31 +226,20 @@ def desktop(out, captures):
         run("clang", "-std=c11", "-shared", "-fPIC", ROOT / "desktop/device.c",
             "-o", work / "libSDL2-2.0.so.0")
         route = (work / "crossing.fwrn").read_bytes()
-        cases = [
-            ("0:17,0:15,0:6,1:41,", 56),   # N, L, cancel during the read
-            ("0:17,0:15,1:6,2:41,", 56),   # Cancel after staging
-            ("0:17,0:15,1:513,2:41,", 56), # Lose focus after staging
-            ("0:17,0:15,1:8,2:41,", 57),   # Explicitly activate
-            ("0:17,0:23,0:8,0:-79,0:6,1:41,", 56),   # Release then cancel, same batch
-            ("0:17,0:23,0:8,0:-79,0:513,1:41,", 56), # Release then focus loss
-            ("0:17,0:44,6:41,", 58),   # Two due ticks across the door in 84 ms
-            ("0:17,0:44,3:41,", 58),   # Same ticks with a 75 + 9 ms burst
-            ("0:17,0:23,0:8,1:41,", 57),   # Take control and enter
-            ("0:23,0:79,2:-79,3:41,", 1),  # Tap Right between ticks
-        ]
-        for events, at in cases:
-            frame = run(out / "reference", "crossing", "frame", str(at), data=route)
+
+        def check(events, at, recording=route, capture=False, **options):
+            frame = run(out / "reference", "crossing", "frame", str(at), data=recording)
             for count in ("1", "2"):
                 env = dict(OFFLINE, LD_LIBRARY_PATH=directory, HZ="60", PHASE="0", PULL="0",
                            EVENTS=events, CAPTURE_LAST="1", BLOOD_THREADS=count)
-                if events == "0:17,0:44,6:41,":
-                    env["HZ"] = "59"
-                if events == "0:17,0:44,3:41,":
-                    env["BURST"] = "1"
-                run("./play", cwd=work, env=env)
+                env.update(options)
+                result = subprocess.run(["./play"], cwd=work, env=env, capture_output=True, timeout=15, check=True)
+                if "TRACE_FLIGHTS" in options:
+                    # Initial frame, door, then an expose before quitting inside the wait.
+                    assert b"presents 3 " in result.stderr, (events, count, result.stderr)
                 rgba = (work / "device.rgba").read_bytes()
                 assert rgba == frame, (events, at, count)
-            if captures and at == 57 and "0:15" in events:
+            if captures and capture:
                 def chunk(tag, data):
                     return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
 
@@ -258,6 +247,27 @@ def desktop(out, captures):
                 header = struct.pack(">IIBBBBB", 480, 270, 8, 6, 0, 0, 0)
                 png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows))
                 (captures / "profiles-native-after.png").write_bytes(png + chunk(b"IEND", b""))
+
+        check("0:17,0:15,0:6,1:41,", 56)   # N, L, cancel during the read
+        check("0:17,0:15,1:6,2:41,", 56)   # Cancel after staging
+        check("0:17,0:15,1:513,2:41,", 56) # Lose focus after staging
+        check("0:17,0:15,1:8,2:41,", 57, capture=True)
+        check("0:17,0:15,0:515,0:41,", 56, TRACE_FLIGHTS="1") # Redraw during read
+        check("0:17,0:15,1:515,1:41,", 56, TRACE_FLIGHTS="1") # Redraw while ready
+        check("0:17,0:23,0:8,0:-79,0:6,1:41,", 56)   # Release then cancel, same batch
+        check("0:17,0:23,0:8,0:-79,0:513,1:41,", 56) # Release then focus loss
+        check("0:17,0:44,6:41,", 58, HZ="59")   # Two due ticks across the door in 84 ms
+        check("0:17,0:44,3:41,", 58, BURST="1") # Same ticks with a 75 + 9 ms burst
+        check("0:17,1:44,2:41,", 56, BURST="1") # Resume after a paused 75 ms
+        check("0:17,1:23,2:41,", 56, BURST="1") # Take control after the same pause
+        check("2:44,3:-44,4:44,5:41,", 2, HZ="10") # Resume with two ticks owed
+        check("3:44,4:-44,4:44,6:41,", 1) # Resume with 33 ms of a tick
+        check("0:17,0:23,0:8,1:41,", 57)  # Take control and enter
+        check("0:23,0:79,2:-79,3:41,", 1) # Tap Right between ticks
+        # Pausing clears both the held direction and the unsampled tap,
+        # even with key releases and a second Space in the same event batch.
+        neutral = run(out / "reference", "crossing", "fork", "0", "2", "0", data=route)
+        check("0:23,0:79,0:44,0:-79,0:-44,0:44,3:41,", 1, recording=neutral)
 
 
 def main():
