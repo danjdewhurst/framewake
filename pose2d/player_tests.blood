@@ -1,0 +1,102 @@
+namespace pose2d
+
+priv fn sample_clip(name: str, turn: i32) -> Clip {
+    Clip {
+        name: name.clone(), time: clips.Timing { ticks: 4, looping: false }
+        keys: [Key { tick: 0, bone: 1, delta: Local { turn } }]
+        marks: [clips.Marker { tick: 0, event: 4 }, clips.Marker { tick: 3, event: 9 }]
+        sprites: [Sprite { tick: 0, cell: 0 }, Sprite { tick: 2, cell: 1 }]
+    }
+}
+
+priv fn example() -> Graph {
+    Graph {
+        bones: [Bone { parent: 0, x: 5, y: 7 }, Bone { parent: 0, x: 10, y: 0 },
+                Bone { parent: 1, x: 20, y: 0 }]
+        states: [sample_clip("Idle",0),sample_clip("Slash",80),sample_clip("Hit",-20)]
+        edges: [Edge { source: 0, signal: 1, target: 1, blend: 4 },
+                Edge { source: 1, signal: 0, target: 0, blend: 0 },
+                Edge { source: 1, signal: 2, target: 2, blend: 2 }]
+    }
+}
+
+test "a hit freezes the blended source and suppresses the interrupted marker" {
+    let .Some(p) = Player.open(example(),2,0) else { assert false; return }
+    let a = p.step(1)
+    assert a.weight == 250 && a.reason == 1 && a.event == 4 && !a.interrupted
+    assert p.frame().pose.joints[1].turn == 20
+    let b = p.step(0)
+    assert b.weight == 500 && b.event == 0
+    let c = p.step(0)
+    assert c.weight == 750 && p.frame().pose.joints[1].turn == 60
+    assert p.frame().pose.cell == 1
+    let d = p.step(2)
+    assert d.interrupted && d.source == 1 && d.state == 2 && d.reason == 2
+    assert d.weight == 500 && d.event == 4 && p.frame().pose.joints[1].turn == 20
+    assert p.frame().pose.cell == 0
+    assert p.step(0).event == 0 && p.frame().pose.joints[1].turn == -20
+    assert p.step(0).event == 0 && p.step(0).event == 9
+    for _ in 0..10 {
+        let held = p.step(0)
+        assert held.sample.held && held.event == 0 && p.frame().pose.cell == 1
+    }
+}
+
+test "an input takes priority over completion and completion otherwise cuts back" {
+    for cue in [0u32,2,7] {
+        let .Some(p) = Player.open(example(),2,1) else { assert false; return }
+        for _ in 0..3 { let _ = p.step(0) }
+        let next = p.step(cue)
+        assert next.age == 0 && next.event == 4
+        if cue == 2 { assert next.state == 2 && next.reason == 2 }
+        else { assert next.state == 0 && next.reason == 0 && next.weight == 1000 }
+    }
+}
+
+test "loop interpolation closes, the sprite channel steps and markers repeat by cycle" {
+    let g = example()
+    g.states[0].time.looping = true
+    g.states[0].keys.push(Key { tick: 2, bone: 1, delta: Local { x: 8, turn: -80 } })
+    let .Some(p) = Player.open(move g,2,0) else { assert false; return }
+    let turns = [0i32,-40,-80,-40]
+    for i in 0..12 {
+        let f = p.frame()
+        assert f.pose.joints[1].turn == turns[i%4] && f.pose.joints[1].x == -turns[i%4]/10
+        assert f.pose.cell == (i%4/2).to_u32()
+        assert f.decision.sample.cycle == i/4
+        assert f.decision.event == (if i%4 == 0 { 4 } else if i%4 == 3 { 9 } else { 0 })
+        let _ = p.step(0)
+    }
+}
+
+test "a shared vertex follows the bind pose and both animated influences" {
+    let g = example()
+    g.states[1].keys[0].delta.turn = 90
+    let .Some(p) = Player.open(move g,2,0) else { assert false; return }
+    let v = Vertex { x: 35, y: 7, first: 0, second: 1, weight: 250 }
+    assert p.skin().vertex(v) == .Some(Point { x: 35, y: 7 })
+    for i in 0..4 { let _ = p.step(if i == 0 { 1 } else { 0 }) }
+    let skin = p.skin()
+    assert skin.joints().len() == 3 && skin.joints()[2].at == Point { x: 15, y: 27 }
+    assert skin.vertex(v) == .Some(Point { x: 30, y: 12 })
+    assert skin.vertex(Vertex { weight: 1000, ..v }) == .Some(skin.joints()[2].at)
+    assert skin.vertex(Vertex { weight: 1001, ..v }) is .None
+    assert skin.vertex(Vertex { second: 3, ..v }) is .None
+    assert skin.vertex(Vertex { x: std.i32.MIN, ..v }) is .None
+}
+
+test "reject invalid parent chains, out-of-range keys and ambiguous transitions before play" {
+    let g = example()
+    assert g.valid(2) && !g.valid(1)
+    g.bones[1].parent = 2
+    assert !g.valid(2)
+    g.bones[1].parent = 0
+    g.states[0].keys[0].tick = 1
+    assert !g.valid(2)
+    g.states[0].keys[0].tick = 0
+    g.states[0].keys[0].delta.turn = 361
+    assert !g.valid(2)
+    g.states[0].keys[0].delta.turn = 0
+    g.edges.push(Edge { source: 0, signal: 1, target: 2, blend: 1 })
+    assert Player.open(move g,2,0) is .None
+}

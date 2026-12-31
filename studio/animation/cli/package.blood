@@ -1,0 +1,6 @@
+Package {
+    name: "poses"
+    entry: "poses.main"
+    deps: [Dep { name: "animator" }]
+    caps: [.Stdio, .Fs, .Env]
+}

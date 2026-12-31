@@ -1,0 +1,9 @@
+Package {
+    name: "animator"
+    deps: [
+        Dep { name: "clips" }, Dep { name: "pose2d" }
+        Dep { name: "inspection" }, Dep { name: "recording" }
+    ]
+    caps: []
+    ffi: Ffi { symbols: ["animation_*"] }
+}

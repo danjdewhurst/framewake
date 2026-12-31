@@ -1,0 +1,82 @@
+namespace pose2d
+
+pub const BONES: u64 = 12
+
+/// Bind offsets use stage units. The root is its own parent. Other parents
+/// precede their children, so world transforms take a single forward pass.
+@derive(Copy, Eq, std.Json)
+pub struct Bone { pub parent: u32, pub x: i32, pub y: i32 }
+
+/// Clockwise degrees, with positive Y down. Keys are local deltas from
+/// the bind pose. An explicit turn from -170 to 170 takes the long way.
+@derive(Copy, Eq, std.Json)
+pub struct Local { pub x: i32 = 0, pub y: i32 = 0, pub turn: i32 = 0 }
+
+@derive(Copy, Eq, std.Json)
+pub struct Key { pub bone: u32, pub tick: u32, pub delta: Local }
+
+@derive(Copy, Eq, std.Json)
+pub struct Sprite { pub tick: u32, pub cell: u32 }
+
+@derive(std.Json)
+pub struct Clip {
+    pub name: str
+    pub time: clips.Timing
+    pub keys: Vec<Key>
+    pub sprites: Vec<Sprite>
+    pub marks: Vec<clips.Marker>
+}
+
+/// Signal zero is reserved for completion of a non-looping clip.
+@derive(Copy, Eq, std.Json)
+pub struct Edge { pub source: u32, pub signal: u32, pub target: u32, pub blend: u32 }
+
+@derive(std.Json)
+pub struct Graph {
+    pub bones: Vec<Bone>
+    pub states: Vec<Clip>
+    pub edges: Vec<Edge>
+}
+
+priv fn offset(x: i32, y: i32) -> bool { x >= -2048 && x <= 2048 && y >= -2048 && y <= 2048 }
+
+priv fn Clip.valid(c: Clip, count: u64, cells: u32) -> bool {
+    if c.name.is_empty() || c.name.len() > 32 || c.time.ticks > 3600 || c.marks.len() > 128 ||
+       !c.time.accepts(c.marks.view_of()) || c.keys.len() > 512 || c.sprites.is_empty() ||
+       c.sprites.len() > 128 || c.sprites[0].tick != 0 { return false }
+    for i in 0..c.sprites.len() {
+        let s = c.sprites[i]
+        if s.cell >= cells || s.tick >= c.time.ticks || (i > 0 && c.sprites[i-1].tick >= s.tick) { return false }
+    }
+    for i in 0..c.keys.len() {
+        let k = c.keys[i]
+        if k.bone.to_u64() >= count || k.tick >= c.time.ticks || !offset(k.delta.x,k.delta.y) ||
+           k.delta.turn < -360 || k.delta.turn > 360 { return false }
+        if i == 0 || c.keys[i-1].bone < k.bone {
+            if k.tick != 0 { return false }
+        } else if c.keys[i-1].bone != k.bone || c.keys[i-1].tick >= k.tick { return false }
+    }
+    true
+}
+
+pub fn Graph.valid(g: Graph, cells: u32) -> bool {
+    if g.bones.is_empty() || g.bones.len() > BONES || g.states.is_empty() ||
+       g.states.len() > 32 || g.edges.len() > 256 { return false }
+    for i in 0..g.bones.len() {
+        let b = g.bones[i]
+        if !offset(b.x,b.y) || (if i == 0 { b.parent != 0 } else { b.parent.to_u64() >= i }) { return false }
+    }
+    for i in 0..g.states.len() {
+        if !g.states[i].valid(g.bones.len(),cells) { return false }
+        for j in 0..i { if g.states[j].name == g.states[i].name { return false } }
+    }
+    for i in 0..g.edges.len() {
+        let e = g.edges[i]
+        if e.source.to_u64() >= g.states.len() || e.target.to_u64() >= g.states.len() ||
+           e.blend > 3600 || (e.signal == 0 && g.states[e.source.to_u64()].time.looping) { return false }
+        for j in 0..i {
+            if g.edges[j].source == e.source && g.edges[j].signal == e.signal { return false }
+        }
+    }
+    true
+}

@@ -1,0 +1,79 @@
+namespace pose2d
+
+/// Coordinates in the unposed sprite. The second influence has a weight
+/// from 0 to 1000. The first gets the remainder.
+@derive(Copy, Eq, std.Json)
+pub struct Vertex {
+    pub x: i32, pub y: i32
+    pub first: u32, pub second: u32, pub weight: u32
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Point { pub x: i32, pub y: i32 }
+
+@derive(Copy, Eq, std.Json)
+pub struct Joint { pub at: Point, pub turn: i32 }
+
+priv const ORIGIN: Point = Point { x: 0, y: 0 }
+
+pub struct Skin {
+    priv size: u64
+    priv rest: [Point; 12]
+    priv world: [Joint; 12]
+}
+
+// Round sin(0..90 degrees) to 1/1024. Mirroring the quadrant keeps
+// native and Wasm identical, including points on a raster boundary.
+priv fn sine(angle: i32) -> i32 {
+    let table = [
+        0i32, 18, 36, 54, 71, 89, 107, 125, 143, 160, 178, 195, 213, 230,
+        248, 265, 282, 299, 316, 333, 350, 367, 384, 400, 416, 433, 449, 465,
+        481, 496, 512, 527, 543, 558, 573, 587, 602, 616, 630, 644, 658, 672,
+        685, 698, 711, 724, 737, 749, 761, 773, 784, 796, 807, 818, 828, 839,
+        849, 859, 868, 878, 887, 896, 904, 912, 920, 928, 935, 943, 949, 956,
+        962, 968, 974, 979, 984, 989, 994, 998, 1002, 1005, 1008, 1011, 1014, 1016,
+        1018, 1020, 1022, 1023, 1023, 1024, 1024
+    ]
+    let n = (angle%360+360)%360
+    let q = n%180
+    let v = table[(if q <= 90 { q } else { 180-q }).to_u64()]
+    if n < 180 { v } else { -v }
+}
+
+priv fn transform(j: Joint, x: i32, y: i32) -> Point {
+    let c = sine(j.turn+90)
+    let s = sine(j.turn)
+    Point { x: j.at.x + (c*x-s*y)/1024, y: j.at.y + (s*x+c*y)/1024 }
+}
+
+pub fn Player.skin(p: Player) -> Skin {
+    let root = Joint { at: ORIGIN, turn: 0 }
+    let count = p.graph().bones.len()
+    let rest = [ORIGIN;12]
+    let world = [root;12]
+    for i in 0..count {
+        let b = p.graph().bones[i]
+        let parent = b.parent.to_u64()
+        let bind = rest[parent]
+        rest[i] = Point { x: bind.x+b.x, y: bind.y+b.y }
+        let d = p.frame().pose.joints[i]
+        let base = world[parent]
+        world[i] = Joint { at: transform(base,b.x+d.x,b.y+d.y), turn: base.turn+d.turn }
+    }
+    Skin { size: count, rest, world }
+}
+
+pub fn Skin.joints(s: Skin) -> [Joint] { s.world[..s.size] }
+
+priv fn Skin.influence(s: Skin, index: u64, v: Vertex) -> Point {
+    let bind = s.rest[index]
+    transform(s.world[index],v.x-bind.x,v.y-bind.y)
+}
+
+pub fn Skin.vertex(s: Skin, v: Vertex) -> Option<Point> {
+    if !offset(v.x,v.y) || v.first.to_u64() >= s.size || v.second.to_u64() >= s.size ||
+       v.weight > 1000 { return .None }
+    let a = s.influence(v.first.to_u64(),v)
+    let b = s.influence(v.second.to_u64(),v)
+    .Some(Point { x: mix(a.x,b.x,v.weight,1000), y: mix(a.y,b.y,v.weight,1000) })
+}

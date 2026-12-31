@@ -1,0 +1,37 @@
+namespace inspection
+
+/// Check the submitted JSON against the decoded value, including any
+/// unknown or duplicate members the typed reader might have discarded.
+pub fn exact_json<T: std.Json>(text: str, value: T) -> bool {
+    let canonical = std.json.encode(value)
+    if canonical == text.trim() { return true }
+    let .Ok(actual) = try std.json.Value.parse(text) else { return false }
+    let .Ok(expected) = try std.json.Value.parse(canonical) else { return false }
+    matches_json(actual, expected)
+}
+
+// The typed reader permits extra members and duplicate names. Compare
+// with the writer's unique keys, ignoring only member order and layout.
+// Keep sequence order and the exact integer spelling, even for u64 IDs.
+priv fn matches_json(actual: std.json.Value, expected: std.json.Value) -> bool {
+    if actual.len() != expected.len() { return false }
+    match expected {
+        .Object { keys, values } => {
+            if !(actual is .Object { .. }) { return false }
+            for i in 0u64..keys.len() {
+                let .Some(v) = actual.get_view(keys.get(i)) else { return false }
+                if !matches_json(v, values.get(i)) { return false }
+            }
+            true
+        }
+        .List { items } => {
+            if !(actual is .List { .. }) { return false }
+            for i in 0u64..items.len() {
+                let .Some(v) = actual.at_view(i) else { return false }
+                if !matches_json(v, items.get(i)) { return false }
+            }
+            true
+        }
+        _ => actual == expected
+    }
+}

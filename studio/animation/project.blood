@@ -1,0 +1,58 @@
+namespace animator
+
+// The four helmet cells and the scarf texture share the project's atlas.
+// Bind positions are in sprite pixels relative to the hip. This editor
+// uses one rig. The runtime accepts other rigs and atlas sizes.
+const ATLAS: inspection.Asset = inspection.Asset { project: 7, id: 1, revision: 1 }
+const CELLS: u32 = 4
+pub const END: u32 = 180
+pub const MAX_FILE: u64 = 524288
+
+@derive(Copy, Eq, std.Json)
+pub struct Cue { pub at: u32, pub signal: u32 }
+
+@derive(std.Json)
+pub struct Project {
+    pub version: u32
+    pub take: u32
+    pub atlas: inspection.Asset
+    pub graph: pose2d.Graph
+    pub cues: Vec<Cue>
+}
+
+pub fn rig() -> Vec<pose2d.Bone> {
+    [
+        pose2d.Bone { parent: 0, x: 0, y: 0 },     // hips
+        pose2d.Bone { parent: 0, x: 0, y: -24 },   // chest
+        pose2d.Bone { parent: 1, x: 2, y: -30 },   // helmet
+        pose2d.Bone { parent: 1, x: -7, y: -9 },   // arm
+        pose2d.Bone { parent: 3, x: 0, y: 30 },    // wrist
+        pose2d.Bone { parent: 0, x: -8, y: 0 },
+        pose2d.Bone { parent: 0, x: 8, y: 0 },
+        pose2d.Bone { parent: 1, x: -14, y: -18 }, // scarf
+        pose2d.Bone { parent: 7, x: -33, y: 0 }
+    ]
+}
+
+fn Project.valid(p: Project) -> bool {
+    if p.version != 1 || p.take == 0 || p.atlas != ATLAS || p.cues.len() > END.to_u64() ||
+       p.graph.bones != rig() || !p.graph.valid(CELLS) { return false }
+    let at = 0u32
+    for cue in p.cues {
+        if cue.at <= at || cue.at > END || cue.signal == 0 || cue.signal > 4 { return false }
+        at = cue.at
+    }
+    for c in p.graph.states {
+        if c.name.trim() != c.name || c.time.ticks > END { return false }
+        for m in c.marks { if m.event > 3 { return false } }
+    }
+    for edge in p.graph.edges { if edge.signal > 4 || edge.blend > END { return false } }
+    true
+}
+
+pub fn Project.read(text: str) -> Option<Project> {
+    if text.len() > inspection.MAX_BYTES { return .None }
+    let .Ok(project) = try std.json.decode<Project>(text) else { return .None }
+    if !project.valid() || !inspection.exact_json(text,project) { return .None }
+    .Some(move project)
+}

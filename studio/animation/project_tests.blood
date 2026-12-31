@@ -1,0 +1,70 @@
+namespace animator
+
+test "damage interrupts the blend before its strike and never replays from a held pose" {
+    let .Some(t) = open(std.json.encode(demo()),.None) else { assert false; return }
+    assert t.shots.len() == 181
+    let before = t.shots[40].decision
+    assert before.state == 2 && before.age == 6 && before.weight == 437
+    let hit = t.shots[41].decision
+    assert hit.state == 3 && hit.source == 2 && hit.interrupted && hit.reason == 3
+    assert hit.event == 3 && hit.sample.tick == 0
+    assert t.shots[42].decision.event == 0 && t.shots[42].score.health == 90
+    assert t.shots[103].score.strikes == 0 && t.shots[104].score.strikes == 1
+    assert t.shots[180].score == Score { steps: 7, strikes: 1, health: 90 }
+    let .Some(r) = recording.Run.decode(t.file.view_of(),BUDGET) else { assert false; return }
+    assert r.end() == 180 && r.unknown().fields == 0 && r.unknown().events == 0
+    for at in [104u64,41,0,104,42,180,41,103,104] {
+        let .Some(b) = r.at(at) else { assert false; return }
+        let s = t.shots[at]
+        assert b.observed.fields[8].value == .U32(s.score.health)
+        assert b.observed.fields[7].value == .U32(s.score.strikes)
+        if at > 0 {
+            assert b.inputs[0] == s.signal.to_u8()
+            assert b.observed.facts.len() == (if s.decision.event == 0 { 0 } else { 1 })
+        }
+    }
+    let .Some(reopened) = open(t.file.view_of(),.None) else { assert false; return }
+    assert reopened.report() == t.report() && reopened.file == t.file
+}
+
+test "one input branch changes the marker ledger only from that boundary" {
+    let p = demo()
+    let .Some(original) = open(std.json.encode(p),.None) else { assert false; return }
+    let saved = original.file.view_of().to_vec()
+    p.take = 2
+    p.cues[2].signal = 4
+    let .Some(trial) = open(std.json.encode(p),.None) else { assert false; return }
+    for i in 0u64..41 { assert std.json.encode(trial.shots[i]) == std.json.encode(original.shots[i]) }
+    assert trial.shots[41].decision.state == 2 && trial.shots[41].score.health == 100
+    assert trial.shots[42].decision.event == 2 && trial.shots[42].score.strikes == 1
+    assert trial.shots[180].score.strikes == 2 && original.shots[180].score.strikes == 1
+    assert saved == original.file && saved != trial.file
+}
+
+test "solo preview includes every key of a clip without following its completion edge" {
+    let .Some(t) = open(std.json.encode(demo()),.Some(2)) else { assert false; return }
+    assert t.file.is_empty() && t.shots[8].decision.event == 2
+    assert t.shots[180].decision.state == 2 && t.shots[180].decision.sample.held
+    assert t.shots[180].score.strikes == 1
+    assert open(std.json.encode(demo()),.Some(4)) is .None
+}
+
+test "refuse malformed edits and mismatched or damaged assets before replacing a take" {
+    let p = demo()
+    let text = std.json.encode(p)
+    assert open(text.replace("\"version\":1","\"version\":1,\"extra\":1"),.None) is .None
+    assert open(text.replace("\"version\":1","\"version\":1,\"version\":1"),.None) is .None
+    p.atlas.revision += 1
+    assert open(std.json.encode(p),.None) is .None
+    p.atlas = ATLAS
+    p.cues[1].at = p.cues[0].at
+    assert open(std.json.encode(p),.None) is .None
+    let .Some(t) = open(text,.None) else { assert false; return }
+    let file = move t.file
+    file[64] = file[64] ^ 1
+    assert open(file.view_of(),.None) is .None
+    let checksum = std.hash.crc32(file[..file.len()-4])
+    file.truncate(file.len()-4)
+    file.push_u32_le(checksum)
+    assert open(file.view_of(),.None) is .None
+}

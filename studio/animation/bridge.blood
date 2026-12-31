@@ -1,0 +1,19 @@
+namespace animator
+
+priv fn copy_bytes(source: [u8], mut out: [u8]) -> u32 {
+    if source.len() > out.len() { return 0 }
+    for i in 0u64..source.len() { out[i] = source[i] }
+    source.len().to_u32()
+}
+
+/// All input and output storage belongs to the host. Publish a take only
+/// after validating every shot, including when importing a recording.
+@export("animation_bake")
+pub fn build(mode: u32, solo: u32, bytes: [u8], mut out: [u8]) -> u32 {
+    if mode == 0 { return copy_bytes(std.json.encode(demo()), mut out) }
+    if mode > 2 || (mode == 2 && solo != 0) { return 0 }
+    let clip: Option<u32> = if solo == 0 { .None } else { .Some(solo-1) }
+    let .Some(t) = open(bytes, clip) else { return 0 }
+    if mode == 1 { return copy_bytes(t.report(),mut out) }
+    copy_bytes(t.file.view_of(),mut out)
+}

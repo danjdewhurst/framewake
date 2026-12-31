@@ -1,0 +1,120 @@
+namespace pose2d
+
+@derive(Eq)
+pub struct Pose {
+    pub cell: u32 = 0
+    pub joints: [Local; 12] = [Local {}; 12]
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Decision {
+    pub state: u32
+    pub source: u32
+    pub reason: u32
+    pub interrupted: bool
+    pub age: u64
+    pub sample: clips.Sample
+    pub weight: u32
+    pub event: u32
+}
+
+@derive(Eq)
+pub struct Frame { pub decision: Decision, pub pose: Pose }
+
+priv fn mix(a: i32, b: i32, i: u32, n: u32) -> i32 {
+    a + (b-a)*i.to_i32()/n.to_i32()
+}
+
+priv fn between(a: Local, b: Local, i: u32, n: u32) -> Local {
+    Local { x: mix(a.x,b.x,i,n), y: mix(a.y,b.y,i,n), turn: mix(a.turn,b.turn,i,n) }
+}
+
+// A channel with no keys stays in the bind pose. The last key blends
+// back to the first only on looping clips. Sprite keys always step.
+priv fn Clip.pose(c: Clip, tick: u32) -> Pose {
+    let result = Pose {}
+    for cell in c.sprites {
+        if cell.tick > tick { break }
+        result.cell = cell.cell
+    }
+    let first = 0u64
+    while first < c.keys.len() {
+        let bone = c.keys[first].bone
+        let i = first
+        let end = first+1
+        while end < c.keys.len() && c.keys[end].bone == bone {
+            if c.keys[end].tick <= tick { i = end }
+            end += 1
+        }
+        let a = c.keys[i]
+        let value = a.delta
+        if i+1 < end {
+            let b = c.keys[i+1]
+            value = between(a.delta,b.delta,tick-a.tick,b.tick-a.tick)
+        } else if c.time.looping && first != i {
+            value = between(a.delta,c.keys[first].delta,tick-a.tick,c.time.ticks-a.tick)
+        }
+        result.joints[bone.to_u64()] = value
+        first = end
+    }
+    move result
+}
+
+priv fn evaluate(g: Graph, source: u32, state: u32, reason: u32, interrupted: bool,
+                 age: u64, duration: u32, start: Pose) -> Frame {
+    let c = g.states[state.to_u64()]
+    let sample = c.time.at(age) ?? clips.Sample { tick: 0, cycle: 0, held: true }
+    let weight = clips.weight(age,duration)
+    let pose = c.pose(sample.tick)
+    if weight < 1000 {
+        for i in 0..g.bones.len() { pose.joints[i] = between(start.joints[i],pose.joints[i],weight,1000) }
+        if weight < 500 { pose.cell = start.cell }
+    }
+    let decision = Decision { state, source, reason, interrupted, age, sample, weight,
+                              event: sample.event(c.marks.view_of()) }
+    Frame { decision, pose: move pose }
+}
+
+/// Keep the validated graph and its cursor together. A new graph always
+/// starts fresh. Scrub a recording by reading frames, never by stepping.
+pub struct Player {
+    priv graph: Graph
+    priv current: Frame
+    priv duration: u32 = 0
+    priv start: Pose = Pose {}
+}
+
+pub fn Player.open(move g: Graph, cells: u32, initial: u32) -> Option<Player> {
+    if !g.valid(cells) || initial.to_u64() >= g.states.len() { return .None }
+    let current = evaluate(g,initial,initial,0,false,0,0,Pose {})
+    .Some(Player { graph: move g, current: move current })
+}
+
+pub fn Player.frame(p: Player) -> view Frame { p.current }
+pub fn Player.graph(p: Player) -> view Graph { p.graph }
+
+/// A matching external signal wins over clip completion. Enter exactly
+/// one state and deliver only that state's marker. On interruption the
+/// source is the actual blended pose from the previous boundary.
+pub fn Player.step(mut p: Player, signal: u32) -> Decision {
+    let d = p.current.decision
+    let t = p.graph.states[d.state.to_u64()].time
+    let chosen: Option<Edge> = .None
+    for e in p.graph.edges {
+        if e.source != d.state { continue }
+        if signal != 0 && e.signal == signal {
+            chosen = .Some(e)
+            break
+        }
+        if e.signal == 0 && d.age == t.ticks.to_u64()-1 { chosen = .Some(e) }
+    }
+    if chosen is .Some(e) {
+        p.duration = e.blend
+        p.start = std.mem.replace(mut p.current.pose, Pose {})
+        p.current = evaluate(p.graph,d.state,e.target,e.signal,d.weight < 1000,0,e.blend,p.start)
+    } else {
+        let age = if d.age == std.u64.MAX { d.age } else { d.age+1 }
+        p.current = evaluate(p.graph,d.source,d.state,d.reason,d.interrupted,age,p.duration,p.start)
+    }
+    p.current.decision
+}
