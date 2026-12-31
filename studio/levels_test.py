@@ -178,6 +178,67 @@ def live_inspector(page, touch):
     expect(loc("#tick")).to_have_value("38")
 
 
+def boundary_keys(page):
+    enter(page)
+    original = download(page)
+    frame = page.locator("#lvFrame")
+    page.click("#lvPlay")
+    page.keyboard.down("ArrowRight")
+    page.keyboard.press("p")
+    expect(page.locator("#lvMode")).to_have_text("Paused")
+    tick = page.locator("#lvTick").text_content()
+    frame.focus()
+    page.keyboard.down("ArrowRight")
+    assert page.locator("#lvTick").text_content() == tick, "repeat stepped the paused scene"
+    page.click("#lvStop")
+    page.keyboard.down("ArrowRight")
+    page.keyboard.up("ArrowRight")
+    assert download(page) == original, "repeat changed the original"
+    expect(page.locator("#lvUndo")).to_be_disabled()
+    frame.press("ArrowRight")
+    expect(page.locator("#lvX")).to_have_value("48")
+    page.click("#lvUndo")
+    assert download(page) == original
+    page.reload()
+
+
+def draft_keys(page):
+    enter(page)
+    frame = page.locator("#lvFrame")
+    label = page.locator("#lvLabel")
+    label.fill("Sparrow")
+    frame.press("ArrowRight")
+    assert label.input_value() == "Sparrow", "lost a valid draft on nudge"
+    expect(page.locator("#lvX")).to_have_value("48")
+    label.fill("")
+    frame.press("ArrowRight")
+    assert label.input_value() == "", "lost an invalid draft on nudge"
+    expect(page.locator("#lvX")).to_have_value("48")
+    label.fill("Sparrow")
+    page.click('#lvPalette [data-kind="Tree"]')
+    label.fill("")
+    page.click("#lvPlace")
+    assert label.input_value() == "" and page.locator("#lvPlace").is_visible()
+    label.fill("Heron")
+    page.click("#lvPlace")
+    expect(page.locator("#lvKind")).to_have_text("Tree")
+    page.click("#lvUndo")
+    assert b'Heron' in download(page), "lost the name when placing the tree"
+    page.reload()
+
+
+def renamed_projects(page):
+    enter(page)
+    original = download(page)
+    for filename, payload in (("garden.json", original), ("garden.fwproject (1).json", b' ' * 530000 + original)):
+        page.reload()
+        expect(page.locator("#tick")).to_have_value("38")
+        upload(page, payload, "#open", filename)
+        expect(page.locator("#levelDesk")).to_be_visible(timeout=2500)
+        assert download(page) == original
+    page.reload()
+
+
 def snapped_draft(page, touch):
     enter(page,touch)
     loc = page.locator
@@ -688,6 +749,9 @@ def main():
                 if t:
                     touch(page,width,height)
                 else:
+                    boundary_keys(page)
+                    draft_keys(page)
+                    renamed_projects(page)
                     project_toolbar(page)
                     lazy_load(page)
                     original = author(page)

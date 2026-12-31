@@ -3,6 +3,8 @@
 function levelInput({get, selected, send, edit, flush, render, warn, save, close, frameUpdate, blocked}) {
     const desk = el("levelDesk"), frame = el("lvFrame"), pad = el("lvPad")
     const pressed = new Map()
+    const arrows = new Set()
+    let arrowMode
     const directions = {ArrowLeft: 1, KeyA: 1, ArrowRight: 2, KeyD: 2, ArrowUp: 4, KeyW: 4, ArrowDown: 8, KeyS: 8}
     let tool, gesture, cursor, pending = 0
     const state = () => get().state
@@ -33,6 +35,7 @@ function levelInput({get, selected, send, edit, flush, render, warn, save, close
     }, () => {
         // Studio can lose focus before the lazy project module has loaded.
         if (!desk.open || !get()) return
+        arrows.clear()
         cancelGesture()
         pause()
     })
@@ -56,6 +59,12 @@ function levelInput({get, selected, send, edit, flush, render, warn, save, close
         if (send("Stop")) focus()
     }
     function syncLoop() {
+        // Repeats belong to the mode where the physical press began.
+        // A held movement key must never step or edit after Pause or Stop.
+        if (arrowMode !== mode()) {
+            arrows.clear()
+            arrowMode = mode()
+        }
         if (mode() === "Playing") loop.start()
         else { loop.stop(); clearKeys() }
     }
@@ -147,8 +156,20 @@ function levelInput({get, selected, send, edit, flush, render, warn, save, close
         focus()
         el("lvMonitor").scrollIntoView({block: "nearest"})
     }
+    function flushForCanvas() {
+        // Submitting an inspector edit redraws the scene and cancels the
+        // current tool. Keep the placement the user is about to confirm.
+        const item = tool, position = cursor
+        if (!flush()) return false
+        if (item && !tool) {
+            tool = item
+            hints()
+            preview(position)
+        }
+        return true
+    }
     function place() {
-        if (!tool || !cursor) return
+        if (!tool || !cursor || !flushForCanvas()) return
         const parent = selected()?.kind === "Group" ? selected().id : 0
         if (edit({Add: {kind: tool.kind, parent, x: cursor.x, y: cursor.y}})) {
             cancel()
@@ -169,7 +190,7 @@ function levelInput({get, selected, send, edit, flush, render, warn, save, close
         return Math.abs(r.x+r.width-pt.x) <= hit && Math.abs(r.y+r.height-pt.y) <= hit
     }
     frame.onpointerdown = event => {
-        if (event.button !== 0 || gesture || !flush()) return
+        if (event.button !== 0 || gesture || !flushForCanvas()) return
         const at = point(event)
         focus()
         if (mode() === "Playing") pause()
@@ -218,8 +239,12 @@ function levelInput({get, selected, send, edit, flush, render, warn, save, close
     }
     frame.oncontextmenu = event => event.preventDefault()
     function nudge(bit) {
+        if (!flushForCanvas()) return
         const n = state().grid, dx = bit === 1 ? -n : bit === 2 ? n : 0, dy = bit === 4 ? -n : bit === 8 ? n : 0
-        if (tool) return moveTool(cursor.x+dx, cursor.y+dy)
+        if (tool) {
+            if (cursor) moveTool(cursor.x+dx, cursor.y+dy)
+            return
+        }
         const node = selected()
         if (!node?.rect) return
         const rect = {...node.rect, x: node.rect.x+dx, y: node.rect.y+dy}
@@ -258,6 +283,8 @@ function levelInput({get, selected, send, edit, flush, render, warn, save, close
             if (!event.repeat) place()
         } else if (bit && code.startsWith("Arrow") && (target === frame || target.closest("#lvNodes"))) {
             event.preventDefault()
+            if (event.repeat && !arrows.has(code)) return
+            arrows.add(code)
             if (mode() === "Paused") step(bit)
             else if (mode() === "Editing") nudge(bit)
         } else if (code === "Delete" && !event.repeat && mode() === "Editing") {
@@ -265,7 +292,10 @@ function levelInput({get, selected, send, edit, flush, render, warn, save, close
             el("lvDelete").click()
         }
     })
-    window.addEventListener("keyup", event => pressed.delete(event.code))
+    window.addEventListener("keyup", event => {
+        pressed.delete(event.code)
+        arrows.delete(event.code)
+    })
     return {
         arm, cancel, pause, stop, syncLoop,
         show() {

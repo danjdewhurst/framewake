@@ -255,15 +255,25 @@ async function startStudio() {
             const current = beginOpen()
             try {
                 const binary = !asTrial && /\.(fwrn|fwtrial)$/i.test(item.name)
-                const level = !asTrial && /\.fwproject\.json$/i.test(item.name)
-                const limit = asTrial ? BYTES : binary ? PROJECT_FILE_LIMIT : level ? LEVEL_FILE_LIMIT : PROJECT_BYTES
+                const limit = asTrial ? BYTES : binary ? PROJECT_FILE_LIMIT : Math.max(LEVEL_FILE_LIMIT, PROJECT_BYTES)
                 if (item.size > limit) throw new Error("File exceeds the size limit.")
                 const data = new Uint8Array(await item.arrayBuffer())
                 if (!current()) return
                 if (player.live) throw new Error("Finish the take before opening a file.")
                 if (el("clipDialog").open) throw new Error("Close the clip before opening a file.")
                 if (binary) return await gameProjects(data)
-                if (level) return await levels(data)
+                if (!asTrial) {
+                    // Names can change when downloading a second copy. Use
+                    // the marker only to route the untouched bytes to Blood.
+                    let level = false
+                    try {
+                        const document = JSON.parse(new TextDecoder().decode(data))
+                        level = document !== null && Object.hasOwn(document, "framewake_project")
+                    } catch { /* The format reader reports malformed input. */ }
+                    if (data.length > (level ? LEVEL_FILE_LIMIT : PROJECT_BYTES))
+                        throw new Error("File exceeds the size limit.")
+                    if (level) return await levels(data)
+                }
                 if (asTrial) {
                     const doc = engine.open(data)
                     project.keep(doc)
