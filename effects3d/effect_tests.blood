@@ -137,3 +137,31 @@ test "validate limits on both input kinds before indexing the reflection table" 
     }
     assert rejected(e,"attributes")
 }
+
+test "fixed targets do not inherit the display aspect and reject invalid sizes" {
+    let display = Size { width: 639, height: 351 }
+    let square = Size { width: 64, height: 64 }
+    assert Output.Fixed(square).extent(display) == .Some(square)
+    let e = example()
+    for n in [0u32,16385,std.u32.MAX] {
+        e.passes[0].output = .Fixed(Size { width: 8, height: n })
+        assert rejected(e,"fixed dimensions")
+        assert e.passes[0].output.extent(display) is .None
+    }
+    e.passes[0].output = .Fixed(square)
+    e.validate()?
+}
+
+test "a retained prefix counts programs separately from passes and checks its whole suffix" {
+    let e = example()
+    e.passes[0].draws.push(scene("Extra","v","f"))
+    let header = [0.0f32;32]
+    let b = Batch { geometry: .Stream(header) }
+    assert e.check_range(0,1,[b,b])? == 0
+    assert (try e.check_range(0,0,[])) is .Err(_)
+    assert (try e.check_range(0,1,[b])) is .Err(_)
+    assert (try e.check_range(1,2,[b,b])) is .Err(_)
+    assert (try e.check_range(0,std.u64.MAX,[b,b])) is .Err(_)
+    e.passes[1].draws.truncate(1)
+    assert e.check_range(1,2,[b])? == 2
+}

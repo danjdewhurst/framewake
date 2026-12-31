@@ -135,6 +135,23 @@ testing defaults to on. All textures clamp to the edge and use nearest
 sampling. Images have tightly packed RGBA8 bytes, bottom row first.
 Drawable and image dimensions must be in 1…16384 and fit the device.
 
+## Reuse a captured view
+
+Use `.Fixed(effects3d.Size { width: 128, height: 128 })` for a target
+independent of the drawable aspect. Put static views first in the pass
+list. Call `r.capture(count,batches)?` with a positive number of offscreen
+passes and all their batches. Call `r.draw_after(count,remaining)?` with
+the same pass count and only the remaining batches for each presentation.
+The returned byte counts cover the respective uploads. Captures clear and
+draw their own targets. A presentation leaves those targets untouched.
+
+Repeat the capture when its inputs change. Repeat it after a successful
+replacement, size change, full draw or context restore. A missing capture
+or a different count fails before the first clear. A rejected batch keeps
+the previous capture. A driver error during capture can partially overwrite
+it, so the renderer requires a complete recapture. Prepare a second renderer
+if you need to keep the last good picture on any error.
+
 ## Replace, resize and recover
 
 - `r.replace(move candidate)` prepares the whole candidate before

@@ -80,6 +80,7 @@ struct Session {
     bank: Bank
     size: Size
     lost: bool = false
+    captured: u64 = 0
 }
 
 /// Copies share the same lifetime. Closing one retires all copies.
@@ -121,6 +122,7 @@ pub fn Renderer.replace(r: Renderer, move e: Effect) needs { GL } fails { Error 
     s.bank.release()
     s.bank = move bank
     s.effect = move e
+    s.captured = 0
 }
 
 pub fn Renderer.resize(r: Renderer, size: Size) needs { GL } fails { Error } {
@@ -132,6 +134,7 @@ pub fn Renderer.resize(r: Renderer, size: Size) needs { GL } fails { Error } {
     let fresh = targets(s.effect,size)?
     for t in s.bank.targets { t.release() }
     s.bank.targets = move fresh
+    s.captured = 0
     s.size = size
 }
 
@@ -140,7 +143,37 @@ pub fn Renderer.draw(r: Renderer, batches: [Batch]) -> u64 needs { GL } fails { 
     let s = r.take()?
     defer std.hot.box_put(r.token,move s)
     s.ready()?
-    s.bank.draw(s.effect,batches)?
+    s.effect.check_frame(batches)?
+    s.captured = 0
+    s.bank.submit(s.effect,0,s.effect.passes.len(),0,batches)?
+}
+
+/// Render a nonempty prefix of offscreen passes once. A failed preflight
+/// leaves the old capture intact. A driver error can overwrite part of a
+/// target, so subsequent draws must wait for a complete new capture.
+pub fn Renderer.capture(r: Renderer, count: u64, batches: [Batch]) -> u64 needs { GL } fails { Error } {
+    let s = r.take()?
+    defer std.hot.box_put(r.token,move s)
+    s.ready()?
+    if count >= s.effect.passes.len() { fail Error { message: "Cannot capture the screen" } }
+    let _ = s.effect.check_range(0,count,batches)?
+    s.captured = 0
+    let bytes = s.bank.submit(s.effect,0,count,0,batches)?
+    s.captured = count
+    bytes
+}
+
+/// Supply batches just for the remaining passes. A count of zero gives a
+/// normal full draw. Never read an uninitialised or obsolete capture.
+pub fn Renderer.draw_after(r: Renderer, count: u64, batches: [Batch]) -> u64 needs { GL } fails { Error } {
+    if count == 0 { return r.draw(batches)? }
+    let s = r.take()?
+    defer std.hot.box_put(r.token,move s)
+    s.ready()?
+    if count != s.captured { fail Error { message: "Capture the first $count passes before drawing" } }
+    let end = s.effect.passes.len()
+    let offset = s.effect.check_range(count,end,batches)?
+    s.bank.submit(s.effect,count,end,offset,batches)?
 }
 
 /// Call after the old context has been lost. Never delete its names in
@@ -149,6 +182,7 @@ pub fn Renderer.lost(r: Renderer) fails { Error } {
     let s = r.take()?
     s.bank = Bank {}
     s.lost = true
+    s.captured = 0
     std.hot.box_put(r.token,move s)
 }
 

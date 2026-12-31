@@ -62,17 +62,26 @@ priv fn Batch.check(b: Batch, d: Draw) fails { Error } {
     }
 }
 
-// Check every draw before clearing the first target, including the screen.
-fn Effect.check_frame(e: Effect, batches: [Batch]) fails { Error } {
+// Check the entire request before clearing a target. Return the offset
+// into the flat program table, including multi-draw passes we skipped.
+fn Effect.check_range(e: Effect, first: u64, end: u64, batches: [Batch]) -> u64 fails { Error } {
+    if first >= end || end > e.passes.len() { fail Error { message: "Invalid pass range" } }
+    let offset = 0u64
+    for i in 0u64..first { offset += e.passes[i].draws.len() }
     let at = 0u64
-    for pass in e.passes {
-        for d in pass.draws {
+    for i in first..end {
+        for d in e.passes[i].draws {
             if at >= batches.len() { fail Error { message: "Missing batch $at for ${d.name}" } }
             batches[at].check(d)?
             at += 1
         }
     }
     if at != batches.len() { fail Error { message: "Unexpected batch $at" } }
+    offset
+}
+
+fn Effect.check_frame(e: Effect, batches: [Batch]) fails { Error } {
+    let _ = e.check_range(0,e.passes.len(),batches)?
 }
 
 priv fn Value.send(v: Value, location: i32) needs { GL } {
@@ -124,15 +133,15 @@ priv fn Batch.submit(b: Batch, bank: Bank, d: Draw, p: Program) -> u64 needs { G
     }
 }
 
-fn Bank.draw(bank: Bank, e: Effect, batches: [Batch]) -> u64 needs { GL } fails { Error } {
-    e.check_frame(batches)?
+fn Bank.submit(bank: Bank, e: Effect, first: u64, end: u64, offset: u64,
+               batches: [Batch]) -> u64 needs { GL } fails { Error } {
     let at = 0u64
     let bytes = 0u64
-    for i in 0u64..e.passes.len() {
+    for i in first..end {
         let target = bank.targets[i]
         GL.begin(target.id,target.size.width,target.size.height)
         for d in e.passes[i].draws {
-            bytes += batches[at].submit(bank,d,bank.programs[at])
+            bytes += batches[at].submit(bank,d,bank.programs[offset+at])
             let code = GL.error()
             if code != 0 { fail Error { message: "Pass $i ${d.name} draw failed${device_error(code)}" } }
             at += 1
