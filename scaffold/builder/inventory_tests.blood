@@ -58,6 +58,7 @@ test "generation inherits only shared vendors and preserves manifest order and f
         std.sys.write_text("scaffold/files.txt", "src vendor/studio/a\nsrc vendor/draw/b\nsrc vendor/engine/c\n")?
         std.sys.write_text("scaffold/windpost.txt", "src w\n")?
         std.sys.write_text("scaffold/minimal.txt", "src m\n")?
+        std.sys.write_text("scaffold/blank.txt", "src blank\n")?
         std.sys.write_text("src", "x")?
         let two_d = generate(true)?
         assert !two_d.contains("populate_skyhook")
@@ -68,10 +69,11 @@ test "generation inherits only shared vendors and preserves manifest order and f
         assert code.starts_with("main\n\npriv fn populate_firefly(")
         assert code.contains("}\n\npriv fn populate_windpost(")
         assert code.contains("}\n\npriv fn populate_minimal(")
+        assert code.contains("}\n\npriv fn populate_blank(")
         assert code.contains("}\n\npriv fn populate_skyhook(")
         assert code.split("$$root/vendor/studio/a").len() == 2
-        assert code.split("$$root/vendor/draw/b").len() == 4
-        assert code.split("$$root/vendor/engine/c").len() == 5
+        assert code.split("$$root/vendor/draw/b").len() == 5
+        assert code.split("$$root/vendor/engine/c").len() == 6
         assert code.ends_with("    write_new(\"$$root/vendor/engine/c\", \"x\")?\n    write_new(\"$$root/s\", \"x\")?\n}\n")
         std.sys.write_text("scaffold/minimal.txt", "src Vendor/draw/c\n")?
         std.sys.Fs.remove("scaffold/main.blood")?

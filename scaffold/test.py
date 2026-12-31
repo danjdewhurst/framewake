@@ -15,7 +15,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 TWO_D = __name__ == "__main__" and sys.argv[1:2] == ["--2d"]
 PROFILE = "commands_2d.txt" if TWO_D else "commands_full.txt"
-TEMPLATES = ("windpost.txt", "minimal.txt") if TWO_D else ("windpost.txt", "minimal.txt", "skyhook.txt")
+TEMPLATES = ("windpost.txt", "minimal.txt", "blank.txt") + (() if TWO_D else ("skyhook.txt",))
 COMMON_COMMANDS = "file cli/assets.blood\n"
 PROFILE_COMMANDS = "file workspace.blood\nfile cli/package.blood\n"
 
@@ -61,6 +61,19 @@ class SourceInventory(unittest.TestCase):
             if source.suffix in {".blood", ".html", ".css", ".mjs", ".py"}:
                 self.assertEqual(minimal.get(source.relative_to(root).as_posix()),
                                  source.relative_to(root / "minimal").as_posix())
+
+        blank = [
+            ("LICENSE", "vendor/LICENSE"), (".gitignore", ".gitignore"),
+            ("scaffold/blank.in", "workspace.blood"), ("scaffold/blank.md", "README.md"),
+            ("scaffold/blank_game.in", "game/package.blood"),
+            ("scaffold/blank_clock.in", "game/clock_tests.blood"),
+        ]
+        for package, dest in (("inspection", "inspection"), ("recording", "recording"),
+                              ("studio/session", "workbench")):
+            blank.extend((f"{package}/{p.name}", f"vendor/{dest}/{p.name}")
+                         for p in (root / package).glob("*.blood") if not p.name.endswith("_tests.blood"))
+        self.assertCountEqual([tuple(line.split()) for line in (HERE / "blank.txt").read_text().splitlines()],
+                              blank)
 
         common = dict(line.split() for line in (HERE / "commands.txt").read_text().splitlines())
         self.assertEqual(common.get("scaffold/assets.blood"), "cli/assets.blood")
@@ -321,11 +334,11 @@ printf '%s\\n' "$@"
             usage = cli(*args, ok=True)
             self.assertIn(b"framewake new DEST", usage)
             if TWO_D:
-                self.assertIn(b"--template firefly|windpost|minimal]", usage)
+                self.assertIn(b"--template firefly|windpost|minimal|blank]", usage)
                 self.assertNotIn(b"skyhook", usage.lower())
                 self.assertNotIn(b"glb", usage.lower())
             else:
-                self.assertIn(b"--template firefly|windpost|minimal|skyhook", usage)
+                self.assertIn(b"--template firefly|windpost|minimal|blank|skyhook", usage)
         if TWO_D:
             self.assertNotIn(b"glb", cli("assets", "--help", ok=True).lower())
             cli("new", "excluded", "--template", "skyhook")
@@ -359,7 +372,7 @@ printf '%s\\n' "$@"
         (run_dir / "dangling").symlink_to("missing")
         for dest in ("file", "empty", "link", "dangling"):
             cli("new", dest)
-            for template in ("windpost", "minimal", "skyhook"):
+            for template in ("windpost", "minimal", "blank", "skyhook"):
                 cli("new", dest, "--template", template)
         self.assertEqual(file.read_bytes(), b"keep")
         self.assertEqual(list(empty.iterdir()), [])
@@ -453,6 +466,18 @@ printf '%s\\n' "$@"
         cli("new", mote.name, "--template", "minimal")
         check_files(mote, expected)
 
+        blank = run_dir / "Blank 夜"
+        message = cli("new", blank.name, "--template", "blank", ok=True)
+        self.assertIn(b"blood test --engine native", message)
+        if os.name == "posix":
+            self.assertEqual(blank.stat().st_mode & 0o077, 0)
+        shared = {path: data for path, data in vendor.items() if path.startswith(("vendor/engine/", "vendor/draw/"))}
+        expected = shared | inventory("blank.txt")
+        check_files(blank, expected)
+        cli("new", blank.name, "--template", "blank")
+        check_files(blank, expected)
+        self.verify_project(blank, "blank")
+
         if not TWO_D:
             skyhook = run_dir / "Skyhook 夜"
             message = cli("new", skyhook.name, "--template", "skyhook", ok=True)
@@ -478,6 +503,10 @@ printf '%s\\n' "$@"
                "XDG_CACHE_HOME": str(self.cwd / f"{template}-cache")}
         if template == "skyhook":
             self.verify_skyhook(project, env)
+            return
+        if template == "blank":
+            for args in (["check"], ["lint"], ["test", "--engine", "native"]):
+                subprocess.run(["blood", *args], cwd=project, env=env, timeout=180, check=True)
             return
         desktop = sys.platform == "linux" and platform.machine().lower() in ("x86_64", "amd64")
         # Only the Linux player links the native SDL host. Other machines

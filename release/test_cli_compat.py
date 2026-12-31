@@ -176,6 +176,20 @@ def exercise(executable, tmp):
     return outputs
 
 
+def compare(old, new):
+    assert old.keys() == new.keys()
+    for command, expected in old.items():
+        # Require the exact additions to 0.38.0 help, including their order.
+        if expected.startswith(b"Usage: framewake new DEST "):
+            expected = expected.replace(b"|minimal]", b"|minimal|blank]", 1)
+        if command[0] == "assets" and expected.startswith(b"Usage: framewake assets "):
+            expected = expected.replace(
+                b"\n  tidewatch pack ",
+                b"\n  windpost import-bloodsynth PACK FOLDER NAME EVENT_ID [NAME EVENT_ID ...]"
+                b"\n  tidewatch pack ", 1)
+        assert expected == new[command], f"Output changed for {command}"
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit(__doc__)
@@ -189,14 +203,5 @@ if __name__ == "__main__":
         old = exercise(kit / "framewake-linux-x86_64/framewake", Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         new = exercise(candidate, Path(tmp))
-    assert old.keys() == new.keys()
-    for command, expected in old.items():
-        # Keep the placement and spelling of the new Windpost command
-        # exact. Every line already shown in 0.38.0 must still match.
-        if command[0] == "assets" and expected.startswith(b"Usage: framewake assets "):
-            expected = expected.replace(
-                b"\n  tidewatch pack ",
-                b"\n  windpost import-bloodsynth PACK FOLDER NAME EVENT_ID [NAME EVENT_ID ...]"
-                b"\n  tidewatch pack ", 1)
-        assert expected == new[command], f"Output changed for {command}"
+    compare(old, new)
     print(f"Matched {len(old)} 2D CLI requests and checked generated entry points (no builds).")

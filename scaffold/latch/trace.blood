@@ -1,0 +1,54 @@
+namespace game
+
+@derive(Copy, std.Json)
+priv struct Explanation { decision: Step }
+
+priv fn flag(name: str) -> inspection.Parameter {
+    inspection.Parameter { name: name.clone(), kind: .Bool }
+}
+
+// Only the replayed tick is instrumented. Keep the two temporary query
+// results in the trace schema so they do not enlarge every saved pose.
+fn trace(session: workbench.Session<Depot>) -> Option<str> {
+    let .Ok(explanation) = try std.json.decode<Explanation>(session.explain()?) else { return .None }
+    let step = explanation.decision
+    let at = session.stamp()
+    let belt = conveyor()
+    let shutter = gate()
+    belt.fields.push(inspection.Field {
+        id: 3, component: "Belt", name: "Release", unit: "", kind: .Bool
+    })
+    shutter.fields.push(inspection.Field {
+        id: 3, component: "Sensor", name: "Reads open", unit: "", kind: .Bool
+    })
+    let schema = inspection.Schema.new(at.version, at.run, [move belt, move shutter])?
+    let systems: Vec<inspection.Producer> = [
+        inspection.Producer { id: 1, name: "Read gate",
+            rule: "Lag 0 reads the shutter after the command. Lag 1 reads it before.",
+            inputs: [flag("Open before"), flag("Open after"),
+                inspection.Parameter { name: "Lag in ticks", kind: .U32 { min: 0, max: 1 } }] },
+        inspection.Producer { id: 2, name: "Release parcel",
+            rule: "Release a parcel from slot 2 when the sensor reads open.",
+            inputs: [inspection.Parameter { name: "Slot", kind: .U32 { min: 0, max: 2 } }, flag("Reads open")] },
+        inspection.Producer { id: 3, name: "Count shipment", inputs: [flag("Release")] }
+    ]
+    let causes = inspection.Causes.new(move schema, move systems, at, 3)?
+    let sample = causes.record(at, inspection.Decision {
+        system: 1, parent: .Root, evidence: .Observed
+        inputs: [inspection.Value.Bool(step.before.open), .Bool(step.after.open), .U32(step.lag)]
+        output: inspection.Row { entity: GATE, field: 3, value: .Bool(step.sampled_open) }
+    })?
+    let release = causes.record(at, inspection.Decision {
+        system: 2, parent: .From(sample), evidence: .Observed
+        inputs: [inspection.Value.U32(step.before.slot), .Bool(step.sampled_open)]
+        output: inspection.Row { entity: BELT, field: 3, value: .Bool(step.released) }
+    })?
+    if step.released {
+        let _ = causes.record(at, inspection.Decision {
+            system: 3, parent: .From(release), evidence: .Observed
+            inputs: [inspection.Value.Bool(step.released)], before: .Some(.U32(step.before.shipped))
+            output: inspection.Row { entity: BELT, field: SHIPPED, value: .U32(step.after.shipped) }
+        })?
+    }
+    causes.encode("Latch", .Replay, at.boundary+1)
+}

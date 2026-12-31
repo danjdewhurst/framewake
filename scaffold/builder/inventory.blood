@@ -115,11 +115,13 @@ fn generate(two_d: bool) -> str needs { std.sys.Fs } fails { Problem } {
     let firefly = inventory("files.txt", [])?
     let vendor: Vec<Entry> = []
     let engine: Vec<Entry> = []
+    let blank: Vec<Entry> = []
     for entry in firefly {
         let core = entry.dest.starts_with("vendor/engine/")
+        let shared = core || entry.dest.starts_with("vendor/draw/")
         if core && !two_d { engine.push(entry.clone()) }
-        if core || entry.dest.starts_with("vendor/draw/") || entry.dest.starts_with("vendor/sound/") ||
-           entry.dest.starts_with("vendor/desktop/") {
+        if shared { blank.push(entry.clone()) }
+        if shared || entry.dest.starts_with("vendor/sound/") || entry.dest.starts_with("vendor/desktop/") {
             vendor.push(entry.clone())
         }
     }
@@ -127,6 +129,7 @@ fn generate(two_d: bool) -> str needs { std.sys.Fs } fails { Problem } {
     let second = populate("windpost", inventory("windpost.txt", vendor)?)?
     let third = populate("minimal", inventory("minimal.txt", vendor)?)?
     let parts: Vec<str> = [read_source("scaffold/main.blood")?, move first, move second, move third]
+    parts.push(populate("blank", inventory("blank.txt", blank)?)?)
     if !two_d { parts.push(populate("skyhook", inventory("skyhook.txt", engine)?)?) }
     std.text.join(parts, "\n")
 }

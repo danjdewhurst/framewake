@@ -1,0 +1,7 @@
+namespace game
+
+test "a frame limit defers whole ticks without losing time" {
+    let clock = framewake.Clock {}
+    assert clock.advance(100_000_000, 4) == 4
+    assert clock.advance(0, 4) == 2
+}

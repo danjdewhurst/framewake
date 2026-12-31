@@ -1,0 +1,120 @@
+namespace game
+
+const BELT: inspection.Entity = inspection.Entity { birth_run: 1, serial: 1 }
+const GATE: inspection.Entity = inspection.Entity { birth_run: 1, serial: 2 }
+const SHIPPED: u32 = 1
+const SLOT: u32 = 2
+const OPEN: u32 = 1
+const LAG: u32 = 2
+const DISPATCH: u32 = 1
+const LOADED: u32 = 2
+
+fn lag_setting(ticks: u32) -> inspection.Row {
+    inspection.Row { entity: GATE, field: LAG, value: .U32(ticks) }
+}
+
+fn conveyor() -> inspection.Subject {
+    inspection.Subject { id: BELT, name: "Conveyor", fields: [
+        inspection.Field { id: SHIPPED, component: "Counter", name: "Parcels shipped", unit: "",
+            kind: .U32 { min: 0, max: workbench.MAX_TICKS.to_u32() } },
+        inspection.Field { id: SLOT, component: "Belt", name: "Slot", unit: "", kind: .U32 { min: 0, max: 2 } }
+    ] }
+}
+
+fn gate() -> inspection.Subject {
+    inspection.Subject { id: GATE, name: "Gate", fields: [
+        inspection.Field { id: OPEN, component: "Shutter", name: "Open", unit: "", kind: .Bool },
+        inspection.Field { id: LAG, component: "Sensor", name: "Lag", unit: "ticks",
+            kind: .U32 { min: 0, max: 1 }, editable: true }
+    ] }
+}
+
+fn scene() -> workbench.Scene {
+    workbench.Scene {
+        version: inspection.Version { game: 391, build: 1, schema: 1, content: 1 }
+        game: "Latch", name: "Parcel depot", width: WIDTH.to_u32(), height: HEIGHT.to_u32()
+        buttons: ["Load", "Toggle gate"], events: ["Dispatched", "Loaded"]
+        groups: [workbench.Group { name: "Depot", subjects: [conveyor(), gate()] }]
+    }
+}
+
+struct Depot { poses: Vec<State>, lag: u32 }
+
+impl workbench.Game for Depot {
+    fn start(source: workbench.Source) -> Option<Self> {
+        let .U32(lag) = source.get(GATE, LAG)? else { return .None }
+        let poses: Vec<State> = Vec.with_capacity(source.inputs.len()+1)
+        poses.push(State {})
+        .Some(Depot { poses: move poses, lag })
+    }
+
+    fn step(mut depot: Self, mask: u8, mut events: Vec<recording.Fact>) -> bool {
+        let step = depot.poses[depot.poses.len()-1].step(mask, depot.lag)
+        if step.released { events.push(.Event { kind: DISPATCH, entity: .Some(BELT), value: 1 }) }
+        if step.loaded { events.push(.Event { kind: LOADED, entity: .Some(BELT), value: 1 }) }
+        depot.poses.push(step.after)
+        true
+    }
+
+    fn ended(depot: Self) -> bool { false }
+
+    fn read(depot: Self, entity: inspection.Entity, field: u32) -> Option<inspection.Value> {
+        let state = depot.poses[depot.poses.len()-1]
+        if entity == BELT && field == SHIPPED { return .Some(.U32(state.shipped)) }
+        if entity == BELT && field == SLOT { return .Some(.U32(state.slot)) }
+        if entity == GATE && field == OPEN { return .Some(.Bool(state.open)) }
+        .None
+    }
+
+    fn bounds(depot: Self, at: u64, entity: inspection.Entity) -> Option<workbench.Rect> {
+        bounds(entity)
+    }
+
+    fn paint(depot: Self, at: u64, mut pixels: [u32]) -> bool {
+        paint(depot.poses[at], mut pixels)
+    }
+
+    fn status(depot: Self, at: u64, mut out: str) {
+        let state = depot.poses[at]
+        out.push(if state.open { "Gate open" } else { "Gate closed" })
+        out.push(" · ${state.shipped} shipped")
+    }
+}
+
+impl workbench.Trace for Depot {
+    fn decision(depot: Self, tick: u64, mask: u8) -> Option<str> {
+        if tick >= depot.poses.len()-1 { return .None }
+        let step = depot.poses[tick].step(mask, depot.lag)
+        if step.after != depot.poses[tick+1] { return .None }
+        .Some(std.json.encode(step))
+    }
+}
+
+fn play(buttons: str, lag: u32, instance: u64) -> Option<workbench.Session<Depot>> {
+    if buttons.len() > workbench.MAX_TICKS { return .None }
+    let inputs: Vec<u8> = Vec.with_capacity(buttons.len())
+    let bytes: [u8] = buttons
+    for c in bytes {
+        inputs.push(match c {
+            '.' => 0
+            'L' => LOAD
+            'G' => TOGGLE
+            'B' => LOAD | TOGGLE
+            _ => return .None
+        })
+    }
+    let source = workbench.Source { settings: [lag_setting(lag)], inputs: move inputs }
+    workbench.Session.new<Depot>(scene(), move source, workbench.Selection { entity: BELT, boundary: 0 }, instance)
+}
+
+fn send(mut session: workbench.Session<Depot>, move action: workbench.Action) -> bool {
+    let command = workbench.Command { at: session.stamp(), action: move action }
+    session.apply(command) is .None
+}
+
+// A reopened trial can have its playhead after the first shipment.
+fn first_dispatch(mut session: workbench.Session<Depot>) -> bool {
+    if !send(mut session, .Seek { boundary: 0 }) ||
+       !send(mut session, .Watch { stop: .Event { kind: DISPATCH } }) { return false }
+    session.active().end() == 0 || send(mut session, .Advance { ticks: workbench.MAX_TICKS })
+}

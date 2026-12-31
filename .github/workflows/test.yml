@@ -50,6 +50,10 @@ jobs:
           blood test --engine native --skip-tag sdl2
           wait "$sdl"
           trap - EXIT
+      - name: Replay and discard a rule change in two blank projects
+        env:
+          BLOOD_THREADS: "2"
+        run: bash scaffold/latch/check.sh
       - name: Verify live game rebuild, rollback and acceptance
         env:
           BLOOD_OFFLINE: "1"

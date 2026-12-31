@@ -426,11 +426,12 @@ python3 -IB release/test_cli_compat.py ../0.38.0/framewake-linux-x86_64.tar.gz t
 The [test](test_cli_compat.py) checks the archive digest. It runs
 both tools with an empty search path. It compares the default game
 with explicit Firefly and checks the headless, desktop and web entry
-points for all three generated projects. It checks exit codes for
+points for the three original game templates. It checks exit codes for
 success, bad requests and failed writes. It verifies that occupied
 destinations and pack inputs stay intact. It also compares Windpost and
 Tidewatch packs, PNG sheets, WAV clips, replacements and diagnostics.
-The comparison ignores the optional Skyhook and GLB help text.
+The comparison requires `blank` after `minimal` and the new Windpost
+`import-bloodsynth` command. It ignores the optional Skyhook and GLB help text.
 It inspects the project files without compiling them.
 
 Run `python3 -IB scaffold/test.py --2d` for the
@@ -754,12 +755,12 @@ with the game tools. In the full build it also checks the experimental
 GLB importer against the Python reference, including invalid files and failed writes. The tested
 executable runs with an empty search path.
 
-The packaged generator creates Firefly, Windpost and Mote projects with
-an empty executable search path. The check compares each project with its
-source inventory, builds its native programs and checks the recordings
-and still images. Mote must replay from tick 120 and light the last lantern
-at tick 124. The embedded Mote module must pass the input, timing and
-rendering tests and finish the same route at tick 124. The generated
+The packaged generator creates a blank project and the Firefly, Windpost
+and Mote games with an empty executable search path. The check compares
+each project with its source inventory. It builds the games' native programs
+and checks the recordings and still images. Mote must replay from tick 120
+and light the last lantern at tick 124. The embedded Mote module must pass
+the input, timing and rendering tests and finish the same route at tick 124. The generated
 project checks every demo state and RGBA frame against native output.
 
 The generated demo reads the saved settings from `far-lantern.mote`.
