@@ -1,0 +1,38 @@
+namespace projects
+
+// The adapters keep the published inspector's birth serials and field IDs.
+// These scenes have static rosters. No edit changes the meaning of a key.
+fn id(serial: u64) -> inspection.Entity { inspection.Entity { birth_run: 1, serial } }
+
+fn subject(serial: u64, move name: str, move fields: Vec<inspection.Field>) -> inspection.Subject {
+    inspection.Subject { id: id(serial), name: move name, fields: move fields }
+}
+
+fn number(field: u32, move component: str, move name: str, move unit: str, min: i32, max: i32,
+          editable: bool = false) -> inspection.Field {
+    inspection.Field {
+        id: field, component: move component, name: move name, unit: move unit
+        kind: .I32 { min, max }, editable
+    }
+}
+
+fn axis(field: u32, move name: str) -> inspection.Field {
+    number(field, "Transform", move name, "px", std.i32.MIN, std.i32.MAX)
+}
+
+fn flag(field: u32, move component: str, move name: str) -> inspection.Field {
+    inspection.Field { id: field, component: move component, name: move name, unit: "", kind: .Bool }
+}
+
+fn setting(serial: u64, field: u32, n: i32) -> inspection.Row {
+    inspection.Row { entity: id(serial), field, value: .I32(n) }
+}
+
+fn integer(data: workbench.Source, serial: u64, field: u32) -> Option<i32> {
+    let .I32(n) = data.get(id(serial), field)? else { return .None }
+    .Some(n)
+}
+
+fn event(kind: u32, serial: u64) -> recording.Fact {
+    .Event { kind, entity: .Some(id(serial)), value: 1 }
+}

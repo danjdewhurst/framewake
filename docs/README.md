@@ -14,6 +14,9 @@ Use the same Blood simulation in a browser, an SDL window or a test without a di
 
 [Compare the two jumps](play.md#try-framewake-studio) that ship with Studio. Jump grace changes how long the player can still jump after leaving a platform. Adjust it, take control of the trial and discard it to return to the recording.
 
+[Inspect Mote and Crossing in one local Studio build](../studio/PROJECTS.md).
+Pause on a field change or event, try an edit and save both recordings.
+
 [Direct a replay clip](../studio/EDITOR.md#direct-a-replay),
 [report a problem](authoring.md#review-a-studio-problem-report),
 [try a different build](../rebuild/README.md) or

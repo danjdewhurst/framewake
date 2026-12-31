@@ -126,3 +126,14 @@ test "a distant lantern cannot light through a narrow squared distance" {
     assert check.distance_squared == 2497500625i64 && !check.lit_this_step
     assert s.step_with(Input {}, .Some(change)) && s == step.result && s.lit == 0
 }
+
+test "a trial radius uses the same inclusive boundary and refuses invalid settings before stepping" {
+    let original = State { position: framewake.Vec2 { x: 72, y: 76 } }
+    let smaller = original
+    let normal = original
+    assert !smaller.step_with_radius(Input {}, .None, 0)
+    assert !smaller.step_with_radius(Input {}, .None, std.i32.MAX)
+    assert smaller == original && smaller.step_with_radius(Input {}, .None, 7)
+    assert normal.step_with_radius(Input {}, .None, 8) && original.step(Input {})
+    assert normal == original && normal.lit == 1 && smaller.lit == 0
+}

@@ -1,0 +1,91 @@
+namespace projects
+
+// This is the only dispatch point for the built-in games. Hosts deal in
+// projects, typed requests, observations and frames. They never step a game.
+pub enum Project {
+    Mote(workbench.Session<Pond>)
+    Crossing(workbench.Session<Harbour>)
+}
+
+@derive(std.Json)
+priv struct Item { id: u32, game: str, name: str }
+
+priv fn item(move scene: workbench.Scene) -> Item {
+    Item { id: scene.version.game, game: move scene.game, name: move scene.name }
+}
+
+pub fn catalogue() -> str {
+    let items: Vec<Item> = [item(pond_scene()), item(harbour_scene())]
+    std.json.encode(items)
+}
+
+/// Allocate a fresh, increasing instance number for every open session,
+/// including another copy of a previously closed file.
+pub fn Project.new(game: u32, instance: u64) -> Option<Project> {
+    match game {
+        1 => {
+            let start = workbench.Selection { entity: id(1), boundary: 18 }
+            .Some(.Mote(workbench.Session.new<Pond>(pond_scene(), pond_source()?, start, instance)?))
+        }
+        2 => {
+            let start = workbench.Selection { entity: id(1), boundary: 27 }
+            .Some(.Crossing(workbench.Session.new<Harbour>(harbour_scene(), harbour_source()?, start, instance)?))
+        }
+        _ => .None
+    }
+}
+
+pub fn Project.open(bytes: [u8], instance: u64) -> Option<Project> {
+    match workbench.file_game(bytes)? {
+        1 => .Some(.Mote(workbench.Session.open<Pond>(pond_scene(), bytes, instance)?))
+        2 => .Some(.Crossing(workbench.Session.open<Harbour>(harbour_scene(), bytes, instance)?))
+        _ => .None
+    }
+}
+
+pub fn Project.describe(p: Project) -> str {
+    match p { .Mote(s) => s.describe(), .Crossing(s) => s.describe() }
+}
+
+pub fn Project.stamp(p: Project) -> inspection.Stamp {
+    match p { .Mote(s) => s.stamp(), .Crossing(s) => s.stamp() }
+}
+
+pub fn Project.selection(p: Project) -> workbench.Selection {
+    match p { .Mote(s) => s.selection(), .Crossing(s) => s.selection() }
+}
+
+pub fn Project.comparison(p: Project) -> Option<workbench.Summary> {
+    match p { .Mote(s) => s.comparison().to_owned(), .Crossing(s) => s.comparison().to_owned() }
+}
+
+pub fn Project.report(p: Project) -> Option<str> {
+    match p { .Mote(s) => s.report(), .Crossing(s) => s.report() }
+}
+
+pub fn Project.paint(p: Project, mut pixels: [u32]) -> bool {
+    match p { .Mote(s) => s.paint(mut pixels), .Crossing(s) => s.paint(mut pixels) }
+}
+
+pub fn Project.apply(mut p: Project, command: workbench.Command) -> Option<workbench.Error> {
+    match move p {
+        .Mote(s) => {
+            let result = s.apply(command)
+            p = .Mote(move s)
+            result
+        }
+        .Crossing(s) => {
+            let result = s.apply(command)
+            p = .Crossing(move s)
+            result
+        }
+    }
+}
+
+pub fn Project.recording(p: Project, trial: bool) -> Option<Vec<u8>> {
+    match p { .Mote(s) => .Some(s.run(trial)?.encode()), .Crossing(s) => .Some(s.run(trial)?.encode()) }
+}
+
+pub fn Project.save_trial(p: Project) -> Option<Vec<u8>> {
+    match p { .Mote(s) => s.save_trial(), .Crossing(s) => s.save_trial() }
+}

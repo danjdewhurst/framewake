@@ -1,0 +1,119 @@
+<dialog id="projectDesk" aria-labelledby="deskTitle">
+    <header>
+        <div class="top bar">
+            <button class="flat flip" id="deskBack" title="Return to the Crossing editor (Esc)" aria-label="Return to editor">
+                <svg><use href="#arrow"/></svg><span>Editor</span>
+            </button>
+            <span class="separator"></span>
+            <h2 id="deskTitle"><svg><use href="#cube"/></svg>Projects</h2>
+            <select id="deskGames" aria-label="Game project"></select>
+            <button class="flat" id="deskOpen" aria-label="Open game project" title="Open a recording or saved trial">
+                <svg><use href="#folder"/></svg><span>Open</span>
+            </button>
+            <input id="deskFile" type="file" accept=".fwrn,.fwtrial" hidden>
+            <div class="space"></div>
+            <div class="bar history">
+                <button class="icon flat" id="deskUndo" aria-label="Undo" title="Undo (Ctrl Z)"><svg><use href="#undoIcon"/></svg></button>
+                <button class="icon flat flip" id="deskRedo" aria-label="Redo" title="Redo (Ctrl Shift Z)"><svg><use href="#undoIcon"/></svg></button>
+            </div>
+            <button class="flat" id="deskDiscard" title="Restore the original selection and future">Discard</button>
+            <button class="accent" id="deskSave" title="Download both runs and selections (.fwtrial)"><svg><use href="#disk"/></svg>Save trial</button>
+        </div>
+    </header>
+    <div id="deskLayout">
+        <div id="deskLeft">
+            <section id="deskTree" class="deskPanel" aria-labelledby="deskScene">
+                <h2 id="deskScene"><svg><use href="#layers"/></svg>Scene</h2>
+                <div id="deskNodes"></div>
+            </section>
+            <section class="deskPanel" id="deskInput" aria-labelledby="deskInputTitle">
+                <div class="bar"><h2 id="deskInputTitle"><svg><use href="#keys"/></svg>Input</h2><span id="deskInputTick"></span></div>
+                <div id="deskButtons" role="group" aria-label="Buttons for the next tick"></div>
+                <p id="deskPending"></p>
+                <div class="bar">
+                    <button id="deskClear" class="flat">Clear</button>
+                    <button id="deskApplyInput">Apply input</button>
+                </div>
+            </section>
+        </div>
+        <div id="deskCentre">
+            <div id="deskMonitor">
+                <div class="bar deskTools">
+                    <div class="bar segment" role="group" aria-label="Displayed recording">
+                        <button id="deskOriginal"><i class="dot coral"></i>Original</button>
+                        <button id="deskTrial"><i class="dot mint"></i>Trial</button>
+                    </div>
+                    <span id="deskName"></span>
+                    <span class="space"></span>
+                    <span id="deskOutcome" class="pill"></span>
+                </div>
+                <div class="screen" id="deskScreen">
+                    <canvas id="deskFrame" tabindex="0" aria-label="Game frame. Choose an entity here or in Scene."></canvas>
+                    <div id="deskOutline" aria-hidden="true"></div>
+                </div>
+                <div class="bar" id="deskTransport">
+                    <div class="bar controls">
+                        <button class="icon flat" id="deskFirst" aria-label="First boundary" title="First boundary (Home)"><svg><use href="#first"/></svg></button>
+                        <button class="icon flat" id="deskPrev" aria-label="Previous boundary" title="Step back (Left)"><svg><use href="#step"/></svg></button>
+                        <button class="icon accent" id="deskPlay" aria-label="Play" title="Play or pause (P)"><svg><use href="#playIcon"/></svg></button>
+                        <button class="icon flat flip" id="deskNext" aria-label="Next boundary" title="Step forward (Right)"><svg><use href="#step"/></svg></button>
+                        <button class="icon flat flip" id="deskEnd" aria-label="Last boundary" title="Last boundary (End)"><svg><use href="#first"/></svg></button>
+                    </div>
+                    <input id="deskScrub" type="range" min="0" aria-label="Scrub recording">
+                    <label for="deskAt">Boundary</label><input id="deskAt" type="number" min="0" aria-label="Boundary">
+                    <span id="deskLength"></span>
+                </div>
+                <nav class="bar" id="deskJump" aria-label="Go to project tools">
+                    <button aria-controls="deskTree">Scene</button>
+                    <button aria-controls="deskInspector">Inspector</button>
+                    <button aria-controls="deskInput">Input</button>
+                    <button aria-controls="deskCompare">Compare</button>
+                </nav>
+            </div>
+            <section class="deskPanel" id="deskPause" aria-label="Breakpoints">
+                <div class="bar">
+                    <label for="deskWatch">Breakpoint</label>
+                    <select id="deskWatch"></select>
+                    <button id="deskRun"><svg><use href="#playIcon"/></svg>Run to break</button>
+                </div>
+                <p id="deskEvent" role="status"></p>
+            </section>
+            <section class="deskPanel" id="deskCompare" aria-labelledby="deskCompareTitle">
+                <div class="bar sectionTitle">
+                    <h2 id="deskCompareTitle"><svg><use href="#branch"/></svg>Compare runs</h2>
+                    <span id="deskRange"></span>
+                </div>
+                <p id="deskCoverage"></p>
+                <div id="deskDiff"></div>
+            </section>
+        </div>
+        <div id="deskRight">
+            <section class="deskPanel" id="deskInspector" aria-labelledby="deskInspectorTitle">
+                <div class="bar sectionTitle">
+                    <h2 id="deskInspectorTitle"><svg><use href="#sliders"/></svg>Inspector</h2>
+                    <span id="deskKey"></span>
+                </div>
+                <h3 id="deskEntity"></h3>
+                <p id="deskOutside" hidden>Outside this frame</p>
+                <div id="deskValues"></div>
+                <form id="deskEdit">
+                    <div id="deskFields"></div>
+                    <div class="bar">
+                        <button class="flat" type="reset" id="deskReset">Reset</button>
+                        <button id="deskApply">Apply changes</button>
+                    </div>
+                    <p id="deskHint"></p>
+                </form>
+            </section>
+            <section class="deskPanel" id="deskFiles" aria-labelledby="deskFilesTitle">
+                <h2 id="deskFilesTitle"><svg><use href="#export"/></svg>Recordings</h2>
+                <p>Open either recording as a new original. Use <strong>Save trial</strong> to keep both runs, your selection and staged input.</p>
+                <div class="bar">
+                    <button id="deskDownloadOriginal" title="Download the unchanged recording">Original <small>.fwrn</small></button>
+                    <button id="deskDownloadTrial" title="Download this trial as a standalone recording">Trial <small>.fwrn</small></button>
+                </div>
+            </section>
+        </div>
+    </div>
+    <div id="deskNotice" role="status" hidden></div>
+</dialog>

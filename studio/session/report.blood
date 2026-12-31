@@ -1,0 +1,78 @@
+namespace workbench
+
+@derive(Copy, std.Json)
+priv struct Target { entity: inspection.Entity, rect: Rect }
+
+@derive(std.Json)
+priv struct View {
+    at: inspection.Stamp
+    selection: Selection
+    end: u64
+    status: str
+    input: Option<u8>
+    inputs: u64
+    rows: Vec<inspection.Row>
+    events: Vec<recording.Fact>
+    other: Option<Vec<inspection.Row>>
+    bounds: Vec<Target>
+    hit: bool
+    undo: bool
+    redo: bool
+    summary: Option<Summary>
+}
+
+priv fn rows<G>(take: Take<G>, at: u64) -> Option<Vec<inspection.Row>> {
+    let values = take.run.at(at)?.observed.fields.to_vec()
+    for setting in take.source.settings { values.push(setting) }
+    .Some(move values)
+}
+
+/// Metadata is stable across ticks. Request this once when opening a project.
+pub fn Session.describe<G>(s: Session<G>) -> str { std.json.encode(s.scene()) }
+
+/// Host-independent projection for the browser and command-line consumers.
+/// A null counterpart is unknown, including on an unmatched tail.
+pub fn Session.report<G: Game>(s: Session<G>) -> Option<str> {
+    let selected = s.selection()
+    let at = selected.boundary
+    let take = s.take(selected.trial)
+    let bounds: Vec<Target> = []
+    for item in s.layout.all.subjects() {
+        if Game.bounds(take.game, at, item.id) is .Some(rect) {
+            bounds.push(Target { entity: item.id, rect })
+        }
+    }
+    bounds.sort_by { a, b =>
+        if a.rect.layer == b.rect.layer { a.entity.serial.cmp(b.entity.serial) }
+        else { b.rect.layer.cmp(a.rect.layer) }
+    }
+    let other: Option<Vec<inspection.Row>> = .None
+    if s.has_trial() { other = rows(s.take(!selected.trial), at) }
+    let events: Vec<recording.Fact> = []
+    for fact in take.run.at(at)?.observed.facts { if fact is .Event { .. } { events.push(fact) } }
+    let input: Option<u8> = if at < take.run.end() { .Some(take.source.inputs[at]) } else { .None }
+    let status = ""
+    Game.status(take.game, at, mut status)
+    .Some(std.json.encode(View {
+        at: s.stamp(), selection: selected, end: take.run.end(), status: move status
+        input, inputs: take.source.inputs.len(), rows: rows(take, at)?, events: move events
+        other: move other, bounds: move bounds, hit: hits(take.run, selected.stop, at)
+        undo: !s.past.is_empty(), redo: !s.future.is_empty(), summary: s.summary.clone()
+    }))
+}
+
+priv fn members(text: str) -> u64 {
+    let count = 0u64
+    let bytes: [u8] = text
+    for b in bytes { if b == ':' { count += 1 } }
+    count
+}
+
+/// Commands contain only tags, numbers and flags. Reject extra members that
+/// the typed decoder would otherwise silently drop, including duplicate keys.
+pub fn Command.decode(text: str) -> Option<Command> {
+    if text.len() > inspection.MAX_BYTES { return .None }
+    let .Ok(c) = try std.json.decode<Command>(text) else { return .None }
+    if members(text) != members(std.json.encode(c)) { return .None }
+    .Some(move c)
+}

@@ -7,7 +7,8 @@ the current game no longer accepts the save.
 
 [Typed Replay](replay.md) remains available for in-memory checkpoints.
 FWRN is a separate format. Existing Mote, Crossing and 3D files keep their
-own readers. This example adds no scene loader or Studio controls.
+own readers. [Game projects in Studio](../studio/PROJECTS.md) also use
+FWRN. They have a different game schema from the Pond example below.
 
 ## Try a run offline
 

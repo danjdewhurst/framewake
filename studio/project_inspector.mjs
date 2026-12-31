@@ -1,0 +1,181 @@
+// All labels, components, field types and bounds come from the game. Keep
+// the controls mounted on a seek so a keyboard or touch draft retains focus.
+const entityKey = id => id.birth_run + "." + id.serial
+function projectRow(rows, entity, field) {
+    return rows?.find(row => entityKey(row.entity) === entityKey(entity) && row.field === field)
+}
+function valueOfRow(value) { return Object.values(value)[0][0] }
+function valueLabel(value) {
+    if (value.Bool) return value.Bool[0] ? "Yes" : "No"
+    if (value.Asset) {
+        const asset = value.Asset[0]
+        return asset.project + "/" + asset.id + " · v" + asset.revision
+    }
+    return String(valueOfRow(value))
+}
+
+function projectInspector(send, pause) {
+    const root = el("deskValues"), form = el("deskEdit"), fields = el("deskFields")
+    let selected, readings, drafts
+    function dirty() {
+        let changed = false
+        for (const {input, original, type} of drafts) {
+            const edited = type === "Bool" ? input.checked !== original : input.valueAsNumber !== original
+            input.classList.toggle("changed", edited)
+            changed ||= edited
+        }
+        el("deskApply").disabled = el("deskReset").disabled = !changed
+    }
+    function populate(subject, state, scene) {
+        selected = subject
+        el("deskEntity").textContent = subject.name
+        el("deskKey").textContent = "ID " + entityKey(subject.id)
+        root.replaceChildren()
+        fields.replaceChildren()
+        readings = []
+        drafts = []
+        const locked = state.summary && !state.selection.trial
+        let lastSection, lastEdit
+        for (const field of subject.fields) {
+            const row = projectRow(state.rows, subject.id, field.id)
+            if (!field.editable || locked || row.value.Asset) {
+                if (lastSection !== field.component) root.append(make("h4", field.component))
+                lastSection = field.component
+                const line = make("div"), output = make("output")
+                line.className = "deskRow"
+                output.setAttribute("aria-label", field.name)
+                output.setAttribute("aria-live", "off")
+                line.append(make("span", field.name), output)
+                root.append(line)
+                readings.push({field, output})
+                continue
+            }
+            if (lastEdit !== field.component) fields.append(make("h4", field.component))
+            lastEdit = field.component
+            const line = make("div"), label = make("label", field.name), input = make("input")
+            line.className = "deskField"
+            input.id = label.htmlFor = "deskField" + field.id
+            const type = Object.keys(row.value)[0], original = valueOfRow(row.value)
+            if (type === "Bool") {
+                input.type = "checkbox"
+                input.defaultChecked = original
+            } else {
+                input.type = "number"
+                input.required = true
+                input.defaultValue = original
+                const {min, max} = field.kind[type]
+                input.min = min
+                input.max = max
+                input.title = min + " to " + max + " " + field.unit
+            }
+            line.append(label, make("small", field.unit), input)
+            fields.append(line)
+            drafts.push({field, input, type, original})
+        }
+        form.hidden = drafts.length === 0
+        el("deskHint").textContent = scene.groups.find(group => group.subjects.includes(subject)).hint
+        dirty()
+    }
+    function update(subject, state, scene, rebuild) {
+        if (subject !== selected || rebuild) populate(subject, state, scene)
+        for (const {field, output} of readings) {
+            const here = valueLabel(projectRow(state.rows, subject.id, field.id).value)
+            const other = projectRow(state.other, subject.id, field.id)
+            const changed = other && valueLabel(other.value) !== here
+            const unit = field.unit ? " " + field.unit : ""
+            output.classList.toggle("changed", Boolean(changed && state.selection.trial))
+            output.textContent = here + unit
+            if (changed && state.selection.trial)
+                output.prepend(make("span", valueLabel(other.value) + " → "))
+        }
+    }
+    form.oninput = dirty
+    form.onfocusin = pause
+    form.onreset = () => queueMicrotask(dirty)
+    form.onsubmit = event => {
+        event.preventDefault()
+        const rows = []
+        for (const {field, input, type, original} of drafts) {
+            const value = type === "Bool" ? input.checked : input.valueAsNumber
+            if (value !== original) rows.push({entity: selected.id, field: field.id, value: {[type]: {0: value}}})
+        }
+        // A game can refuse a valid number in combination with the rest of
+        // the scene. Leave the inspector showing the last accepted values.
+        if (rows.length && !send({Edit: {rows}})) form.reset()
+    }
+    return update
+}
+
+function projectComparison(state, scene, subjects, go) {
+    const {summary} = state, box = el("deskDiff"), coverage = el("deskCoverage")
+    box.replaceChildren()
+    coverage.replaceChildren()
+    const range = el("deskRange")
+    if (!summary) {
+        range.textContent = "Original · 0–" + state.end
+        const hint = make("div", "Apply an input, rule or level change to start a trial. Both runs replay from the start.")
+        hint.className = "note"
+        box.append(hint)
+        return
+    }
+    const {observed, first, first_events, first_input} = summary, {fields, facts, inputs} = observed
+    range.textContent = "Boundaries 0–" + observed.common_through
+    function button(title, [before, after], tick, where, entity, highlight = false) {
+        const node = make("button"), label = make("span", title)
+        node.className = "event" + (highlight ? " focus" : "")
+        const values = make("small")
+        values.append(make("em", before), " → " + after)
+        label.append(values)
+        node.setAttribute("aria-description", "Original " + before + ". Trial " + after + ".")
+        node.append(make("i"), label, make("b", where + " " + tick))
+        node.onclick = () => go(tick, entity)
+        box.append(node)
+    }
+    function difference(delta) {
+        const {entity, field, value} = delta.before
+        const item = subjects.get(entityKey(entity))
+        const title = item.name + " · " + item.fields.find(f => f.id === field).name
+        return [title, [valueLabel(value), valueLabel(delta.after)]]
+    }
+    if (first) {
+        const [title, value] = difference(first)
+        button("First field · " + title, value, fields.first, "Boundary", first.before.entity, true)
+    } else {
+        const note = make("div", "Observed fields match at every shared boundary.")
+        note.className = "note"
+        box.append(note)
+    }
+    if (first_events) {
+        const describe = events => events.map(({Event: {kind, entity, value}}) => {
+            const who = entity ? " · " + subjects.get(entityKey(entity)).name : ""
+            return scene.events[kind-1] + who + (value === 1 ? "" : " (" + value + ")")
+        }).join(", ") || "None"
+        button("First event change", [describe(first_events.before), describe(first_events.after)], facts.first, "Boundary")
+    }
+    if (first_input) {
+        const describe = mask => scene.buttons.filter((name, i) => mask & (1 << i)).join(" + ") || "None"
+        const {tick, before, after} = first_input
+        if (inputs.changed) button("First input change", [describe(before), describe(after)], tick, "Tick")
+        else box.append(make("div", "Input edited at tick " + tick + ", beyond the shared recording."))
+    }
+    for (const change of summary.settings) {
+        const [title, value] = difference(change)
+        button(title, value, 0, "From", change.before.entity)
+    }
+    const changed = fields.changed
+    coverage.append("Fields differ at " + changed + " of " + (fields.same + changed) + " boundaries")
+    if (changed > 1) {
+        const last = make("button", "Last at " + fields.last)
+        last.className = "flat"
+        last.onclick = () => go(fields.last)
+        coverage.append(" · ", last)
+    }
+    const count = (n, single, plural) => n + " " + (n === 1 ? single : plural)
+    coverage.append(" · " + count(facts.changed, "event change", "event changes"))
+    coverage.append(" · " + count(inputs.changed, "input change", "input changes"))
+    if (summary.changed_inputs > inputs.changed) coverage.append(" · " + summary.changed_inputs + " edited in total")
+    if (fields.unknown) {
+        const side = observed.unmatched_left ? "Original" : "Trial"
+        coverage.append(" · " + fields.unknown + " unpaired in " + side + " (unknown)")
+    }
+}

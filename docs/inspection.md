@@ -8,6 +8,8 @@ paint functions. The command and offline page read the same Blood report.
 
 These are two built-in demonstrations. A report describes one observation.
 It cannot restore a run. World checkpoints still exclude game-owned data.
+Use [Game projects in Studio](../studio/PROJECTS.md) to keep complete
+recordings, stop on a field change and reopen an editable trial.
 
 ![After, the edited courier misses a jump at boundary 30](inspection-crossing.png)
 

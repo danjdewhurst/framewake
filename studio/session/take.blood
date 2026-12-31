@@ -1,0 +1,136 @@
+namespace workbench
+
+struct Take<G> {
+    priv source: Source
+    priv game: G
+    priv run: recording.Run
+}
+
+priv fn limits(ticks: u64, fields: u64, subjects: u64) -> recording.Limits {
+    recording.Limits {
+        ticks, data: inspection.MAX_BYTES + ticks
+        facts: subjects + ticks*MAX_EVENTS, fields: (ticks+1)*fields
+    }
+}
+
+// These are independent replays from spawn. Each file owns a single root
+// with the same authored birth keys. Live tools address the separate session
+// instance and revision, never a historical producer stamp from the file.
+fn Take.play<G: Game>(layout: Layout, move source: Source) -> Option<Take<G>> {
+    if !layout.valid(source) { return .None }
+    let initial = std.json.encode(source)
+    if initial.len() > inspection.MAX_BYTES { return .None }
+    let started: Option<G> = Game.start(source)
+    let game = started?
+    let schema = layout.observed
+    let ticks = source.inputs.len()
+    let budget = limits(ticks, schema.count(), layout.all.subjects().len())
+    let fields = inspection.Snapshot.new(schema.count())
+    let facts: Vec<recording.Fact> = Vec.with_capacity(std.num.max(MAX_EVENTS, layout.all.subjects().len()))
+    for item in layout.all.subjects() { facts.push(.Created(item.id)) }
+    if !fields.capture(schema, schema.stamp(0, 0), { id, field => Game.read(game, id, field) }) { return .None }
+    // A short take has one checkpoint. Its source also retains unplayed inputs.
+    let header = recording.Header { version: layout.scene.version, run: 1, interval: (MAX_TICKS+1).to_u32() }
+    let covered = recording.Coverage { fields: true, events: true }
+    let run = recording.Run.start(header, [], budget, recording.Observation {
+        coverage: covered, facts: facts.view_of(), fields: fields.rows(), snapshot: initial
+    })?
+    for tick in 0u64..ticks {
+        if Game.ended(game) { break }
+        facts.clear()
+        if !Game.step(mut game, source.inputs[tick], mut facts) || facts.len() > MAX_EVENTS { return .None }
+        for fact in facts {
+            let .Event { kind, .. } = fact else { return .None }
+            if kind.to_u64() > layout.scene.events.len() { return .None }
+        }
+        if !fields.capture(schema, schema.stamp(tick+1, 0), { id, field => Game.read(game, id, field) }) { return .None }
+        if !run.record(tick, source.inputs[tick..tick+1], recording.Observation {
+            coverage: covered, facts: facts.view_of(), fields: fields.rows(), snapshot: b""
+        }) { return .None }
+    }
+    .Some(Take { source: move source, game: move game, run: move run })
+}
+
+// A valid envelope alone cannot establish that this build played the course.
+// Recreate all observations including future events, then require exact bytes.
+fn Take.open<G: Game>(layout: Layout, bytes: [u8]) -> Option<Take<G>> {
+    let budget = limits(MAX_TICKS, layout.observed.count(), layout.all.subjects().len())
+    let saved = recording.Run.decode(bytes, budget)?
+    if saved.header().version != layout.scene.version { return .None }
+    let data = saved.at(0)?.observed.snapshot
+    if data.len() > inspection.MAX_BYTES { return .None }
+    let .Ok(text) = try std.text.from_utf8_slice(data) else { return .None }
+    let .Ok(source) = try std.json.decode<Source>(text) else { return .None }
+    let take = Take.play<G>(layout, move source)?
+    if take.run.encode().view_of() != bytes { return .None }
+    .Some(move take)
+}
+
+pub fn lookup(rows: [inspection.Row], entity: inspection.Entity, field: u32) -> Option<inspection.Value> {
+    for row in rows {
+        if row.entity == entity && row.field == field { return .Some(row.value) }
+    }
+    .None
+}
+
+@derive(Eq, std.Json)
+pub struct Difference { pub before: inspection.Row, pub after: inspection.Value }
+
+@derive(Copy, Eq, std.Json)
+pub struct InputDifference { pub tick: u64, pub before: u8, pub after: u8 }
+
+@derive(std.Json)
+pub struct EventDifference { pub before: Vec<recording.Fact>, pub after: Vec<recording.Fact> }
+
+@derive(std.Json)
+pub struct Summary {
+    pub observed: recording.Comparison
+    pub first: Option<Difference>
+    pub first_events: Option<EventDifference>
+    pub settings: Vec<Difference>
+    pub changed_inputs: u64
+    pub first_input: Option<InputDifference>
+}
+
+fn compare<G>(left: Take<G>, right: Take<G>) -> Option<Summary> {
+    let observed = left.run.compare(right.run)?
+    let first: Option<Difference> = .None
+    if observed.fields.first is .Some(at) {
+        let a = left.run.at(at)?
+        let b = right.run.at(at)?
+        for row in a.observed.fields {
+            let after = lookup(b.observed.fields, row.entity, row.field)?
+            if after != row.value {
+                first = .Some(Difference { before: row, after })
+                break
+            }
+        }
+        if first is .None { return .None }
+    }
+    let first_events: Option<EventDifference> = .None
+    if observed.facts.first is .Some(at) {
+        first_events = .Some(EventDifference {
+            before: left.run.at(at)?.observed.facts.to_vec()
+            after: right.run.at(at)?.observed.facts.to_vec()
+        })
+    }
+    let settings: Vec<Difference> = []
+    for row in left.source.settings {
+        let after = right.source.get(row.entity, row.field)?
+        if after != row.value { settings.push(Difference { before: row, after }) }
+    }
+    // A changed command can lie after an early fall. Keep authorship and
+    // observed effects separate, including changes that later cancel out.
+    if left.source.inputs.len() != right.source.inputs.len() { return .None }
+    let first_input: Option<InputDifference> = .None
+    let changed_inputs = 0u64
+    for i in 0u64..left.source.inputs.len() {
+        if left.source.inputs[i] != right.source.inputs[i] {
+            if first_input is .None {
+                first_input = .Some(InputDifference { tick: i, before: left.source.inputs[i], after: right.source.inputs[i] })
+            }
+            changed_inputs += 1
+        }
+    }
+    .Some(Summary { observed: move observed, first, first_events: move first_events, settings: move settings, changed_inputs, first_input })
+}

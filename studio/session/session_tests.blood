@@ -1,0 +1,123 @@
+namespace workbench
+
+// No renderer or project registry. One transient difference rejoins the
+// original before the last boundary. This catches final-only comparisons.
+@derive(Copy)
+priv struct Switch { value: bool = false }
+
+impl Game for Switch {
+    fn start(data: Source) -> Option<Self> { .Some(Switch {}) }
+    fn step(mut g: Self, input: u8, mut events: Vec<recording.Fact>) -> bool {
+        g.value = input == 1
+        true
+    }
+    fn ended(g: Self) -> bool { false }
+    fn read(g: Self, entity: inspection.Entity, field: u32) -> Option<inspection.Value> { .Some(.Bool(g.value)) }
+    fn bounds(g: Self, boundary: u64, entity: inspection.Entity) -> Option<Rect> { .None }
+    fn paint(g: Self, boundary: u64, mut pixels: [u32]) -> bool { false }
+    fn status(g: Self, boundary: u64, mut out: str) { out.push("Ready") }
+}
+
+priv fn key() -> inspection.Entity { inspection.Entity { birth_run: 1, serial: 1 } }
+
+priv fn fixture() -> Scene {
+    let on = inspection.Field { id: 1, component: "Switch", name: "On", kind: .Bool, unit: "" }
+    let subject = inspection.Subject { id: key(), name: "Button", fields: [move on] }
+    Scene {
+        version: inspection.Version { game: 10, build: 1, schema: 1, content: 1 }
+        game: "Test", name: "Switch", width: 1, height: 1, buttons: ["On"], events: []
+        groups: [Group { name: "Scene", subjects: [move subject] }]
+    }
+}
+
+priv fn start(move inputs: Vec<u8>) -> Option<Session<Switch>> {
+    let source = Source { settings: [], inputs: move inputs }
+    Session.new<Switch>(fixture(), move source, Selection { entity: key(), boundary: 0 }, 42)
+}
+
+priv fn act(mut s: Session<Switch>, move action: Action) -> bool {
+    let cmd = Command { at: s.stamp(), action: move action }
+    s.apply(cmd) is .None
+}
+
+test "a one-tick change is retained even after rejoining and a rejected request preserves redo" {
+    let .Some(s) = start([0, 0, 0]) else { assert false; return }
+    let original = s.active().encode()
+    assert act(mut s, .Stage { mask: 1 }) && act(mut s, .ApplyInput)
+    let .Some(summary) = s.comparison() else { assert false; return }
+    assert summary.observed.common_through == 3 && summary.observed.fields.same == 3
+    assert summary.observed.fields.first == .Some(1) && summary.observed.fields.last == .Some(1)
+    assert act(mut s, .Undo)
+    let before = s.report()
+    assert !act(mut s, .Stage { mask: 2 }) && !act(mut s, .Seek { boundary: std.u64.MAX })
+    assert s.report() == before
+    assert act(mut s, .Redo) && act(mut s, .Undo)
+    assert act(mut s, .Seek { boundary: 2 }) && act(mut s, .Stage { mask: 1 })
+    assert act(mut s, .ApplyInput) && !act(mut s, .Redo)
+    assert act(mut s, .Discard) && s.active().encode() == original
+    assert s.selection().boundary == 2 && s.selection().pending == .Some(1)
+}
+
+test "the discard point outlives 32 edits and unknown handles or oversized inputs cannot open" {
+    assert start([2]) is .None
+    let inputs: Vec<u8> = Vec.with_capacity(MAX_TICKS+1)
+    for _ in 0u64..MAX_TICKS { inputs.push(0) }
+    let .Some(long) = start(inputs.clone()) else { assert false; return }
+    assert long.active().end() == MAX_TICKS
+    inputs.push(0)
+    assert start(move inputs) is .None
+    let .Some(empty) = start([]) else { assert false; return }
+    assert empty.active().end() == 0 && !act(mut empty, .Stage { mask: 0 })
+    assert !act(mut empty, .Select { entity: inspection.Entity { birth_run: 2, serial: 1 } })
+    let .Some(s) = start([0, 0]) else { assert false; return }
+    let original = s.active().encode()
+    for i in 0u64..34 {
+        assert act(mut s, .Stage { mask: (1-i%2).to_u8() }) && act(mut s, .ApplyInput)
+    }
+    for _ in 0u64..32 { assert act(mut s, .Undo) }
+    assert !act(mut s, .Undo) && s.has_trial()
+    assert act(mut s, .Discard) && s.active().encode() == original
+    assert s.selection().pending == .Some(1) && !act(mut s, .Redo)
+}
+
+test "a valid checksum cannot hide forged later evidence when opening at zero" {
+    let .Some(s) = start([0, 0, 0]) else { assert false; return }
+    let bytes = s.active().encode()
+    let end = bytes.len()-4
+    // The last boundary ends with one boolean row then one input byte.
+    bytes[end-2] = 1
+    bytes.truncate(end)
+    let crc = std.hash.crc32(bytes.view_of())
+    bytes.push_u32_le(crc)
+    assert recording.Run.decode(bytes, s.active().used()) is .Some
+    assert Session.open<Switch>(fixture(), bytes, 1) is .None
+    assert Session.open<Switch>(fixture(), bytes[..end], 1) is .None
+    assert act(mut s, .Stage { mask: 1 }) && act(mut s, .ApplyInput)
+    let .Some(pair) = s.save_trial() else { assert false; return }
+    let .Some(reopened) = Session.open<Switch>(fixture(), pair, 43) else { assert false; return }
+    assert reopened.stamp().run == 43 && reopened.save_trial() == .Some(pair.clone())
+    assert reopened.apply(Command { at: s.stamp(), action: .Discard }) == .Some(.Stale)
+    for i in [0u64, 5, 10, 30, pair.len()-1] {
+        pair[i] ^= 1
+        assert Session.open<Switch>(fixture(), pair, 43) is .None
+        pair[i] ^= 1
+    }
+    assert s.save_trial() == .Some(move pair)
+}
+
+test "reject duplicate or unknown command keys and invalid scene descriptors" {
+    let .Some(s) = start([0]) else { assert false; return }
+    let cmd = Command { at: s.stamp(), action: .Seek { boundary: 1 } }
+    let text = std.json.encode(cmd)
+    assert Command.decode(text) is .Some
+    assert Command.decode(text.replace("\"action\":", "\"action\":\"Undo\",\"action\":")) is .None
+    assert Command.decode(text.replace("\"action\":", "\"unused\":true,\"action\":")) is .None
+    assert Command.decode(text.replace("\"boundary\":1", "\"boundary\":1.9")) is .None
+    assert Layout.new(fixture(), 0) is .None
+    let scene = fixture()
+    scene.groups.push(scene.groups[0].clone())
+    assert Layout.new(move scene, 1) is .None
+    let huge = fixture()
+    huge.width = std.u32.MAX
+    assert Layout.new(move huge, 1) is .None
+}

@@ -1,0 +1,81 @@
+namespace projects
+
+// Deliberately bypass the adapters, project sources and replay loop. Compare
+// each production tick with its archived values, including spawn and the end.
+test "every Mote sample, input and event agrees with direct play" {
+    let .Some(data) = pond_source() else { assert false; return }
+    let start = workbench.Selection { entity: id(1), boundary: 0 }
+    let .Some(session) = workbench.Session.new<Pond>(pond_scene(), move data, start, 1) else { assert false; return }
+    let run = session.active()
+    let game = mote.start()
+    assert run.end() == mote.DEMO_TICKS
+    for at in 0u64..=run.end() {
+        let .Some(b) = run.at(at) else { assert false; return }
+        if at != 0 {
+            let input = mote.demo(at-1)
+            let expected = if input.up { 6u8 } else if input.down { 10u8 } else { 2u8 }
+            assert b.inputs.len() == 1 && b.inputs[0] == expected
+            let prior = game.lit
+            assert game.step(input)
+            let n = 0u64
+            for i in 0u64..3 {
+                if (game.lit ^ prior) & (1u64 << i) != 0 {
+                    assert b.observed.facts[n] == event(1, 11+i)
+                    n += 1
+                }
+            }
+            if game.won() {
+                assert b.observed.facts[n] == event(2, 1)
+                n += 1
+            }
+            assert b.observed.facts.len() == n
+        }
+        let rows = b.observed.fields
+        assert rows.len() == 6
+        assert workbench.lookup(rows, id(1), 1) == .Some(.I32(game.position.x))
+        assert workbench.lookup(rows, id(1), 2) == .Some(.I32(game.position.y))
+        assert workbench.lookup(rows, id(1), 3) == .Some(.Bool(game.won()))
+        for i in 0u64..3 {
+            assert workbench.lookup(rows, id(11+i), 3) == .Some(.Bool(game.lit & (1u64 << i) != 0))
+        }
+    }
+}
+
+test "every Crossing sample agrees with the native timeline including controller counters" {
+    let .Some(doc) = crossing.Document.demo() else { assert false; return }
+    let .Some(direct) = doc.play() else { assert false; return }
+    let .Some(data) = harbour_source() else { assert false; return }
+    let start = workbench.Selection { entity: id(1), boundary: 27 }
+    let .Some(session) = workbench.Session.new<Harbour>(harbour_scene(), move data, start, 2) else { assert false; return }
+    let run = session.active()
+    assert run.end() == direct.ticks() && run.end() == 341
+    for at in 0u64..=run.end() {
+        let .Some(b) = run.at(at) else { assert false; return }
+        let sample = direct.history()[at]
+        let motion = sample.controller.motion
+        let rows = b.observed.fields
+        assert rows.len() == 10
+        if at != 0 {
+            assert b.inputs.len() == 1 && b.inputs[0] == sample.buttons.mask()
+            let prior = direct.history()[at-1]
+            let facts: Vec<recording.Fact> = []
+            let grounded = prior.controller.motion.grounded
+            if grounded && !motion.grounded && !sample.controller.jumped { facts.push(event(1, 1)) }
+            if sample.controller.jumped { facts.push(event(2, 1)) }
+            if motion.grounded && (!grounded || motion.velocity.y > 0) { facts.push(event(3, 1)) }
+            if sample.outcome == .Fell { facts.push(event(4, 1)) }
+            if sample.outcome == .Arrived { facts.push(event(5, 1)) }
+            assert b.observed.facts == facts.view_of()
+        }
+        assert workbench.lookup(rows, id(1), 1) == .Some(.I32(sample.position.x))
+        assert workbench.lookup(rows, id(1), 2) == .Some(.I32(sample.position.y))
+        assert workbench.lookup(rows, id(1), 3) == .Some(.U32(sample.controller.grace))
+        assert workbench.lookup(rows, id(1), 4) == .Some(.Bool(motion.grounded))
+        assert workbench.lookup(rows, id(1), 5) == .Some(.Bool(sample.controller.jumped))
+        assert workbench.lookup(rows, id(1), 6) == .Some(.I32(motion.velocity.x))
+        assert workbench.lookup(rows, id(1), 7) == .Some(.I32(motion.velocity.y))
+        assert workbench.lookup(rows, id(1), 8) == .Some(.U32(sample.controller.pending))
+        assert workbench.lookup(rows, id(1), 9) == .Some(.Bool(sample.outcome == .Fell))
+        assert workbench.lookup(rows, id(1), 10) == .Some(.Bool(sample.outcome == .Arrived))
+    }
+}

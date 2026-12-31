@@ -1,0 +1,75 @@
+namespace projects
+
+priv fn copy(data: [u8], mut out: [u8]) -> i32 {
+    if data.len() > out.len() { return -1 }
+    for i in 0u64..data.len() { out[i] = data[i] }
+    data.len().to_i32()
+}
+
+@export("project_list")
+pub fn list(mut out: [u8]) -> i32 { copy(catalogue(), mut out) }
+
+@export("project_open")
+pub fn open(game: u32, instance: u64, data: [u8]) -> u64 {
+    if data.len() > workbench.MAX_FILE || instance == 0 || instance > 9007199254740991 { return 0 }
+    let project = if game == 0 { Project.open(data, instance) }
+                  else if data.len() == 0 { Project.new(game, instance) }
+                  else { return 0 }
+    let .Some(p) = move project else { return 0 }
+    std.hot.box_new(move p)
+}
+
+@export("project_close")
+pub fn close(handle: u64) -> bool { std.hot.try_box_drop<Project>(handle) }
+
+@export("project_query")
+pub fn query(handle: u64, kind: u32, mut out: [u8]) -> i32 {
+    let .Some(p) = std.hot.try_box_take<Project>(handle) else { return -1 }
+    defer std.hot.box_put(handle, move p)
+    match kind {
+        0 => copy(p.describe(), mut out)
+        1 => {
+            let .Some(data) = p.report() else { return -1 }
+            copy(data, mut out)
+        }
+        2 | 3 => {
+            let .Some(data) = p.recording(kind == 3) else { return -1 }
+            copy(data, mut out)
+        }
+        4 => {
+            let .Some(data) = p.save_trial() else { return -1 }
+            copy(data, mut out)
+        }
+        _ => -1
+    }
+}
+
+@export("project_command")
+pub fn command(handle: u64, data: [u8]) -> i32 {
+    if data.len() > inspection.MAX_BYTES { return -1 }
+    let .Ok(text) = try std.text.from_utf8_slice(data) else { return -1 }
+    let .Some(cmd) = workbench.Command.decode(text) else { return -1 }
+    let .Some(p) = std.hot.try_box_take<Project>(handle) else { return -1 }
+    defer std.hot.box_put(handle, move p)
+    let .Some(error) = p.apply(cmd) else { return 0 }
+    match error { .Stale => 1, .ReadOnly => 2, .NoChange => 3, .Rejected(_) => 4, .Invalid => 5 }
+}
+
+@export("project_paint")
+pub fn paint(handle: u64, mut pixels: [u32]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Project>(handle) else { return false }
+    defer std.hot.box_put(handle, move p)
+    p.paint(mut pixels)
+}
+
+// A project replay has its own clock. Pausing a Crossing take behind the
+// project view must never spend that player's pending fractional tick.
+@export("project_clock")
+pub fn clock(mut carry: [u64], nanos: u64) -> u32 {
+    if carry.len() != 2 { return 0 }
+    let c = framewake.Clock { debt: carry[0], fraction: carry[1] }
+    let due = c.advance(nanos, 8)
+    carry[0] = c.debt
+    carry[1] = c.fraction
+    due.to_u32()
+}

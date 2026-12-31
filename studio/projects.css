@@ -1,0 +1,235 @@
+/* The original Crossing editor and the project view share the Studio controls. */
+#browseProjects svg, #menuProjects svg { color: var(--mint) }
+#files { max-height: calc(100dvh - 64px); overflow-y: auto }
+@media (max-width: 1100px) { #browseProjects { display: none } }
+@media (min-width: 1101px) { #menuProjects, #menuProjects + hr { display: none } }
+html:has(#projectDesk[open]) { overflow: hidden }
+#projectDesk {
+    width: 100%; max-width: none; height: 100dvh; max-height: none;
+    padding: 0; margin: 0; border: 0; border-radius: 0; background: var(--bg);
+    overflow: auto; overscroll-behavior: contain; scrollbar-color: var(--edge) var(--bg);
+}
+#projectDesk p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.55 }
+#projectDesk h2 { font-size: 14px }
+#projectDesk h2 svg { color: var(--muted) }
+#projectDesk .top { gap: 8px }
+#projectDesk #deskTitle { font-size: 17px; letter-spacing: -.4px; gap: 7px; margin-right: 5px }
+#deskTitle svg { width: 24px; height: 24px; stroke: none }
+#deskGames { height: 35px; max-width: 45vw; padding-inline: 10px; background: var(--raised); font-weight: 600 }
+#deskLayout {
+    --gap: clamp(12px, 1.3vw, 20px);
+    display: grid; align-items: start; margin: auto; max-width: 1670px;
+    grid-template-columns: clamp(196px, 16vw, 250px) minmax(0, 1fr) clamp(286px, 23vw, 350px);
+    gap: var(--gap); padding: 18px clamp(16px, 2.1vw, 36px) 30px;
+}
+#deskLeft, #deskCentre, #deskRight { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap) }
+.deskPanel {
+    padding: 15px 16px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; min-width: 0; color: var(--soft); font-size: 13px;
+}
+.deskPanel h2, .deskPanel label[for=deskWatch] { color: var(--ink); font-weight: 650 }
+.deskPanel .sectionTitle { min-height: 20px; margin-bottom: 10px }
+.deskPanel button:disabled { opacity: .5 }
+#deskTree { padding: 14px 9px 10px }
+#deskTree h2 { margin: 0 6px 9px }
+#deskNodes details + details { margin-top: 4px }
+#deskNodes summary {
+    color: var(--muted); padding: 7px; font-size: 12px; font-weight: 600;
+    cursor: pointer; user-select: none; border-radius: 5px; list-style: none;
+}
+#deskNodes summary::before {
+    content: ""; display: inline-block; width: 6px; height: 6px; border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0; margin: 0 10px 1px 2px; transform: rotate(-45deg);
+}
+#deskNodes details[open] summary::before { transform: translateY(-2px) rotate(45deg) }
+#deskNodes summary:focus-visible { outline: 2px solid var(--accent) }
+#deskNodes button { display: flex; width: 100%; justify-content: flex-start; gap: 10px; font-weight: 500; padding-left: 22px }
+#deskNodes button::before { content: ""; width: 7px; height: 7px; border: 1.5px solid currentColor; border-radius: 2px; transform: rotate(45deg) }
+#deskNodes button[aria-pressed=true] { color: var(--mint); background: #203739; border-color: #345453 }
+#deskNodes button[aria-pressed=true]::before { background: currentColor }
+#deskInput > div:first-child { justify-content: space-between }
+#deskInputTick, #deskKey, #deskLength, #deskRange { color: var(--muted); font: 12px var(--mono) }
+#deskButtons { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin: 12px 0 }
+#deskButtons button { font-size: 12px; color: var(--soft) }
+#deskButtons button[aria-pressed=true] { color: #a1fae3; border-color: #377167; background: #1c3b3a }
+#deskButtons button:last-child:nth-child(odd) { grid-column: 1 / -1 }
+#projectDesk #deskPending[data-pending=true] { color: var(--mint) }
+#deskInput > .bar:last-child, #deskEdit > .bar { margin-top: 12px; justify-content: flex-end; gap: 5px }
+#deskInput button, #deskEdit button { padding-inline: 9px }
+#deskApplyInput, #deskApply { flex: 1 }
+#deskApplyInput:enabled, #deskApply:enabled { background: var(--mint); color: #102725; border-color: var(--mint) }
+#deskMonitor { min-width: 0 }
+#deskJump { display: none; gap: 4px; padding-top: 6px }
+#deskJump button { flex: 1; font-size: 12px; padding-inline: 4px; height: 36px }
+#deskJump button[data-trial=true] { color: var(--mint); border-color: #345453; background: #203739 }
+.deskTools { margin-bottom: 10px }
+#deskName { margin-left: 6px; color: var(--soft); font-size: 13px; font-weight: 600 }
+#deskOutcome { color: var(--mint); background: #203738 }
+#deskScreen { cursor: crosshair }
+#deskScreen:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px }
+#deskOutline {
+    pointer-events: none; position: absolute; border-radius: 4px;
+    outline: 2px solid #90ffe0; box-shadow: 0 0 0 3px #16222cb3;
+}
+#deskTransport { gap: 9px; margin-top: 9px; font-size: 12px; color: var(--soft) }
+#deskTransport .controls { gap: 0 }
+#deskPlay { margin-inline: 4px }
+#deskAt { width: 54px; text-align: center; padding-inline: 4px }
+#deskScrub { flex: 1; min-width: 35px; height: 34px; margin: 0 4px; touch-action: none }
+#deskWatch { flex: 1; height: 35px }
+#deskPause > .bar { gap: 12px }
+#projectDesk #deskEvent { margin-top: 8px; color: var(--soft) }
+#projectDesk #deskEvent[data-hit=true] { color: var(--mint) }
+#deskRange { text-align: right; font-size: 11.5px }
+#deskDiff { display: grid; gap: 5px }
+#deskDiff .event { min-height: 36px; white-space: normal }
+#deskDiff .event span { align-items: baseline }
+#deskDiff .event b { font-size: 12px }
+#deskDiff .event i { margin: 0 3px }
+#deskDiff .event small { color: var(--mint) }
+#deskDiff .event small em { color: var(--accent) }
+#deskDiff .event:hover { border-color: #626980 }
+#deskDiff .event.focus b { padding-left: 0; border-left: 0 }
+#deskDiff .note { color: var(--soft); font-size: 13px; line-height: 1.55 }
+#projectDesk #deskCoverage:not(:empty) { margin-bottom: 9px; color: var(--soft) }
+#deskCoverage button { color: var(--ink); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; padding: 0 4px; height: 25px }
+#deskKey { font-size: 11px }
+#deskEntity { color: var(--ink); font-size: 18px; margin: 0 0 12px; font-weight: 650; letter-spacing: -.35px }
+#deskInspector h4 { color: var(--soft); margin: 12px 0 7px; font-size: 12px; font-weight: 650 }
+.deskRow, .deskField {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    min-height: 28px; font-size: 12.5px; font-variant-numeric: tabular-nums;
+}
+.deskRow output { color: var(--ink); font: 12.5px var(--mono) }
+.deskRow output.changed, .deskField .changed { color: var(--mint) }
+.deskRow output span { color: var(--accent) }
+.deskField { min-height: 38px }
+.deskField label { flex: 1 }
+.deskField input[type=number] { width: 70px; height: 31px; text-align: right }
+.deskField input:invalid { border-color: var(--accent) }
+.deskField small { color: var(--muted); font-size: 11px }
+#deskEdit { border-top: 1px solid var(--line); margin-top: 10px }
+#deskValues:empty + #deskEdit { margin-top: 0; border-top: none }
+#projectDesk #deskHint { margin-top: 10px }
+#deskFiles .bar, #projectDesk #deskFiles p { margin-top: 10px }
+#deskFiles strong { color: var(--soft) }
+#deskFiles button { padding-inline: 5px; flex: 1; font-size: 12px }
+#deskFiles small { color: var(--muted); font: 11px var(--mono) }
+#deskNotice {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 4;
+    width: max-content; max-width: min(520px, 92vw); padding: 11px 15px; border-radius: 8px;
+    color: var(--ink); font-size: 13px; background: #282e43; border: 1px solid #444e69;
+    box-shadow: 0 8px 26px #0004; pointer-events: none;
+}
+#deskNotice.error { color: #ffd2ca; background: #3a2530; border-color: #8c5351 }
+@media (min-width: 1001px) and (max-width: 1180px) {
+    #deskLayout { grid-template-columns: 182px minmax(0, 1fr) 270px; padding-inline: 12px }
+    .deskPanel { padding-inline: 12px }
+    #deskInput button { padding-inline: 6px }
+    #deskTransport label { display: none }
+    #deskPause > .bar { gap: 7px }
+    #deskRun svg { display: none }
+}
+@media (max-width: 1000px) {
+    #deskLayout { grid-template-columns: minmax(0, 1fr) 278px; padding: 12px }
+    #deskLeft, #deskCentre, #deskRight { display: contents }
+    #deskMonitor { grid-area: 1 / 1 }
+    #deskPause { grid-area: 2 / 1 }
+    #deskCompare { grid-area: 3 / 1 }
+    #deskInspector { grid-column: 2; grid-row: 1 / span 3 }
+    #deskTree { grid-column: 1; grid-row: 4 / span 2 }
+    #deskInput { grid-area: 4 / 2 }
+    #deskFiles { grid-area: 5 / 2 }
+    #deskTransport label, #deskTitle, #deskBack span { display: none }
+    #deskNodes details[open] { display: flex; flex-wrap: wrap }
+    #deskNodes button { display: inline-flex; padding: 0 12px; width: auto }
+    #deskGames { max-width: 32vw }
+}
+@media (max-width: 780px) {
+    #projectDesk .top { flex-wrap: wrap; height: auto; padding: 8px 12px; gap: 5px }
+    #projectDesk .top .separator, #deskOpen span { display: none }
+    #deskLayout { display: flex; flex-direction: column; align-items: stretch; gap: 10px; max-width: 650px }
+    #deskGames { flex: 1; max-width: none }
+    #deskMonitor { order: 1 }
+    #deskJump { display: flex }
+    #deskTransport label { display: inline }
+    #deskPause { order: 2 }
+    #deskTree { order: 3 }
+    #deskInspector { order: 4 }
+    #deskInput { order: 5 }
+    #deskCompare { order: 6 }
+    #deskFiles { order: 7 }
+    #deskNodes button { min-height: 40px }
+    #deskNodes summary { padding-block: 10px }
+    #deskButtons { grid-template-columns: repeat(auto-fit, minmax(58px, 1fr)) }
+    #deskButtons button:last-child:nth-child(odd) { grid-column: auto }
+    #deskTransport .icon { width: 32px; height: 38px }
+    #deskTransport { gap: 6px }
+    #deskAt, .deskField input[type=number], #deskWatch { height: 38px }
+    .deskPanel button { min-height: 38px }
+    #deskNodes details[open] { display: block }
+    #deskInspector h4 { font-size: 13px }
+    .deskRow, .deskField { font-size: 14px; min-height: 32px }
+    .deskField { min-height: 44px }
+    .deskRow output { font-size: 14px }
+}
+@media (max-width: 600px) {
+    #projectDesk .top { padding: 6px 9px; gap: 4px }
+    #projectDesk .top > .space { flex: 0 0 100%; height: 0 }
+    #projectDesk .history { margin-right: auto }
+    #projectDesk .history button { width: 42px }
+    #deskLayout { padding: 10px 9px 22px }
+    #deskName { display: none }
+    #deskTree, .deskPanel { padding: 12px }
+    #deskTransport { flex-wrap: wrap; margin-top: 4px; row-gap: 0 }
+    #deskScrub { order: -1; flex: 0 0 100%; box-sizing: border-box; margin: 0; height: 28px }
+    #deskTransport .controls { margin-right: auto }
+    #deskPause > .bar { flex-wrap: wrap; gap: 7px }
+    #deskPause label { flex: 1 0 100% }
+    #deskRun { font-size: 12px; padding-inline: 8px }
+    #deskRun svg { display: none }
+    #deskWatch { padding-inline: 5px; font-size: 12px }
+    #deskCompare .sectionTitle { flex-wrap: wrap }
+    #deskNodes button { padding: 0 9px; gap: 8px }
+    #deskNodes button::before { width: 6px; height: 6px }
+    #deskMonitor .segment button { height: 32px; padding-inline: 10px }
+}
+@media (max-width: 780px) and (orientation: portrait) and (min-height: 520px) {
+    #projectDesk { scroll-padding-top: min(calc(56.25vw + 165px), calc(48dvh + 48px)) }
+    #deskMonitor { position: sticky; top: 0; z-index: 2; background: var(--bg); padding-bottom: 5px }
+    #deskMonitor .deskTools { margin-bottom: 7px }
+    #deskScreen { max-width: min(100%, calc((48dvh - 127px)*16 / 9)); margin-inline: auto }
+    #deskMonitor { border-bottom: 1px solid var(--line) }
+}
+
+@media (max-width: 385px) {
+    #deskTransport label { display: none }
+    #deskKey { font-size: 10px }
+}
+/* Short touch screens keep playback and controls beside the scrolled tools. */
+@media (orientation: landscape) and (max-height: 480px) and (min-width: 520px) {
+    #projectDesk .top { padding: 5px 8px; gap: 3px; flex-wrap: nowrap; height: auto }
+    #projectDesk .top > .space { flex: 1 1 0 }
+    #projectDesk .top .separator, #deskTitle, #deskName, #deskOpen span, #deskBack span, #deskSave svg { display: none }
+    #projectDesk .history button { width: 30px }
+    #deskGames { flex: 1 1 120px; min-width: 0 }
+    #deskBack, #deskOpen, #deskDiscard, #deskSave { padding-inline: 7px }
+    #deskLayout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(221px, 39vw); padding: 9px; gap: 10px; max-width: none }
+    #deskLeft, #deskCentre, #deskRight { display: contents }
+    #deskMonitor { grid-area: 1 / 1 / 7; align-self: start; position: sticky; top: 4px }
+    #deskScreen { max-width: min(100%, calc((100dvh - 175px)*16 / 9)); margin-inline: auto }
+    #deskJump { display: flex }
+    #deskPause, #deskTree, #deskInspector, #deskInput, #deskCompare, #deskFiles { grid-area: auto / 2; padding: 10px }
+    #deskPause > .bar, #deskCompare .sectionTitle { flex-wrap: wrap }
+    #deskPause label { flex-basis: 100% }
+    #deskPause > .bar { gap: 6px }
+    #deskTransport { flex-wrap: wrap; margin-top: 3px; row-gap: 0 }
+    #deskTransport label, #deskRun svg { display: none }
+    #deskTransport .controls { margin-right: auto }
+    #deskTransport .icon { width: 30px }
+    #deskMonitor .deskTools { margin-bottom: 5px }
+    #deskScrub { order: -1; flex: 0 0 100%; margin: 0; height: 26px }
+    #deskRun { font-size: 12px; padding-inline: 6px }
+    #deskFiles small { display: none }
+    #deskJump button { font-size: 11px }
+}

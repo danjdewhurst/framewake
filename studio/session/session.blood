@@ -1,0 +1,258 @@
+namespace workbench
+
+@derive(Copy, Eq, std.Json)
+pub enum Stop {
+    Off
+    Event { kind: u32 }
+    Change { entity: inspection.Entity, field: u32 }
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Selection {
+    pub entity: inspection.Entity
+    pub boundary: u64
+    pub trial: bool = false
+    pub pending: Option<u8> = .None
+    pub stop: Stop = .Off
+}
+
+@derive(std.Json)
+pub enum Action {
+    Select { entity: inspection.Entity }
+    Seek { boundary: u64 }
+    View { trial: bool }
+    Watch { stop: Stop }
+    Advance { ticks: u64 }
+    Stage { mask: u8 }
+    Clear
+    ApplyInput
+    Edit { rows: Vec<inspection.Row> }
+    Undo
+    Redo
+    Discard
+}
+
+@derive(std.Json)
+pub struct Command { pub at: inspection.Stamp, pub action: Action }
+
+@derive(Copy, Eq, Show)
+pub enum Error { Stale, Invalid, NoChange, ReadOnly, Rejected(inspection.Rejection) }
+
+// Keep only source and selection for inactive versions. Rebuild a candidate
+// before moving either history stack. The discard anchor survives eviction.
+struct Entry { source: Option<Source>, selected: Selection }
+
+pub struct Session<G> {
+    priv layout: Layout
+    priv original: Take<G>
+    priv trial: Option<Take<G>> = .None
+    priv summary: Option<Summary> = .None
+    priv selected: Selection
+    priv origin: Selection
+    priv revision: u64 = 0
+    priv past: Vec<Entry> = []
+    priv future: Vec<Entry> = []
+}
+
+pub fn Session.new<G: Game>(move scene: Scene, move source: Source,
+                            selected: Selection, instance: u64) -> Option<Session<G>> {
+    let layout = Layout.new(move scene, instance)?
+    let original = Take.play<G>(layout, move source)?
+    let session = Session { layout: move layout, original: move original, selected, origin: selected }
+    if !session.valid(selected) { return .None }
+    .Some(move session)
+}
+
+pub fn Session.scene<G>(s: Session<G>) -> view Scene { s.layout.scene }
+pub fn Session.selection<G>(s: Session<G>) -> Selection { s.selected }
+pub fn Session.stamp<G>(s: Session<G>) -> inspection.Stamp { s.layout.all.stamp(s.selected.boundary, s.revision) }
+pub fn Session.has_trial<G>(s: Session<G>) -> bool { s.trial is .Some }
+pub fn Session.comparison<G>(s: Session<G>) -> view Option<Summary> { s.summary }
+
+fn Session.take<G>(s: Session<G>, trial: bool) -> view Take<G> {
+    if trial && s.trial is .Some(t) { return t }
+    s.original
+}
+
+pub fn Session.run<G>(s: Session<G>, trial: bool) -> Option<view recording.Run> {
+    if trial && !s.has_trial() { return .None }
+    .Some(s.take(trial).run)
+}
+
+pub fn Session.active<G>(s: Session<G>) -> view recording.Run { s.take(s.selected.trial).run }
+
+fn Session.valid<G>(s: Session<G>, selection: Selection) -> bool {
+    let .Some(run) = s.run(selection.trial) else { return false }
+    let end = run.end()
+    if selection.boundary > end || s.layout.all.subject(selection.entity) is .None { return false }
+    if selection.pending is .Some(mask) {
+        if selection.boundary >= end || mask > s.layout.mask { return false }
+        // A trial's original side is locked. The discard bookmark is
+        // validated before installation and may contain pending input.
+        if s.has_trial() && !selection.trial { return false }
+    }
+    match selection.stop {
+        .Off => true
+        .Event { kind } => kind > 0 && kind.to_u64() <= s.scene().events.len()
+        .Change { entity, field } => {
+            let .Some(subject) = s.layout.observed.subject(entity) else { return false }
+            subject.field(field) is .Some
+        }
+    }
+}
+
+fn hits(run: recording.Run, stop: Stop, at: u64) -> bool {
+    if at == 0 { return false }
+    let .Some(current) = run.at(at) else { return false }
+    match stop {
+        .Off => false
+        .Event { kind } => {
+            for fact in current.observed.facts {
+                if fact is .Event { kind: actual, .. } && actual == kind { return true }
+            }
+            false
+        }
+        .Change { entity, field } => {
+            let .Some(before) = run.at(at-1) else { return false }
+            lookup(before.observed.fields, entity, field) != lookup(current.observed.fields, entity, field)
+        }
+    }
+}
+
+/// Scan *all* crossed boundaries, including intermediate ticks of a late
+/// animation frame. Stepping or scrubbing deliberately ignores a breakpoint.
+pub fn Session.next_stop<G>(s: Session<G>, through: u64) -> Option<u64> {
+    if s.selected.stop is .Off { return .None }
+    let run = s.active()
+    for at in s.selected.boundary+1..=std.num.min(through, run.end()) {
+        if hits(run, s.selected.stop, at) { return .Some(at) }
+    }
+    .None
+}
+
+priv fn Session.entry<G>(s: Session<G>) -> Entry {
+    let source: Option<Source> = if s.trial is .Some(t) { Option.Some(t.source.clone()) } else { .None }
+    Entry { source, selected: s.selected }
+}
+
+priv fn remember(mut stack: Vec<Entry>, move entry: Entry) {
+    if stack.len() == 32 { let _ = stack.remove(0) ?? return }
+    stack.push(move entry)
+}
+
+priv fn Session.install<G>(mut s: Session<G>, move candidate: Take<G>, move result: Summary, selected: Selection) {
+    s.trial = .Some(move candidate)
+    s.summary = .Some(move result)
+    s.selected = selected
+}
+
+priv fn Session.change<G: Game>(mut s: Session<G>, move data: Source, input: bool) -> Option<Error> {
+    if data == s.take(s.selected.trial).source { return .Some(.NoChange) }
+    let .Some(candidate) = Take.play<G>(s.layout, move data) else { return .Some(.Invalid) }
+    let .Some(result) = compare(s.original, candidate) else { return .Some(.Invalid) }
+    let selected = s.selected
+    selected.trial = true
+    selected.boundary = std.num.min(selected.boundary, candidate.run.end())
+    if input || selected.boundary == candidate.run.end() { selected.pending = .None }
+    if !s.has_trial() { s.origin = s.selected }
+    let old = s.entry()
+    remember(mut s.past, move old)
+    s.future.clear()
+    s.install(move candidate, move result, selected)
+    .None
+}
+
+priv fn Session.travel<G: Game>(mut s: Session<G>, redo: bool) -> Option<Error> {
+    let stack = if redo { s.future.view_of() } else { s.past.view_of() }
+    if stack.len() == 0 { return .Some(.Invalid) }
+    let next = stack[stack.len()-1]
+    let selected = next.selected
+    let old = s.entry()
+    if next.source is .Some(source) {
+        let .Some(candidate) = Take.play<G>(s.layout, source.clone()) else { return .Some(.Invalid) }
+        let .Some(result) = compare(s.original, candidate) else { return .Some(.Invalid) }
+        s.install(move candidate, move result, selected)
+    } else {
+        s.selected = selected
+        s.trial = .None
+        s.summary = .None
+    }
+    if redo {
+        s.future.truncate(s.future.len()-1)
+        remember(mut s.past, move old)
+    } else {
+        s.past.truncate(s.past.len()-1)
+        remember(mut s.future, move old)
+    }
+    .None
+}
+
+priv fn Session.execute<G: Game>(mut s: Session<G>, command: Command) -> Option<Error> {
+    let next = s.selected
+    let locked = s.has_trial() && !next.trial
+    match command.action {
+        .Undo => return s.travel(false)
+        .Redo => return s.travel(true)
+        .Discard => {
+            if !s.has_trial() { return .Some(.Invalid) }
+            s.trial = .None
+            s.summary = .None
+            s.selected = s.origin
+            s.past.clear()
+            s.future.clear()
+            return .None
+        }
+        .Select { entity } => next.entity = entity
+        .Seek { boundary } => next.boundary = boundary
+        .View { trial } => {
+            let .Some(run) = s.run(trial) else { return .Some(.Invalid) }
+            next.trial = trial
+            next.boundary = std.num.min(next.boundary, run.end())
+        }
+        .Watch { stop } => next.stop = stop
+        .Advance { ticks } => {
+            let remaining = s.active().end()-next.boundary
+            if ticks == 0 || remaining == 0 { return .Some(.Invalid) }
+            let end = next.boundary+std.num.min(remaining, ticks)
+            next.boundary = s.next_stop(end) ?? end
+        }
+        .Stage { mask } => {
+            if locked { return .Some(.ReadOnly) }
+            next.pending = .Some(mask)
+        }
+        .Clear => next.pending = .None
+        .ApplyInput => {
+            if locked { return .Some(.ReadOnly) }
+            let .Some(mask) = next.pending else { return .Some(.Invalid) }
+            let data = s.take(next.trial).source.clone()
+            data.inputs[next.boundary] = mask
+            return s.change(move data, true)
+        }
+        .Edit { rows } => {
+            if locked { return .Some(.ReadOnly) }
+            let data = s.take(next.trial).source.clone()
+            let at = s.stamp()
+            let reason = s.layout.all.apply(mut at, mut data, command.at, rows, replace_setting, { _ => true })
+            if reason is .Some(r) { return .Some(.Rejected(r)) }
+            return s.change(move data, false)
+        }
+    }
+    if next.boundary != s.selected.boundary || next.trial != s.selected.trial { next.pending = .None }
+    if !s.valid(next) { return .Some(.Invalid) }
+    s.selected = next
+    .None
+}
+
+/// A stale or rejected request changes nothing, including staged input, the
+/// current revision and any redo history. A successful request consumes its stamp.
+pub fn Session.apply<G: Game>(mut s: Session<G>, command: Command) -> Option<Error> {
+    if s.revision == std.u64.MAX || command.at != s.stamp() { return .Some(.Stale) }
+    if s.execute(command) is .Some(error) { return .Some(error) }
+    s.revision += 1
+    .None
+}
+
+pub fn Session.paint<G: Game>(s: Session<G>, mut pixels: [u32]) -> bool {
+    let expected = s.scene().width.to_u64()*s.scene().height.to_u64()
+    pixels.len() == expected && Game.paint(s.take(s.selected.trial).game, s.selected.boundary, mut pixels)
+}
