@@ -89,6 +89,17 @@ function checkExport(name, at, trialEnd, originalEnd = at) {
     const p = studio.open(pair)
     assert.deepEqual(result.scene, p.scene)
     assert.equal(result.boundary, at)
+    const saved = p.query()
+    assert.deepEqual(result.selection, saved.selection)
+    if (at === saved.selection.boundary) {
+        const report = p.evidence()
+        for (const side of ["original", "trial"]) {
+            if (report[side]) report[side].state.at.run = 1
+        }
+        assert.deepEqual(result, report)
+        assert.deepEqual(p.query(), saved)
+        assert.deepEqual(Buffer.from(p.save()), pair)
+    }
     assert.deepEqual(read(dir+"/project.fwtrial"), pair)
     const frames = []
     for (const side of ["original", "trial"]) {
@@ -101,7 +112,10 @@ function checkExport(name, at, trialEnd, originalEnd = at) {
             continue
         }
         if (p.state.selection.trial !== trial) p.send({View: {trial}})
-        sameState(result[side].state, p.send(seek(at)))
+        const state = p.send(seek(at))
+        // The export reads both sides at the saved revision. Our independent
+        // reference below has issued View and Seek commands to paint each one.
+        sameState(result[side].state, {...state, at: {...state.at, revision: saved.at.revision}})
         assert.deepEqual(result[side].explanation, p.explain())
         const pixels = Buffer.alloc(p.scene.width*p.scene.height*4)
         p.paint(pixels)
@@ -276,6 +290,7 @@ function checkGame({id, game, tick, end, mask, rule, level, invalid, first}) {
         sameState(decision.state, copy.send(seek(tick)))
         assert.deepEqual(decision.explanation, copy.explain())
         assert(copy.close())
+        checkExport(name, tick, q.state.end)
         checkExport(name, tick+1, q.state.end)
         if (id === 2 && index === 1) {
             assert.equal(q.state.end, 39)

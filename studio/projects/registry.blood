@@ -102,6 +102,10 @@ pub fn Project.explain(p: Project) -> Option<str> {
     match p { .Mote(s) => s.explain(), .Crossing(s) => s.explain() }
 }
 
+pub fn Project.evidence(p: Project, at: u64) -> Option<workbench.Evidence> {
+    match p { .Mote(s) => s.evidence(at), .Crossing(s) => s.evidence(at) }
+}
+
 pub fn Project.paint(p: Project, mut pixels: [u32]) -> bool {
     match p { .Mote(s) => s.paint(mut pixels), .Crossing(s) => s.paint(mut pixels) }
 }

@@ -59,6 +59,31 @@ test "Studio accepts short input streams and compares only the shared observatio
     }
 }
 
+test "Studio export preserves a staged trial mask only on its saved side and boundary" {
+    provide { std.sys.MemFs } {
+        let .Some(p) = projects.Project.new(1, 7) else { assert false; return }
+        let radius = inspection.Row { entity: p.selection().entity, field: 11, value: .I32(1) }
+        assert p.apply(workbench.Command { at: p.stamp(), action: .Stage { mask: 0 } }) is .None
+        assert p.apply(workbench.Command { at: p.stamp(), action: .Edit { rows: [radius] } }) is .None
+        let .Some(pair) = p.save_trial() else { assert false; return }
+        std.sys.Fs.write("/pair", pair)?
+        let inspected = studio(["inspect", "/pair"])
+        let state = std.json.Cursor.new(inspected.json).field("data")?.field("state")?
+        assert state.field("selection")?.field("pending")?.as_u64()? == 0
+        let result = studio(["export", "/pair", "18", "/here"])
+        let data = std.json.Cursor.new(result.json).field("data")?
+        let trial = data.field("trial")?
+        assert trial.field("state")?.raw()? == state.raw()?
+        assert data.field("selection")?.raw()? == state.field("selection")?.raw()?
+        assert trial.field("explanation")?.field("input")?.as_u64()? == 6
+        assert data.field("original")?.field("state")?.field("selection")?.field("pending")?.raw()? == b"null"
+        let other = studio(["export", "/pair", "19", "/next"])
+        let next = std.json.Cursor.new(other.json).field("data")?.field("trial")?.field("state")?
+        assert next.field("selection")?.field("pending")?.raw()? == b"null"
+        assert std.sys.Fs.read("/here/project.fwtrial")? == pair && std.sys.Fs.read("/pair")? == pair
+    }
+}
+
 test "Studio keeps the original, the saved trial and its bookmarks intact across failed batch edits" {
     provide { std.sys.MemFs } {
         assert studio(["record", "crossing", "/take"]).status == 0

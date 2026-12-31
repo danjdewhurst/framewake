@@ -13,58 +13,26 @@ priv fn write_studio_file(path: str, data: [u8]) needs { std.sys.Fs } fails { St
     }
 }
 
-priv struct Capture { json: str = "null", pixels: Vec<u32> = [] }
-
-priv fn capture(mut p: projects.Project, at: u64, trial: bool) -> Capture fails { StudioProblem } {
-    let .Some(end) = p.end(trial) else { return Capture {} }
-    if at > end { return Capture {} }
-    seek(mut p, at, trial)?
-    let state = p.report() ?? fail incomplete()
-    let step = if at < end { p.explain() ?? fail incomplete() } else { "null" }
-    let (width, height) = p.dimensions()
-    let pixels = Vec.filled<u32>(width.to_u64()*height.to_u64(), 0)
-    if !p.paint(mut pixels) { fail incomplete() }
-    Capture { json: "{\"state\":$state,\"explanation\":$step}", pixels: move pixels }
-}
-
 priv fn project_png(p: projects.Project, pixels: [u32]) -> Vec<u8> fails { StudioProblem } {
     if pixels.is_empty() { return [] }
     let (width, height) = p.dimensions()
     draw.encode_png(width.to_i32(), height.to_i32(), pixels) ?? fail incomplete()
 }
 
-priv fn export_project(move p: projects.Project, at: u64, dir: str)
+priv fn export_project(p: projects.Project, at: u64, dir: str)
     -> StudioReply needs { std.sys.Fs } fails { StudioProblem } {
-    // Save the bookmarks before seeking either side. An unmatched boundary
-    // has no image or explanation. The complete recording is still useful.
+    if at > (p.end(false) ?? 0) && at > (p.end(true) ?? 0) {
+        fail StudioProblem { code: "boundary", message: "No run reached the requested boundary." }
+    }
+    let evidence = p.evidence(at) ?? fail incomplete()
     let original = p.recording(false) ?? fail incomplete()
     let trial = p.recording(true)
     let pair = p.save_trial()
     if p.end(true) is .Some && (trial is .None || pair is .None) { fail incomplete() }
-    let a = capture(mut p, at, false)?
-    let b = capture(mut p, at, true)?
-    if a.pixels.is_empty() && b.pixels.is_empty() {
-        fail StudioProblem { code: "boundary", message: "No run reached the requested boundary." }
-    }
-    let left = project_png(p, a.pixels)?
-    let right = project_png(p, b.pixels)?
-    // Compare the actual Studio views, including the camera of each take.
-    // Reuse the first frame's storage only after encoding both PNGs.
-    let mask: Vec<u8> = []
-    let changed: Option<u64> = .None
-    if !left.is_empty() && !right.is_empty() {
-        let count = 0u64
-        for i in 0u64..a.pixels.len() {
-            let same = a.pixels[i] == b.pixels[i]
-            if !same { count += 1 }
-            a.pixels[i] = if same { 0xff000000 } else { 0xffffffff }
-        }
-        changed = .Some(count)
-        mask = project_png(p, a.pixels)?
-    }
-    let data = "{\"scene\":${p.describe()},\"boundary\":$at,\"original\":${a.json},\"trial\":${b.json}"
-    data.push(",\"changed_pixels\":${std.json.encode(changed)}}")
-    let result = success(data)
+    let left = project_png(p, evidence.original)?
+    let right = project_png(p, evidence.trial)?
+    let mask = project_png(p, evidence.difference)?
+    let result = success(evidence.json)
     // Finish validation and rendering before creating anything. Write the
     // report last so an interrupted export is easy to detect.
     if (try std.sys.Fs.create_dir_mode(dir, 0o700)) is .Err(_) {

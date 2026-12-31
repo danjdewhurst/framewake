@@ -40,6 +40,7 @@ export async function createProjects(wasm) {
             return {
                 scene, close, query: () => json(query(1)),
                 explain: () => state.input === null ? null : json(query(5)),
+                evidence: () => json(query(6)),
                 get state() { return state },
                 send(action, at = state.at) {
                     const data = encoder.encode(JSON.stringify({at, action}, exact))

@@ -44,6 +44,10 @@ pub fn query(handle: u64, kind: u32, mut out: [u8]) -> i32 {
             let .Some(data) = p.explain() else { return -1 }
             copy(data, mut out)
         }
+        6 => {
+            let .Some(data) = p.evidence(p.selection().boundary) else { return -1 }
+            copy(data.json, mut out)
+        }
         _ => -1
     }
 }
