@@ -1,0 +1,184 @@
+namespace live
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn check_suffix(mut p: Paired, expected: recording.Run) -> bool {
+    if p.run.end() != expected.end() { return false }
+    for i in 0u64..=expected.end() {
+        if i > p.start && !step_pair(mut p, 1) { return false }
+        let .Some(old) = expected.at(i) else { return false }
+        let .Some(next) = p.run.at(i) else { return false }
+        if next.inputs != old.inputs || next.observed.facts != old.observed.facts ||
+            next.observed.snapshot != old.observed.snapshot { return false }
+        if i <= p.start {
+            if next.at != old.at { return false }
+        } else if next.at.run != p.run.header().run || next.at.version != p.run.header().version {
+            return false
+        }
+    }
+    p.selected == expected.end() && !step_pair(mut p, 1)
+}
+
+priv fn paired_crossing() -> Option<Paired> {
+    let doc = crossing.Document.demo()?
+    let game = Take.play(move doc)?
+    open_pair(.Crossing(move game), 30)
+}
+
+test "restore two active couriers and dispatch a queued jump once after the handoff" {
+    let .Some(p) = paired_crossing() else { assert false; return }
+    let data = p.run.encode()
+    let .Some(paused) = runners(p.run, 30) else { assert false; return }
+    assert paused.leader.jumped && paused.leader.y == 177 && paused.follower.grounded
+    assert paused.queue == [2u8, 2, 6]
+    let .Some(launch) = runners(p.run, 33) else { assert false; return }
+    assert launch.follower == paused.leader && launch.queue == [2u8, 2, 2]
+    let .Some(next) = runners(p.run, 34) else { assert false; return }
+    assert !next.follower.jumped
+    for i in [0u64, 1, 2, 3, 29, 30, 31, 32, 33, 340] {
+        let .Some((candidate, m)) = resume_pair(data, i, 2) else { assert false; return }
+        assert candidate.start == i && candidate.selected == i && m.selected == i
+        assert m.first_difference is .None && m.checked_through == 341
+        assert check_suffix(mut candidate, p.run)
+    }
+    assert !step_pair(mut p, 0) && !step_pair(mut p, std.u64.MAX) && p.selected == 30 && p.run.encode() == data
+}
+
+test "Motion retains opposing buttons, neutral deliveries and the controller's buffered edge" {
+    let .Some(m) = fixture(10) else { assert false; return }
+    let rules = m.rules()
+    rules.buffer = 3
+    let .Some(buffered) = m.retry(rules) else { assert false; return }
+    let .Some(both) = buffered.edit_input(.Set { tick: 2, buttons: framewake.Buttons { left: true, right: true } })
+        else { assert false; return }
+    let .Some(original) = both.edit_input(.Set { tick: 3, buttons: framewake.Buttons {} })
+        else { assert false; return }
+    let .Some(p) = open_pair(.Motion(move original), 4) else { assert false; return }
+    let .Some(saved) = runners(p.run, 4) else { assert false; return }
+    assert saved.queue == [6u8, 3, 0] && saved.leader.pending == 1
+    let data = p.run.encode()
+    let .Some((trial, _)) = resume_pair(data, 4, 2) else { assert false; return }
+    assert check_suffix(mut trial, p.run)
+    let .Some((again, report)) = resume_pair(trial.run.encode(), 6, 7) else { assert false; return }
+    assert report.previous_run == 2 && report.current_run == 7 && check_suffix(mut again, trial.run)
+    assert resume_pair(data, 3, 1) is .None && resume_pair(data, p.run.end(), 2) is .None
+    assert resume_pair(data, std.u64.MAX, 2) is .None && p.run.encode() == data
+}
+
+test "refuse incompatible state, a changed target, an invalid contact and a damaged queue" {
+    let .Some(p) = paired_crossing() else { assert false; return }
+    let original = p.run.encode()
+    for at in [8u64, 16, 20, 32] {
+        let bad = original.clone()
+        bad[at] ^= 8
+        bad.put_u32_le(bad.len()-4, std.hash.crc32(bad[..bad.len()-4]))
+        assert resume_pair(bad, 30, 2) is .None
+    }
+    // These edits use the writer so the outer file, checksum and entity
+    // references are all valid. Only the game can reject their meaning.
+    let end = p.run.end()
+    // The new header must name the producer of the final step.
+    let .Some(unplayed) = p.run.copy_prefix(end, 2, 2, p.run.used()) else { assert false; return }
+    assert resume_pair(unplayed.encode(), 30, 3) is .None
+    let .Some(last) = p.run.at(end) else { assert false; return }
+    for edit in 0..8 {
+        let .Some(copy) = p.run.copy_prefix(end-1, 2, 2, p.run.used()) else { assert false; return }
+        let facts = last.observed.facts.to_vec()
+        let snapshot = last.observed.snapshot.to_vec()
+        let input = last.inputs.to_vec()
+        if edit == 0 {
+            let .Event { kind, value, .. } = facts[0] else { assert false; return }
+            let .Event { entity, .. } = facts[1] else { assert false; return }
+            facts[0] = .Event { kind, entity, value }
+        }
+        if edit == 1 { snapshot[24] = 16 }
+        if edit == 2 { snapshot[PAIR_BYTES-1] ^= 4 }
+        if edit == 3 { snapshot[26+25] = 3 }
+        if edit == 4 { input[0] ^= 1 }
+        if edit == 5 { snapshot[0] ^= 1 }
+        if edit == 6 { snapshot[16] = 255 }
+        if edit == 7 {
+            let first = facts[0]
+            facts[0] = facts[1]
+            facts[1] = first
+        }
+        let after = recording.Observation {
+            snapshot: snapshot.view_of(), facts: facts.view_of(), ..last.observed
+        }
+        assert copy.record(end-1, input, after)
+        assert resume_pair(copy.encode(), 30, 3) is .None
+    }
+    assert p.selected == 30 && step_pair(mut p, 311) && p.run.encode() == original
+}
+
+test "empty paired runs, oversized commands and failed writes preserve the paused source" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let .Some(empty) = fixture(0) else { assert false; return }
+        let .Some(p) = open_pair(.Motion(move empty), 0) else { assert false; return }
+        let data = p.run.encode()
+        assert resume_pair(data, 0, 2) is .None
+        std.sys.Stdio.Capture.feed_text("quit")
+        for _ in 0..4093 { std.sys.Stdio.Capture.feed_text(" ") }
+        std.sys.Stdio.Capture.feed_text("quit\nstep 1\nrewind 1\nsave /run\ncheckpoint /run\ninspect")
+        serve_pair(mut p)?
+        let lines = std.sys.Stdio.Capture.stdout_text()?.trim().split("\n")
+        let expected = ["too_long", "cannot_step", "cannot_rewind", "", "cannot_create", ""]
+        assert lines.len() == expected.len()
+        for i in 0u64..lines.len() {
+            let a = std.json.decode<PairAnswer>(lines[i])?
+            assert a.error == expected[i] && a.ok == (expected[i] == "") && a.state.boundary == 0
+            assert (a.archive_crc is .Some) == (i == 3)
+        }
+        assert std.sys.Fs.read("/run")? == data
+    }
+}
+
+test "reject a checkpoint if restoring it would discard part of the source document" {
+    let .Some(doc) = crossing.Document.demo() else { assert false; return }
+    let .Some(text) = doc.encode() else { assert false; return }
+    let source = Source.Crossing { scene: text.replace("\"version\":1", "\"version\":1,\"new_rule\":1") }
+    // Normal project import tolerates an unknown field. A transfer does not.
+    let .Some(scene) = decode_scene(source) else { assert false; return }
+    let .Some(initial) = initial_pair(scene) else { assert false; return }
+    let .Some(run) = start_pair(scene, source, initial) else { assert false; return }
+    let p = Paired { scene: move scene, run: move run, selected: 30 }
+    assert play_pair(mut p, move initial) && resume_pair(p.run.encode(), 30, 2) is .None
+}
+
+test "a matching cursor cannot hide a lost queue, changed actor, stale report or unexpected member" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let .Some(p) = paired_crossing() else { assert false; return }
+        std.sys.Stdio.Capture.feed_text("checkpoint /pair\n")
+        serve_pair(mut p)?
+        let .Some((next, report)) = resume_pair(p.run.encode(), 30, 2) else { assert false; return }
+        std.sys.Stdio.Capture.feed_text("inspect\nstep 1\n")
+        serve_pair(mut next)?
+        let lines = std.sys.Stdio.Capture.stdout_text()?.trim().split("\n")
+        assert lines.len() == 3
+        let hello = std.json.encode(report)
+        assert valid_pair(lines[0], hello, lines[1], 2)
+        assert same_pair(lines[1], lines[1], 2) && !same_pair(lines[1], lines[2], 2)
+        assert !valid_pair(lines[0], hello, lines[1], 3)
+        assert !valid_pair(lines[0], hello.replace("341", "340"), lines[1], 2)
+        report.first_difference = .Some(Difference { boundary: 33, actor: "follower", field: "y", before: 177, after: 178 })
+        let changed = std.json.encode(report)
+        assert valid_pair(lines[0], changed, lines[1], 2)
+        for bad in [changed.replace("follower", "other"), changed.replace("\"y\"", "\"unknown\""),
+                    changed.replace("33", "30"), changed.replace("178", "177")] {
+            assert !valid_pair(lines[0], bad, lines[1], 2)
+        }
+        for bad in [lines[1].replace("2,2,6", "6,2,2"), lines[1].replace("177", "178"),
+                    lines[1].replace("177", "177,\"extra\":0")] {
+            assert !valid_pair(lines[0], hello, bad, 2) && !same_pair(lines[1], bad, 2)
+        }
+    }
+}
+
+test "the maximum Motion tape fits the paired archive budget and restores the last playable tick" {
+    let .Some(m) = fixture(36_000) else { assert false; return }
+    let .Some(p) = open_pair(.Motion(move m), 35_999) else { assert false; return }
+    let bytes = p.run.encode()
+    assert bytes.len() <= PAIR_FILE_LIMIT
+    let .Some((trial, report)) = resume_pair(bytes, 35_999, 2) else { assert false; return }
+    assert report.checked_through == 36_000 && report.first_difference is .None
+    assert step_pair(mut trial, 1) && !step_pair(mut trial, 1) && p.selected == 35_999
+}

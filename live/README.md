@@ -71,6 +71,17 @@ and emits one migration record before reading commands. These temporary
 checkpoints are for local handoff. Keep the original recordings and source
 revision for long-term replay.
 
+### Resume a pair of runners
+
+Use [paired mode](../rebuild/README.md#resume-two-active-runners) to
+replay a recompiled rule from a saved boundary. Start with
+`live --paired RECORDING.fwmr` or `live --paired --studio PROJECT.json`.
+Inspect the two actors and their three-tick control queue. Use
+`checkpoint FILE` to save a new FWRN archive. Keep the boundary number.
+[Restart with a new executable](../rebuild/README.md#restart-and-replay-without-a-supervisor)
+using `live --resume-pair FILE BOUNDARY FRESH_RUN`. The prefix keeps the
+old build's observations. The commands below describe single-player mode.
+
 ## Send commands
 
 Run `"$out/live" "$out/fall.fwmr"` to type commands. Motion starts at

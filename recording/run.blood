@@ -217,7 +217,7 @@ priv fn extend<T: Copy>(mut out: Vec<T>, values: [T]) {
     out.items.copy_from_slice(start, values, 0, values.len())
 }
 
-// Recording, import and fork all use the same validation and index builder.
+// Recording and import validate each batch before a fork can copy it.
 // Roll back the roster if a later fact or field invalidates the batch.
 priv fn append(mut r: Run, run: u64, build: u32, inputs: [u8], o: Observation) -> bool {
     let n = r.marks.len()
@@ -268,4 +268,32 @@ pub fn Run.record(mut r: Run, tick: u64, inputs: [u8], after: Observation) -> bo
     if r.sealed || tick != r.end() { return false }
     let h = r.header
     append(mut r, h.run, h.version.build, inputs, after)
+}
+
+/// Copy evidence through a boundary without running the game. Callers that
+/// transfer a trusted checkpoint must validate the game data separately.
+/// This makes no replay claim and cannot change game, schema or content.
+pub fn Run.copy_prefix(src: Run, boundary: u64, fresh: u64, build: u32, limit: Limits) -> Option<Run> {
+    if fresh <= src.header.run || boundary > src.end() { return .None }
+    let last = src.marks[boundary]
+    let used = Limits { ticks: boundary, data: last.data_end, facts: last.facts_end, fields: last.fields_end }
+    if !fits(used, limit) { return .None }
+    let version = inspection.Version { build, ..src.header.version }
+    let h = Header { version, run: fresh, interval: src.header.interval }
+    let trial = reserve(h, src.seeds(), limit)?
+    // Marks index immutable, validated observations. Their offsets still
+    // apply to an exact prefix. The live roster can differ at the cut.
+    let marks = src.marks[..boundary+1]
+    let start = 0u64
+    for mark in marks {
+        for fact in src.facts[start..mark.facts_end] {
+            if !apply(mut trial.births, mark.run, mark.coverage.events, fact) { return .None }
+        }
+        start = mark.facts_end
+    }
+    extend(mut trial.marks, marks)
+    trial.data.push_bytes(src.data[..used.data])
+    extend(mut trial.facts, src.facts[..used.facts])
+    extend(mut trial.fields, src.fields[..used.fields])
+    .Some(move trial)
 }

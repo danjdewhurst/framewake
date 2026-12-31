@@ -276,6 +276,8 @@ does not establish equivalent hardware or load. Repeat noisy comparisons.
 [Rebuild a paused game](../rebuild/README.md) with a new controller.
 Check the migration report before accepting. Rewind to an earlier
 boundary if the new code would change the played history.
+To keep an earlier jump and change one already queued for a second actor,
+[resume a paired run](../rebuild/README.md#resume-two-active-runners).
 For content changes, [generate a sprite animation and a sound](procedural.md)
 from a seed without touching simulation random state.
 

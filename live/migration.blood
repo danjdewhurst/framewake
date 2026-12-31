@@ -27,12 +27,13 @@ priv fn state(p: framewake.Vec2, c: framewake.Controller, outcome: u8) -> State 
     }
 }
 
+priv fn crossing_state(s: crossing.Sample) -> State {
+    state(s.position, s.controller, match s.outcome { .Playing => 0, .Fell => 1, .Arrived => 2 })
+}
+
 priv fn sample(r: Recording, at: u64) -> State {
     match r {
-        .Crossing(t) => {
-            let s = t.run.history()[at]
-            state(s.position, s.controller, match s.outcome { .Playing => 0, .Fell => 1, .Arrived => 2 })
-        }
+        .Crossing(t) => crossing_state(t.run.history()[at])
         .Motion(m) => {
             let s = m.run().poses()[at]
             state(s.at, s.control, 0)
@@ -43,7 +44,7 @@ priv fn sample(r: Recording, at: u64) -> State {
 @derive(std.Json)
 priv struct Track { source: Source, history: Vec<State> }
 
-priv fn track(r: Recording) -> Option<Track> {
+priv fn source_of(r: Recording) -> Option<Source> {
     let source: Source = match r {
         .Crossing(t) => .Crossing { scene: t.doc.encode()? }
         .Motion(m) => {
@@ -58,16 +59,29 @@ priv fn track(r: Recording) -> Option<Track> {
             }
         }
     }
+    .Some(move source)
+}
+
+priv fn track(r: Recording) -> Option<Track> {
+    let source = source_of(r)?
     let history: Vec<State> = Vec.with_capacity(r.end()+1)
     for at in 0u64..=r.end() { history.push(sample(r, at)) }
     .Some(Track { source: move source, history: move history })
 }
 
-priv fn reconstruct(source: Source) -> Option<Recording> {
+priv enum Scene {
+    Crossing(crossing.Document)
+    Motion {
+        map: framewake.TileMap, start: framewake.Vec2, size: framewake.Vec2
+        rules: framewake.Movement, inputs: Vec<framewake.Buttons>
+    }
+}
+
+priv fn decode_scene(source: Source) -> Option<Scene> {
     match source {
         .Crossing { scene } => {
             let doc = crossing.Document.decode(scene)?
-            .Some(.Crossing(Take.play(move doc)?))
+            .Some(.Crossing(move doc))
         }
         .Motion { terrain, x, y, width, height, speed, gravity, jump_speed, grace, buffer, masks } => {
             if masks.len() > 36_000 { return .None }
@@ -75,9 +89,19 @@ priv fn reconstruct(source: Source) -> Option<Recording> {
             let inputs: Vec<framewake.Buttons> = Vec.with_capacity(masks.len())
             for mask in masks { inputs.push(framewake.Buttons.from_mask(mask.to_u64())?) }
             let rules = framewake.Movement { speed, gravity, jump_speed, grace, buffer }
-            let m = framewake.MovementRecording.record(map, framewake.Vec2 { x, y },
-                framewake.Vec2 { x: width, y: height }, rules, inputs)?
-            .Some(.Motion(move m))
+            .Some(.Motion {
+                map: move map, start: framewake.Vec2 { x, y }
+                size: framewake.Vec2 { x: width, y: height }, rules, inputs: move inputs
+            })
+        }
+    }
+}
+
+priv fn reconstruct(source: Source) -> Option<Recording> {
+    match decode_scene(source)? {
+        .Crossing(doc) => .Some(.Crossing(Take.play(move doc)?))
+        .Motion { map, start, size, rules, inputs } => {
+            .Some(.Motion(framewake.MovementRecording.record(map, start, size, rules, inputs)?))
         }
     }
 }

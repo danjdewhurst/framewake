@@ -79,46 +79,68 @@ priv fn next_line() -> Option<str> needs { std.sys.Stdio } fails { std.sys.IoErr
     .Some((line.to_str() ?? "").trim().clone())
 }
 
-// Keep a second process only during a preview. Swapping the owned handles
-// on acceptance makes the deferred cleanup retire the previous executable.
-priv fn preview(mut current: std.sys.IoChild, mut candidate: std.sys.IoChild, old: Answer)
-    -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let hello = receive(mut candidate) ?? ""
-    let .Ok(migration) = try std.json.decode<live.Migration>(hello)
-        else { reject("migration_failed")?; return true }
+// A request completes synchronously, including its game calls. EOF now
+// closes admission and lets the worker finish its own cleanup. Wait for
+// stdout to close before waiting for exit so a noisy child cannot make
+// wait_within accumulate unbounded output. Reap a failed process group too.
+priv fn retire(move child: std.sys.IoChild) needs { std.sys.Process, std.sys.Stdio } {
+    child.close_stdin()
+    let output = std.bytes.Bytes.with_capacity(1)
+    let eof = (child.read_stdout_within(mut output, 2_000_000_000) ?? 1) == 0
+    if !eof || (child.wait_within(2_000_000_000) ?? .None) is .None {
+        std.sys.Stdio.eprintln("Worker did not drain cleanly. Stopping its process group.")
+    }
+    child.abort()
+}
+
+@derive(Copy)
+priv enum Decision { Accept, Rollback, Resume, Exit }
+
+// Only one process receives commands. The original remains paused until
+// the candidate answers a final inspection and the user explicitly accepts.
+priv fn preview(mut candidate: std.sys.IoChild, previous: str, old: Answer, fresh: u32)
+    -> Decision needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(hello) = receive(mut candidate) else { reject("migration_failed")?; return .Resume }
     let inspect = request(mut candidate, "inspect") ?? ""
     let .Ok(check) = try std.json.decode<Answer>(inspect)
-        else { reject("invalid_candidate")?; return true }
-    if !check.ok || check != old || migration.version != 1 || migration.selected != old.state.boundary {
+        else { reject("invalid_candidate")?; return .Resume }
+    let compatible = if fresh != 0 {
+        live.valid_pair(previous, hello, inspect, fresh)
+    } else {
+        let .Ok(migration) = try std.json.decode<live.Migration>(hello)
+            else { reject("migration_failed")?; return .Resume }
+        migration.version == 1 && migration.selected == old.state.boundary
+    }
+    if !check.ok || check != old || !compatible {
         reject("incompatible_session")?
-        return true
+        return .Resume
     }
     say("{\"ok\":true,\"preview\":true,\"migration\":$hello}")?
+    let latest = move inspect
     while next_line()? is .Some(line) {
-        if line == "rollback" {
-            say("{\"ok\":true,\"preview\":false,\"rolled_back\":true}")?
-            return true
-        }
+        if line == "rollback" { return .Rollback }
         if line == "accept" {
-            let .Some(response) = request(mut candidate, "inspect") else { reject("candidate_lost")?; return true }
-            let .Ok(status) = try std.json.decode<Answer>(response) else { reject("candidate_lost")?; return true }
-            if !status.ok { reject("candidate_lost")?; return true }
-            std.mem.swap(mut current, mut candidate)
-            say("{\"ok\":true,\"preview\":false,\"accepted\":true}")?
-            return true
+            let response = request(mut candidate, "inspect") ?? ""
+            let .Ok(status) = try std.json.decode<Answer>(response) else { reject("candidate_lost")?; return .Resume }
+            if !status.ok || (fresh != 0 && !live.same_pair(latest, response, fresh)) {
+                reject("candidate_lost")?
+                return .Resume
+            }
+            return .Accept
         }
         if line == "rebuild" { reject("preview_active")?; continue }
         let .Some(output) = request(mut candidate, line) else {
             reject("candidate_lost")?
-            return line != "quit"
+            return if line == "quit" { .Exit } else { .Resume }
         }
         say(output)?
-        if line == "quit" { return false }
+        if line == "quit" { return .Exit }
+        latest = move output
     }
-    false
+    .Exit
 }
 
-priv fn replace(mut current: std.sys.IoChild) -> Option<bool>
+priv fn replace(mut current: std.sys.IoChild, fresh: u32) -> Option<bool>
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
     let .Ok(temp) = try std.r#test.TempDir.with_prefix("framewake-rebuild")
         else { reject("staging_failed")?; return .Some(true) }
@@ -126,7 +148,7 @@ priv fn replace(mut current: std.sys.IoChild) -> Option<bool>
     defer {
         if (try temp.close()) is .Err(_) { std.sys.Stdio.eprintln("Could not remove the temporary build directory.") }
     }
-    let file = "$root/session.json"
+    let file = if fresh == 0 { "$root/session.json" } else { "$root/pair.fwrn" }
     if file.contains("\n") || file.contains("\r") || file.len() > 4085 {
         reject("invalid_temporary_path")?
         return .Some(true)
@@ -136,10 +158,23 @@ priv fn replace(mut current: std.sys.IoChild) -> Option<bool>
     let .Ok(old) = try std.json.decode<Answer>(text) else { reject("invalid_checkpoint")?; return .Some(true) }
     if !old.ok { reject("checkpoint_failed")?; return .Some(true) }
     if !build(program) { reject("build_failed")?; return .Some(true) }
-    let .Ok(candidate) = try launch(program, ["--resume", file.clone()])
+    let args: Vec<str> = if fresh == 0 { ["--resume", file.clone()] }
+                         else { ["--resume-pair", file.clone(), "${old.state.boundary}", "$fresh"] }
+    let .Ok(candidate) = try launch(program, args)
         else { reject("launch_failed")?; return .Some(true) }
-    defer candidate.abort()
-    .Some(preview(mut current, mut candidate, old)?)
+    let decision = {
+        defer retire(move candidate)
+        let result = preview(mut candidate, text, old, fresh)?
+        if result is .Accept { std.mem.swap(mut current, mut candidate) }
+        result
+    }
+    match decision {
+        .Rollback => say("{\"ok\":true,\"preview\":false,\"rolled_back\":true}")?
+        .Accept => say("{\"ok\":true,\"preview\":false,\"accepted\":true}")?
+        .Exit => return .Some(false)
+        .Resume => {}
+    }
+    .Some(true)
 }
 
 priv fn run(args: [str]) -> u8
@@ -151,14 +186,18 @@ priv fn run(args: [str]) -> u8
     let program = "${temp.path()}/live"
     if !build(program) { return 1 }
     let current = launch(program, args)?
-    defer current.abort()
+    defer retire(move current)
     // A successful spawn does not mean the recording loaded.
     let startup = request(mut current, "inspect") ?? return 1
     let .Ok(ready) = try std.json.decode<Answer>(startup) else { return 1 }
     if !ready.ok { return 1 }
+    // Reserve an identity even for discarded previews and failed attempts.
+    let fresh = if args[0] == "--paired" { 1u32 } else { 0 }
     while next_line()? is .Some(line) {
         if line == "rebuild" {
-            let .Some(keep) = replace(mut current)? else { return 1 }
+            if fresh == std.u32.MAX { reject("run_limit")?; continue }
+            if fresh != 0 { fresh += 1 }
+            let .Some(keep) = replace(mut current, fresh)? else { return 1 }
             if !keep { return 0 }
         } else if line == "accept" || line == "rollback" {
             reject("no_preview")?
@@ -174,10 +213,11 @@ priv fn run(args: [str]) -> u8
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env } {
     let args = std.os.args()
     if args.len() == 1 && args[0] == "--help" {
-        std.sys.Stdio.write_out("rebuild RECORDING.fwmr | rebuild --studio PROJECT.json\nUse live commands plus rebuild, accept and rollback. Run in a trusted source checkout.\n") ?? return 2
+        std.sys.Stdio.write_out("rebuild [--paired] RECORDING.fwmr | rebuild [--paired] --studio PROJECT.json\nUse live commands plus rebuild, accept and rollback. Run in a trusted source checkout.\n") ?? return 2
         return 0
     }
-    if args.len() != 1 && (args.len() != 2 || args[0] != "--studio") { return 1 }
+    let start = if args.len() > 0 && args[0] == "--paired" { 1u64 } else { 0 }
+    if args.len() != start+1 && (args.len() != start+2 || args[start] != "--studio") { return 1 }
     if std.sys.Env.var("BLOOD_OFFLINE") != .Some("1") {
         std.sys.Stdio.eprintln("Set BLOOD_OFFLINE=1 before running rebuild.")
         return 1

@@ -69,10 +69,11 @@ the selected state, recorded bytes and future. Exercise a rejected edit.
 ## Try a game build
 
 In a trusted checkout use the [rebuild tool](../../../rebuild/README.md)
-for a paused Motion or Crossing session. Keep the original process until
-the candidate has replayed the complete played prefix. Record the first
-changed boundary and any unmatched tail. Use rollback to return to the
-original process. Source edits survive rollback.
+for a paused Motion or Crossing session. In single-player mode verify the
+complete played prefix. In `--paired` mode check both actors and the queue
+at the restored boundary. The new build only runs the suffix. Record the
+first changed boundary and any unmatched tail. Keep the original process
+until explicit acceptance. Source edits survive rollback.
 
 ## Verify the change
 

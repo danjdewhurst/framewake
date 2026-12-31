@@ -127,13 +127,5 @@ pub fn Playback.seek<G: Game>(mut p: Playback<G>, boundary: u64) -> bool {
 /// The prefix retains its own build and birth IDs. Only subsequent ticks
 /// are credited to the new run. Use into_game to resume the selected game.
 pub fn Playback.fork<G>(p: Playback<G>, fresh: u64, limit: Limits) -> Option<Run> {
-    let src = p.source
-    if fresh <= src.header.run || limit.ticks < p.boundary { return .None }
-    let h = Header { version: p.target, run: fresh, interval: src.header.interval }
-    let trial = reserve(h, src.seeds(), limit)?
-    for i in 0u64..=p.boundary {
-        let b = src.at(i)?
-        if !append(mut trial, b.at.run, b.at.version.build, b.inputs, b.observed) { return .None }
-    }
-    .Some(move trial)
+    p.source.copy_prefix(p.boundary, fresh, p.target.build, limit)
 }

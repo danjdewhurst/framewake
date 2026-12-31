@@ -1,0 +1,194 @@
+namespace live
+
+// FWRN carries both active actors, their inbox, the actual buttons and
+// the order of dispatch. Only the origin also carries the immutable source.
+// Reuse the source and mask codecs of the ordinary Motion and Studio paths.
+priv const PAIR_BYTES: u64 = 2*26+3
+priv const SOURCE_LIMIT: u64 = 1_000_000
+// FWRN header and checksum, then a mark, snapshot, button and at most three events.
+priv const PAIR_FILE_LIMIT: u64 = SOURCE_LIMIT+60+36_001*(29+PAIR_BYTES+1+3*29)
+priv const PAIR_SCHEMA: u32 = 1
+
+priv fn budget(ticks: u64, source: u64) -> recording.Limits {
+    recording.Limits { ticks, data: source+(PAIR_BYTES+1)*(ticks+1), facts: 3*(ticks+1), fields: 0 }
+}
+
+priv fn actor(serial: u64) -> inspection.Entity { inspection.Entity { birth_run: 1, serial } }
+
+priv fn save_actor(mut out: Vec<u8>, s: State) {
+    for word in [s.x, s.y, s.vx, s.vy] { out.push_u32_le(word.to_u32()) }
+    out.push_u32_le(s.grace)
+    out.push_u32_le(s.pending)
+    let mask = 0u8
+    if s.grounded { mask |= 1 }
+    if s.ceiling { mask |= 2 }
+    if s.wall { mask |= 4 }
+    if s.jumped { mask |= 8 }
+    out.push(mask)
+    out.push(s.outcome)
+}
+
+priv fn read_actor(mut src: std.bytes.Reader) -> Option<State> {
+    let x = src.u32_le()?.to_i32()
+    let y = src.u32_le()?.to_i32()
+    let vx = src.u32_le()?.to_i32()
+    let vy = src.u32_le()?.to_i32()
+    let grace = src.u32_le()?
+    let pending = src.u32_le()?
+    let mask = src.u8()?
+    let outcome = src.u8()?
+    if mask > 15 || outcome > 2 { return .None }
+    .Some(State {
+        x, y, vx, vy, grace, pending, outcome
+        grounded: mask&1 != 0, ceiling: mask&2 != 0, wall: mask&4 != 0, jumped: mask&8 != 0
+    })
+}
+
+priv fn snapshot(mut out: Vec<u8>, s: Runners) {
+    out.clear()
+    save_actor(mut out, s.leader)
+    save_actor(mut out, s.follower)
+    out.push_bytes(s.queue)
+}
+
+priv fn runners(r: recording.Run, at: u64) -> Option<Runners> {
+    let boundary = r.at(at)?
+    let bytes = boundary.observed.snapshot
+    if bytes.len() < PAIR_BYTES || (at != 0 && bytes.len() != PAIR_BYTES) { return .None }
+    let src = std.bytes.Reader.new(bytes)
+    let leader = read_actor(mut src)?
+    let follower = read_actor(mut src)?
+    let queue = [src.u8()?, src.u8()?, src.u8()?]
+    .Some(Runners { leader, follower, queue })
+}
+
+priv fn coverage() -> recording.Coverage { recording.Coverage { fields: false, events: true } }
+
+priv fn roster() -> [recording.Fact; 2] {
+    [recording.Fact.Created(actor(1)), recording.Fact.Created(actor(2))]
+}
+
+priv fn start_pair(scene: Scene, source: Source, initial: Runners) -> Option<recording.Run> {
+    let text = std.json.encode(source)
+    if text.len() > SOURCE_LIMIT { return .None }
+    let data: Vec<u8> = Vec.with_capacity(PAIR_BYTES+text.len())
+    snapshot(mut data, initial)
+    data.push_bytes(text)
+    let version = inspection.Version {
+        game: game_id(scene), build: 1, schema: PAIR_SCHEMA, content: std.num.max(1u32, std.hash.crc32(text))
+    }
+    let header = recording.Header { version, run: 1, interval: 1 }
+    let facts = roster()
+    recording.Run.start(header, [], budget(inputs_of(scene).len(), text.len()), recording.Observation {
+        coverage: coverage(), facts: facts[..], fields: [], snapshot: data.view_of()
+    })
+}
+
+// Deliver the leader's command, schedule a copy for the follower and
+// dispatch the event due now. The first three ticks have no due event.
+priv fn events(input: u8, due: u8) -> [recording.Fact; 3] {
+    [
+        recording.Fact.Event { kind: 1, entity: .Some(actor(1)), value: input.to_i64() },
+        recording.Fact.Event { kind: 2, entity: .Some(actor(2)), value: input.to_i64() },
+        recording.Fact.Event { kind: 1, entity: .Some(actor(2)), value: due.to_i64() }
+    ]
+}
+
+priv fn record_pair(mut run: recording.Run, tick: u64, after: Runners, due: u8, mut data: Vec<u8>) -> bool {
+    snapshot(mut data, after)
+    let input = after.queue[2]
+    let facts = events(input, due)
+    let n = if tick < 3 { 2u64 } else { 3 }
+    run.record(tick, [input], recording.Observation {
+        coverage: coverage(), facts: facts[..n], fields: [], snapshot: data.view_of()
+    })
+}
+
+priv fn compatible_actor(scene: Scene, s: State) -> bool {
+    let rules = match scene {
+        .Motion { rules, .. } => {
+            if s.outcome != 0 { return false }
+            rules
+        }
+        .Crossing(doc) => {
+            if (s.y >= doc.course.fall_y) != (s.outcome == 1) || (s.outcome == 2 && !s.grounded) {
+                return false
+            }
+            doc.rules
+        }
+    }
+    s.grace <= rules.grace && s.pending <= rules.buffer &&
+        (!s.jumped || (s.grace == 0 && s.pending == 0)) &&
+        (s.grace == 0 || (s.pending == 0 && !s.grounded))
+}
+
+priv fn moved(a: State, b: State) -> bool {
+    let p = framewake.Vec2 { x: a.x, y: a.y }
+    p.plus(framewake.Vec2 { x: b.vx, y: b.vy }) == (framewake.Vec2 { x: b.x, y: b.y })
+}
+
+// These are private transfers from an already verified game. Validate the
+// entire envelope, roster, producer stamps, input order and queue without
+// running the candidate rule on steps owned by its predecessor.
+priv fn read_pair(r: recording.Run) -> Option<Scene> {
+    let h = r.header()
+    let v = h.version
+    if h.interval != 1 || v.schema != PAIR_SCHEMA || h.run != v.build.to_u64() ||
+        r.at(r.end())?.at.run != h.run ||
+        r.seeds().len() != 0 || r.used().fields != 0 { return .None }
+    let origin = r.at(0)?
+    let saved = origin.observed.snapshot
+    if saved.len() <= PAIR_BYTES || saved.len()-PAIR_BYTES > SOURCE_LIMIT { return .None }
+    let text = std.text.from_utf8_slice(saved[PAIR_BYTES..]) ?? return .None
+    if std.num.max(1u32, std.hash.crc32(text)) != v.content { return .None }
+    let source = std.json.decode<Source>(text) ?? return .None
+    if std.json.encode(source) != text { return .None }
+    let scene = decode_scene(source)?
+    // Crossing's public document reader allows extra fields. A private
+    // handoff must also round-trip the nested document without losing any.
+    if source is .Crossing { scene: encoded } {
+        let .Crossing(doc) = scene else { return .None }
+        if doc.encode()? != encoded { return .None }
+    }
+    if game_id(scene) != v.game || origin.at.run != 1 || origin.observed.facts != roster() ||
+        !valid_history(r, scene) { return .None }
+    .Some(move scene)
+}
+
+priv fn valid_history(r: recording.Run, scene: Scene) -> bool {
+    if inputs_of(scene).len() < r.end() { return false }
+    let .Some(initial) = initial_pair(scene) else { return false }
+    let before = initial.clone()
+    for i in 0u64..=r.end() {
+        let .Some(b) = r.at(i) else { return false }
+        let .Some(s) = runners(r, i) else { return false }
+        if b.at.run != b.at.version.build.to_u64() || b.observed.coverage != coverage() ||
+            !compatible_actor(scene, s.leader) || !compatible_actor(scene, s.follower) ||
+            (i < r.end() && ended(s)) { return false }
+        if i == 0 {
+            if s != initial { return false }
+        } else {
+            let input = inputs_of(scene)[i-1].mask()
+            let facts = events(input, before.queue[0])
+            let n = if i <= 3 { 2u64 } else { 3 }
+            if b.inputs != [input] || b.observed.facts != facts[..n] ||
+                s.queue != [before.queue[1], before.queue[2], input] ||
+                !moved(before.leader, s.leader) || !moved(before.follower, s.follower) ||
+                (i <= 3 && s.follower != initial.follower) { return false }
+        }
+        before = move s
+    }
+    ended(before) || r.end() == inputs_of(scene).len()
+}
+
+priv fn load_pair(bytes: [u8], selected: u64, fresh: u32) -> Option<(Paired, recording.Run)> {
+    let old = recording.Run.decode(bytes, budget(36_000, SOURCE_LIMIT))?
+    if selected >= old.end() || fresh <= old.header().version.build { return .None }
+    let scene = read_pair(old)?
+    let initial = runners(old, selected)?
+    let source_size = old.at(0)?.observed.snapshot.len()-PAIR_BYTES
+    let run = old.copy_prefix(selected, fresh.to_u64(), fresh, budget(inputs_of(scene).len(), source_size))?
+    let p = Paired { scene: move scene, run: move run, selected, start: selected }
+    if !play_pair(mut p, move initial) || !valid_history(p.run, p.scene) { return .None }
+    .Some((move p, move old))
+}
