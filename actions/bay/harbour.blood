@@ -1,0 +1,184 @@
+namespace bay
+
+// Original pixel art. Both hosts paint these same RGBA pixels.
+priv const INK: u32 = 0x0b1d2e
+priv const DARK: u32 = 0x10293c
+priv const BLUE: u32 = 0x1c4052
+priv const LINE: u32 = 0x365d6b
+priv const FOAM: u32 = 0xf3f1d9
+priv const MUTED: u32 = 0x9fc4ca
+priv const GOLD: u32 = 0xffca72
+priv const MINT: u32 = 0x71e5c3
+priv const CORAL: u32 = 0xff8766
+priv const VIEW: draw.View = draw.View { width: WIDTH, height: HEIGHT }
+
+priv fn colour(rgb: u32) -> u32 {
+    draw.rgba((rgb >> 16).to_u8(), (rgb >> 8).to_u8(), rgb.to_u8(), 255)
+}
+
+priv fn rect(mut pixels: [u32], x: i32, y: i32, w: i32, h: i32, rgb: u32) {
+    let _ = VIEW.fill(mut pixels, draw.Rect { x, y, width: w, height: h }, colour(rgb))
+}
+
+priv fn text(mut pixels: [u32], x: i32, y: i32, s: str, size: i32, rgb: u32) {
+    let _ = VIEW.label(mut pixels, framewake.Vec2 { x, y }, s, size, colour(rgb))
+}
+
+priv fn centered(mut pixels: [u32], x: i32, y: i32, s: str, size: i32, rgb: u32) {
+    let w = draw.label_width(s, size) ?? 0
+    text(mut pixels, x-w/2, y, s, size, rgb)
+}
+
+priv fn bird(mut pixels: [u32], x: i32, y: i32) {
+    rect(mut pixels, x-5, y, 3, 1, DARK)
+    rect(mut pixels, x-2, y+1, 2, 1, DARK)
+    rect(mut pixels, x, y+2, 1, 1, DARK)
+    rect(mut pixels, x+1, y+1, 2, 1, DARK)
+    rect(mut pixels, x+3, y, 3, 1, DARK)
+}
+
+priv fn sky(mut pixels: [u32]) {
+    let sky = [0x655d93u32, 0x826a9c, 0x9e729c, 0xb87d9c, 0xd3899c, 0xec9c94, 0xffb384, 0xffce8a]
+    for i in 0u64..8 { rect(mut pixels, 0, 35+8*i.to_i32(), WIDTH, 8, sky[i]) }
+    for i in 0i32..26 {
+        let x = (i*71+i*i*23+35)%WIDTH
+        let y = 38+(i*11+i*i*9)%23
+        rect(mut pixels, x, y, 1+i%2, 1, 0xf4cebb)
+    }
+    // Stepped sun, with a few low bands of haze.
+    let widths = [6i32, 10, 13, 15, 17, 18, 19, 20, 21, 21, 22, 22, 22, 22, 21, 21, 20, 19, 18, 17]
+    for i in 0u64..20 {
+        let w = widths[i]
+        rect(mut pixels, 263-w, 59+i.to_i32()*2, w*2, 2, if i < 11 { 0xffefa5 } else { 0xffdd91 })
+    }
+    for i in 0i32..7 {
+        let x = (i*91+37)%339
+        let y = 53+(i*13)%32
+        rect(mut pixels, x, y, 32+i, 2, 0xec9aaa)
+        rect(mut pixels, x+12, y-2, 13, 2, 0xec9aaa)
+        rect(mut pixels, x-9, y+4, 19, 1, 0xf6a99a)
+    }
+    rect(mut pixels, 232, 84, 37, 2, 0xffb384)
+    rect(mut pixels, 257, 90, 34, 1, 0xffb384)
+    bird(mut pixels, 178, 63)
+    bird(mut pixels, 193, 57)
+    bird(mut pixels, 201, 68)
+    // A distant headland on the right. Leave open water below the sun.
+    for i in 0i32..90 {
+        let x = i*4
+        let ridge = std.num.max(0, (x-272)/3)
+        let h = 3+std.i32.abs((i+3)%17-9)+ridge
+        if x < 223 || x >= 290 { rect(mut pixels, x, 99-h, 4, h, 0x836384) }
+        if x > 279 { rect(mut pixels, x, 97-ridge/2-i%3, 4, 2+ridge/2+i%3, 0x4c4c70) }
+    }
+    for i in 0i32..32 {
+        let h = (32-i)*2/3+((i*5)%7)
+        rect(mut pixels, i*4, 99-h, 4, h, 0x384967)
+        if i < 24 { rect(mut pixels, i*4, 89+i/3, 4, 10-i/3, DARK) }
+    }
+    // Beacon tower, watch room, lantern, roof and railing.
+    rect(mut pixels, 43, 82, 17, 6, INK)
+    rect(mut pixels, 46, 63, 11, 22, FOAM)
+    rect(mut pixels, 46, 68, 11, 5, CORAL)
+    rect(mut pixels, 45, 78, 13, 5, CORAL)
+    rect(mut pixels, 46, 64, 4, 20, 0x88677d)
+    rect(mut pixels, 52, 76, 2, 3, INK)
+    rect(mut pixels, 43, 61, 17, 3, INK)
+    rect(mut pixels, 45, 51, 13, 10, DARK)
+    rect(mut pixels, 47, 53, 9, 7, GOLD)
+    rect(mut pixels, 50, 54, 5, 4, 0xfffbd0)
+    for i in 0i32..4 { rect(mut pixels, 44+i*2, 50-i*2, 15-i*4, 2, INK) }
+    rect(mut pixels, 51, 41, 1, 4, INK)
+    rect(mut pixels, 63, 81, 10, 7, CORAL)
+    rect(mut pixels, 61, 79, 14, 3, INK)
+    rect(mut pixels, 68, 83, 3, 3, GOLD)
+}
+
+priv fn sea(mut pixels: [u32], time: i32) {
+    let bands = [0x528398u32, 0x45798d, 0x396e84, 0x30657c, 0x2a5e76,
+                 0x23576e, 0x1d5066, 0x19485e, 0x144055]
+    for i in 0u64..9 { rect(mut pixels, 0, 99+16*i.to_i32(), WIDTH, 16, bands[i]) }
+    for i in 0i32..226 {
+        let y = 100+(i*47+i*i*3)%141
+        let x = (i*83+i*i*29+time/7*(1+i%3))%390-30
+        let w = 3+i%17
+        let tint = if y < 139 { 0x6394a2 } else if y < 190 { 0x417589 } else { 0x27556b }
+        rect(mut pixels, x, y, w, 1+i%2, tint)
+        if i%12 == 0 { rect(mut pixels, x+w+2, y, 2, 1, MUTED) }
+    }
+    for i in 0i32..28 {
+        let x = 263+((i*29+time/5)%33-16)*(i+7)/24
+        let w = 1+(29-i)*((i+4)%7+2)/5
+        let tint = if i < 8 { GOLD } else if i < 16 { 0xf6ae8f } else { 0xa6898f }
+        rect(mut pixels, x-w/2, 99+i*3, w, if i%5 == 0 { 2 } else { 1 }, tint)
+    }
+}
+
+priv fn marker(mut pixels: [u32], at: framewake.Vec2, lit: bool, close: bool, time: i32) {
+    let x = at.x
+    let y = at.y+(time/20+x)%3-1
+    let light = if lit { MINT } else { GOLD }
+    rect(mut pixels, x-10, y+5, 21, 2, DARK)
+    rect(mut pixels, x-6, y+9, 12, 1, if lit { MINT } else { 0xbb8c85 })
+    rect(mut pixels, x-2, y+12, 7, 1, LINE)
+    for j in 0i32..4 {
+        let w = 8-j
+        rect(mut pixels, x-w, y+j, w*2+1, 1, INK)
+    }
+    rect(mut pixels, x-6, y-2, 13, 4, if lit { MINT } else { CORAL })
+    rect(mut pixels, x-4, y-2, 9, 1, FOAM)
+    rect(mut pixels, x-2, y-10, 5, 8, INK)
+    rect(mut pixels, x-4, y-13, 9, 8, DARK)
+    rect(mut pixels, x-2, y-11, 5, 4, light)
+    rect(mut pixels, x-1, y-10, 2, 2, FOAM)
+    if lit || close {
+        rect(mut pixels, x-1, y-19, 2, 4, light)
+        rect(mut pixels, x-11, y-10, 4, 2, light)
+        rect(mut pixels, x+8, y-10, 4, 2, light)
+    } else {
+        let top = y-21-(time/16)%2
+        for i in 0i32..4 { rect(mut pixels, x-4+i, top+i, 9-2*i, 1, GOLD) }
+    }
+}
+
+priv fn ship(mut pixels: [u32], s: State) {
+    let x = s.x/UNITS
+    let y = s.y/UNITS
+    if s.pulse > 0 {
+        let r = 23-s.pulse.to_i32()
+        // A dotted wake expands from the hull for 18 ticks.
+        for i in -23i32..=23 {
+            for j in -12i32..=12 {
+                let d = i*i+4*j*j
+                if d >= r*r && d < r*r+2*r && (i+j)%3 != 0 {
+                    rect(mut pixels, x+i, y+j, 1, 1, MINT)
+                }
+            }
+        }
+    }
+    rect(mut pixels, x-15, y+5, 28, 2, DARK)
+    rect(mut pixels, x-10, y+8, 16, 1, 0x578597)
+    rect(mut pixels, x-17, y+3, 9, 2, 0x9dd9d4)
+    rect(mut pixels, x-20, y+6, 5, 1, MUTED)
+    rect(mut pixels, x-3, y-23, 2, 23, INK)
+    rect(mut pixels, x-10, y-22, 7, 4, CORAL)
+    rect(mut pixels, x-12, y-21, 3, 2, CORAL)
+    for i in 0i32..9 {
+        rect(mut pixels, x, y-19+i*2, 2+i, 2, FOAM)
+        if i > 2 { rect(mut pixels, x-4-i, y-19+i*2, i, 2, GOLD) }
+    }
+    rect(mut pixels, x-13, y-1, 27, 3, INK)
+    rect(mut pixels, x-11, y, 23, 3, CORAL)
+    rect(mut pixels, x-10, y+3, 19, 2, INK)
+    rect(mut pixels, x-8, y, 17, 1, GOLD)
+    rect(mut pixels, x+9, y+4, 7, 1, FOAM)
+}
+
+priv fn harbour(mut pixels: [u32], s: State) {
+    sky(mut pixels)
+    sea(mut pixels, s.tick.to_i32())
+    for i in 0u64..3 {
+        marker(mut pixels, buoy(i), s.lit & (1u8 << i.to_u8()) != 0, near(s, i), s.tick.to_i32())
+    }
+    ship(mut pixels, s)
+}

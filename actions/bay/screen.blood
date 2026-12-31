@@ -1,0 +1,206 @@
+namespace bay
+
+priv fn tile(mut pixels: [u32], r: Box, fill: u32, shadow: u32) {
+    rect(mut pixels, r.x+2, r.y, r.w-4, r.h, shadow)
+    rect(mut pixels, r.x, r.y+2, r.w, r.h-4, shadow)
+    rect(mut pixels, r.x+1, r.y+1, r.w-2, r.h-5, fill)
+    rect(mut pixels, r.x+3, r.y, r.w-6, r.h-3, fill)
+}
+
+priv fn choice(mut pixels: [u32], r: Box, name: str, selected: bool) {
+    tile(mut pixels, r, if selected { GOLD } else { BLUE }, if selected { CORAL } else { LINE })
+    centered(mut pixels, r.x+r.w/2, r.y+r.h/2-8, name, 2, if selected { INK } else { FOAM })
+}
+
+priv fn arrow(mut pixels: [u32], x: i32, y: i32, action: u64, ink: u32) {
+    let dir = if action == 0 || action == 2 { -1 } else { 1 }
+    if action < 2 { rect(mut pixels, x-8, y-1, 17, 3, ink) }
+    else { rect(mut pixels, x-1, y-8, 3, 17, ink) }
+    for i in -7i32..=7 {
+        let d = dir*(7-std.i32.abs(i))
+        if action < 2 { rect(mut pixels, x+d-1, y+i, 3, 1, ink) }
+        else { rect(mut pixels, x+i, y+d-1, 1, 3, ink) }
+    }
+}
+
+priv fn pad_action(p: Session, d: actionmap.Device, code: i32) -> u64 {
+    for action in 0u64..5 { if binding(p, d, action) == code { return action } }
+    0
+}
+
+priv fn controls(p: Session, mut pixels: [u32]) {
+    for i in 0i32..5 {
+        let r = pad(i)
+        let x = r.x+r.w/2
+        let y = r.y
+        let pointer = p.device == .Pointer || p.device == .Touch
+        let action = if pointer { pad_action(p, p.device, i) } else { i.to_u64() }
+        let active = (p.last.buttons.held | p.last.buttons.pressed) & (1u64 << action) != 0
+        let fill = if active { MINT } else if action == 4 { GOLD } else { BLUE }
+        let ink = if active || action == 4 { INK } else { FOAM }
+        tile(mut pixels, r, fill, if action == 4 { CORAL } else { LINE })
+        if action == 4 {
+            if r.w > 70 { centered(mut pixels, x, y+12, "Signal", 2, ink) }
+            else { centered(mut pixels, x, y+16, "Signal", 1, ink) }
+        } else {
+            arrow(mut pixels, x, y+19, action, ink)
+        }
+        let key = if pointer { label(p.device, i) } else { label(p.device, binding(p, p.device, action)) }
+        centered(mut pixels, x, y+40, key, 1, if ink == INK { INK } else { MUTED })
+    }
+}
+
+priv fn headline(p: Session, s: State) -> str {
+    if !p.focused { return "Paused" }
+    if p.watching && ended(p) { return "Replay complete" }
+    if p.watching { return "Playing recording" }
+    if s.won() { return "All beacons lit!" }
+    if s.tick == LIMIT { return "Recording full" }
+    for i in 0u64..3 {
+        if s.lit & (1u8 << i.to_u8()) == 0 && near(s, i) { return "Signal now!" }
+    }
+    if p.device == .Pad { return if p.controls.response().right_stick { "Sail: right stick" } else { "Sail: left stick" } }
+    "Signal near buoys"
+}
+
+priv fn menu_title(p: Session, row: i32) -> str {
+    match row {
+        0 => "Resume", 1 => "Controls",
+        2 => if p.watching { "Return" } else { "Replay" },
+        _ => if p.watching { "Again" } else { "New run" }
+    }
+}
+
+priv fn play_screen(p: Session, mut pixels: [u32]) {
+    let s = p.state()
+    harbour(mut pixels, s)
+    rect(mut pixels, 11, 10, 2, 15, GOLD)
+    rect(mut pixels, 13, 10, 10, 7, CORAL)
+    rect(mut pixels, 15, 11, 7, 2, GOLD)
+    text(mut pixels, 31, 10, "Beacon Bay", 2, FOAM)
+    let lit = 0i32
+    for i in 0u8..3 {
+        let on = s.lit & (1u8 << i) != 0
+        if on { lit += 1 }
+        rect(mut pixels, 167+i.to_i32()*11, 13, 7, 8, if on { MINT } else { LINE })
+    }
+    text(mut pixels, 205, 10, "$lit/3", 2, MINT)
+    text(mut pixels, 267, 8, if p.watching { "Replay" } else { "Live" }, 1, if p.watching { GOLD } else { CORAL })
+    text(mut pixels, 267, 20, "Tick ${s.tick}", 1, MUTED)
+    // The meter shows the sample used for the last tick, including replay.
+    rect(mut pixels, 327, 6, 21, 21, BLUE)
+    rect(mut pixels, 337, 6, 1, 21, LINE)
+    rect(mut pixels, 327, 16, 21, 1, LINE)
+    rect(mut pixels, 336+p.last.x*9/1000, 15+p.last.y*9/1000, 3, 3, MINT)
+    text(mut pixels, 11, 253, headline(p, s), 2, if s.won() { MINT } else { FOAM })
+    text(mut pixels, 269, 249, device_name(p.device), 1, MINT)
+    let hint = match p.device { .Key => "Esc menu", .Pad => "Start menu", .Touch => "Hold pads", .Pointer => "Click pads" }
+    text(mut pixels, 269, 262, hint, 1, MUTED)
+    controls(p, mut pixels)
+    for i in 0i32..3 {
+        let title = menu_title(p, i+1)
+        if i == 1 && p.end() == 0 && !p.watching {
+            tile(mut pixels, toolbar(i), DARK, BLUE)
+            centered(mut pixels, 180, 357, title, 2, MUTED)
+        } else { choice(mut pixels, toolbar(i), title, false) }
+    }
+}
+
+priv fn footer(p: Session, mut pixels: [u32]) {
+    let prompt = match p.device {
+        .Pad => "D-pad: move   A: select   B: back"
+        .Key => "Arrows: move   Enter: select   Esc: back"
+        _ => "Choose a row  /  Use < and > to adjust"
+    }
+    centered(mut pixels, 180, 375, prompt, 1, MUTED)
+}
+
+priv fn settings_screen(p: Session, mut pixels: [u32]) {
+    text(mut pixels, 14, 12, "Controls", 2, FOAM)
+    text(mut pixels, 133, 16, if p.pads == 0 { "Pad offline" } else { "Pad connected" }, 1, MUTED)
+    text(mut pixels, 256, 16, if p.dirty { "Saving" } else if p.stored { "Auto-save" } else { "Session only" },
+         1, if p.stored { MINT } else { CORAL })
+    let r = p.controls.response()
+    for i in 0i32..11 {
+        let row = field(i)
+        let selected = p.cursor == i
+        let ink = if selected { INK } else { FOAM }
+        let accent = if selected { INK } else { MINT }
+        let y = row.y+7
+        let fill = if selected { GOLD } else if i == 10 { BLUE } else { DARK }
+        rect(mut pixels, row.x, row.y, row.w, row.h, fill)
+        if i >= 9 {
+            centered(mut pixels, 180, y, if i == 9 { "Reset controls" } else { "Done" }, 2, ink)
+        } else if i >= 1 && i <= 5 {
+            let action = (i-1).to_u64()
+            text(mut pixels, 23, y, p.controls.names()[action], 2, ink)
+            centered(mut pixels, 255, y, label(p.editing, binding(p, p.editing, action)), 2, accent)
+        } else {
+            let title = match i { 0 => "Device", 6 => "Stick", 7 => "Dead zone", _ => "Sensitivity" }
+            let value = match i {
+                0 => device_name(p.editing)
+                6 => if r.right_stick { "Right" } else { "Left" }
+                7 => "${r.dead_zone}%"
+                _ => "${r.sensitivity}%"
+            }
+            text(mut pixels, 23, y, title, 2, ink)
+            text(mut pixels, 175, y, "<", 2, accent)
+            centered(mut pixels, 255, y, value, 2, ink)
+            text(mut pixels, 325, y, ">", 2, accent)
+        }
+    }
+    footer(p, mut pixels)
+}
+
+priv fn dialog(p: Session, mut pixels: [u32]) {
+    if p.panel == .Menu {
+        centered(mut pixels, 180, 64, "Voyage paused", 2, GOLD)
+        for i in 0i32..4 { choice(mut pixels, option(i), menu_title(p, i), p.cursor == i) }
+        footer(p, mut pixels)
+        return
+    }
+    if p.panel == .Listen {
+        let action = p.controls.names()[(p.cursor-1).to_u64()]
+        centered(mut pixels, 180, 86, "Bind $action", 2, GOLD)
+        centered(mut pixels, 180, 120, device_name(p.editing), 2, FOAM)
+        let hint = match p.editing {
+            .Key => "Press A-Z, an arrow or Space"
+            .Pad => if p.pads == 0 { "Connect a gamepad" } else { "Press A/B/X/Y, LB/RB or the D-pad" }
+            _ => "Select the on-screen pad for this action"
+        }
+        centered(mut pixels, 180, 157, hint, 1, MINT)
+        centered(mut pixels, 180, 181, "Esc or Start to cancel", 1, MUTED)
+        choice(mut pixels, answer(0), "Cancel", false)
+        if p.editing == .Touch || p.editing == .Pointer {
+            for i in 0i32..5 { choice(mut pixels, pad(i), "${i+1}", false) }
+        }
+        return
+    }
+    let swap = p.panel == .Swap
+    let reset = p.panel == .Defaults
+    let title = if swap { "Swap bindings?" } else if reset { "Reset controls?" } else { "New run?" }
+    centered(mut pixels, 180, 90, title, 2, GOLD)
+    if swap {
+        let other = p.controls.rows()[p.clash].action
+        let from = p.controls.names()[other]
+        let to = p.controls.names()[(p.cursor-1).to_u64()]
+        centered(mut pixels, 180, 132, "${label(p.editing,p.pending)} already controls $from", 1, FOAM)
+        centered(mut pixels, 180, 160, "$from <-> $to", 2, MINT)
+    } else {
+        let warning = if reset { "Replace all remaps and stick settings" } else { "Clear this run and start at tick 0" }
+        centered(mut pixels, 180, 148, warning, 1, FOAM)
+    }
+    choice(mut pixels, answer(0), "Cancel", false)
+    choice(mut pixels, answer(1), if swap { "Swap" } else if reset { "Reset" } else { "Start" }, true)
+    centered(mut pixels, 180, 284, if p.device == .Pad { "A: confirm   B: cancel" } else { "Enter: confirm   Esc: cancel" }, 1, MUTED)
+}
+
+pub fn Session.paint(p: Session, mut pixels: [u32]) -> bool {
+    if !VIEW.clear(mut pixels, colour(INK)) { return false }
+    match p.panel {
+        .Play => play_screen(p, mut pixels)
+        .Settings => settings_screen(p, mut pixels)
+        _ => dialog(p, mut pixels)
+    }
+    true
+}

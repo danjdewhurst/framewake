@@ -1,0 +1,170 @@
+namespace bay
+
+pub const WIDTH: i32 = 360
+pub const HEIGHT: i32 = 392
+pub const LIMIT: u64 = 7200
+// FWRN header + checksum, 29-byte marks, 10-byte snapshots and 7-byte samples.
+pub const MAX_BYTES: u64 = 60 + (LIMIT+1)*39 + LIMIT*7
+priv const SIGNAL: u64 = 16
+priv const UNITS: i32 = 500
+priv const START_X: i32 = 58*UNITS
+priv const START_Y: i32 = 175*UNITS
+
+/// Positions use 500 units per pixel. Full stick travel moves two pixels.
+@derive(Copy, Eq)
+pub struct State {
+    pub tick: u64 = 0
+    pub x: i32 = START_X
+    pub y: i32 = START_Y
+    pub lit: u8 = 0
+    pub pulse: u8 = 0
+}
+
+pub fn State.won(s: State) -> bool { s.lit == 7 }
+
+priv fn buoy(i: u64) -> framewake.Vec2 {
+    match i {
+        0 => framewake.Vec2 { x: 136, y: 175 }
+        1 => framewake.Vec2 { x: 242, y: 123 }
+        _ => framewake.Vec2 { x: 303, y: 215 }
+    }
+}
+
+priv fn near(s: State, i: u64) -> bool {
+    let at = buoy(i)
+    let dx = (s.x - at.x*UNITS).to_i64()
+    let dy = (s.y - at.y*UNITS).to_i64()
+    dx*dx + dy*dy <= 18*18*UNITS.to_i64()*UNITS.to_i64()
+}
+
+priv fn step(mut s: State, input: actionmap.Sample) -> bool {
+    if s.won() || s.tick >= LIMIT { return false }
+    s.x = std.num.clamp(s.x+input.x, 13*UNITS, 347*UNITS)
+    s.y = std.num.clamp(s.y+input.y, 114*UNITS, 227*UNITS)
+    if s.pulse > 0 { s.pulse -= 1 }
+    if input.buttons.pressed & SIGNAL != 0 {
+        s.pulse = 18
+        for i in 0u64..3 {
+            if near(s, i) { s.lit |= 1u8 << i.to_u8() }
+        }
+    }
+    s.tick += 1
+    true
+}
+
+priv fn header() -> recording.Header {
+    let version = inspection.Version { game: 398, build: 1, schema: 1, content: 1 }
+    recording.Header { version, run: 1, interval: 1 }
+}
+
+priv fn limits() -> recording.Limits {
+    recording.Limits { ticks: LIMIT, data: 10 + 17*LIMIT, fields: 0, facts: 0 }
+}
+
+priv fn pack(input: actionmap.Sample) -> [u8; 7] {
+    let b = input.buttons
+    let x = input.x.to_u16()
+    let y = input.y.to_u16()
+    [b.held.to_u8(), b.pressed.to_u8(), b.released.to_u8(),
+     x.to_u8(), (x >> 8).to_u8(), y.to_u8(), (y >> 8).to_u8()]
+}
+
+priv fn valid_motion(axis: i32, active: u64) -> bool {
+    match active & 3 {
+        1 => axis == -1000, 2 => axis == 1000, 3 => axis == 0,
+        _ => axis >= -1000 && axis <= 1000
+    }
+}
+
+priv fn unpack(data: [u8]) -> Option<actionmap.Sample> {
+    if data.len != 7 { return .None }
+    let buttons = framewake.ActionFrame {
+        held: data[0].to_u64(), pressed: data[1].to_u64(), released: data[2].to_u64()
+    }
+    let active = buttons.held | buttons.pressed
+    let x = std.bytes.load_u16_le(data, 3).to_i16().to_i32()
+    let y = std.bytes.load_u16_le(data, 5).to_i16().to_i32()
+    // No unknown action bits, and both edges are present for a complete tap.
+    if (active | buttons.released) > 31 ||
+        (buttons.pressed & (buttons.held | buttons.released)) != buttons.pressed ||
+        (buttons.released & buttons.held & buttons.pressed) != (buttons.released & buttons.held) ||
+        !valid_motion(x, active) || !valid_motion(y, active >> 2) { return .None }
+    .Some(actionmap.Sample { buttons, x, y })
+}
+
+@derive(Copy)
+priv struct Snapshot {
+    bytes: [u8; 10]
+    facts: [recording.Fact; 0] = []
+    fields: [inspection.Row; 0] = []
+}
+
+priv fn snapshot(s: State) -> Snapshot {
+    Snapshot { bytes: [
+     s.x.to_u8(), (s.x >> 8).to_u8(), (s.x >> 16).to_u8(), (s.x >> 24).to_u8(),
+     s.y.to_u8(), (s.y >> 8).to_u8(), (s.y >> 16).to_u8(), (s.y >> 24).to_u8(), s.lit, s.pulse
+    ] }
+}
+
+priv fn observed(s: Snapshot) -> recording.Observation {
+    recording.Observation {
+        coverage: recording.Coverage { fields: false, events: false },
+        facts: s.facts, fields: s.fields, snapshot: s.bytes
+    }
+}
+
+priv fn empty_run() -> Option<recording.Run> {
+    let first = snapshot(State {})
+    recording.Run.start(header(), [], limits(), observed(first))
+}
+
+// Publish the live tick only after its sample and checkpoint both fit.
+priv fn record(mut run: recording.Run, mut s: State, input: actionmap.Sample) -> bool {
+    let next = s
+    if !step(mut next, input) { return false }
+    let saved = snapshot(next)
+    if !run.record(s.tick, pack(input), observed(saved)) { return false }
+    s = next
+    true
+}
+
+@derive(Copy)
+priv struct Voyage {
+    state: State
+    saved: Snapshot
+}
+
+impl recording.Game for Voyage {
+    fn load(at: inspection.Stamp, seeds: [recording.Seed], data: [u8]) -> Option<Self> {
+        if seeds.len != 0 || at.run != 1 || at.version != header().version || data.len != 10 { return .None }
+        let state = State {
+            tick: at.boundary, x: std.bytes.load_u32_le(data, 0).to_i32(),
+            y: std.bytes.load_u32_le(data, 4).to_i32(), lit: data[8], pulse: data[9]
+        }
+        if at.boundary == 0 && state != (State {}) { return .None }
+        .Some(Voyage { state, saved: snapshot(state) })
+    }
+    fn advance(mut g: Self, at: inspection.Stamp, inputs: [u8], save: bool) -> bool {
+        let .Some(input) = unpack(inputs) else { return false }
+        if !save || at.boundary != g.state.tick+1 || !step(mut g.state, input) { return false }
+        g.saved = snapshot(g.state)
+        true
+    }
+    fn observe(g: Self) -> recording.Observation { observed(g.saved) }
+}
+
+// Run.open compares a fresh simulation at every boundary, including zero.
+// Check all observations before allowing a candidate to replace the viewer.
+priv fn verified(data: [u8]) -> Option<recording.Run> {
+    if data.len > MAX_BYTES { return .None }
+    let run = recording.Run.decode(data, limits())?
+    if run.header() != header() { return .None }
+    let _ = run.open<Voyage>(header().version) { _ => false }?
+    .Some(move run)
+}
+
+/// Check a complete recording with no device or display.
+pub fn verify(data: [u8]) -> Option<u64> {
+    let run = verified(data)?
+    .Some(run.end())
+}

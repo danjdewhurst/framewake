@@ -1,0 +1,173 @@
+namespace bay
+
+priv fn tap(mut p: Session, d: actionmap.Device, code: i32) {
+    p.button(d, 0, code, true)
+    p.button(d, 0, code, false)
+}
+
+priv fn press(mut p: Session, d: actionmap.Device, c: Box) {
+    p.contact(d, 0, .Down, c.x+c.w/2, c.y+c.h/2)
+    p.contact(d, 0, .Up, -1, -1)
+}
+
+test "the first tick gets a tap and both axes while catch-up consumes only held input" {
+    let .Some(p) = Session.new() else { assert false; return }
+    p.hotplug(0, true)
+    p.axis(0, 0, -575)
+    p.axis(0, 1, 575)
+    tap(mut p, .Key, 79)
+    tap(mut p, .Pad, 0)
+    assert p.advance(8) && p.end() == 0
+    assert p.advance(42) && p.end() == 3
+    assert p.state.x == START_X && p.state.y == START_Y+1500 && p.state.pulse == 16
+    let .Some(b) = p.live.at(1) else { assert false; return }
+    let .Some(first) = unpack(b.inputs) else { assert false; return }
+    assert first == actionmap.Sample {
+        buttons: framewake.ActionFrame { pressed: 18, released: 18 }, x: 1000, y: 500
+    }
+    assert p.last == actionmap.Sample { x: -500, y: 500 }
+    assert verify(p.save()) == .Some(3)
+}
+
+test "focus clears debt, pending contacts, buttons and sticks until recentered" {
+    let .Some(p) = Session.new() else { assert false; return }
+    p.hotplug(0, true)
+    p.axis(0, 0, 1000)
+    assert p.advance(1000) && p.state.tick == 4
+    let before = p.state
+    p.contact(.Touch, 0, .Down, 20, 300)
+    tap(mut p, .Key, 44)
+    p.focus(false)
+    tap(mut p, .Pad, 0)
+    p.contact(.Pointer, 0, .Down, 305, 300)
+    assert p.advance(1000)
+    p.focus(true)
+    p.axis(0, 0, 985)
+    assert p.advance(4000) && p.state == before
+    assert p.advance(17) && p.state.tick == 5 && p.last == actionmap.Sample {}
+    p.axis(0, 0, 30)
+    p.axis(0, 0, 1000)
+    assert p.advance(17) && p.last.x == 1000
+    p.hotplug(0, false)
+    p.axis(0, 0, 800)
+    tap(mut p, .Pad, 0)
+    assert p.advance(17) && p.last == actionmap.Sample {} && p.device == .Key
+    p.hotplug(0, true)
+    tap(mut p, .Pad, 0)
+    assert p.advance(17) && p.state.pulse == 18 && p.device == .Pad
+}
+
+test "multiple fingers, sliding through a gap and disconnect release only the owning source" {
+    let .Some(p) = Session.new() else { assert false; return }
+    p.hotplug(0, true)
+    p.button(.Pad, 0, 14, true)
+    p.contact(.Pointer, 0, .Down, 20, 300)
+    p.contact(.Touch, 0, .Down, 20, 300)
+    p.contact(.Touch, 1, .Down, 20, 300)
+    p.contact(.Touch, 2, .Down, 300, 300)
+    p.contact(.Touch, 2, .Up, 999, 999)
+    assert p.advance(17) && p.last.buttons == framewake.ActionFrame { held: 1, pressed: 17, released: 16 }
+    p.hotplug(0, false)
+    p.contact(.Pointer, 0, .Up, -1, -1)
+    p.contact(.Touch, 0, .Up, -1, -1)
+    assert p.advance(17) && p.last.buttons == framewake.ActionFrame { held: 1 }
+    p.contact(.Touch, 1, .Move, 70, 300)
+    p.contact(.Touch, 1, .Move, 90, 300)
+    assert p.advance(17) && p.last.buttons == framewake.ActionFrame { held: 2, pressed: 2, released: 1 }
+    p.contact(.Touch, 1, .Up, -1, -1)
+    assert p.advance(17) && p.last.buttons == framewake.ActionFrame { released: 2 }
+}
+
+test "keyboard remaps reject conflicts, confirm swaps and persist without altering navigation" {
+    let .Some(p) = Session.new() else { assert false; return }
+    let original = p.settings()
+    for key in [41i32, 81, 40, 81, 40, 79] { tap(mut p, .Key, key) }
+    assert p.panel == .Swap && !p.dirty() && p.settings() == original
+    tap(mut p, .Key, 41)
+    assert p.panel == .Settings && p.settings() == original
+    for key in [40i32, 79, 40] { tap(mut p, .Key, key) }
+    assert p.panel == .Settings && p.dirty()
+    assert binding(p, .Key, 0) == 79 && binding(p, .Key, 1) == 80
+    for key in [81i32, 40, 7, 41] { tap(mut p, .Key, key) }
+    let saved = p.settings()
+    let .Some(fresh) = Session.new() else { assert false; return }
+    assert fresh.configure(saved) && fresh.advance(100)
+    assert !fresh.dirty() && !fresh.configure(original[..20])
+    let bad = original.clone()
+    bad[16] = 41
+    assert !fresh.configure(bad) && fresh.settings() == saved
+    tap(mut fresh, .Key, 7)
+    assert fresh.advance(17) && fresh.last.x == 1000
+    tap(mut fresh, .Key, 79)
+    assert fresh.advance(17) && fresh.last.x == -1000
+    tap(mut fresh, .Key, 41)
+    assert fresh.panel == .Menu
+}
+
+test "d-pad, stick and face buttons operate settings, including restore and cancel" {
+    let .Some(p) = Session.new() else { assert false; return }
+    let original = p.settings()
+    p.hotplug(0, true)
+    tap(mut p, .Pad, 9)
+    p.axis(0, 1, 800)
+    p.axis(0, 1, 710)
+    p.axis(0, 1, 0)
+    assert p.panel == .Menu && p.cursor == 1
+    tap(mut p, .Pad, 0)
+    assert p.editing == .Pad
+    for _ in 0..5 { tap(mut p, .Pad, 13) }
+    tap(mut p, .Pad, 0)
+    tap(mut p, .Pad, 2)
+    assert binding(p, .Pad, 4) == 2
+    for button in [13i32, 15, 13, 14, 13, 15] { tap(mut p, .Pad, button) }
+    let tuning = actionmap.Response { right_stick: true, dead_zone: 10, sensitivity: 125 }
+    assert p.controls.response() == tuning
+    tap(mut p, .Pad, 1)
+    assert p.panel == .Play && p.advance(0)
+    p.axis(0, 0, 1000)
+    p.axis(0, 2, -460)
+    tap(mut p, .Pad, 2)
+    assert p.advance(17) && p.state.pulse == 18 && p.last.x == -500
+    press(mut p, .Pointer, toolbar(0))
+    press(mut p, .Pointer, field(9))
+    press(mut p, .Pointer, answer(0))
+    assert p.controls.response() == tuning
+    press(mut p, .Pointer, field(9))
+    press(mut p, .Pointer, answer(1))
+    assert p.settings() == original
+}
+
+test "touch and pointer zones can swap actions independently and restore on reload" {
+    let .Some(p) = Session.new() else { assert false; return }
+    press(mut p, .Touch, toolbar(0))
+    press(mut p, .Touch, field(5))
+    assert p.panel == .Listen
+    press(mut p, .Touch, pad(0))
+    assert p.panel == .Swap
+    press(mut p, .Touch, answer(1))
+    press(mut p, .Touch, field(10))
+    let .Some(fresh) = Session.new() else { assert false; return }
+    assert fresh.configure(p.settings()) && fresh.advance(0)
+    press(mut fresh, .Touch, pad(0))
+    assert fresh.advance(17) && fresh.state.pulse == 18 && fresh.last.x == 0
+    press(mut fresh, .Pointer, pad(0))
+    assert fresh.advance(17) && fresh.state.pulse == 17 && fresh.last.x == -1000
+}
+
+test "all panels paint a complete frame with stable labels for assigned actions" {
+    let .Some(p) = Session.new() else { assert false; return }
+    let pixels = Vec.filled<u32>((WIDTH*HEIGHT).to_u64(), 0)
+    assert !p.paint(mut pixels[..4]) && pixels[0] == 0
+    assert label(.Key, 4) == "A" && label(.Key, 29) == "Z"
+    assert label(.Pad, 15) == "D-right"
+    for d in [actionmap.Device.Key, .Pointer, .Pad, .Touch] {
+        p.editing = d
+        p.device = d
+        p.cursor = 1
+        for panel in [Panel.Play, .Menu, .Settings, .Listen, .Swap, .Defaults, .Restart] {
+            p.panel = panel
+            assert p.paint(mut pixels)
+            assert pixels[0] == colour(INK) && pixels[pixels.len()-1] == colour(INK)
+        }
+    }
+}

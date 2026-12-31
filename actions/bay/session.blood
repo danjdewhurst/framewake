@@ -1,0 +1,139 @@
+namespace bay
+
+@derive(Copy, Eq)
+priv enum Panel { Play, Menu, Settings, Listen, Swap, Defaults, Restart }
+
+/// The game and its visible replay have separate clocks of play. A loaded
+/// run never replaces the live run. Resuming returns to its exact boundary.
+pub struct Session {
+    priv controls: actionmap.Controls
+    priv live: recording.Run
+    priv state: State = State {}
+    priv external: Option<recording.Run> = .None
+    priv watching: bool = false
+    priv replay: State = State {}
+    priv last: actionmap.Sample = actionmap.Sample {}
+    priv started: bool = false
+    priv clock: framewake.Clock = framewake.Clock {}
+    priv rebase: bool = false
+    priv focused: bool = true
+    priv panel: Panel = .Play
+    priv cursor: i32 = 0
+    priv device: actionmap.Device = .Key
+    priv editing: actionmap.Device = .Key
+    priv pending: i32 = 0
+    priv clash: u64 = 0
+    priv dirty: bool = false
+    priv stored: bool = true
+    priv pads: u64 = 0
+    priv sticks: [i32; 32] = [0i32; 32]
+    priv gated: u64 = 0
+    priv contacts: [i32; 16] = [-1i32; 16]
+}
+
+pub fn Session.new() -> Option<Session> {
+    .Some(Session { controls: defaults()?, live: empty_run()? })
+}
+
+pub fn Session.state(p: Session) -> State { if p.watching { p.replay } else { p.state } }
+
+priv fn tape(p: Session) -> view recording.Run {
+    if p.external is .Some(run) { return run }
+    p.live
+}
+
+pub fn Session.end(p: Session) -> u64 { tape(p).end() }
+pub fn Session.save(p: Session) -> Vec<u8> { tape(p).encode() }
+pub fn Session.settings(p: Session) -> Vec<u8> { p.controls.save() }
+pub fn Session.dirty(p: Session) -> bool { p.dirty }
+pub fn Session.stored(mut p: Session, ok: bool) { p.dirty = false; p.stored = ok }
+pub fn Session.ready(p: Session) -> bool { p.focused && p.panel == .Play }
+
+pub fn Session.configure(mut p: Session, bytes: [u8]) -> bool {
+    if !p.controls.load(bytes, supported) { return false }
+    p.stored(true)
+    neutral(mut p)
+    true
+}
+
+// Rebase after pauses, never after a zero-tick display frame. A stick
+// held across a pause must return to centre before it can steer again.
+priv fn neutral(mut p: Session) {
+    p.controls.reset()
+    p.last = actionmap.Sample {}
+    p.clock = framewake.Clock {}
+    p.rebase = true
+    p.contacts = [-1i32; 16]
+    for i in 0u64..32 {
+        if p.controls.response().scale(p.sticks[i]) != 0 { p.gated |= 1u64 << i }
+    }
+}
+
+pub fn Session.focus(mut p: Session, active: bool) {
+    if p.focused == active { return }
+    p.focused = active
+    if p.panel == .Listen || p.panel == .Swap { p.panel = .Settings }
+    neutral(mut p)
+}
+
+priv fn watch(mut p: Session) {
+    p.replay = State {}
+    p.watching = true
+    p.panel = .Play
+    neutral(mut p)
+}
+
+pub fn Session.open(mut p: Session, bytes: [u8]) -> bool {
+    let .Some(run) = verified(bytes) else { return false }
+    p.external = .Some(move run)
+    watch(mut p)
+    true
+}
+
+priv fn back_to_live(mut p: Session) {
+    p.external = .None
+    p.watching = false
+    p.panel = .Play
+    neutral(mut p)
+}
+
+priv fn restart(mut p: Session) {
+    let .Some(run) = empty_run() else { return }
+    p.live = move run
+    p.state = State {}
+    p.started = false
+    back_to_live(mut p)
+}
+
+priv fn ended(p: Session) -> bool {
+    if p.watching { p.replay.tick == p.end() } else { p.state.won() || p.state.tick == LIMIT }
+}
+
+priv fn replay_tick(mut p: Session) -> bool {
+    let .Some(b) = tape(p).at(p.replay.tick+1) else { return false }
+    let .Some(input) = unpack(b.inputs) else { return false }
+    let next = p.replay
+    if !step(mut next, input) || b.observed.snapshot != snapshot(next).bytes { return false }
+    p.replay = next
+    p.last = input
+    true
+}
+
+/// Resolve input exactly once for each live simulation tick. Playback
+/// reads only the recorded action sample, even if controls have changed.
+pub fn Session.advance(mut p: Session, ms: u32) -> bool {
+    if p.rebase { p.rebase = false; return true }
+    if !p.ready() || ended(p) || (!p.watching && !p.started) { return true }
+    let count = p.clock.advance(ms.to_u64()*1_000_000, 4)
+    for _ in 0u64..count {
+        if p.watching {
+            if !replay_tick(mut p) { return false }
+        } else {
+            let input = p.controls.consume()
+            if !record(mut p.live, mut p.state, input) { return false }
+            p.last = input
+        }
+        if ended(p) { break }
+    }
+    true
+}
