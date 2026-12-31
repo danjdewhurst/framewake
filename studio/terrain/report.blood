@@ -1,0 +1,49 @@
+namespace terrain
+
+@derive(std.Json)
+priv struct Report {
+    columns: i32, rows: i32, cell: i32, tiles: Vec<u16>, resolved: Vec<u16>, issued: u64
+    undo: bool, redo: bool, remaining: u32, groups: u64, status: Sample
+}
+
+pub fn Editor.report(e: Editor) -> str {
+    let tiles: Vec<u16> = []
+    let resolved: Vec<u16> = []
+    for layer in 0i32..LAYERS {
+        for y in 0i32..ROWS {
+            for x in 0i32..COLUMNS {
+                let at = Cell { x, y }
+                tiles.push(e.cell(layer,at) ?? 0)
+                resolved.push(if e.resolved(layer,at) is .Some(f) { f.id } else { 0 })
+            }
+        }
+    }
+    std.json.encode(Report {
+        columns: COLUMNS, rows: ROWS, cell: CELL, tiles: move tiles, resolved: move resolved,
+        issued: e.atlas.pieces.len(), undo: e.can_undo(), redo: e.can_redo(), remaining: e.remaining(),
+        groups: MAX_GROUPS-e.past.len(), status: e.sample()
+    })
+}
+
+// Commands contain only enum labels, fixed member names, numbers and
+// booleans. Bound nesting and reject extra members the decoder would skip.
+priv fn members(text: str) -> Option<u64> {
+    if text.len() > 16384 { return .None }
+    let depth = 0i32
+    let count = 0u64
+    let bytes: [u8] = text
+    for c in bytes {
+        if c == '{' || c == '[' { depth += 1 }
+        if c == '}' || c == ']' { depth -= 1 }
+        if depth > 8 || depth < 0 { return .None }
+        if c == ':' { count += 1 }
+    }
+    .Some(count)
+}
+
+pub fn Action.decode(text: str) -> Option<Action> {
+    let count = members(text)?
+    let .Ok(action) = try std.json.decode<Action>(text) else { return .None }
+    if members(std.json.encode(action))? != count { return .None }
+    .Some(move action)
+}

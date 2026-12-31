@@ -1,0 +1,141 @@
+namespace terrain
+
+pub const COLUMNS: i32 = 24
+pub const ROWS: i32 = 12
+pub const CELL: i32 = 16
+pub const WIDTH: i32 = COLUMNS*CELL
+pub const HEIGHT: i32 = ROWS*CELL
+const AREA: u64 = (COLUMNS*ROWS).to_u64()
+const LAYERS: i32 = 3
+
+@derive(Copy, Eq, std.Json)
+pub struct Cell { pub x: i32, pub y: i32 }
+
+fn Cell.inside(c: Cell) -> bool { c.x >= 0 && c.x < COLUMNS && c.y >= 0 && c.y < ROWS }
+
+// Stack three logical layers in a single TileHistory. A single cursor
+// keeps undo chronological, even when strokes alternate between layers.
+fn Cell.address(c: Cell, layer: i32) -> framewake.Vec2 {
+    framewake.Vec2 { x: c.x, y: c.y + layer*ROWS }
+}
+
+fn blank() -> Option<framewake.TileMap> {
+    framewake.TileMap.new(COLUMNS, ROWS*LAYERS, framewake.Vec2 { x: CELL, y: CELL },
+                          framewake.Vec2 {}, MAX_SPRITES)
+}
+
+fn tile(map: framewake.TileMap, layer: i32, c: Cell) -> u16 {
+    // Check local bounds *before* applying the vertical layer offset.
+    if !c.inside() { return 0 }
+    let .Some(t) = map.get(c.address(layer)) else { return 0 }
+    t.frame
+}
+
+priv fn neighbour(c: Cell, side: i32) -> Cell {
+    match side {
+        0 => Cell { x: c.x-1, y: c.y }
+        1 => Cell { x: c.x+1, y: c.y }
+        2 => Cell { x: c.x, y: c.y-1 }
+        _ => Cell { x: c.x, y: c.y+1 }
+    }
+}
+
+// Only the base ID lives in the map. Resolve a four-bit neighbourhood from
+// the finished stroke, so a fill and a series of dabs give identical joins.
+fn resolve(map: framewake.TileMap, atlas: Atlas, layer: i32, c: Cell) -> Option<Frame> {
+    let id = tile(map, layer, c)
+    let f = atlas.frame(id)?
+    if f.family == 0 { return .Some(f) }
+    let mask = 0u16
+    for side in 0i32..4 {
+        if tile(map, layer, neighbour(c, side)) == id { mask += 1u16 << side.to_u16() }
+    }
+    atlas.frame(id+mask)
+}
+
+@derive(std.Json)
+pub struct Brush {
+    pub layer: i32
+    pub tile: u16
+    pub fill: bool
+    pub cells: Vec<Cell>
+}
+
+fn Brush.edits(b: Brush, map: framewake.TileMap, atlas: Atlas) -> Option<Vec<framewake.TileEdit>> {
+    if b.layer < 0 || b.layer >= LAYERS || !atlas.brush(b.tile) || b.cells.is_empty() ||
+       b.cells.len() > AREA || (b.fill && b.cells.len() != 1) { return .None }
+    for c in b.cells { if !c.inside() { return .None } }
+    let target = tile(map, b.layer, b.cells[0])
+    let queue = Vec.with_capacity<Cell>(AREA)
+    let seen = Vec.filled(AREA, false)
+    let result = Vec.with_capacity<framewake.TileEdit>(AREA)
+    // Mark each cell on enqueue. The queue cannot grow past the map area.
+    for c in b.cells {
+        let i = (c.y*COLUMNS+c.x).to_u64()
+        if !seen[i] { queue.push(c); seen[i] = true }
+    }
+    let head = 0u64
+    while head < queue.len() {
+        let c = queue[head]
+        head += 1
+        if tile(map, b.layer, c) == b.tile { continue }
+        result.push(framewake.TileEdit { at: c.address(b.layer), tile: framewake.Tile { frame: b.tile } })
+        if !b.fill { continue }
+        for side in 0i32..4 {
+            let next = neighbour(c, side)
+            if !next.inside() { continue }
+            let i = (next.y*COLUMNS+next.x).to_u64()
+            if !seen[i] && tile(map, b.layer, next) == target { queue.push(next); seen[i] = true }
+        }
+    }
+    .Some(move result)
+}
+
+@derive(Copy)
+struct Placement { layer: i32, source: draw.Rect, at: framewake.Vec2 }
+
+struct Layout {
+    art: Vec<Placement> = []
+    solids: Vec<framewake.Solid> = []
+    ledges: Vec<framewake.Ledge> = []
+}
+
+// Rendering and the production platform controller consume the same layout.
+// Only Ground (1) contributes physics. Back and Front are decorative.
+fn Layout.build(map: framewake.TileMap, atlas: Atlas) -> Layout {
+    let layout = Layout {}
+    for layer in 0i32..LAYERS {
+        for y in 0i32..ROWS {
+            for x in 0i32..COLUMNS {
+                let .Some(f) = resolve(map, atlas, layer, Cell { x, y }) else { continue }
+                let s = f.settings
+                let at = framewake.Vec2 { x: x*CELL + CELL/2 - s.pivot_x, y: (y+1)*CELL - s.pivot_y }
+                let source = draw.Rect { x: f.x, y: f.y, width: f.width, height: f.height }
+                layout.art.push(Placement { layer, source, at })
+                if layer != 1 { continue }
+                let position = framewake.Vec2 { x: at.x+s.x, y: at.y+s.y }
+                match s.kind {
+                    .Clear => {}
+                    .Solid => layout.solids.push(framewake.Solid {
+                        position, size: framewake.Vec2 { x: s.width, y: s.height }
+                    })
+                    .OneWay => layout.ledges.push(framewake.Ledge { position, width: s.width })
+                }
+            }
+        }
+    }
+    move layout
+}
+
+fn clear_edits(map: framewake.TileMap) -> Vec<framewake.TileEdit> {
+    let result: Vec<framewake.TileEdit> = []
+    for y in 0i32..map.rows() {
+        for x in 0i32..map.columns() {
+            let at = framewake.Vec2 { x, y }
+            if map.get(at) != .Some(framewake.Tile {}) {
+                result.push(framewake.TileEdit { at, tile: framewake.Tile {} })
+            }
+        }
+    }
+    move result
+}

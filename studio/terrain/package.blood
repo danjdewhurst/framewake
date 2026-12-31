@@ -1,0 +1,9 @@
+Package {
+    name: "terrain"
+    deps: [Dep { name: "framewake" }, Dep { name: "draw" }]
+    ffi: Ffi { symbols: [
+        "terrain_open", "terrain_close", "terrain_query", "terrain_command",
+        "terrain_slice", "terrain_advance", "terrain_paint"
+    ] }
+    caps: []
+}

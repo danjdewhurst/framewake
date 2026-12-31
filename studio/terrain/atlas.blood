@@ -1,0 +1,134 @@
+namespace terrain
+
+pub const MAX_SPRITES: u16 = 128
+pub const MAX_FILE: u64 = 1048576
+const MAX_SIDE: i32 = 32
+
+@derive(Copy, Eq, std.Json)
+pub enum Kind { Clear, Solid, OneWay }
+
+/// Sprite-local pixel edges. The pivot meets the bottom centre of the cell.
+/// A one-way shape is the horizontal segment at the top of the box.
+@derive(Copy, Eq, std.Json)
+pub struct Settings {
+    pub pivot_x: i32, pub pivot_y: i32
+    pub kind: Kind
+    pub x: i32, pub y: i32, pub width: i32, pub height: i32
+}
+
+fn Settings.full(w: i32, h: i32, kind: Kind) -> Settings {
+    Settings { pivot_x: w/2, pivot_y: h, kind, x: 0, y: 0, width: w, height: h }
+}
+
+fn Settings.valid(s: Settings, w: i32, h: i32) -> bool {
+    s.pivot_x >= 0 && s.pivot_y >= 0 && s.pivot_x <= w && s.pivot_y <= h &&
+    s.x >= 0 && s.y >= 0 && s.width > 0 && s.height > 0 && s.x <= w-s.width && s.y <= h-s.height
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Frame {
+    pub id: u16, pub family: u16
+    pub x: i32, pub y: i32, pub width: i32, pub height: i32
+    pub settings: Settings
+}
+
+struct Piece { frame: Frame, rgba: Vec<u32>, active: bool = true }
+
+@derive(std.Json)
+struct Manifest { framewake_atlas: u32, width: i32, height: i32, frames: Vec<Frame> }
+
+/// IDs start at one and never depend on the number of shelves in the atlas.
+/// Undo hides a batch without returning its IDs to a later import.
+pub struct Atlas {
+    pieces: Vec<Piece> = []
+    width: i32 = 128
+    height: i32 = 0
+    pixels: Vec<u32> = []
+}
+
+pub fn Atlas.frame(a: Atlas, id: u16) -> Option<Frame> {
+    if id == 0 || id.to_u64() > a.pieces.len() { return .None }
+    let i = id.to_u64()-1
+    if !a.pieces[i].active { return .None }
+    .Some(a.pieces[i].frame)
+}
+
+fn Atlas.brush(a: Atlas, id: u16) -> bool {
+    if id == 0 { return true }
+    let .Some(f) = a.frame(id) else { return false }
+    f.family == 0 || f.family == id
+}
+
+pub fn Atlas.manifest(a: Atlas) -> str {
+    let frames: Vec<Frame> = []
+    for p in a.pieces { if p.active { frames.push(p.frame) } }
+    std.json.encode(Manifest { framewake_atlas: 1, width: a.width, height: a.height, frames: move frames })
+}
+
+pub fn Atlas.png(a: Atlas) -> Option<Vec<u8>> { draw.encode_png(a.width, a.height, a.pixels) }
+
+/// Shelf order is ID order, with a transparent tail on each short row.
+/// Copy words directly so even RGB under zero alpha survives a round trip.
+fn Atlas.pack(mut a: Atlas, width: i32) {
+    let x = 0i32
+    let y = 0i32
+    let h = 0i32
+    for i in 0u64..a.pieces.len() {
+        if !a.pieces[i].active { continue }
+        let f = a.pieces[i].frame
+        if x+f.width > width { x = 0; y += h; h = 0 }
+        a.pieces[i].frame.x = x
+        a.pieces[i].frame.y = y
+        h = std.num.max(h, f.height)
+        x += f.width
+    }
+    a.width = width
+    a.height = y+h
+    a.pixels = Vec.filled((width*a.height).to_u64(), 0u32)
+    for p in a.pieces {
+        if !p.active { continue }
+        let f = p.frame
+        for row in 0i32..f.height {
+            let dest = (row+f.y)*width+f.x
+            for col in 0i32..f.width { a.pixels[(dest+col).to_u64()] = p.rgba[(row*f.width+col).to_u64()] }
+        }
+    }
+}
+
+fn Atlas.configure(mut a: Atlas, id: u16, settings: Settings) {
+    let .Some(f) = a.frame(id) else { assert false; return }
+    // All masks share one pivot and one collider. Painting a neighbour
+    // cannot move an existing surface when it changes the visible variant.
+    let first = if f.family == 0 { id } else { f.family }
+    let count = if f.family == 0 { 1u64 } else { 16u64 }
+    for i in 0u64..count { a.pieces[first.to_u64()-1+i].frame.settings = settings }
+}
+
+fn Atlas.append(mut a: Atlas, w: i32, h: i32, family: u16, settings: Settings, move rgba: Vec<u32>) {
+    let id = a.pieces.len().to_u16()+1
+    let frame = Frame { id, family, width: w, height: h, x: 0, y: 0, settings }
+    a.pieces.push(Piece { frame, rgba: move rgba })
+}
+
+// Check the whole sheet and capacity before appending even its first cell.
+fn Atlas.slice(mut a: Atlas, data: [u8], w: i32, h: i32, auto: bool) -> bool {
+    if data.len() > MAX_FILE || w < 1 || h < 1 || w > MAX_SIDE || h > MAX_SIDE { return false }
+    let remaining = MAX_SPRITES.to_u64() - a.pieces.len()
+    let .Some(image) = draw.decode_png(data, remaining*(w*h).to_u64()) else { return false }
+    let sheet = draw.Sheet { width: image.width, height: image.height, frame_width: w, frame_height: h }
+    let count = image.pixels.len()/(w*h).to_u64()
+    if sheet.frame(0) is .None || (auto && count != 16) { return false }
+    let family = if auto { a.pieces.len().to_u16()+1 } else { 0 }
+    let settings = Settings.full(w, h, if auto { .Solid } else { .Clear })
+    for i in 0u64..count {
+        let .Some(r) = sheet.frame(i) else { assert false; return false }
+        let rgba = Vec.with_capacity<u32>((w*h).to_u64())
+        for row in 0i32..h {
+            let start = ((r.y+row)*image.width+r.x).to_u64()
+            for col in 0u64..w.to_u64() { rgba.push(image.pixels[start+col]) }
+        }
+        a.append(w, h, family, settings, move rgba)
+    }
+    a.pack(a.width)
+    true
+}
