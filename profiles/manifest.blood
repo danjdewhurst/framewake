@@ -1,0 +1,51 @@
+namespace profiles
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Entry { pub name: str, pub size: u64, pub sha256: str }
+
+pub fn Entry.matches(e: Entry, bytes: [u8]) -> bool {
+    bytes.len() == e.size && std.enc.hex_32(std.crypto.sha256(bytes)) == e.sha256
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Manifest {
+    pub schema: u32
+    pub title: str
+    pub preset: Preset
+    pub files: Vec<Entry>
+}
+
+pub fn levels(name: str) -> Vec<str> { ["$name.fwrn", "$name-1.fwlb", "$name-2.fwlb"] }
+
+priv fn launcher(p: Preset) -> str { if p.target == "html" { "engine.wasm" } else { "play" } }
+
+pub fn Manifest.find(m: Manifest, name: str) -> Option<view Entry> {
+    for i in 0u64..m.files.len() {
+        if m.files[i].name == name { return .Some(m.files[i]) }
+    }
+    .None
+}
+
+// Never trust a path from a file. The host selects one of these exact names.
+pub fn Manifest.decode(bytes: [u8], target: str) -> Option<Manifest> {
+    if bytes.len() > MAX_MANIFEST { return .None }
+    let .Ok(m) = try std.json.decode_bytes<Manifest>(bytes) else { return .None }
+    if m.schema != 1 || !title_ok(m.title) || m.preset.target != target || (try check(m.preset)) is .Err(_) {
+        return .None
+    }
+    let names = [launcher(m.preset), "NOTICES.txt"]
+    if m.files.len() != 2+3*m.preset.assets.len() { return .None }
+    for n in names { if m.find(n) is .None { return .None } }
+    for game_name in m.preset.assets {
+        for n in levels(game_name) { if m.find(n) is .None { return .None } }
+    }
+    for e in m.files {
+        if e.size == 0 || e.size > MAX_ARTIFACT || e.sha256.len() != 64 { return .None }
+        for c in e.sha256.chars() {
+            if !(c >= 48 && c <= 57) && !(c >= 97 && c < 103) { return .None }
+        }
+    }
+    .Some(move m)
+}

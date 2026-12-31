@@ -1,0 +1,56 @@
+<dialog id="profileDialog" aria-labelledby="profileHeading">
+    <form method="dialog" class="bar sectionTitle">
+        <h2 id="profileHeading"><svg><use href="#layers"/></svg>Export presets</h2>
+        <button class="icon flat" aria-label="Close export presets"><svg><use href="#cross"/></svg></button>
+    </form>
+    <div class="profileRow" id="profileProject">
+        <div><strong id="profileTitle"></strong><p id="profileKit"></p></div>
+        <div class="profileActions">
+            <button id="profileLoad"><svg><use href="#folder"/></svg>Open project</button>
+            <button id="profileImport">Open build kit</button>
+            <input type="file" id="profileFile" hidden>
+        </div>
+    </div>
+    <div id="profileFields">
+        <div class="profileRow">
+            <label>Preset<select id="profileSelect"></select></label>
+            <label>Name<input id="profileName" maxlength="32" spellcheck="false"></label>
+            <button id="profileCopy"><svg><use href="#plus"/></svg>Duplicate</button>
+        </div>
+        <div class="profileRow">
+            <label>Target<select id="profileTarget">
+                <option value="headless">Headless · Linux</option>
+                <option value="desktop">Desktop · Linux + SDL2</option>
+                <option value="html">Self-contained HTML</option>
+            </select></label>
+            <label>Level budget (bytes)<input id="profileBudget" type="number" min="22432" max="67108864" step="1"></label>
+        </div>
+        <div class="profileGrid">
+            <fieldset><legend>Level sets</legend>
+                <label><input type="checkbox" value="mote" name="assets">Mote</label>
+                <label><input type="checkbox" value="crossing" name="assets">Crossing</label>
+            </fieldset>
+            <fieldset><legend>Build options</legend>
+                <label><input type="checkbox" id="profileSymbols">Debug symbols</label>
+                <label><input type="checkbox" value="trace" name="features">Boundary trace</label>
+                <label><input type="checkbox" value="controls" name="features">Live controls</label>
+            </fieldset>
+            <fieldset><legend>Extra notices</legend>
+                <div id="profileNotices"></div>
+            </fieldset>
+        </div>
+        <p>Each level set includes two levels and a recorded smoke test. Framewake, Blood and asset notices always ship.</p>
+        <p id="profileDebug" hidden>Linux debug symbols include the source directory. Keep these builds local.</p>
+    </div>
+    <div id="profileHelp">
+        <p>Prepare a kit in a trusted checkout to export these games offline. Your Crossing editor scene stays separate.</p>
+        <code>target/parcel prepare profiles/project.json target/game.fwkit</code>
+    </div>
+    <div class="profileRow" id="profileOutput">
+        <p role="status" id="profileStatus"></p>
+        <div class="profileActions">
+            <button id="profileSave"><svg><use href="#disk"/></svg>Save project</button>
+            <button id="profileExport" class="accent" disabled>Export</button>
+        </div>
+    </div>
+</dialog>

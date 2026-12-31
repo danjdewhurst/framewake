@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "title": "Through the arch",
+  "credits": [
+    {"name": "routes", "text": "The recorded round trips use the original Framewake level designs. See the MIT licence above."},
+    {"name": "controls", "text": "Play with the arrows. At a door, press E to cross. Press R to restart the level."}
+  ],
+  "presets": [
+    {"name": "check", "target": "headless", "symbols": false, "assets": ["mote", "crossing"], "notices": ["routes"], "features": ["trace"], "budget": 24576},
+    {"name": "window", "target": "desktop", "symbols": false, "assets": ["crossing"], "notices": ["routes", "controls"], "features": ["controls"], "budget": 24576},
+    {"name": "pocket", "target": "html", "symbols": true, "assets": ["mote", "crossing"], "notices": ["routes", "controls"], "features": ["controls", "trace"], "budget": 24576}
+  ]
+}

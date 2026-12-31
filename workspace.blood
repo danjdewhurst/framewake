@@ -14,6 +14,7 @@ Workspace {
         "windpost/player", "windpost/web", "minimal/game", "minimal/headless", "minimal/scene",
         "minimal/controls", "minimal/play", "minimal/web", "minimal/recording",
         "assetindex", "assettool",
+        "profiles", "profiles/cli", "profiles/player", "profiles/native",
         "scaffold/builder", "author", "webexport", "live", "rebuild",
         "inspection", "inspector", "inspector/cli",
         "actions/map", "actions/bay", "actions/linux", "actions/web",

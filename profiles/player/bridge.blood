@@ -1,0 +1,69 @@
+namespace tour
+
+@export("fw_tour_open")
+pub fn start(manifest: [u8], index: u32, owner: u64, route: [u8]) -> u64 {
+    let .Some(p) = Player.new(manifest, "html", index.to_u64(), owner, route) else { return 0 }
+    std.hot.box_new(move p)
+}
+
+@export("fw_tour_close")
+pub fn close(id: u64) -> bool { std.hot.try_box_drop<Player>(id) }
+
+@export("fw_tour_begin")
+pub fn begin(id: u64, mode: u32) -> u64 {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return 0 }
+    defer std.hot.box_put(id, move p)
+    p.begin(mode) ?? 0
+}
+
+@export("fw_tour_receive")
+pub fn receive(id: u64, ticket: u64, bytes: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return false }
+    defer std.hot.box_put(id, move p)
+    p.receive(ticket, bytes)
+}
+
+@export("fw_tour_finish")
+pub fn finish(id: u64, ticket: u64, commit: bool) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return false }
+    defer std.hot.box_put(id, move p)
+    p.finish(ticket, commit)
+}
+
+@export("fw_tour_tick")
+pub fn tick(id: u64, control: bool) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return false }
+    defer std.hot.box_put(id, move p)
+    if control { return p.control() }
+    p.advance()
+}
+
+@export("fw_tour_input")
+pub fn input(id: u64, button: u32, down: bool) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return false }
+    defer std.hot.box_put(id, move p)
+    button <= 8 && p.input(button.to_u8(), down)
+}
+
+@export("fw_tour_due")
+pub fn due(id: u64, elapsed: i64) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return false }
+    defer std.hot.box_put(id, move p)
+    p.due_ticks(elapsed) != 0
+}
+
+@export("fw_tour_paint")
+pub fn paint(id: u64, mut pixels: [u32]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return false }
+    defer std.hot.box_put(id, move p)
+    p.paint(mut pixels)
+}
+
+@export("fw_tour_status")
+pub fn status(id: u64, trace: bool, mut out: [u8]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return 0 }
+    defer std.hot.box_put(id, move p)
+    let text = if trace { p.trace() } else { p.status() }
+    if text.len() > out.len() { return 0 }
+    std.slice.copy_from(mut out[..text.len()], text).to_u32()
+}

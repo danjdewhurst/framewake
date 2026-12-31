@@ -1,0 +1,9 @@
+Package {
+    name: "parcel"
+    entry: "parcel.main"
+    deps: [
+        Dep { name: "profiles" }, Dep { name: "tour", caps: [.Stdio] }, Dep { name: "doors", caps: [.Stdio] }
+        Dep { name: "webexport", caps: [.Env, .Fs, .Process, .Stdio] }
+    ]
+    caps: [.Env, .Fs, .Process, .Stdio]
+}

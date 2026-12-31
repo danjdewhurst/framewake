@@ -1,0 +1,96 @@
+namespace profiles
+
+// The export has at most nine fixed, short, ASCII file names. USTAR keeps
+// the executable bit when downloaded in a browser. All other metadata is
+// fixed, including timestamps, owner and padding. No external tar process.
+priv fn octal(mut header: [u8], start: u64, width: u64, value: u64) {
+    for i in 0u64..width { header[start+width-i-1] = 48+((value >> (3*i)) & 7).to_u8() }
+}
+
+priv fn append_file(mut out: Vec<u8>, name: str, data: [u8]) {
+    let h = [0u8; 512]
+    for i in 0u64..name.len() { h[i] = name.byte(i) }
+    octal(mut h, 100, 7, if name == "play" { 0o755 } else { 0o644 })
+    octal(mut h, 108, 7, 0)
+    octal(mut h, 116, 7, 0)
+    octal(mut h, 124, 11, data.len())
+    octal(mut h, 136, 11, 0)
+    for i in 148u64..156 { h[i] = 32 }
+    h[156] = '0'
+    let magic = b"ustar\x0000"
+    for i in 0u64..8 { h[257+i] = magic[i] }
+    let sum = 0u64
+    for c in h { sum += c.to_u64() }
+    octal(mut h, 148, 6, sum)
+    h[154] = 0
+    out.push_bytes(h)
+    out.push_bytes(data)
+    while out.len()%512 != 0 { out.push(0) }
+}
+
+priv fn credits(k: Kit, p: Project, preset: Preset) -> Vec<u8> fails { Problem } {
+    let text = std.text.from_utf8_slice(k.read("NOTICES.txt")?) ?? fail Problem { message: "Invalid notices." }
+    if text.trim().is_empty() || !text.contains("Framewake") || !text.contains("Blood 0.0.25") {
+        fail Problem { message: "Missing Framewake or Blood notices." }
+    }
+    text.push("\n\n${p.title}\n")
+    for name in preset.assets {
+        text.push("\n$name · level layouts, door artwork and recorded route\nFramewake · Copyright (c) 2026 Daniel Dewhurst · MIT (see above)\n")
+    }
+    for name in preset.notices {
+        for c in p.credits {
+            if c.name == name { text.push("\n$name\n${c.text}\n") }
+        }
+    }
+    std.bytes.of_str(text)
+}
+
+priv fn assemble(k: Kit, p: Project, preset: Preset) -> Vec<u8> fails { Problem } {
+    let host = k.read(preset.host())?
+    let web = preset.target == "html"
+    if host.len() < 8 || (if web { host[..8] != b"\x00asm\x01\x00\x00\x00" } else { host[..4] != b"\x7fELF" }) {
+        fail Problem { message: "Invalid host for ${preset.name}." }
+    }
+    let files: Vec<File> = [
+        File { name: launcher(preset), data: host.to_vec() }
+        File { name: "NOTICES.txt", data: credits(k, p, preset)? }
+    ]
+    for game_name in preset.assets {
+        for name in levels(game_name) {
+            let data = k.read(name)?
+            files.push(File { name: name.clone(), data: data.to_vec() })
+        }
+    }
+    let entries: Vec<Entry> = []
+    let total = 0u64
+    for file in files {
+        total += file.data.len()
+        entries.push(Entry { name: file.name.clone(), size: file.data.len(), sha256: std.enc.hex_32(std.crypto.sha256(file.data)) })
+    }
+    let manifest = Manifest { schema: 1, title: p.title.clone(), preset: preset.clone(), files: move entries }
+    let json = "${std.json.encode(manifest)}\n"
+    if total > MAX_ARTIFACT-16384 || json.len() > MAX_MANIFEST { fail Problem { message: "Export too large." } }
+    files.push(File { name: "manifest.json", data: std.bytes.of_str(json) })
+    if web {
+        let shell = std.text.from_utf8_slice(k.read("player.html")?) ?? fail Problem { message: "Invalid HTML template." }
+        if shell.split("@@FILES@@").len() != 2 || shell.len()+total*4/3+16384 > MAX_ARTIFACT {
+            fail Problem { message: "Check the template and browser export size." }
+        }
+        let payload = ""
+        for file in files {
+            payload.push("<script type=\"application/octet-stream\" id=\"${file.name}\">")
+            payload.push(std.enc.base64_str(file.data, .Standard))
+            payload.push("</script>\n")
+        }
+        return std.bytes.of_str(shell.replace("@@FILES@@", payload))
+    }
+    let out: Vec<u8> = Vec.with_capacity(total+16384)
+    for file in files { append_file(mut out, file.name, file.data) }
+    out.push_bytes([0u8; 1024])
+    move out
+}
+
+pub fn Kit.export(k: Kit, project: Project, name: str) -> Vec<u8> fails { Problem } {
+    validate(project)?
+    assemble(k, project, project.select(name)?)?
+}

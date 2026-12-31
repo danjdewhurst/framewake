@@ -1,0 +1,67 @@
+namespace profiles
+
+priv fn sample() -> Project {
+    Project {
+        schema: 1, title: "Fixture"
+        credits: [Credit { name: "route", text: "Local record" }]
+        presets: [Preset {
+            name: "check", target: "headless", symbols: false, assets: ["mote"]
+            notices: ["route"], features: ["trace"], budget: 22432
+        }]
+    }
+}
+
+test "a named preset selects an exact target and a bounded licensed set" {
+    let source = std.json.encode(sample())
+    let p = Project.decode(source)?
+    assert p.select("check")?.host() == "headless"
+    assert (try p.select("missing")) is .Err(_)
+    for bad in [source.replace("22432", "22431"), source.replace("22432", "67108865"),
+            source.replace("headless", "linux"), source.replace("trace", "controls"),
+            source.replace("mote", "../mote"), source.replace("check", "Check"),
+            source.replace("mote", "mote\",\"mote"), source.replace("\"mote\"", ""),
+            source.replace("\"schema\":1", "\"schema\":1,\"schema\":1"),
+            source.replace("\"symbols\":", "\"unexpected\":1,\"symbols\":"),
+            source.replace("\"notices\":[\"route\"]", "\"notices\":[\"absent\"]")] {
+        assert (try Project.decode(bad)) is .Err(_)
+    }
+    let item = p.presets[0].clone()
+    p.presets.push(move item)
+    assert (try Project.decode(std.json.encode(p))) is .Err(_)
+    assert (try Project.decode(Vec.filled<u8>(MAX_PROJECT+1, 32))) is .Err(_)
+}
+
+test "kit damage, stale symbols and missing inputs never yield an artifact" {
+    let p = sample()
+    let k = Kit.new()
+    k.add("project.json", std.bytes.of_str(std.json.encode(p)))?
+    k.add("headless", b"\x7fELFdemo")?
+    k.add("NOTICES.txt", b"Framewake\nBlood 0.0.25")?
+    k.add("mote.fwrn", b"route")?
+    k.add("mote-1.fwlb", b"out")?
+    assert (try k.export(p, "check")) is .Err(_)
+    k.add("mote-2.fwlb", b"back")?
+    assert (try k.add("mote-2.fwlb", b"repeat")) is .Err(_)
+    let bytes = k.encode()?
+    let copy = Kit.decode(bytes)?
+    let first = k.export(p, "check")?
+    assert first == copy.export(p, "check")? && first.len()%512 == 0
+    assert first[..4] == b"play" && first[100..107] == b"0000755"
+    assert first[first.len()-1024..] == [0u8; 1024]
+    bytes[20] ^= 1
+    assert (try Kit.decode(bytes)) is .Err(_)
+    p.presets[0].symbols = true
+    assert (try k.export(p, "check")) is .Err(_)
+    p.presets[0].assets[0] = std.text.repeat("x", 1024)
+    assert (try k.export(p, "check")) is .Err(_)
+}
+
+test "project settings and kit errors have the same result at the Studio boundary" {
+    let json = std.json.encode(sample())
+    let out = Vec.filled<u8>(4096, 0)
+    let len = pack(json, [], [], mut out)
+    assert len.to_u64() == json.len() && out[..json.len()] == std.bytes.of_str(json)
+    assert pack(b"{}", [], [], mut out) < 0
+    assert pack(json, b"broken", b"check", mut out) < 0
+    assert pack(json, [], [], mut out[..1]) == 0
+}

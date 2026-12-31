@@ -1,0 +1,11 @@
+namespace tourlinux.headless
+
+pub fn main() -> u8 {
+    provide { std.Unsafe } {
+        provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks, desktop.Live } {
+            if tourlinux.run("headless", std.os.args()) { return 0 }
+            std.sys.Stdio.eprintln("Check the preset, recording and local files. Run ./play --smoke from the export directory.")
+            1
+        }
+    }
+}

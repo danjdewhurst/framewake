@@ -1,0 +1,60 @@
+namespace tour
+
+priv fn entry(name: str, data: [u8]) -> profiles.Entry {
+    profiles.Entry { name: name.clone(), size: data.len(), sha256: std.enc.hex_32(std.crypto.sha256(data)) }
+}
+
+priv fn manifest(route: [u8], a: [u8], b: [u8]) -> str {
+    std.json.encode(profiles.Manifest {
+        schema: 1, title: "Fixture"
+        preset: profiles.Preset {
+            name: "pocket", target: "html", symbols: false, assets: ["mote"], notices: []
+            features: ["controls"], budget: doors.REPLACEMENT_BYTES
+        }
+        files: [
+            entry("engine.wasm", b"wasm"), entry("NOTICES.txt", b"credits")
+            entry("mote.fwrn", route), entry("mote-1.fwlb", a), entry("mote-2.fwlb", b)
+        ]
+    })
+}
+
+test "both hosts reject foreign manifests and cancelled tickets before changing a valid level" {
+    let .Some(r) = doors.demo(doors.MOTE, false) else { assert false; return }
+    let route = r.encode()
+    let .Some(a) = doors.bundle(doors.MOTE, 1) else { assert false; return }
+    let .Some(b) = doors.bundle(doors.MOTE, 2) else { assert false; return }
+    let json = manifest(route, a, b)
+    assert Player.new(json, "headless", 0, 1, route) is .None
+    assert Player.new(json, "html", 1, 1, route) is .None
+    assert Player.new(json.replace("mote-2.fwlb", "../escape"), "html", 0, 1, route) is .None
+    assert Player.new(json.replace("mote-2.fwlb", "mote-1.fwlb"), "html", 0, 1, route) is .None
+    assert Player.new(json, "html", 0, 1, route[..100]) is .None
+    let id = start(json, 0, 1, route)
+    assert id != 0 && !tick(id, false)
+    let first = begin(id, 0)
+    assert first != 0 && receive(id, first, a) && finish(id, first, true)
+    for _ in 0u64..32 { assert tick(id, false) }
+    let old = begin(id, 3)
+    assert old != 0 && begin(id, 3) == 0 && finish(id, old, false)
+    let now = begin(id, 3)
+    assert now > old && !receive(id, old, b) && !finish(id, old, false)
+    assert !receive(id, now, a) && !finish(id, now, true)
+    let fresh = begin(id, 3)
+    assert fresh > now && receive(id, fresh, b) && !receive(id, fresh, a)
+    for _ in 32u64..40 { assert !finish(id, fresh, true) && tick(id, false) }
+    assert !tick(id, false) && finish(id, fresh, true) && !finish(id, fresh, true)
+    assert tick(id, true) && input(id, 1, true) && tick(id, false) && close(id) && !tick(id, false)
+}
+
+test "Crossing samples a jump edge once while Mote holds Up" {
+    let pad = Pad {}
+    press(mut pad, 4, true)
+    press(mut pad, 2, true)
+    assert sample(mut pad, false) == 6
+    press(mut pad, 4, true)
+    assert sample(mut pad, false) == 2 && sample(mut pad, true) == 6
+    press(mut pad, 4, false)
+    press(mut pad, 4, true)
+    press(mut pad, 4, false)
+    assert sample(mut pad, false) == 6 && sample(mut pad, false) == 2
+}

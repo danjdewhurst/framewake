@@ -1,0 +1,121 @@
+namespace tourlinux
+
+priv fn arrow(scan: i32) -> u8 {
+    match std.i32.abs(scan) { 80 => 1, 79 => 2, 82 => 4, 81 => 8, _ => 0 }
+}
+
+@derive(Copy, Eq)
+priv enum Loaded { Activated, Cancelled, Quit, Failed }
+
+// Keep pumping SDL while local I/O is pending. The same cancel path handles
+// an in-flight read and a completely decoded, uncommitted replacement.
+priv fn wait_for_level(mut p: tour.Player, ticket: u64, data: std.sync.Channel<std.bytes.Bytes>, confirm: bool)
+    -> Loaded needs { desktop.Host } {
+    let ready = false
+    desktop.Host.title(c"Framewake | Loading level | C cancel")
+    loop {
+        let scan = desktop.Host.poll_game()
+        if scan == 41 || scan == 514 { return .Quit }
+        if scan == 6 || scan == 513 { return .Cancelled }
+        if !ready {
+            match data.recv_timeout(2000000) {
+                .Err(.Timeout) => continue
+                .Err(.Closed) => return .Failed
+                .Ok(bytes) => {
+                    if !p.receive(ticket, bytes) { return .Failed }
+                    ready = true
+                    if confirm {
+                        desktop.Host.title(c"Framewake | Level ready | E activate | C cancel")
+                        desktop.Host.delay(2)
+                        continue
+                    }
+                }
+            }
+        }
+        if !confirm || scan == 8 {
+            return if p.finish(ticket, true) { .Activated } else { .Failed }
+        }
+        desktop.Host.delay(2)
+    }
+}
+
+priv fn request(mut p: tour.Player, ticket: u64, confirm: bool)
+    -> Loaded needs { std.sys.Fs, std.tasks.Tasks, desktop.Host } {
+    let .Some(path) = p.path() else { return .Failed }
+    let channel = std.sync.Channel.new<std.bytes.Bytes>(1)
+    defer std.sync.Channel.release(move channel)
+    scope {
+        let work = fork { let _ = channel.try_send(read(path)) }
+        let outcome = wait_for_level(mut p, ticket, channel, confirm)
+        if outcome == .Activated { std.tasks.Task.join_ok(move work) }
+        else {
+            let _ = p.finish(ticket, false)
+            std.tasks.Task.cancel(move work)
+        }
+        outcome
+    }
+}
+
+priv fn caption(p: tour.Player, running: bool) needs { desktop.Host } {
+    if p.manual() { desktop.Host.title(c"Framewake | Arrows move | E enter | L load | R restart | Space pause") }
+    else if !running && p.required() { desktop.Host.title(c"Framewake | At door | L prepare | Space continue") }
+    else if p.controls() { desktop.Host.title(c"Framewake | Space play/pause | N next door | T take control | Esc quit") }
+    else { desktop.Host.title(c"Framewake | Space play/pause | N next door | Esc quit") }
+}
+
+priv fn play(mut p: tour.Player, mut pixels: [u32]) -> bool
+    needs { std.sys.Fs, std.tasks.Tasks, desktop.Host, std.sys.Stdio } {
+    let .Some(open) = p.begin(0) else { return false }
+    if !load(mut p, open, mut pixels, false) || !display(p, mut pixels, false) { return false }
+    let last = desktop.Host.now()
+    let running = true
+    caption(p, running)
+    loop {
+        let operation: Option<u32> = .None
+        let confirm = false
+        loop {
+            let scan = desktop.Host.poll_game()
+            if scan == 0 { break }
+            if scan == 514 || scan == 41 { return true }
+            if scan == 515 && desktop.Host.present(pixels) != 0 { return false }
+            if scan == 513 { running = false; let _ = p.due_ticks(-1) }
+            if scan == 44 { running = !running }
+            if scan == 23 && p.control() { running = true }
+            if scan == 17 && !p.manual() {
+                running = false
+                while !p.required() && !p.finished() { if !p.advance() { return false } }
+                if !display(p, mut pixels, false) { return false }
+            }
+            if scan == 15 && (p.required() || (p.manual() && p.can_enter())) {
+                operation = .Some(if p.manual() { 1 } else { 0 })
+                confirm = true
+            }
+            if p.manual() {
+                if scan == 8 && p.can_enter() { operation = .Some(1) }
+                if scan == 21 { operation = .Some(2) }
+                if arrow(scan) != 0 && running { let _ = p.input(arrow(scan), scan > 0) }
+            }
+            caption(p, running)
+            if operation is .Some { break }
+        }
+        let now = desktop.Host.now()
+        let due = p.due_ticks(if running { ((now-last)*1000000).to_i64() } else { -1 })
+        last = now
+        if operation is .Some || (due > 0 && p.required()) {
+            if p.begin(operation ?? 0) is .Some(ticket) {
+                let _ = p.due_ticks(-1)
+                let result = request(mut p, ticket, confirm)
+                if result == .Quit { return true }
+                running = result == .Activated && !confirm
+                if !display(p, mut pixels, false) { return false }
+                if result == .Failed { desktop.Host.title(c"Framewake | Load refused | Old level kept | L retry") }
+                else { caption(p, running) }
+                last = desktop.Host.now()
+            }
+        } else if due > 0 {
+            if p.finished() || !p.advance() { running = false; caption(p, running) }
+            else if !display(p, mut pixels, false) { return false }
+        }
+        desktop.Host.delay(2)
+    }
+}

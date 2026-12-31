@@ -1,0 +1,41 @@
+#exports {max-height: calc(100dvh - 64px); overflow-y: auto}
+#profileDialog {width: min(96vw, 690px); max-height: 94dvh; padding: 0; overflow-y: auto; overscroll-behavior: contain}
+#profileDialog .sectionTitle, #profileDialog .profileRow, #profileDialog .profileActions {display: flex; gap: 10px; align-items: center; flex-wrap: wrap}
+#profileDialog .sectionTitle, #profileDialog .profileRow {justify-content: space-between}
+#profileDialog .sectionTitle {padding: 10px 20px; border-bottom: 1px solid var(--line); margin: 0}
+#profileHeading svg, #profileStatus {color: var(--mint)}
+#profileDialog p {margin: 0; font-size: 12px; line-height: 1.55}
+#profileDialog #profileTitle {display: block; overflow-wrap: anywhere; font-size: 15px; margin-bottom: 2px}
+#profileProject, #profileOutput, #profileFields {padding: 16px 20px}
+#profileProject, #profileOutput {background: #141826}
+#profileProject > div:first-child, #profileStatus {flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere}
+#profileDialog .profileActions {gap: 7px}
+#profileDialog input, #profileDialog select {font-size: 13px; height: 36px}
+#profileFields .profileRow {align-items: end; margin-bottom: 15px}
+#profileFields .profileRow label {flex: 1 1 150px; min-width: 0; display: grid; gap: 6px; font-size: 12px; color: var(--soft)}
+#profileFields .profileRow :is(input,select) {color: var(--ink)}
+#profileSelect, #profileName {font-family: var(--mono)}
+#profileCopy {height: 36px}
+#profileDialog .profileGrid {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-block: 20px 10px}
+#profileDialog fieldset {margin: 0; min-width: 0; padding: 8px 12px 10px; border: 1px solid var(--edge); border-radius: 8px}
+#profileDialog legend {font-size: 12px; font-weight: 600; color: var(--soft); padding-inline: 5px}
+#profileDialog fieldset label {display: flex; align-items: center; min-height: 32px; gap: 9px; font-size: 13px; cursor: pointer; overflow-wrap: anywhere}
+#profileDialog fieldset label:has(:disabled) {color: var(--muted); cursor: default}
+#profileDialog fieldset input {width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--mint); cursor: inherit}
+#profileHelp {margin: 0 20px 16px; background: var(--well); border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px}
+#profileHelp code {display: block; margin-top: 6px; font: 12px/1.45 var(--mono); overflow-wrap: anywhere}
+#profileStatus.error {color: #ffad9a}
+@media (max-width: 600px) {
+    #profileDialog .sectionTitle {padding: 7px 12px}
+    #profileProject, #profileOutput, #profileFields {padding: 12px}
+    #profileDialog .profileGrid {grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-block: 14px 9px}
+    #profileDialog fieldset {padding-inline: 8px}
+    #profileDialog fieldset label {min-height: 37px; gap: 6px}
+    #profileDialog fieldset:last-child {grid-column: 1/-1}
+    #profileNotices {display: flex; flex-wrap: wrap; gap: 8px 20px}
+    #profileHelp {margin: 0 12px 12px}
+    #profileFields .profileRow {margin-bottom: 10px; gap: 8px}
+    #profileFields .profileRow label {flex-basis: 123px}
+    #profileFields .profileRow:nth-child(2) label:first-child {flex-basis: 174px}
+    #profileDialog button:not(.icon) {min-height: 40px}
+}
