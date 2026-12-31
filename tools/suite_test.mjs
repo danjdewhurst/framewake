@@ -1,0 +1,158 @@
+// Exercise both file hosts from an empty working directory with no PATH.
+// Optionally retain synthetic inputs for the Chrome check.
+import assert from "node:assert/strict"
+import {spawnSync} from "node:child_process"
+import {existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+        rmSync, symlinkSync, writeFileSync} from "node:fs"
+import {tmpdir} from "node:os"
+import {join, resolve} from "node:path"
+import {createProjects} from "../studio/project_engine.mjs"
+
+const wake = resolve(process.argv[2] ?? "target/wake")
+const html = resolve("target/framewake.html"), host = resolve("tools/suite.mjs")
+const keep = process.argv[3]
+const root = keep ? resolve(keep) : mkdtempSync(join(tmpdir(), "framewake-suite-"))
+if (keep) mkdirSync(root, {mode: 0o700})
+const path = name => join(root, name)
+const read = name => readFileSync(path(name))
+const json = name => JSON.parse(read(name))
+const save = (name, data) => writeFileSync(path(name), JSON.stringify(data), {flag: "wx"})
+
+function exec(cmd, args, status) {
+    const result = spawnSync(cmd, args, {cwd: root, env: {}, timeout: 15000, maxBuffer: 5*1024*1024})
+    assert.equal(result.status, status, JSON.stringify({args, out: result.stdout?.toString().slice(0, 500),
+        err: result.stderr?.toString(), error: result.error}))
+    return result.stdout
+}
+const studio = (...args) => JSON.parse(exec(wake, ["studio", ...args.map(String)], 0)).data
+const suite = (status, ...args) => JSON.parse(exec(wake, ["suite", ...args], status))
+function run(dir, out, status) {
+    const native = exec(wake, ["suite", "run", dir, out], status)
+    const wasm = exec(process.execPath, [host, dir, out+"-wasm", html], status)
+    assert(native.equals(wasm) && read(out+"/report.json").equals(native))
+    assert.deepEqual(readdirSync(path(out)), readdirSync(path(out+"-wasm")))
+    for (const name of readdirSync(path(out))) assert(read(out+"/"+name).equals(read(out+"-wasm/"+name)))
+    return JSON.parse(native)
+}
+function edit(game, boundary, name, change) {
+    const target = studio("inspect", game+".fwrn").scene.version
+    save(name+".json", {version: 1, boundary, target, change})
+    studio("edit", game+".fwrn", name+".json", name+".fwtrial")
+}
+const fields = (serial, field, value) =>
+    ({Fields: {rows: [{entity: {birth_run: 1, serial}, field, value}]}})
+
+try {
+    for (const dir of ["cases", "gaps", "ok", "limits"]) mkdirSync(path(dir))
+    studio("record", "mote", "mote.fwrn")
+    studio("record", "crossing", "crossing.fwrn")
+    edit("mote", 71, "turn", {Input: {mask: 1}})
+    edit("crossing", 29, "fall", fields(1, 11, {U32: {0: 0}}))
+    edit("crossing", 28, "pier", fields(21, 3, {I32: {0: 138}}))
+    save("events.json", {version: 1, first: 29, through: 341, fields: [], events: true})
+    save("tail.json", {version: 1, first: 40, through: 341, fields: [], events: true})
+    suite(0, "save", "mote.fwrn", "cases/pond.fwcase")
+    suite(0, "save", "fall.fwtrial", "cases/tail.fwcase", "tail.json")
+    suite(0, "save", "turn.fwtrial", "cases/lantern.fwcase")
+    suite(0, "save", "fall.fwtrial", "cases/missed-jump.fwcase", "events.json")
+    suite(0, "save", "pier.fwtrial", "cases/pier.fwcase")
+    const before = new Map(readdirSync(path("cases")).map(n => [n, read("cases/"+n)]))
+    const report = run("cases", "report", 1)
+    assert.deepEqual(report, JSON.parse(readFileSync(new URL("../docs/suite-report.json", import.meta.url))))
+    assert.deepEqual([report.pass, report.failure, report.missing], [1, 3, 1])
+    const [turn, jump, pier, pond, tail] = report.cases
+    assert.deepEqual(report.cases.map(c => c.name), [...before.keys()].sort())
+    assert.deepEqual(turn.fields, {same: 72, changed: 53, unknown: 0, first: 72, last: 124})
+    assert.deepEqual(turn.first.difference.Field.actual, {I32: {0: 164}})
+    assert.deepEqual(turn.first.difference.Field.expected.value, {I32: {0: 168}})
+    assert.equal(jump.events.first, 30)
+    assert.equal(jump.events.unknown, 302)
+    assert.equal(jump.first.difference.Events.expected[0].Event.kind, 2)
+    assert.deepEqual(jump.first.difference.Events.actual, [])
+    assert.deepEqual(pier.fields, {same: 319, changed: 23, unknown: 0, first: 28, last: 50})
+    assert.equal(pond.status, "pass")
+    assert.equal(tail.status, "missing")
+    assert.equal(tail.first_unknown, 40)
+    assert.equal(tail.first, null)
+    assert.equal(tail.repro, null)
+    const reduced = run("report", "again", 1)
+    assert.deepEqual(reduced.cases.map(c => c.first), [turn.first, jump.first, pier.first])
+    const wasm = Buffer.from(readFileSync(html, "utf8").match(/id="projectWasm">([A-Za-z0-9+/=]+)<\/script>/)[1], "base64")
+    assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])
+    const game = await createProjects(wasm)
+    for (const item of [turn, jump, pier]) {
+        assert.equal(item.repro.recording.inputs.length, item.first.boundary)
+        assert.equal(item.repro.expected.length, 1)
+        assert.deepEqual(item.repro, json("report/"+item.artifact))
+        const p = game.openFailure(item)
+        assert.equal(p.state.at.boundary, item.first.tick)
+        assert.equal(p.state.end, item.first.boundary)
+        const file = item.name+".fwrn"
+        writeFileSync(path(file), p.recording())
+        assert.deepEqual(p.explain(), studio("explain", file, item.first.tick).explanation)
+        assert(p.close())
+        const bad = structuredClone(item)
+        bad.first.tick++
+        assert.throws(() => game.openFailure(bad), /could not reproduce/)
+    }
+    // A failed write, even through a filesystem alias, never rebases a case.
+    for (const alias of ["hard", "soft"]) {
+        const dest = alias+".fwcase"
+        if (alias === "hard") linkSync(path("cases/pond.fwcase"), path(dest))
+        else symlinkSync("cases/pond.fwcase", path(dest))
+        assert.equal(suite(2, "save", "turn.fwtrial", dest).code, "create")
+    }
+    assert.equal(suite(2, "run", "cases", "report").code, "create")
+    exec(process.execPath, [host, "cases", "report", html], 2)
+    for (const [name, data] of before) assert(read("cases/"+name).equals(data))
+    assert.deepEqual(json("report/report.json"), report)
+    const missing = {
+        truncated_input: c => c.recording.inputs.pop(),
+        changed_input: c => c.recording.inputs[0] ^= 1,
+        changed_assets: c => c.recording.settings[1].value.I32[0]++,
+        incompatible_build: c => c.target.build++,
+        incompatible_schema: c => c.target.schema++,
+        invalid_expectations: c => c.expected.pop()
+    }
+    for (const [reason, change] of Object.entries(missing)) {
+        const c = json("cases/pond.fwcase")
+        change(c)
+        save("gaps/"+reason+".fwcase", c)
+    }
+    writeFileSync(path("gaps/invalid_case.fwcase"), read("cases/pond.fwcase").subarray(0, -1))
+    writeFileSync(path("gaps/too-large.fwcase"), Buffer.alloc(524289))
+    symlinkSync("../cases/pond.fwcase", path("gaps/link.fwcase"))
+    mkdirSync(path("gaps/directory.fwcase"))
+    const gaps = run("gaps", "missing", 2)
+    assert.equal(gaps.missing, 10)
+    for (const c of gaps.cases) {
+        const reason = /^(too-large|link|directory)\./.test(c.name) ? "unreadable" : c.name.split(".")[0]
+        assert.equal(c.reason, reason)
+        assert.equal(c.repro, null)
+    }
+    assert.throws(() => game.failureList(read("missing/report.json")), /Missing evidence/)
+    for (const n of [0, 1024]) {
+        save(n+".json", {version: 1, inputs: Array(n).fill(0)})
+        studio("record", "crossing", n+".fwrn", n+".json")
+        suite(0, "save", n+".fwrn", "ok/"+n+".fwcase")
+    }
+    const good = run("ok", "pass", 0)
+    assert.deepEqual(good.cases.map(c => c.fields.same), [1, 1025])
+    assert.throws(() => game.failureList(read("pass/report.json")), /All cases passed/)
+    assert.equal(suite(2, "run", "limits", "empty").code, "cases")
+    exec(process.execPath, [host, "limits", "empty", html], 2)
+    assert(!existsSync(path("empty")))
+    const names = Array.from({length: 124}, (_, i) => String(i))
+    names.push("z".repeat(248), 'quote"tab\t', "éclair", "灯")
+    for (const name of names) linkSync(path("ok/1024.fwcase"), path("limits/"+name+".fwcase"))
+    const full = run("limits", "full", 0)
+    assert.equal(full.pass, 128)
+    assert(full.cases.every(c => c.fields.same === 1025 && c.events.same === 1025))
+    writeFileSync(path("limits/extra.fwcase"), "")
+    assert.equal(suite(2, "run", "limits", "excess").code, "limit")
+    exec(process.execPath, [host, "limits", "excess", html], 2)
+    assert(!existsSync(path("excess")))
+    console.log("Native and Wasm reports and reduced cases match. Mote tick 71, Crossing ticks 29 and 27.")
+} finally {
+    if (!keep) rmSync(root, {recursive: true, force: true})
+}

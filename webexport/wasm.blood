@@ -72,6 +72,7 @@ priv fn required_exports(game: str) -> str fails { Problem } {
             names.push(" project_level_open project_level_close project_level_query project_level_command project_level_advance")
             names.push(" project_take_open project_take_frame project_take_close")
             names.push(" project_level_paint project_level_preview project_level_effects project_level_prepare project_level_ack")
+            names.push(" project_suite_new project_suite_add project_suite_report project_suite_close project_failure")
         }
         "studio" => {
             names.push(" fw_actor fw_archive fw_camera fw_clip fw_clip_frame fw_clock fw_compare fw_compare_all fw_consume fw_demo fw_edit fw_ended")

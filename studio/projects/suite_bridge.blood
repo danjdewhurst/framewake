@@ -1,0 +1,34 @@
+namespace projects
+
+// The host supplies bounded files in order. Keep one case at a time in
+// the shared scratch buffer, even when a suite is larger than the buffer.
+@export("project_suite_new")
+pub fn suite_new() -> u64 { std.hot.box_new(Suite.new()) }
+
+@export("project_suite_add")
+pub fn suite_add(handle: u64, name_len: u32, readable: bool, data: [u8]) -> bool {
+    let n = name_len.to_u64()
+    if n > data.len() || n > 255 || data.len()-n > MAX_CASE_BYTES { return false }
+    let .Ok(name) = try std.text.from_utf8_slice(data[..n]) else { return false }
+    let .Some(s) = std.hot.try_box_take<Suite>(handle) else { return false }
+    defer std.hot.box_put(handle, move s)
+    if readable { s.add(name, .Some(data[n..])) } else { s.add(name, .None) }
+}
+
+@export("project_suite_report")
+pub fn suite_report(handle: u64, mut out: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<Suite>(handle) else { return -1 }
+    defer std.hot.box_put(handle, move s)
+    let .Some(text) = s.report() else { return -1 }
+    copy(text, mut out)
+}
+
+@export("project_suite_close")
+pub fn suite_close(handle: u64) -> bool { std.hot.try_box_drop<Suite>(handle) }
+
+@export("project_failure")
+pub fn failure(instance: u64, data: [u8]) -> u64 {
+    if instance == 0 || instance > 9007199254740991 { return 0 }
+    let .Some(p) = open_failure(data, instance) else { return 0 }
+    std.hot.box_new(move p)
+}
