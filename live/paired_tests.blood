@@ -237,11 +237,38 @@ test "paired Motion preserves rising and landing at the same ledge on direct and
         let .Some(next) = runners(p.run, 4) else { assert false; return }
         assert rise.leader.y == land.leader.y && !rise.leader.grounded && land.leader.grounded
         assert land.leader.pending == 1 && next.leader.jumped && next.follower == rise.leader
+        // A rise past a ledge is not a landing, even at the same height.
+        let .Some(hit) = p.run.at(1) else { assert false; return }
+        let saved = hit.observed.snapshot
+        let bad = p.run.encode()
+        let pos = std.bytes.find(bad, 0, bad.len(), saved)
+        assert pos < bad.len() && std.bytes.find(bad, pos+1, bad.len(), saved) == bad.len()
+        bad[pos+24] |= 1
+        bad.put_u32_le(bad.len()-4, std.hash.crc32(bad[..bad.len()-4]))
+        assert recording.Run.decode(bad, p.run.used()) is .Some(_)
+        assert resume_pair(bad, 1, 2) is .None
         for at in [1u64, 3, 4, 6] {
             let .Some((trial, report)) = resume_pair(p.run.encode(), at, 2) else { assert false; return }
             assert report.first_difference is .None && check_suffix(mut trial, p.run)
         }
     }
+}
+
+test "a ceiling can block a jump without grounding the runner on the ledge" {
+    let unit = framewake.Vec2 { x: 1, y: 1 }
+    let .Some(map) = framewake.TileMap.new(1, 3, unit, framewake.Vec2 {}, 0) else { assert false; return }
+    assert map.set(framewake.Vec2 {}, framewake.Tile { solid: true })
+    assert map.set(framewake.Vec2 { y: 2 }, framewake.Tile { ledge: true })
+    let rules = framewake.Movement { speed: 1, gravity: 1, jump_speed: 3 }
+    let inputs = Vec.filled(8, framewake.Buttons {})
+    inputs[0].jump = true
+    let .Some(m) = framewake.MovementRecording.record(map, framewake.Vec2 { y: 1 }, unit, rules, inputs)
+        else { assert false; return }
+    let .Some(p) = open_pair(.Motion(move m), 1) else { assert false; return }
+    let .Some(first) = runners(p.run, 1) else { assert false; return }
+    assert first.leader.ceiling && !first.leader.grounded && first.leader.vy == 0
+    let .Some((trial, report)) = resume_pair(p.run.encode(), 1, 2) else { assert false; return }
+    assert report.first_difference is .None && check_suffix(mut trial, p.run)
 }
 
 priv fn check_last_tick(move m: framewake.MovementRecording) {

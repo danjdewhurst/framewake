@@ -172,7 +172,9 @@ when resuming near its end. This selects the index policy above. It
 does not reserve a history or cap the number of steps.
 
 Use `terrain.map()` for a read-only view, including when sampling spawn
-contacts. Call `terrain.trace(pose, size, rules, buttons)` for each runner.
+contacts. Use `terrain.motion(position, size, requested)` for the same
+sweep as `TileMap.motion` with the shared index. To apply a movement rule,
+call `terrain.trace(pose, size, rules, buttons)` for each runner.
 Carry each runner's own controller into the next tick. A rising runner
 and one landing on a ledge can have the same position and different
 contacts. See the [paired player](../live/paired.blood) for an example.

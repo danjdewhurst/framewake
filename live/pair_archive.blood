@@ -111,8 +111,15 @@ priv fn compatible_step(scene: Scene, before: State, s: State) -> bool {
     let motion = controller_of(s).motion
     if from.plus(motion.velocity) != to { return false }
     let rules = match scene {
-        .Motion { rules, .. } => {
+        .Motion { terrain, size, rules, .. } => {
             if s.outcome != 0 { return false }
+            if terrain.motion(from, size, motion.velocity) != .Some(motion) {
+                // A ceiling can stop a rise at zero displacement, directly
+                // over a one-way ledge. Zero alone loses the requested sign.
+                if motion.velocity.y != 0 || motion.grounded { return false }
+                let rising = framewake.Vec2 { x: motion.velocity.x, y: -1 }
+                if terrain.motion(from, size, rising) != .Some(motion) { return false }
+            }
             rules
         }
         .Crossing(doc) => {

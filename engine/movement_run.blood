@@ -48,6 +48,11 @@ pub fn MovementTerrain.new(move map: TileMap, ticks: u64) -> MovementTerrain {
 
 pub fn MovementTerrain.map(t: MovementTerrain) -> view TileMap { t.map }
 
+/// Sweep using the same static collision index without choosing a gameplay rule.
+pub fn MovementTerrain.motion(t: MovementTerrain, position: Vec2, size: Vec2, requested: Vec2) -> Option<PlatformMotion> {
+    tile_sweep(t.map, position, size, requested, t.counts)
+}
+
 /// Trace one tick from the saved pose, including its one-way contacts.
 pub fn MovementTerrain.trace(t: MovementTerrain, pose: MovementPose, size: Vec2,
                              rules: Movement, buttons: Buttons) -> Option<MovementTrace> {

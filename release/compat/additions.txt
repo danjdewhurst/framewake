@@ -153,6 +153,8 @@ pub struct MovementTerrain {
 }
 [fn] framewake.MovementTerrain.map
 pub fn MovementTerrain.map(t: MovementTerrain) -> view TileMap
+[fn] framewake.MovementTerrain.motion
+pub fn MovementTerrain.motion(t: MovementTerrain, position: Vec2, size: Vec2, requested: Vec2) -> Option<PlatformMotion>
 [fn] framewake.MovementTerrain.new
 pub fn MovementTerrain.new(move map: TileMap, ticks: u64) -> MovementTerrain
 [fn] framewake.MovementTerrain.trace
