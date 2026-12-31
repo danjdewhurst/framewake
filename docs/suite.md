@@ -136,7 +136,8 @@ diff -r "$out/native" "$out/wasm"
 [The native and Wasm test](../tools/suite_test.mjs) compares both output
 directories and the checked-in example. [The changed-build test](../tools/suite_builds.py)
 temporarily changes Mote for one boundary and moves a Crossing pier in a
-private copy. [The browser test](../studio/suite_test.py) requires Python
+private copy. It also checks a changed game ID and build number.
+[The browser test](../studio/suite_test.py) requires Python
 Playwright and installed Chrome. It runs the same cases with networking off.
 
 ```sh

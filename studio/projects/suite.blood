@@ -51,6 +51,7 @@ priv fn replay(c: Case, instance: u64) -> Project fails { Missing } {
         2 => harbour_scene()
         _ => fail Missing { reason: "incompatible_game" }
     }
+    if c.target.game != scene.version.game { fail Missing { reason: "incompatible_game" } }
     if c.target.schema != scene.version.schema { fail Missing { reason: "incompatible_schema" } }
     if c.target.build != scene.version.build { fail Missing { reason: "incompatible_build" } }
     if c.target.content != scene.version.content || assets(game, c.recording) != .Some(c.assets) {

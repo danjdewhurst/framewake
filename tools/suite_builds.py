@@ -67,18 +67,24 @@ def main():
         assert invoke("./changed", "suite", "run", "result", "repeat", status=1)["cases"][0]["first"] == pond["first"]
         assert invoke(baseline, "suite", "run", "result", "fixed")["pass"] == 1
 
-        build("projects", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", "changed.wasm")
-        module = b64encode((work/"changed.wasm").read_bytes())
-        (work/"module.html").write_bytes(b'<script id="projectWasm">' + module + b'</script>')
-        wasm = invoke(shutil.which("node"), ROOT/"tools/suite.mjs", "cases", "wasm", "module.html", status=1)
-        assert wasm == result
+        def wasm_result(name, status):
+            build("projects", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", name+".wasm")
+            module = b64encode((work/(name+".wasm")).read_bytes())
+            (work/"module.html").write_bytes(b'<script id="projectWasm">' + module + b'</script>')
+            return invoke(shutil.which("node"), ROOT/"tools/suite.mjs", "cases", name+"-wasm", "module.html", status=status)
 
+        assert wasm_result("changed", 1) == result
+
+        # Restore the level so only the installed game ID differs for Crossing.
+        change(work/"crossing/course.blood", "pier(0, 200, 133)", "pier(0, 200, 132)")
+        change(work/"studio/projects/harbour.blood", "game: 2, build: 1", "game: 3, build: 1")
         change(work/"studio/projects/pond.blood", "game: 1, build: 1", "game: 1, build: 2")
         build("wake.main", "-o", "incompatible")
         missing = invoke("./incompatible", "suite", "run", "cases", "missing", status=2)
-        assert missing["missing"] == 2 and missing["cases"][1]["reason"] == "incompatible_build"
+        assert [c["reason"] for c in missing["cases"]] == ["incompatible_game", "incompatible_build"], missing
+        assert missing["missing"] == 2 and wasm_result("incompatible", 2) == missing
         assert saved == {p: p.read_bytes() for p in cases.iterdir()}
-        print("Native and Wasm caught only boundary 12 of 0–124. Changed pier and incompatible build stayed unknown.")
+        print("Native and Wasm caught only boundary 12 of 0–124. Changed pier, game ID and build stayed unknown.")
 
 
 if __name__ == "__main__":
