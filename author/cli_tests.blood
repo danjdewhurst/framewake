@@ -20,6 +20,7 @@ test "search ranks exact names ahead of signature and comment matches" {
 test "recipe IDs survive reordering and preserve source through JSON and text" {
     let second = "test \"branch | Two\" {\r\n    // a comment\r\n    assert true\r\n}"
     let source = "namespace author\n\ntest \"handles | One\" {\n}\n\n$second\ntest \"draw | Three\" {\n}\ntest \"clock | Four\" {\n}\n"
+    source.push("test \"studio-mote | Five\" {\n}\ntest \"studio-crossing | Six\" {\n}\n")
     let .Some(rows) = parse_recipes(source) else { assert false; return }
     assert rows[0].id == "handles" && rows[2].id == "draw" && rows[3].id == "clock"
     let result = select("recipe", "branch", [], rows)
@@ -42,13 +43,25 @@ test "recipe loading rejects missing and oversized files" {
         assert read_recipes() is .None
         std.sys.Fs.make_dir_all("author")?
         let text = "namespace author\n"
-        for id in ["draw", "handles", "branch", "clock"] { text.push("test \"$id | Case\" {\n}\n") }
+        for id in ["draw", "handles", "branch", "clock", "studio-crossing", "studio-mote"] {
+            text.push("test \"$id | Case\" {\n}\n")
+        }
         std.sys.write_text("author/examples.blood", text)?
         assert read_recipes() is .Some(_)
         while text.len() < 65537 { text.push("                                ") }
         std.sys.write_text("author/examples.blood", text)?
         assert read_recipes() is .None
     }
+}
+
+test "Studio operation search accepts names, arguments and descriptions and keeps recipe lookup separate" {
+    let found = select("search", "WAKE STUDIO", [], [])
+    assert found.ok && found.operations.len() == 6 && found.symbols.is_empty()
+    let edit = select("show", "wake studio edit", [], [])
+    assert edit.operations.len() == 1 && human(edit, true).contains("PATCH_JSON")
+    assert select("search", "patch_json", [], []).operations.len() == 1
+    assert select("search", "lantern distances", [], []).operations.len() == 1
+    assert select("recipe", "wake studio edit", [], []).code == "not_found"
 }
 
 test "a lookup failure has the same versioned envelope as a success" {

@@ -88,11 +88,26 @@ pub struct Summary {
     pub first: Option<Difference>
     pub first_events: Option<EventDifference>
     pub settings: Vec<Difference>
+    pub original_inputs: u64
+    pub trial_inputs: u64
     pub changed_inputs: u64
     pub first_input: Option<InputDifference>
 }
 
 fn compare<G>(left: Take<G>, right: Take<G>) -> Option<Summary> {
+    // A Studio branch can replace inputs but cannot add or remove them.
+    if left.source.inputs.len() != right.source.inputs.len() { return .None }
+    compare_recordings(left, right)
+}
+
+/// Separate recordings may have different input counts. Never compare a
+/// missing authored mask to zero or treat an unplayed tick as observed.
+pub fn Session.compare_originals<G>(a: Session<G>, b: Session<G>) -> Option<Summary> {
+    if a.has_trial() || b.has_trial() || a.scene().version != b.scene().version { return .None }
+    compare_recordings(a.original, b.original)
+}
+
+priv fn compare_recordings<G>(left: Take<G>, right: Take<G>) -> Option<Summary> {
     let observed = left.run.compare(right.run)?
     let first: Option<Difference> = .None
     if observed.fields.first is .Some(at) {
@@ -121,10 +136,11 @@ fn compare<G>(left: Take<G>, right: Take<G>) -> Option<Summary> {
     }
     // A changed command can lie after an early fall. Keep authorship and
     // observed effects separate, including changes that later cancel out.
-    if left.source.inputs.len() != right.source.inputs.len() { return .None }
+    let original_inputs = left.source.inputs.len()
+    let trial_inputs = right.source.inputs.len()
     let first_input: Option<InputDifference> = .None
     let changed_inputs = 0u64
-    for i in 0u64..left.source.inputs.len() {
+    for i in 0u64..std.num.min(original_inputs, trial_inputs) {
         if left.source.inputs[i] != right.source.inputs[i] {
             if first_input is .None {
                 first_input = .Some(InputDifference { tick: i, before: left.source.inputs[i], after: right.source.inputs[i] })
@@ -132,5 +148,8 @@ fn compare<G>(left: Take<G>, right: Take<G>) -> Option<Summary> {
             changed_inputs += 1
         }
     }
-    .Some(Summary { observed: move observed, first, first_events: move first_events, settings: move settings, changed_inputs, first_input })
+    .Some(Summary {
+        observed: move observed, first, first_events: move first_events, settings: move settings
+        original_inputs, trial_inputs, changed_inputs, first_input
+    })
 }

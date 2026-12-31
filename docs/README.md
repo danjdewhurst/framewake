@@ -16,6 +16,8 @@ Use the same Blood simulation in a browser, an SDL window or a test without a di
 
 [Inspect Mote and Crossing in one local Studio build](../studio/PROJECTS.md).
 Pause on a field change or event, try an edit and save both recordings.
+[Run the same investigation from a terminal](authoring.md#investigate-a-studio-game-project)
+and export the recordings, decisions and frames.
 
 [Direct a replay clip](../studio/EDITOR.md#direct-a-replay),
 [report a problem](authoring.md#review-a-studio-problem-report),

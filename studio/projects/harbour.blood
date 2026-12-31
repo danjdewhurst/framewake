@@ -80,6 +80,17 @@ pub fn harbour_source() -> Option<workbench.Source> {
 
 priv fn current(g: Harbour) -> crossing.Sample { g.poses[g.poses.len()-1] }
 
+impl workbench.Trace for Harbour {
+    fn decision(g: Harbour, tick: u64, mask: u8) -> Option<str> {
+        if tick >= g.poses.len()-1 { return .None }
+        let before = g.poses[tick]
+        let buttons = framewake.Buttons.from_mask(mask.to_u64())?
+        let step = g.course.explain_step(before, g.rules, buttons)?
+        if step.after != g.poses[tick+1] { return .None }
+        step.trace.report(tick, before.position, before.controller, buttons, "${step.after.outcome}")
+    }
+}
+
 priv fn point(data: workbench.Source, serial: u64, field: u32) -> Option<framewake.Vec2> {
     .Some(framewake.Vec2 { x: integer(data, serial, field)?, y: integer(data, serial, field+1)? })
 }

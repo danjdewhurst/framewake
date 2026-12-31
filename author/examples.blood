@@ -51,3 +51,52 @@ test "handles | Reject a stale entity handle after reusing a World slot" {
     assert !world.despawn(old)
     assert world.position(player) == .Some(start)
 }
+
+test "studio-mote | Use wake studio to change a Mote input and export lantern evidence" {
+    provide { std.sys.MemFs } {
+        assert wake.studio(["record", "mote", "/pond.fwrn"]).status == 0
+        let original = std.sys.Fs.read("/pond.fwrn")?
+        let before = wake.studio(["explain", "/pond.fwrn", "71"])
+        let step = std.json.Cursor.new(before.json).field("data")?.field("explanation")?
+        // Lamp IDs start at zero. Lantern 2 first lights at boundary 72.
+        assert step.field("boundary")?.as_u64()? == 72
+        assert step.field("decision")?.field("lamps")?.index(1)?.field("lit_this_step")?.as_bool()?
+        // Replace Right with Left on tick 71. This delays the light by two ticks.
+        std.sys.write_text("/turn.json", r#"{"version":1,"target":{"game":1,"build":1,"schema":2,"content":1},
+            "boundary":71,"change":{"Input":{"mask":1}}}"#)?
+        assert wake.studio(["edit", "/pond.fwrn", "/turn.json", "/turn.fwtrial"]).status == 0
+        let result = wake.studio(["compare", "/turn.fwtrial"])
+        let summary = std.json.Cursor.new(result.json).field("data")?.field("summary")?
+        assert summary.field("observed")?.field("fields")?.field("first")?.as_u64()? == 72
+        for tick in 71u64..=73 {
+            let reply = wake.studio(["explain", "/turn.fwtrial", "$tick", "trial"])
+            let after = std.json.Cursor.new(reply.json).field("data")?.field("explanation")?
+            let lamp = after.field("decision")?.field("lamps")?.index(1)?
+            assert after.field("boundary")?.as_u64()? == tick+1
+            assert lamp.field("lit_this_step")?.as_bool()? == (tick == 73)
+        }
+        assert wake.studio(["export", "/turn.fwtrial", "72", "/evidence"]).status == 0
+        assert std.sys.Fs.read("/evidence/original.fwrn")? == original
+        assert std.sys.Fs.read("/pond.fwrn")? == original
+    }
+}
+
+test "studio-crossing | Use wake studio to inspect a Crossing fall after removing jump grace" {
+    provide { std.sys.MemFs } {
+        assert wake.studio(["record", "crossing", "/harbour.fwrn"]).status == 0
+        let original = std.sys.Fs.read("/harbour.fwrn")?
+        // Courier 1, field 11 is the unsigned Jump grace setting.
+        std.sys.write_text("/grace.json", r#"{"version":1,"target":{"game":2,"build":1,"schema":2,"content":1},
+            "boundary":29,"change":{"Fields":{"rows":[
+                {"entity":{"birth_run":1,"serial":1},"field":11,"value":{"U32":{"0":0}}}
+            ]}}}"#)?
+        assert wake.studio(["edit", "/harbour.fwrn", "/grace.json", "/fall.fwtrial"]).status == 0
+        let a = wake.studio(["explain", "/fall.fwtrial", "29", "original"])
+        let b = wake.studio(["explain", "/fall.fwtrial", "29", "trial"])
+        assert a.json.contains("\"support\":\"grace\"") && b.json.contains("\"support\":\"unsupported\"")
+        let end = wake.studio(["inspect", "/fall.fwtrial", "39", "trial"])
+        let state = std.json.Cursor.new(end.json).field("data")?.field("state")?
+        assert state.field("summary")?.field("observed")?.field("unmatched_left")?.as_u64()? == 302
+        assert std.sys.Fs.read("/harbour.fwrn")? == original
+    }
+}

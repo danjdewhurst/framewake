@@ -1,0 +1,112 @@
+namespace wake
+
+@derive(std.Json)
+priv struct Envelope { version: u32, ok: bool, code: str, message: str, data: std.json.Value }
+
+priv fn refused(args: [str], code: str, status: u8 = 1) needs { std.sys.Fs } {
+    let result = studio(args)
+    let .Ok(reply) = try std.json.decode<Envelope>(result.json) else { assert false; return }
+    assert result.status == status && reply.version == 1 && !reply.ok
+    assert reply.code == code && !reply.message.is_empty() && reply.data is .Null
+}
+
+test "all Studio failures use the versioned reply and validate before writing" {
+    provide { std.sys.MemFs } {
+        refused([], "usage")
+        refused(["unknown"], "usage")
+        refused(["record", "other", "/new"], "game")
+        refused(["inspect", "/missing"], "read")
+        std.sys.write_text("/broken", "FWRN")?
+        refused(["export", "/broken", "0", "/new"], "incompatible")
+        assert studio(["record", "mote", "/take"]).status == 0
+        let original = std.sys.Fs.read("/take")?
+        refused(["inspect", "/take", "1.0"], "usage")
+        refused(["inspect", "/take", "1", "other"], "usage")
+        refused(["inspect", "/take", "0", "trial"], "no_trial")
+        refused(["compare", "/take"], "no_trial")
+        refused(["inspect", "/take", "18446744073709551615"], "boundary")
+        refused(["explain", "/take", "124"], "unplayed")
+        refused(["export", "/take", "125", "/new"], "boundary")
+        refused(["record", "crossing", "/take"], "create", 2)
+        assert std.sys.Fs.read("/take")? == original && !std.sys.Fs.exists("/new")?
+    }
+}
+
+test "Studio accepts short input streams and compares only the shared observations" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/zero", r#"{"version":1,"inputs":[]}"#)?
+        std.sys.write_text("/one", r#"{"version":1,"inputs":[2]}"#)?
+        assert studio(["record", "mote", "/a", "/zero"]).status == 0
+        assert studio(["record", "mote", "/b", "/one"]).status == 0
+        let result = studio(["compare", "/a", "/b"])
+        assert result.status == 0 && result.json.contains("\"common_through\":0")
+        assert result.json.contains("\"unmatched_right\":1") && result.json.contains("\"first_input\":null")
+        let frame = studio(["export", "/a", "0", "/out"])
+        assert frame.status == 0 && frame.json.contains("\"explanation\":null") && frame.json.contains("\"trial\":null")
+        assert std.sys.Fs.read("/out/original.fwrn")? == std.sys.Fs.read("/a")?
+        assert std.sys.Fs.read_text("/out/report.json")? == "${frame.json}\n"
+        assert !std.sys.Fs.exists("/out/trial.png")?
+        refused(["export", "/b", "0", "/out"], "create", 2)
+        assert std.sys.Fs.read_text("/out/report.json")? == "${frame.json}\n"
+        for text in [r#"{"version":2,"inputs":[]}"#, r#"{"version":1,"inputs":[1.5]}"#,
+                     r#"{"version":1,"inputs":[],"inputs":[1]}"#, r#"{"version":1,"inputs":[],"extra":0}"#] {
+            std.sys.write_text("/invalid", text)?
+            refused(["record", "crossing", "/new", "/invalid"], "request")
+        }
+        std.sys.write_text("/invalid", r#"{"version":1,"inputs":[8]}"#)?
+        refused(["record", "crossing", "/new", "/invalid"], "invalid")
+        assert !std.sys.Fs.exists("/new")?
+    }
+}
+
+test "Studio export preserves a staged trial mask only on its saved side and boundary" {
+    provide { std.sys.MemFs } {
+        let .Some(p) = projects.Project.new(1, 7) else { assert false; return }
+        let radius = inspection.Row { entity: p.selection().entity, field: 11, value: .I32(1) }
+        assert p.apply(workbench.Command { at: p.stamp(), action: .Stage { mask: 0 } }) is .None
+        assert p.apply(workbench.Command { at: p.stamp(), action: .Edit { rows: [radius] } }) is .None
+        let .Some(pair) = p.save_trial() else { assert false; return }
+        std.sys.Fs.write("/pair", pair)?
+        let inspected = studio(["inspect", "/pair"])
+        let state = std.json.Cursor.new(inspected.json).field("data")?.field("state")?
+        assert state.field("selection")?.field("pending")?.as_u64()? == 0
+        let result = studio(["export", "/pair", "18", "/here"])
+        let data = std.json.Cursor.new(result.json).field("data")?
+        let trial = data.field("trial")?
+        assert trial.field("state")?.raw()? == state.raw()?
+        assert data.field("selection")?.raw()? == state.field("selection")?.raw()?
+        assert trial.field("explanation")?.field("input")?.as_u64()? == 6
+        assert data.field("original")?.field("state")?.field("selection")?.field("pending")?.raw()? == b"null"
+        let other = studio(["export", "/pair", "19", "/next"])
+        let next = std.json.Cursor.new(other.json).field("data")?.field("trial")?.field("state")?
+        assert next.field("selection")?.field("pending")?.raw()? == b"null"
+        assert std.sys.Fs.read("/here/project.fwtrial")? == pair && std.sys.Fs.read("/pair")? == pair
+    }
+}
+
+test "Studio keeps the original, the saved trial and its bookmarks intact across failed batch edits" {
+    provide { std.sys.MemFs } {
+        assert studio(["record", "crossing", "/take"]).status == 0
+        let original = std.sys.Fs.read("/take")?
+        let patch = r#"{"version":1,"target":{"game":2,"build":1,"schema":2,"content":1},"boundary":29,"change":{"Fields":{"rows":[{"entity":{"birth_run":1,"serial":1},"field":11,"value":{"U32":{"0":0}}}]}}}"#
+        std.sys.write_text("/patch", patch)?
+        assert studio(["edit", "/take", "/patch", "/trial"]).status == 0
+        let pair = std.sys.Fs.read("/trial")?
+        refused(["edit", "/take", "/patch", "/take"], "create", 2)
+        refused(["edit", "/trial", "/patch", "/new"], "no_change")
+        std.sys.write_text("/patch", patch.replace("\"schema\":2", "\"schema\":1"))?
+        refused(["edit", "/trial", "/patch", "/new"], "incompatible")
+        std.sys.write_text("/patch", patch.replace("\"0\":0", "\"0\":121"))?
+        refused(["edit", "/trial", "/patch", "/new"], "rejected")
+        std.sys.write_text("/patch", patch.replace("\"0\":0", "\"0\":0,\"0\":1"))?
+        refused(["edit", "/trial", "/patch", "/new"], "request")
+        assert !std.sys.Fs.exists("/new")?
+        assert studio(["export", "/trial", "341", "/tail"]).status == 0
+        assert !std.sys.Fs.exists("/tail/trial.png")? && std.sys.Fs.exists("/tail/original.png")?
+        assert std.sys.Fs.read("/tail/project.fwtrial")? == pair && std.sys.Fs.read("/trial")? == pair
+        assert std.sys.Fs.read("/tail/original.fwrn")? == original && std.sys.Fs.read("/take")? == original
+        let comparison = studio(["compare", "/trial"])
+        assert comparison.status == 0 && comparison.json.contains("\"unmatched_left\":302")
+        assert studio(["compare", "/take", "/tail/trial.fwrn"]).json == comparison.json
+    }
+}

@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ["engine", "sound", "desktop", "draw", "assets", "starter/game", "starter/scene",
             "starter/play", "starter/headless", "windpost/game", "windpost/scene",
             "windpost/player", "windpost/headless",
-            "crossing", "player", "tools"]
+            "crossing", "player", "tools", "inspection", "recording", "studio/session",
+            "studio/projects", "minimal/game", "minimal/scene", "minimal/recording"]
 BLOCK = 3200
 
 

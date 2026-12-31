@@ -33,7 +33,8 @@ Use **Editor** or **Esc** to leave the project view.
 ## Try one edit at a time
 
 Choose **Discard** between experiments. Each edit replays from spawn.
-In **Trial**, the value to the left of an arrow belongs to **Original**.
+In the **Trial** inspector and the list of run differences, the value
+to the left of an arrow belongs to **Original**.
 Choose a difference to select its tick or boundary.
 
 | Project | Try this | First observed field change | Changed boundaries |
@@ -64,6 +65,55 @@ comparison counts all differing boundaries, including temporary changes.
 
 [After, compare the two runs on a phone](../docs/studio-projects-touch.png).
 
+## Explain a tick and export evidence
+
+Select the boundary **before** the step you want to check. In **Compare
+runs**, choose **Explain tick**. On a phone, tap **Compare** below the game
+first. Each column shows one recording. Within a column an arrow points
+from the value before the step to its result. The game uses the recorded
+buttons even if you have staged another input.
+
+- In **Mote**, try the input change at 71 above. Both spirits start at
+  X 166. Original moves right and lights Lantern 2 at boundary 72.
+  Its squared distance is 64 px², exactly the limit. Trial moves left.
+  Its squared distance is 144 px². Step to tick 73 and check the same row.
+  The lantern lights at boundary 74, two ticks later.
+- In **Crossing**, remove jump grace and select 29. Both runs play
+  **Right + Jump**. Original has two ticks of grace and jumps on the press.
+  Trial has no support. It buffers the press for three ticks.
+  At 39, Trial has no outgoing tick. Select **Original** to inspect its
+  next step. At 40 the trial observation is unknown.
+
+[After, Mote at tick 71 on desktop](../docs/studio-explain-mote-desktop-after.png) ·
+[After, Crossing at tick 29 on a phone](../docs/studio-explain-crossing-phone-after.png)
+
+**Export evidence** pauses playback and downloads a version 1 JSON report.
+It includes the actual selection, both available observations, the
+recorded decisions and the comparison. A pixel count compares the two
+frames at the selected boundary, before the explained step. A missing
+frame leaves the count unknown. Export still works at the final boundary.
+Neither operation changes the selection, staged input or undo history.
+
+Keep the recording to replay the report. Use **Save trial** for both runs
+and their bookmarks. With only Original, download its `.fwrn` under
+**Recordings**. In a terminal with [`wake`](../docs/authoring.md#investigate-a-studio-game-project)
+on the path, use the downloaded filename and a new directory. For the
+Mote trial above, run these commands from the download directory.
+If the browser added a number, replace `mote.fwtrial` with the actual
+filename in quotes, for example `'mote (1).fwtrial'`.
+
+```sh
+wake studio inspect mote.fwtrial
+wake studio explain mote.fwtrial 71 trial
+wake studio compare mote.fwtrial
+wake studio export mote.fwtrial 71 pond-evidence
+```
+
+The directory contains the recordings, JSON report, available frames and
+a difference mask when both frames exist. The browser downloads just the
+report for **Export evidence**. Open a recording or pair in Studio to
+continue the investigation.
+
 ## Keep or discard a trial
 
 - Toggling an input stages a replacement for the selected tick. **Clear**
@@ -92,6 +142,11 @@ editor still opens Crossing JSON and retains live play, sound and clip
 editing. The [Pond recording example](../docs/game-runs.md) uses a
 different schema with a random stream and pulse births and removals.
 Use its reader for those files. Both examples use the same FWRN envelope.
+
+Use [`wake studio` from a terminal](../docs/authoring.md#investigate-a-studio-game-project)
+to record either project, inspect a saved selection, explain a tick,
+edit a trial, compare both runs or export recordings, JSON and images.
+Open the new trial in **Game projects** to continue editing.
 
 ## Add a game
 
@@ -137,6 +192,11 @@ simulation or editing rules.
    temporary difference and a restored future. See the
    [native reference tests](projects/reference_tests.blood) and
    [packaged module tests](projects_test.mjs).
+6. For tick explanations, implement [`workbench.Trace`](session/report.blood).
+   Use the production diagnostic step with the recorded input. Check its
+   result against the next pose before returning the decision as JSON.
+   Add the game to `Project.explain` and `Project.evidence` in the registry.
+   Add labels for its decision in [the inspector](project_inspector.mjs).
 
 ### Use the same operations without a browser
 
@@ -156,12 +216,18 @@ fn missed_jump() -> Option<Vec<u8>> {
 ```
 
 Use `Project.open(bytes, instance)` to read a standalone recording or a
-pair. `describe()` returns the stable scene declaration. `report()` gives
-the selection, current stamp, rows, events, bounds, pending and recorded
-buttons, undo state and comparison as JSON. `comparison()` returns typed
-results. `recording(false)` and `recording(true)` return original and trial
-bytes. A [session](session/session.blood) also exposes `run(trial)` for
-direct access to the shared evidence.
+pair. Pass `.Some(masks)` as a third argument to `Project.new` to record a
+custom input stream from spawn. `describe()` returns the stable scene
+declaration. `report()` gives the selection, current stamp, rows, events,
+bounds, pending and recorded buttons, undo state and comparison as JSON.
+`comparison()` returns typed
+results. `compare_originals(other)` checks two standalone recordings.
+`explain()` reports the recorded transition from the selected boundary,
+including the game's decision. `evidence(at)` reads both takes without
+seeking and returns the report data, available frames and difference mask.
+`recording(false)` and `recording(true)`
+return original and trial bytes. A [session](session/session.blood) also
+exposes `run(trial)` for direct access to the shared evidence.
 
 Submit a typed `Command` or use `workbench.Command.decode(text)` for the
 same request from a tool. An accepted command consumes its stamp, including
@@ -174,8 +240,11 @@ observation the edit was based on.
 
 The [Wasm wrapper](project_engine.mjs) exposes the same operations in
 JavaScript. `createProjects(bytes)` returns `games` and `open(idOrBytes)`.
-A handle provides `scene`, `state`, `query()`, `send(action, at)`, `recording(trial)`,
-`save()`, `paint(rgba)` and `close()`. Use `query()` for a fresh report from Blood.
+A handle provides `scene`, `state`, `query()`, `explain()`, `evidence()`,
+`send(action, at)`, `recording(trial)`, `save()`, `paint(rgba)` and `close()`.
+Use `query()` for a fresh report from Blood. `explain()` returns null at
+the end of a take. `evidence()` returns the JSON report's `data` at the
+current boundary. Use the active `state.at` for commands.
 The wrapper checks exact integer representation. Release closed handles. A fresh session has a distinct
 stamp even when its recording bytes match another session.
 

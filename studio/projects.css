@@ -81,6 +81,41 @@ html:has(#projectDesk[open]) { overflow: hidden }
 #projectDesk #deskEvent { margin-top: 8px; color: var(--soft) }
 #projectDesk #deskEvent[data-hit=true] { color: var(--mint) }
 #deskRange { text-align: right; font-size: 11.5px }
+#deskCompare .sectionTitle { flex-wrap: wrap }
+#deskActions { flex: 1 0 auto; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 100% }
+#deskActions button { font-size: 12px; gap: 5px; padding-inline: 9px }
+#deskActions svg { width: 15px; height: 15px }
+#deskExplain[aria-expanded=true] svg { transform: rotate(180deg) }
+#deskExplain:disabled svg { display: none }
+#deskExport { color: var(--mint); background: #203739; border-color: #345453 }
+#deskExplanation { container-type: inline-size; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--edge) }
+#deskExplanation table {
+    table-layout: fixed; border-collapse: collapse; width: 100%; margin: 8px 0;
+    font-size: 12px; font-variant-numeric: tabular-nums; text-align: left;
+}
+#deskExplanation caption { padding: 4px 0 9px; color: var(--ink); text-align: left; font-size: 13px; font-weight: 650 }
+#deskExplanation th, #deskExplanation td {
+    border-top: 1px solid var(--line); vertical-align: top; padding: 6px 7px; overflow-wrap: anywhere;
+}
+#deskExplanation th { font-weight: 550 }
+#deskExplanation th:first-child { width: 30% }
+#deskExplanation thead th, #deskExplanation [colspan] { background: var(--well); color: var(--ink) }
+#deskExplanation .different td:first-of-type { color: var(--accent) }
+#deskExplanation .different td:last-of-type { color: var(--mint) }
+#projectDesk #deskExplanation p { color: var(--soft); margin-top: 5px }
+#deskExplanation code { display: block; margin-top: 4px; color: var(--ink); font: 12px/1.5 var(--mono); overflow-wrap: anywhere }
+/* Beside the landscape monitor, share the whole row between the two
+   values. Keep the column labels in view while scrolling the decisions. */
+@container (max-width: 250px) {
+    #deskExplanation table, #deskExplanation caption, #deskExplanation thead, #deskExplanation tbody { display: block }
+    #deskExplanation thead { position: sticky; top: 0 }
+    #deskExplanation tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+    #deskExplanation th:first-child, #deskExplanation [colspan], #deskExplanation tr > :nth-child(2):last-child {
+        width: auto; grid-column: 1 / -1;
+    }
+    #deskExplanation tbody th { color: var(--ink) }
+    #deskExplanation td:not([colspan]) { border: 0; padding-top: 0 }
+}
 #deskDiff { display: grid; gap: 5px }
 #deskDiff .event { min-height: 36px; white-space: normal }
 #deskDiff .event span { align-items: baseline }
@@ -189,7 +224,9 @@ html:has(#projectDesk[open]) { overflow: hidden }
     #deskRun { font-size: 12px; padding-inline: 8px }
     #deskRun svg { display: none }
     #deskWatch { padding-inline: 5px; font-size: 12px }
-    #deskCompare .sectionTitle { flex-wrap: wrap }
+    #deskActions { flex-basis: 100% }
+    #deskActions button { flex: 1 1 auto; padding-inline: 5px }
+    #deskExplanation th, #deskExplanation td { padding: 6px 4px }
     #deskNodes button { padding: 0 9px; gap: 8px }
     #deskNodes button::before { width: 6px; height: 6px }
     #deskMonitor .segment button { height: 32px; padding-inline: 10px }
@@ -220,7 +257,7 @@ html:has(#projectDesk[open]) { overflow: hidden }
     #deskScreen { max-width: min(100%, calc((100dvh - 175px)*16 / 9)); margin-inline: auto }
     #deskJump { display: flex }
     #deskPause, #deskTree, #deskInspector, #deskInput, #deskCompare, #deskFiles { grid-area: auto / 2; padding: 10px }
-    #deskPause > .bar, #deskCompare .sectionTitle { flex-wrap: wrap }
+    #deskPause > .bar { flex-wrap: wrap }
     #deskPause label { flex-basis: 100% }
     #deskPause > .bar { gap: 6px }
     #deskTransport { flex-wrap: wrap; margin-top: 3px; row-gap: 0 }
@@ -231,5 +268,7 @@ html:has(#projectDesk[open]) { overflow: hidden }
     #deskScrub { order: -1; flex: 0 0 100%; margin: 0; height: 26px }
     #deskRun { font-size: 12px; padding-inline: 6px }
     #deskFiles small { display: none }
+    #deskActions button { flex: 1 1 auto }
+    #deskExplanation th, #deskExplanation td { padding: 5px 3px }
     #deskJump button { font-size: 11px }
 }

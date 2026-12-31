@@ -2,6 +2,7 @@ namespace wake
 
 priv fn help() -> str {
     r#"Usage
+  wake studio help                  List offline game project operations as versioned JSON
   wake demo                         Write the harbour scene as JSON
   wake inspect SCENE [BOUNDARY]     Report the run and selected position as JSON
   wake observe SCENE [BOUNDARY]     Report controls, goal, entities and rules as JSON
@@ -214,7 +215,13 @@ priv fn command(args: [str]) -> Output needs { std.sys.Fs } fails { Problem } {
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let output = try { command(std.os.args())? } catch {
+    let args = std.os.args()
+    if !args.is_empty() && args[0] == "studio" {
+        let reply = studio(args[1..])
+        std.sys.Stdio.write_out("${reply.json}\n") ?? return 2
+        return reply.status
+    }
+    let output = try { command(args)? } catch {
         Problem { message } => { std.sys.Stdio.eprintln("wake: $message"); return 1 }
     }
     let written = try write(output)

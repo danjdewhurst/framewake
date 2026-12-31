@@ -106,6 +106,102 @@ function projectInspector(send, pause) {
     return update
 }
 
+function projectButtons(scene, mask) {
+    return scene.buttons.filter((name, i) => mask & (1 << i)).join(" + ") || "None"
+}
+
+function projectEvents(scene, subjects, events) {
+    return events.map(({Event: {kind, entity, value}}) => {
+        const who = entity ? " · " + subjects.get(entityKey(entity)).name : ""
+        return scene.events[kind-1] + who + (value === 1 ? "" : " (" + value + ")")
+    }).join(", ") || "None"
+}
+
+// Each column describes one played transition. Leave unplayed steps out
+// of the table, including the final boundary of a shorter recording.
+function projectExplanation({scene, boundary, selection, original, trial, changed_pixels}, subjects) {
+    const box = document.createDocumentFragment(), table = make("table")
+    const current = selection.trial ? trial : original
+    const side = selection.trial ? "Trial" : "Original"
+    const columns = []
+    const heading = table.createTHead().insertRow()
+    function label(line, text, scope) {
+        const header = make("th", text)
+        header.scope = scope
+        line.append(header)
+    }
+    table.createCaption().textContent = "Tick " + boundary + " → Boundary " + current.explanation.boundary +
+        " · " + side + " selected"
+    label(heading, "Recorded step", "col")
+    for (const [name, take] of [["Original", original], ["Trial", trial]]) {
+        if (name === "Trial" && !current.state.summary) continue
+        if (!take) box.append(make("p", name + " did not reach boundary " + boundary + ". Its result is unknown."))
+        else if (!take.explanation) box.append(make("p", name + " ended at boundary " + boundary + ". No outgoing tick."))
+        else {
+            label(heading, name, "col")
+            columns.push(take)
+        }
+    }
+    if (selection.pending !== null)
+        box.append(make("p", "Staged input (" + projectButtons(scene, selection.pending) + ") is excluded."))
+    const body = table.createTBody()
+    function row(name, describe) {
+        const line = body.insertRow()
+        label(line, name, "row")
+        const values = columns.map(({explanation: step, state}) => describe(step.decision, step, state))
+        if (values.length === 2 && values[0] !== values[1]) line.className = "different"
+        for (const value of values) line.insertCell().textContent = value
+    }
+    const vector = v => "(" + v.x + ", " + v.y + ") px"
+    row("Played input", (_, step) => projectButtons(scene, step.input))
+    const decision = current.explanation.decision
+    if (decision.lamps) {
+        const unit = body.insertRow().insertCell()
+        unit.colSpan = columns.length + 1
+        unit.textContent = "Lighting · squared distance / squared limit (px²)"
+        for (const {id} of decision.lamps) {
+            row("Lantern " + (id+1), d => {
+                const lamp = d.lamps.find(item => item.id === id)
+                return lamp.distance_squared + " / " + lamp.threshold_squared +
+                    (lamp.lit_this_step ? " · Lit now" : " · Unchanged")
+            })
+        }
+        row("Requested motion", d => vector(d.requested))
+        row("After bounds", d => vector(d.clamped))
+    } else if (decision.support) {
+        row("Jump support", d => ({ground: "Ground", grace: "Grace", unsupported: "Unsupported"})[d.support])
+        row("Jump", d => ({press: "On press", buffer: "From buffer", none: "No jump"})[d.jump])
+        row("Grace (ticks)", d => d.before.grace + " → " + d.after.grace)
+        row("Buffer (ticks)", d => d.before.buffer + " → " + d.after.buffer)
+        row("Requested motion", d => vector(d.requested))
+        row("Resolved motion", d => vector(d.resolved))
+    }
+    row("Events", (_, step) => projectEvents(scene, subjects, step.events))
+    row("Result", (_, step) => step.status)
+    // Align by field identity even when only one take changed that field.
+    const changes = new Map()
+    for (const {explanation} of columns) {
+        for (const {before} of explanation.changes)
+            changes.set(entityKey(before.entity) + "." + before.field, before)
+    }
+    for (const {entity, field} of changes.values()) {
+        const item = subjects.get(entityKey(entity)), spec = item.fields.find(f => f.id === field)
+        row(item.name + " · " + spec.name, (_, step, state) => {
+            const change = step.changes.find(c => entityKey(c.before.entity) === entityKey(entity) && c.before.field === field)
+            const value = valueLabel(projectRow(state.rows, entity, field).value)
+            return value + (change ? " → " + valueLabel(change.after) : "") + (spec.unit ? " " + spec.unit : "")
+        })
+    }
+    box.append(table)
+    if (changed_pixels !== null)
+        box.append(make("p", "Boundary " + boundary + " · " + changed_pixels + " differing pixels before the step."))
+    const save = current.state.summary ? "Choose Save trial." : "Download Original under Recordings."
+    box.append(make("p", save + " In the download folder, replace SAVED_FILE with the actual download name, " +
+        "including any added number. Choose a new directory for NEW_DIR."),
+        make("code", "wake studio export 'SAVED_FILE' " + boundary + " NEW_DIR"))
+    return box
+}
+
 function projectComparison(state, scene, subjects, go) {
     const {summary} = state, box = el("deskDiff"), coverage = el("deskCoverage")
     box.replaceChildren()
@@ -146,14 +242,11 @@ function projectComparison(state, scene, subjects, go) {
         box.append(note)
     }
     if (first_events) {
-        const describe = events => events.map(({Event: {kind, entity, value}}) => {
-            const who = entity ? " · " + subjects.get(entityKey(entity)).name : ""
-            return scene.events[kind-1] + who + (value === 1 ? "" : " (" + value + ")")
-        }).join(", ") || "None"
+        const describe = events => projectEvents(scene, subjects, events)
         button("First event change", [describe(first_events.before), describe(first_events.after)], facts.first, "Boundary")
     }
     if (first_input) {
-        const describe = mask => scene.buttons.filter((name, i) => mask & (1 << i)).join(" + ") || "None"
+        const describe = mask => projectButtons(scene, mask)
         const {tick, before, after} = first_input
         if (inputs.changed) button("First input change", [describe(before), describe(after)], tick, "Tick")
         else box.append(make("div", "Input edited at tick " + tick + ", beyond the shared recording."))

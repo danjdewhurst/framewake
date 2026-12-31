@@ -18,7 +18,7 @@ def invoke(*args, cwd=root, code="ok"):
     assert result["ok"] is (code == "ok") and p.returncode == int(code != "ok")
     assert not p.stdout.strip().count(b"\n")
     if not result["ok"]:
-        assert result["message"] and not result["symbols"] and not result["recipes"]
+        assert result["message"] and not result["symbols"] and not result["recipes"] and not result["operations"]
     return result
 
 
@@ -42,8 +42,8 @@ assert clock in invoke("search", "schedule whole ticks")["symbols"]
 # Keep CRLF where the checked-out recipe uses it, just like the Blood reader.
 examples = (root/"author/examples.blood").read_bytes().decode("utf-8")
 blocks = re.findall(r'^test ".+?^}', examples, flags=re.M | re.S)
-assert len(blocks) == len(all_rows["recipes"]) == 4
-for key in ("clock", "branch", "draw", "handles"):
+assert len(blocks) == len(all_rows["recipes"]) == 6
+for key in ("clock", "branch", "draw", "handles", "studio-mote", "studio-crossing"):
     (block,) = [b for b in blocks if b.startswith(f'test "{key} | ')]
     result = invoke("recipe", key)
     assert not result["symbols"] and len(result["recipes"]) == 1
@@ -51,6 +51,18 @@ for key in ("clock", "branch", "draw", "handles"):
     assert entry["id"] == key and entry["source"] == block
     assert block.startswith(f'test "{key} | {entry["title"]}" {{')
     assert entry in all_rows["recipes"] and entry in invoke("search", entry["title"])["recipes"]
+
+operations = all_rows["operations"]
+assert [op["name"] for op in operations] == [
+    f"wake studio {op}" for op in ("record", "inspect", "explain", "edit", "compare", "export")
+]
+studio = invoke("search", "WAKE STUDIO")
+assert studio["operations"] == operations
+assert {entry["id"] for entry in studio["recipes"]} == {"studio-mote", "studio-crossing"}
+for op in operations:
+    assert op["usage"] and op["description"]
+    assert invoke("show", op["name"])["operations"] == [op]
+    assert op in invoke("search", op["description"])["operations"]
 
 invoke("show", code="usage")
 invoke("show", "framewake.Nonexistent", code="not_found")
@@ -71,4 +83,5 @@ with tempfile.TemporaryDirectory() as work:
     assert "\r\n" in block and block in crlf
     source.write_text(examples + " " * 65536)
     invoke("recipe", "clock", cwd=work, code="recipes")
-print(f"Verified {len(rows)} public symbols, {len(blocks)} tested recipes and error replies.")
+print(f"Verified {len(rows)} public symbols, {len(operations)} Studio operations, "
+      f"{len(blocks)} tested recipes and error replies.")

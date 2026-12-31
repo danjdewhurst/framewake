@@ -76,6 +76,11 @@ python3 -E motion/web/play_test.py target/downloads/motion.html \
 See the [Linux quick start](linux.md) for the games and sample files.
 The builder creates no tag and publishes nothing.
 
+The verifier runs the [Studio investigation checks](../tools/studio_test.mjs)
+with the packaged `wake` and the projects module embedded in the matching
+`framewake.html`. It compares Mote and Crossing recordings, explanations,
+edits, rejected requests and exported frames offline.
+
 The Linux archive includes `motion` and its sample `fall.fwmr`. The builder
 runs `./motion --record fall.fwmr` in the package directory. It embeds that
 same recording in `motion.html` before creating the archive. Follow

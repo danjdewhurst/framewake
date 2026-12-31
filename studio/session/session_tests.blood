@@ -58,6 +58,20 @@ test "a one-tick change is retained even after rejoining and a rejected request 
     assert s.selection().boundary == 2 && s.selection().pending == .Some(1)
 }
 
+test "independent takes compare only shared authored inputs and retain an unknown tail" {
+    let .Some(a) = start([0, 1, 1]) else { assert false; return }
+    let .Some(b) = start([0]) else { assert false; return }
+    let .Some(result) = a.compare_originals(b) else { assert false; return }
+    assert result.original_inputs == 3 && result.trial_inputs == 1
+    assert result.changed_inputs == 0 && result.first_input is .None
+    assert result.observed.common_through == 1 && result.observed.unmatched_left == 2
+    assert result.observed.fields.same == 2 && result.observed.fields.unknown == 2
+    assert result.observed.inputs.same == 1 && result.observed.inputs.unknown == 2
+    assert compare(a.original, b.original) is .None
+    assert act(mut b, .Stage { mask: 1 }) && act(mut b, .ApplyInput)
+    assert a.compare_originals(b) is .None && b.compare_originals(a) is .None
+}
+
 test "the discard point outlives 32 edits and unknown handles or oversized inputs cannot open" {
     assert start([2]) is .None
     let inputs: Vec<u8> = Vec.with_capacity(MAX_TICKS+1)

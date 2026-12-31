@@ -1,6 +1,6 @@
 namespace author
 
-priv const USAGE: str = "Usage: blood run author -- [--json] search [QUERY] | show QUALIFIED_NAME | recipe clock|branch|draw|handles"
+priv const USAGE: str = "Usage: blood run author -- [--json] search [QUERY] | show NAME | recipe clock|branch|draw|handles|studio-mote|studio-crossing"
 
 @derive(std.Json)
 priv struct Reply {
@@ -9,6 +9,7 @@ priv struct Reply {
     code: str = "ok"
     message: str = ""
     symbols: Vec<Symbol> = []
+    operations: Vec<wake.StudioOperation> = []
     recipes: Vec<Recipe> = []
 }
 
@@ -33,13 +34,21 @@ priv fn select(command: str, query: str, symbols: [Symbol], recipes: [Recipe]) -
             }
         }
     }
+    if command != "recipe" {
+        for op in wake.studio_operations() {
+            if op.name == query || (command == "search" && (key.is_empty() || op.name.contains(key) ||
+                std.text.ascii_lower_str(op.usage).contains(key) || std.text.ascii_lower_str(op.description).contains(key))) {
+                reply.operations.push(op.clone())
+            }
+        }
+    }
     for recipe in recipes {
         if recipe.id == query || (command == "search" && (key.is_empty() || recipe.id.contains(key) ||
             std.text.ascii_lower_str(recipe.source).contains(key))) {
             reply.recipes.push(recipe.clone())
         }
     }
-    if reply.symbols.is_empty() && reply.recipes.is_empty() {
+    if reply.symbols.is_empty() && reply.operations.is_empty() && reply.recipes.is_empty() {
         return error_reply("not_found", "No match for '$query'.")
     }
     reply
@@ -71,6 +80,10 @@ priv fn human(reply: Reply, detail: bool) -> str {
             lines.push(row.sig.clone())
             if !row.doc.is_empty() { lines.push(row.doc.clone()) }
         }
+    }
+    for op in reply.operations {
+        lines.push("${op.name} ${op.usage}")
+        if detail { lines.push(op.description.clone()) }
     }
     for recipe in reply.recipes {
         lines.push("recipe ${recipe.id}  ${recipe.title}")

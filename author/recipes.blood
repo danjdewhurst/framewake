@@ -6,7 +6,7 @@ priv struct Recipe { id: str, title: str, source: str }
 // Each example is a top-level test with its closing brace in column one.
 // Keep the original bytes, including indentation, comments and line endings.
 priv fn parse_recipes(text: str) -> Option<Vec<Recipe>> {
-    let ids: Vec<str> = ["clock", "branch", "draw", "handles"]
+    let ids: Vec<str> = ["clock", "branch", "draw", "handles", "studio-mote", "studio-crossing"]
     let parts = text.split("\ntest ")
     if parts.len() != ids.len() + 1 || parts[0].trim() != "namespace author" { return .None }
     let recipes = Vec.new<Recipe>()

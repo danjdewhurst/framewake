@@ -33,7 +33,10 @@ pub fn Session.describe<G>(s: Session<G>) -> str { std.json.encode(s.scene()) }
 /// Host-independent projection for the browser and command-line consumers.
 /// A null counterpart is unknown, including on an unmatched tail.
 pub fn Session.report<G: Game>(s: Session<G>) -> Option<str> {
-    let selected = s.selection()
+    s.describe_selection(s.selected)
+}
+
+priv fn Session.describe_selection<G: Game>(s: Session<G>, selected: Selection) -> Option<str> {
     let at = selected.boundary
     let take = s.take(selected.trial)
     let bounds: Vec<Target> = []
@@ -54,11 +57,104 @@ pub fn Session.report<G: Game>(s: Session<G>) -> Option<str> {
     let status = ""
     Game.status(take.game, at, mut status)
     .Some(std.json.encode(View {
-        at: s.stamp(), selection: selected, end: take.run.end(), status: move status
+        at: s.layout.all.stamp(at, s.revision), selection: selected, end: take.run.end(), status: move status
         input, inputs: take.source.inputs.len(), rows: rows(take, at)?, events: move events
         other: move other, bounds: move bounds, hit: hits(take.run, selected.stop, at)
         undo: !s.past.is_empty(), redo: !s.future.is_empty(), summary: s.summary.clone()
     }))
+}
+
+@derive(std.Json)
+priv struct Explanation {
+    tick: u64
+    input: u8
+    boundary: u64
+    changes: Vec<Difference>
+    events: Vec<recording.Fact>
+    status: str
+    decision: std.json.Value
+}
+
+/// Optional game diagnostics. Return JSON only for a production step that
+/// reproduces the next recorded pose under the active rules and level.
+pub trait Trace {
+    fn decision(game: Self, tick: u64, input: u8) -> Option<str> from {}
+}
+
+/// A staged mask has not yet produced a transition. Use the played mask.
+pub fn Session.explain<G: Game + Trace>(s: Session<G>) -> Option<str> {
+    explain_tick(s.take(s.selected.trial), s.selected.boundary)
+}
+
+priv fn explain_tick<G: Game + Trace>(take: Take<G>, tick: u64) -> Option<str> {
+    if tick >= take.run.end() { return .None }
+    let before = take.run.at(tick)?.observed
+    let after = take.run.at(tick+1)?
+    let input = after.inputs[0]
+    let text = Trace.decision(take.game, tick, input)?
+    let .Ok(decision) = try std.json.Value.parse(text) else { return .None }
+    let changes: Vec<Difference> = []
+    for row in before.fields {
+        let value = lookup(after.observed.fields, row.entity, row.field)?
+        if value != row.value { changes.push(Difference { before: row, after: value }) }
+    }
+    let status = ""
+    Game.status(take.game, tick+1, mut status)
+    .Some(std.json.encode(Explanation {
+        tick, input, boundary: tick+1, changes: move changes, events: after.observed.facts.to_vec()
+        status: move status, decision: move decision
+    }))
+}
+
+/// An absent side has no pixels. A difference mask only exists when both
+/// cameras observed this boundary. The host chooses how to save each image.
+pub struct Evidence {
+    pub json: str
+    pub original: Vec<u32>
+    pub trial: Vec<u32>
+    pub difference: Vec<u32>
+}
+
+priv struct Capture { json: str = "null", pixels: Vec<u32> = [] }
+
+priv fn Session.capture<G: Game + Trace>(s: Session<G>, at: u64, trial: bool) -> Option<Capture> {
+    let .Some(run) = s.run(trial) else { return .Some(Capture {}) }
+    if at > run.end() { return .Some(Capture {}) }
+    // Project each side independently. A staged input belongs only to the
+    // exact selection that staged it. Viewing the other side would clear it.
+    let selected = s.selected
+    if selected.trial != trial || selected.boundary != at { selected.pending = .None }
+    selected.trial = trial
+    selected.boundary = at
+    let state = s.describe_selection(selected)?
+    let take = s.take(trial)
+    let step = if at < run.end() { explain_tick(take, at)? } else { "null" }
+    let pixels = Vec.filled<u32>(s.scene().width.to_u64()*s.scene().height.to_u64(), 0)
+    if !Game.paint(take.game, at, mut pixels) { return .None }
+    .Some(Capture { json: "{\"state\":$state,\"explanation\":$step}", pixels: move pixels })
+}
+
+/// Read both takes at one boundary without seeking, changing the stamp or
+/// spending undo history. The source selection can differ from that boundary.
+pub fn Session.evidence<G: Game + Trace>(s: Session<G>, at: u64) -> Option<Evidence> {
+    let a = s.capture(at, false)?
+    let b = s.capture(at, true)?
+    if a.pixels.is_empty() && b.pixels.is_empty() { return .None }
+    let mask: Vec<u32> = []
+    let changed: Option<u64> = .None
+    if !a.pixels.is_empty() && !b.pixels.is_empty() {
+        let count = 0u64
+        mask = Vec.with_capacity(a.pixels.len())
+        for i in 0u64..a.pixels.len() {
+            let same = a.pixels[i] == b.pixels[i]
+            if !same { count += 1 }
+            mask.push(if same { 0xff000000 } else { 0xffffffff })
+        }
+        changed = .Some(count)
+    }
+    let json = "{\"scene\":${s.describe()},\"boundary\":$at,\"selection\":${std.json.encode(s.selected)}"
+    json.push(",\"original\":${a.json},\"trial\":${b.json},\"changed_pixels\":${std.json.encode(changed)}}")
+    .Some(Evidence { json: move json, original: move a.pixels, trial: move b.pixels, difference: move mask })
 }
 
 priv fn members(text: str) -> u64 {
@@ -68,11 +164,13 @@ priv fn members(text: str) -> u64 {
     count
 }
 
-/// Commands contain only tags, numbers and flags. Reject extra members that
-/// the typed decoder would otherwise silently drop, including duplicate keys.
-pub fn Command.decode(text: str) -> Option<Command> {
+/// For requests containing only tags, numbers and flags. Reject extra members
+/// that the typed decoder would otherwise silently drop, including duplicates.
+pub fn decode_request<T: std.Json>(text: str) -> Option<T> {
     if text.len() > inspection.MAX_BYTES { return .None }
-    let .Ok(c) = try std.json.decode<Command>(text) else { return .None }
+    let .Ok(c) = try std.json.decode<T>(text) else { return .None }
     if members(text) != members(std.json.encode(c)) { return .None }
     .Some(move c)
 }
+
+pub fn Command.decode(text: str) -> Option<Command> { decode_request<Command>(text) }

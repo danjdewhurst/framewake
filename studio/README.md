@@ -59,7 +59,8 @@ blood test studio/session studio/projects --engine native
 blood build demo.main --release -o target/mote
 BLOOD_WASM_LD="$(command -v wasm-ld)" blood build inspector --target wasm32-unknown-unknown --emit cdylib --release -o target/inspector.wasm
 node studio/projects_test.mjs target/wake target/mote target/inspector.wasm
-python3 studio/projects_test.py
+node tools/studio_test.mjs target/wake
+python3 studio/projects_test.py --wake target/wake
 python3 studio/player_test.py
 python3 studio/editor_test.py
 # Also round-trip an offline report through a live trial and native frame comparison.
@@ -95,10 +96,29 @@ boundary. Pass an optional output directory to
 [the game interface](PROJECTS.md#add-a-game) to add a project or run the
 same operations in a headless tool.
 
-| Where to find Game projects | Before | After |
+The [`wake studio` check](../tools/studio_test.mjs) runs the native tool
+without an environment and loads the projects module embedded in
+`target/framewake.html`. It checks every demo boundary and tick explanation,
+compares input, rule and level trials, verifies exported pixels and rejects
+bad edits and incompatible content. It checks that a shorter run leaves
+the unmatched tail unknown and that existing files and links survive.
+With `--wake`, the Chrome test changes inputs, rules and levels in both
+games through the command line and the form. It compares downloaded
+evidence with native reports, including a staged input, the last played
+boundary and the unpaired tail. It checks recording bytes separately
+from entity bookmarks. It also checks read-only views, late file reads,
+rejected edits and incompatible content. The keyboard and touch checks
+exercise the explanation table and access to the replay command.
+
+| Studio view | Before | After |
 | --- | --- | --- |
 | Desktop toolbar | [Before](../docs/studio-projects-editor-before.png) | [After](../docs/studio-projects-editor-after.png) |
 | Phone project menu | [Before](../docs/studio-projects-menu-before.png) | [After](../docs/studio-projects-menu-after.png) |
+| Mote, desktop at tick 71 | [Before](../docs/studio-evidence-mote-desktop-before.png) | [After](../docs/studio-evidence-mote-desktop-after.png) |
+| Crossing, phone at tick 29 | [Before](../docs/studio-evidence-crossing-phone-before.png) | [After](../docs/studio-evidence-crossing-phone-after.png) |
+
+See the [expanded explanations](PROJECTS.md#explain-a-tick-and-export-evidence)
+for the same synthetic trials.
 
 ## Boundaries
 

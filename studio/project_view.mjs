@@ -1,6 +1,7 @@
 function setupGameProjects(player, beginOpen) {
     const desk = el("projectDesk"), picker = el("deskGames"), watch = el("deskWatch")
     const frame = el("deskFrame")
+    const explain = el("deskExplain"), explanation = el("deskExplanation")
     const sessions = new Map(), subjects = new Map(), nodes = new Map()
     const inspector = projectInspector(send, pause)
     const loop = createFrameLoop(animate, pause)
@@ -42,6 +43,8 @@ function setupGameProjects(player, beginOpen) {
         const {state} = project
         if (!state.end) return
         if (state.at.boundary === state.end) seek(0)
+        beginOpen()
+        showExplanation(false)
         playing = true
         playButton()
         loop.start()
@@ -51,6 +54,8 @@ function setupGameProjects(player, beginOpen) {
         try {
             const kind = typeof action === "string" ? action : Object.keys(action)[0]
             const state = project.send(action)
+            // A delayed file read must not replace a newer selection or edit.
+            beginOpen()
             el("deskNotice").hidden = true
             if (kind !== "Stage" && kind !== "Clear" && kind !== "Watch") engine.resetClock()
             refresh(["Undo", "Redo", "Discard", "Edit", "ApplyInput", "View"].includes(kind))
@@ -156,6 +161,42 @@ function setupGameProjects(player, beginOpen) {
             "Pause on an event or when a field changes." : "Playback pauses at the next match.")
         if (event.textContent !== note) event.textContent = note
     }
+    function stem() {
+        return project.scene.game.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+    }
+    function showExplanation(open) {
+        const {state} = project
+        explain.disabled = state.input === null
+        open &&= !explain.disabled
+        if (open) {
+            try {
+                explanation.replaceChildren(projectExplanation(project.evidence(), subjects))
+            } catch (error) { open = false; failed(error) }
+        }
+        if (!open && !explanation.hidden) explanation.replaceChildren()
+        explain.querySelector("span").textContent = explain.disabled ? "No outgoing tick" :
+            (open ? "Hide tick " : "Explain tick ") + state.selection.boundary
+        explain.setAttribute("aria-expanded", String(open))
+        explanation.hidden = !open
+    }
+    on("deskExplain", () => {
+        pause()
+        beginOpen()
+        el("deskNotice").hidden = true
+        showExplanation(explanation.hidden)
+        if (!explanation.hidden) el("deskCompare").scrollIntoView({block: "start"})
+    })
+    on("deskExport", () => {
+        pause()
+        beginOpen()
+        try {
+            const data = project.evidence()
+            const report = {version: 1, ok: true, code: "ok", message: "", data}
+            download(JSON.stringify(report) + "\n", "application/json", stem() + "-evidence-" + data.boundary + ".json")
+            tell("Evidence download started. " + (project.state.summary ?
+                "Choose Save trial for replay." : "Download Original for replay."))
+        } catch (error) { failed(error) }
+    })
     function paint(state, key) {
         project.paint(image.data)
         context.putImageData(image, 0, 0)
@@ -195,6 +236,7 @@ function setupGameProjects(player, beginOpen) {
         inspector(subjects.get(key), state, scene, rebuild)
         showInput(state)
         showStop(state)
+        showExplanation(!explanation.hidden)
         if (rebuild) {
             projectComparison(state, scene, subjects, go)
             el("deskJump").lastElementChild.dataset.trial = Boolean(state.summary)
@@ -210,6 +252,8 @@ function setupGameProjects(player, beginOpen) {
         const candidate = sessions.get(key) ?? engine.open(Number(key))
         sessions.set(key, candidate)
         project = candidate
+        explanation.hidden = true
+        explanation.replaceChildren()
         picker.value = key
         engine.resetClock()
         buildScene(project.scene)
@@ -293,11 +337,11 @@ function setupGameProjects(player, beginOpen) {
     }
     function save(pair, trial = false) {
         pause()
+        beginOpen()
         try {
-            const stem = project.scene.game.toLowerCase().replace(/[^a-z0-9]+/g, "-")
             const suffix = pair ? ".fwtrial" : trial ? "-trial.fwrn" : "-original.fwrn"
             const data = pair ? project.save() : project.recording(trial)
-            download(data, "application/octet-stream", stem + suffix)
+            download(data, "application/octet-stream", stem() + suffix)
             tell(pair ? "Trial and original download started." : "Recording download started.")
         } catch (error) { failed(error) }
     }

@@ -420,6 +420,7 @@ JS
             exit 1
         fi
     done
+    timeout 90 node tools/studio_test.mjs "$pkg/wake"
     blood build flight.ledges.main --release -o target/ledges
     node ledges/web/test.mjs
     timeout 90 node ledges/web/recording_test.mjs "$pkg/motion"
