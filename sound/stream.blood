@@ -10,6 +10,7 @@ pub struct Loop { pub first: u64, pub end: u64 }
 
 @derive(Copy, Eq, std.Json)
 pub struct Track {
+    pub project: u64
     pub asset: u64
     pub revision: u64
     pub frames: u64
@@ -18,7 +19,7 @@ pub struct Track {
 }
 
 fn Track.valid(t: Track) -> bool {
-    if t.asset == 0 || t.revision == 0 || t.frames == 0 || t.frames > MAX_TIME ||
+    if t.project == 0 || t.asset == 0 || t.revision == 0 || t.frames == 0 || t.frames > MAX_TIME ||
        (t.channels != 1 && t.channels != 2) { return false }
     if t.repeat is .Some(part) { return part.first < part.end && part.end <= t.frames }
     true
@@ -26,7 +27,7 @@ fn Track.valid(t: Track) -> bool {
 
 /// A simple PCM WAVE header as produced by mono_wav or stereo_wav.
 /// Read only the first 44 bytes and stat the file, even for a long score.
-pub fn Track.wav(asset: u64, revision: u64, header: [u8], size: u64, repeat: Option<Loop>) -> Option<Track> {
+pub fn Track.wav(project: u64, asset: u64, revision: u64, header: [u8], size: u64, repeat: Option<Loop>) -> Option<Track> {
     if header.len() != 44 || size <= 44 || !tag(header,0,"RIFF") || !tag(header,8,"WAVE") ||
        !tag(header,12,"fmt ") || le32(header,16) != 16 || le16(header,20) != 1 ||
        le32(header,24) != 48000 || le16(header,34) != 16 || !tag(header,36,"data") ||
@@ -35,13 +36,14 @@ pub fn Track.wav(asset: u64, revision: u64, header: [u8], size: u64, repeat: Opt
     let stride = 2*channels
     if (channels != 1 && channels != 2) || le32(header,28) != 48000*stride ||
        le16(header,32) != stride || (size-44)%stride != 0 { return .None }
-    let track = Track { asset, revision, frames: (size-44)/stride, channels: channels.to_u32(), repeat }
+    let track = Track { project, asset, revision, frames: (size-44)/stride, channels: channels.to_u32(), repeat }
     if !track.valid() { return .None }
     .Some(track)
 }
 
 @derive(Copy, Eq, std.Json)
 pub struct Request {
+    pub project: u64
     pub asset: u64
     pub revision: u64
     pub epoch: u64
@@ -91,7 +93,8 @@ fn Stream.request(s: Stream, limit: u64) -> Option<Request> {
         if at >= end { source = span.first+(at-end)%(end-span.first) }
     } else if at >= end { return .None }
     let length = std.num.min(s.ring.len()-s.count, std.num.min(limit, MAX_TIME-at))
-    .Some(Request { asset: s.track.asset, revision: s.track.revision, epoch: s.epoch, at, source,
+    .Some(Request { project: s.track.project, asset: s.track.asset, revision: s.track.revision,
+                    epoch: s.epoch, at, source,
                     frames: std.num.min(length,end-source), channels: s.track.channels })
 }
 

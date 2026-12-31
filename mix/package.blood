@@ -1,0 +1,6 @@
+Package {
+    name: "mix"
+    deps: [Dep { name: "sound" }, Dep { name: "inspection" }]
+    caps: []
+    ffi: Ffi { symbols: ["mix_*"] }
+}

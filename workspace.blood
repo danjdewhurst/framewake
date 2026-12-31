@@ -7,7 +7,7 @@ Workspace {
         "clips", "pose2d", "studio/animation", "studio/animation/cli",
         "recording/watchpost", "recording/watchpost/cli", "studio/causes",
         "decisions", "decisions/patrol",
-        "example", "ledges/model", "ledges/web", "motion/web", "bench", "crossing", "draw", "sound", "assets", "tools",
+        "example", "ledges/model", "ledges/web", "motion/web", "bench", "crossing", "draw", "sound", "mix", "mix/cli", "assets", "tools",
         "desktop", "player", "studio", "tidewatch", "logbook", "tidewatch-web",
         "tidewatch-player", "starter/game", "starter/headless", "starter/scene",
         "starter/play", "starter/web", "windpost/game", "windpost/headless", "windpost/scene",

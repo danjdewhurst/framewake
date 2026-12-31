@@ -1,0 +1,89 @@
+namespace ferry
+
+priv fn render(move d: mix.Desk, source: Option<std.os.Fd>, out: std.os.Fd)
+    -> Option<sound.Levels> needs { std.sys.Fs } {
+    let header = sound.stereo_wav_header(mix.LENGTH)?
+    std.sys.Fs.write_all(out,header) ?? return .None
+    let input = std.bytes.Bytes.with_capacity(4*mix.READ)
+    let bytes = std.bytes.Bytes.with_capacity(4*sound.MAX_BLOCK)
+    let block = Vec.filled<i16>(2*sound.MAX_BLOCK,0)
+    while d.mixer.levels().at < mix.LENGTH {
+        while d.request() is .Some(r) {
+            let .Some(fd) = source else { return .None }
+            input.clear()
+            let n = std.sys.Fs.read_at(fd,r.byte_start(),r.byte_count(),mut input) ?? return .None
+            if n != r.byte_count() || !d.mixer.bytes(r,input.view_of()) { return .None }
+        }
+        let frames = std.num.min(mix.LENGTH-d.mixer.levels().at,sound.MAX_BLOCK)
+        if !d.mixer.render(mut block[..2*frames],true) { return .None }
+        bytes.clear()
+        for value in block[..2*frames] { bytes.push_u16_le(value.to_u16()) }
+        std.sys.Fs.write_all(out,bytes.view_of()) ?? return .None
+    }
+    if d.mixer.levels().missing != 0 { return .None }
+    .Some(d.mixer.levels())
+}
+
+priv fn preview(path: str, source: Option<std.os.Fd>, voice: [u8], settings: sound.Volumes)
+    -> Option<sound.Levels> needs { std.sys.Fs, std.sys.Stdio } {
+    let header = std.bytes.Bytes.new()
+    let size = 0u64
+    if source is .Some(fd) {
+        let file = std.sys.Fs.stat_fd(fd) ?? return .None
+        if file.kind != .File || file.len <= 44 { return .None }
+        size = file.len
+        let n = std.sys.Fs.read_at(fd,0,44,mut header) ?? return .None
+        if n != 44 { return .None }
+    }
+    let key = inspection.Asset { project: 1, id: 1, revision: 1 }
+    let d = mix.Desk.open(key,header.view_of(),size,voice,settings)?
+    // Finish and close a private sibling first. Link only to an unused
+    // name so a short input read cannot publish a partial sound check.
+    let stage = std.sys.AtomicFile.create(path,0o600) ?? return .None
+    let (tmp, out) = std.sys.AtomicFile.into_parts(move stage)
+    defer {
+        if (try std.sys.Fs.remove_os(tmp)) is .Err(_) {
+            std.sys.Stdio.eprintln("Cannot remove ${tmp.display_safe()}")
+        }
+    }
+    let result = render(move d,source,out)
+    std.sys.Fs.close(move out) ?? return .None
+    let report = result?
+    std.sys.Fs.link_os(tmp,std.path.OsPath.from_str(path)) ?? return .None
+    .Some(report)
+}
+
+priv fn run(args: [str]) -> Option<sound.Levels> needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() < 1 || args.len() > 4 || args[0].is_empty() { return .None }
+    let v = mix.SETTINGS
+    if args.len() > 3 {
+        let data = std.sys.Fs.read_regular_bounded_nofollow(args[3],1024) ?? return .None
+        v = sound.Volumes.open(data.to_str() ?? return .None)?
+    }
+    let voice = std.bytes.Bytes.new()
+    if args.len() > 2 && args[2] != "-" {
+        voice = std.sys.Fs.read_regular_bounded_nofollow(args[2],mix.VOICE_BYTES) ?? return .None
+        if voice.is_empty() { return .None }
+    }
+    let fd: Option<std.os.Fd> = if args.len() > 1 && args[1] != "-" {
+        .Some(std.sys.Fs.open(args[1],.ReadNonBlockNoFollow) ?? return .None)
+    } else { .None }
+    let report = preview(args[0],fd,voice.view_of(),v)
+    match move fd {
+        .Some(file) => { std.sys.Fs.close(move file) ?? return .None }
+        .None => {}
+    }
+    report
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    if args.len() == 1 && args[0] == "--profile" { return profile() }
+    let .Some(report) = run(args) else {
+        std.sys.Stdio.eprintln("Check the inputs and choose a new output on a filesystem with hard links.")
+        std.sys.Stdio.eprintln("Usage: ferry NEW.wav [MUSIC.wav|- [VOICE.wav|- [MIX.json]]]")
+        return 1
+    }
+    std.sys.Stdio.write_out("${std.json.encode(report)}\n") ?? return 2
+    0
+}

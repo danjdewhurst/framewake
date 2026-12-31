@@ -1,7 +1,7 @@
 namespace sound
 
 priv fn music(frames: u64) -> Track {
-    Track { asset: 94, revision: 1, channels: 1, frames }
+    Track { project: 89, asset: 94, revision: 1, channels: 1, frames }
 }
 
 priv fn score(cues: Vec<Start>, settings: Volumes) -> Option<BusMix> {
@@ -16,7 +16,7 @@ priv fn spot(frame: u64, id: u32) -> Start {
 test "stream WAV headers without the payload and refuse the wrong frame count" {
     let data: Vec<i16> = [-32768,32767,-40,14,-1,0]
     let .Some(wave) = stereo_wav(data) else { assert false; return }
-    let .Some(track) = Track.wav(11,2,wave[..44],wave.len(),.Some(Loop { first: 1,end: 3 })) else {
+    let .Some(track) = Track.wav(7,11,2,wave[..44],wave.len(),.Some(Loop { first: 1,end: 3 })) else {
         assert false
         return
     }
@@ -40,16 +40,16 @@ test "stream WAV headers without the payload and refuse the wrong frame count" {
     assert m.seek(3) && !m.bytes(b,wave[48..])
     let .Some(seek) = m.request(8) else { assert false; return }
     assert seek.at == b.at && seek.source == b.source && seek.epoch != b.epoch
-    assert Track.wav(1,1,wave[..43],wave.len(),.None).is_none()
-    assert Track.wav(1,1,wave[..44],wave.len()-1,.None).is_none()
+    assert Track.wav(7,1,1,wave[..43],wave.len(),.None).is_none()
+    assert Track.wav(7,1,1,wave[..44],wave.len()-1,.None).is_none()
     for offset in [0u64,4,8,12,16,20,22,24,28,32,34,36,40] {
         let invalid = wave.clone()
         invalid[offset] ^= 1
-        assert Track.wav(1,1,invalid[..44],wave.len(),.None).is_none()
+        assert Track.wav(7,1,1,invalid[..44],wave.len(),.None).is_none()
     }
     let .Some(mono) = mono_wav(data) else { assert false; return }
-    assert Track.wav(1,1,mono[..44],mono.len(),.None) == .Some(Track {
-        asset: 1, revision: 1, channels: 1, frames: 6
+    assert Track.wav(7,1,1,mono[..44],mono.len(),.None) == .Some(Track {
+        project: 7, asset: 1, revision: 1, channels: 1, frames: 6
     })
 }
 
@@ -205,6 +205,9 @@ test "reject invalid sheets, bad loops, stale revisions and partial buffers befo
     let .Some(m) = BusMix.new(track,MAX_QUEUE,[],[],Volumes {}) else { assert false; return }
     let .Some(r) = m.request(1) else { assert false; return }
     let old = r
+    old.project = 1
+    assert !m.fill(old,[99])
+    old = r
     old.revision = 2
     assert !m.fill(old,[99]) && !m.fill(r,[99,98]) && m.fill(r,[99])
     let huge = Vec.filled<i16>(2*MAX_BLOCK+2,71)

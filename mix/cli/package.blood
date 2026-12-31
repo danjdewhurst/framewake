@@ -1,0 +1,6 @@
+Package {
+    name: "ferry"
+    entry: "ferry.main"
+    deps: [Dep { name: "mix" }, Dep { name: "sound" }, Dep { name: "inspection" }]
+    caps: [.Env, .Fs, .Stdio]
+}

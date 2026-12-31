@@ -1,0 +1,70 @@
+namespace mix
+
+priv const KEY: inspection.Asset = inspection.Asset { project: 42, id: 1, revision: 3 }
+
+test "the generated score is seekable and its intro does not repeat" {
+    let volume = sound.Volumes { voice: sound.Strip { mute: true }, effects: sound.Strip { mute: true } }
+    let .Some(d) = Desk.open(KEY,[],0,[],volume) else { assert false; return }
+    let a = Vec.filled<i16>(4096,0)
+    let b = a.clone()
+    assert d.mixer.seek(96000) && d.request().is_none()
+    assert d.mixer.render(mut a,true)
+    assert d.mixer.seek(480000) && d.request().is_none()
+    assert d.mixer.render(mut b,true)
+    assert b == a && a[543] != 0
+    assert d.mixer.seek(0) && d.request().is_none()
+    assert d.mixer.render(mut b,true)
+    assert b != a
+    assert d.mixer.seek(479000) && d.request().is_none()
+    assert d.mixer.render(mut b,true)
+    assert b[2000..] == a[..2096]
+    assert d.mixer.levels().underruns == 0
+}
+
+test "a quiet trial removes future calls and rejoins at the current sample" {
+    let .Some(d) = Desk.open(KEY,[],0,[],SETTINGS) else { assert false; return }
+    let block = Vec.filled<i16>(2048,0)
+    assert d.mixer.seek(47999) && d.try_quiet() && !d.try_quiet()
+    assert d.request().is_none() && d.mixer.render(mut block,true)
+    assert d.mixer.levels().starts == 0
+    assert d.mixer.discard() && d.mixer.render(mut block,true)
+    assert d.mixer.levels().starts == 0 && d.mixer.levels().at == 50047
+    assert d.mixer.seek(47999) && d.request().is_none() && d.mixer.render(mut block,true)
+    assert d.mixer.levels().starts == 1
+}
+
+test "short replies retain their original extent while the player consumes buffered audio" {
+    let .Some(wav) = sound.mono_wav(Vec.filled<i16>(24000,2000)) else { assert false; return }
+    let h = open(1,wav[..44],wav.len(),[])
+    assert h != 0
+    defer { assert close(h) }
+    let r = Vec.filled<u64>(5,0)
+    let pcm = Vec.filled<i16>(2048,0)
+    for _ in 0..2 {
+        assert request(h,mut r) == 1
+        assert fill(h,r[0],r[1],r[4],wav[r[2]..r[2]+r[3]])
+    }
+    assert request(h,mut r) == 0
+    assert render(h,mut pcm,true) && request(h,mut r) == 1 && r[4] == 1024
+    assert render(h,mut pcm,true)
+    assert !fill(h,r[0],r[1],r[4],wav[r[2]..r[2]+1])
+    assert fill(h,r[0],r[1],r[4],wav[r[2]..r[2]+r[3]])
+    assert !fill(h,r[0],r[1],r[4],wav[r[2]..r[2]+r[3]])
+    assert request(h,mut r) == 1 && r[4] == 1024
+    assert control(h,0,0,0) && !fill(h,r[0],r[1],r[4],wav[r[2]..r[2]+r[3]])
+}
+
+test "reject bad identities and truncated data without damaging a second preview" {
+    let .Some(wav) = sound.mono_wav(Vec.filled<i16>(2048,1234)) else { assert false; return }
+    let h = open(1,[],0,[])
+    assert h != 0
+    assert open(0,[],0,[]) == 0
+    assert open(1,wav[..44],wav.len()-1,[]) == 0
+    assert open(1,wav[..44],wav.len(),wav[..9]) == 0
+    assert close(h)
+    let other = open(2,[],0,[])
+    assert other != 0 && h != other && !control(h,0,15,0)
+    let report = Vec.filled<u64>(10,0)
+    assert !state(h,mut report) && state(other,mut report) && report[1] == 0
+    assert close(other)
+}

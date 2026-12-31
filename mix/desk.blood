@@ -1,0 +1,121 @@
+namespace mix
+
+/// A sixteen second sound check. Cue starts use the same 60 Hz clock
+/// as the game. The source, seek and render interfaces use 48 kHz frames.
+pub const LENGTH: u64 = 960 * sound.FRAMES_PER_TICK
+pub const READ: u64 = 4096
+pub const VOICE_BYTES: u64 = 512 * 1024
+pub const SETTINGS: sound.Volumes = sound.Volumes {
+    music: sound.Strip { level: 76 }
+    voice: sound.Strip { level: 90 }
+    effects: sound.Strip { level: 82 }
+    duck: 68
+}
+
+pub struct Desk {
+    pub mixer: sound.BusMix
+    priv procedural: bool
+    priv scratch: Vec<i16>
+}
+
+priv fn chirp(samples: u32, low: u16, high: u16, noise: u16) -> Option<Vec<i16>> {
+    let tone = sound.Tone { samples, start_hz: low, end_hz: high, attack: 180,
+                            release: samples/2, peak: 15000, noise }
+    tone.synthesize(42)
+}
+
+priv fn radio() -> Option<Vec<i16>> {
+    let call: Vec<i16> = []
+    for pitch in [260u16,390,328,246,292] {
+        let syllable = chirp(6720,pitch,pitch-26,7)?
+        for sample in syllable { call.push(sample) }
+        for _ in 0..720 { call.push(0) }
+    }
+    .Some(move call)
+}
+
+fn sheet() -> Vec<sound.Start> {
+    let cues: Vec<sound.Start> = []
+    for i in 0u32..8 {
+        let at = i.to_u64()*120
+        let x = if i%2 == 0 { -60 } else { 60 }
+        let bell = sound.Emitter { at: sound.Point { x, y: 0 }, radius: 130 }
+        cues.push(sound.Start { frame: (at+15)*sound.FRAMES_PER_TICK, id: i*2+1,
+                                bus: .Effects, clip: i%2, emitter: .Some(bell) })
+        if i%2 == 0 {
+            cues.push(sound.Start { frame: (at+60)*sound.FRAMES_PER_TICK, id: i*2+2,
+                                    bus: .Voice, clip: 2 })
+        }
+    }
+    move cues
+}
+
+/// Empty header and length zero select the built-in score. The file
+/// adapter loops a whole track. A caller using sound directly can supply
+/// a smaller region, including a once-only intro.
+pub fn Desk.open(key: inspection.Asset, header: [u8], bytes: u64, voice: [u8],
+                 volumes: sound.Volumes) -> Option<Desk> {
+    if !volumes.valid() || voice.len() > VOICE_BYTES { return .None }
+    let procedural = header.len() == 0 && bytes == 0
+    let track = if procedural {
+        sound.Track { project: key.project, asset: key.id, revision: key.revision,
+                      channels: 2, frames: 480000 }
+    } else {
+        sound.Track.wav(key.project,key.id,key.revision,header,bytes,.None)?
+    }
+    // Limit read churn for tiny files. The mixer itself supports a
+    // one-frame loop, including at the end of a larger recording.
+    if track.frames < sound.MAX_BLOCK { return .None }
+    track.repeat = .Some(sound.Loop { first: if procedural { 96000 } else { 0 }, end: track.frames })
+    let answer = if voice.len() == 0 { radio()? } else { sound.decode_wav(voice,240000)? }
+    let bank: Vec<Vec<i16>> = [chirp(21000,440,435,1)?,chirp(26000,660,642,3)?,move answer]
+    let mixer = sound.BusMix.new(track,8192,move bank,sheet(),volumes)?
+    .Some(Desk { mixer: move mixer, procedural, scratch: Vec.filled<i16>(2*READ,0) })
+}
+
+/// Try removing future radio calls. Do not re-trigger an active bell,
+/// cut the current call short or touch the original cue sheet.
+pub fn Desk.try_quiet(mut d: Desk) -> bool {
+    let at = d.mixer.levels().at
+    let future: Vec<sound.Start> = []
+    let cues = sheet()
+    for cue in cues {
+        if cue.frame >= at && cue.bus == .Effects { future.push(cue) }
+    }
+    d.mixer.branch(future.view_of())
+}
+
+// Each note starts at a known sample. The two plucked strings can be
+// regenerated at any offset without retaining a full PCM soundtrack.
+priv fn string_sample(frame: i64, hz: i64, duration: i64) -> i64 {
+    let phase = frame*hz%48000
+    let triangle = if phase < 24000 { phase-12000 } else { 36000-phase }
+    let attack = std.num.min(240i64,frame)
+    let decay = duration-frame-1
+    triangle*attack*decay*decay/(240*duration*duration)
+}
+
+priv fn generate(r: sound.Request, mut out: [i16]) {
+    let tune = [196i64,247,294,392,370,294,247,220,165,247,294,330,294,220,185,247]
+    let bass = [98i64,110,82,92]
+    for i in 0u64..r.frames {
+        let t = r.source+i
+        let intro = t < 96000
+        let beat = if intro { t/24000 } else { (t-96000)/24000 }
+        let note = string_sample((t%24000).to_i64(),tune[beat],24000)
+        let low = if intro { 0i64 } else { string_sample((t%96000).to_i64(),bass[beat/4],96000) }
+        out[i*2] = (low/2+note*2/3).to_i16()
+        out[i*2+1] = (low/2+note/2).to_i16()
+    }
+}
+
+/// Fill synthetic music immediately. For a file-backed track return
+/// exactly one outstanding read to the host. Repeat after completion.
+pub fn Desk.request(mut d: Desk) -> Option<sound.Request> {
+    while d.mixer.request(READ) is .Some(r) {
+        if !d.procedural { return .Some(r) }
+        generate(r,mut d.scratch[..2*r.frames])
+        if !d.mixer.fill(r,d.scratch[..2*r.frames]) { return .None }
+    }
+    .None
+}
