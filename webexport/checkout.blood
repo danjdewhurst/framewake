@@ -62,11 +62,17 @@ priv fn studio(work: str, paths: [str])
         editor = fill(editor, "PROJECT_CSS", stylesheet("studio/projects.css")?)?
         editor = fill(editor, "LEVEL_VIEW", read("studio/levels.html")?)?
         editor = fill(editor, "LEVEL_CSS", stylesheet("studio/levels.css")?)?
+        let packer = compile(work, "profiles", 64*1024*1024)?
+        bridge(packer.view_of(), "__wasm_call_ctors blood_alloc fw_profile_pack")?
+        editor = fill(editor, "PROFILES", std.enc.base64_str(packer, .Standard))?
+        editor = fill(editor, "PROFILE_SAMPLE", std.enc.base64_str(read("profiles/project.json")?, .Standard))?
+        editor = fill(editor, "PROFILE_VIEW", read("studio/profiles/panel.html")?)?
+        editor = fill(editor, "PROFILE_CSS", stylesheet("studio/profiles/panel.css")?)?
         let code = scripts("studio", [
             "engine", "effects", "runtime", "project", "tracks", "movement", "inspector", "scene", "inputs", "clip",
             "frames", "project_engine", "project_inspector", "project_view",
             "causes/engine", "causes/panel", "level_store", "level_input",
-            "level_templates", "level_takes", "level_view", "editor"
+            "level_templates", "level_takes", "level_view", "profiles/panel", "editor"
         ])?
         let page = fill(fill(editor, "ENGINE", wasm)?, "TEMPLATE", std.enc.base64_str(template, .Standard))?
         publish(prepare(work, "framewake", fill(page, "SCRIPT", code)?, [])?)?
@@ -143,4 +149,9 @@ priv fn motion(work: str, paths: [str])
     let html = fill(fill(page, "WASM", wasm)?, "SAMPLE", std.enc.base64_str(sample, .Standard))?
     html = fill(fill(html, "WORKER", worker)?, "SCRIPT", scripts(dir, ["scene", "motion"])?)?
     publish(prepare(work, "motion", html, paths[1..])?)?
+}
+
+/// Use the identical Framewake and compiler documents in project exports.
+pub fn project_notices() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    .Some(notices(".") ?? return .None)
 }

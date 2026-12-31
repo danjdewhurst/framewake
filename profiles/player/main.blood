@@ -1,0 +1,176 @@
+namespace tour
+
+pub const MAX_LEVEL: u64 = doors.BUNDLE_LIMIT
+
+@derive(Copy)
+priv struct Load { ticket: u64, delivery: doors.Delivery, ready: bool = false }
+
+/// The recorded demo and live controls share the same loaded levels.
+/// Async I/O stays in the host. Tickets are local to one player.
+pub struct Player {
+    priv manifest: profiles.Manifest
+    priv asset: str
+    priv journey: doors.Journey
+    priv pending: Option<Load> = .None
+    priv serial: u64 = 0
+    priv manual: bool = false
+    priv pad: Pad = Pad {}
+    priv clock: framewake.Clock = framewake.Clock {}
+}
+
+pub fn Player.new(manifest: [u8], target: str, index: u64, owner: u64, route: [u8]) -> Option<Player> {
+    let m = profiles.Manifest.decode(manifest, target)?
+    let name = m.preset.assets.get_cloned(index)?
+    if route.len() > profiles.MAX_ROUTE || !m.find("$name.fwrn")?.matches(route) { return .None }
+    let j = doors.Journey.new(profiles.game(name), owner, route, m.preset.budget)?
+    .Some(Player { manifest: move m, asset: move name, journey: move j })
+}
+
+pub fn Player.dimensions(p: Player) -> (i32, i32) {
+    if p.asset == "mote" { (320, 180) } else { (480, 270) }
+}
+
+pub fn Player.boundary(p: Player) -> u64 { p.journey.boundary() }
+pub fn Player.finished(p: Player) -> bool { p.journey.finished() }
+pub fn Player.manual(p: Player) -> bool { p.manual }
+pub fn Player.controls(p: Player) -> bool { p.manifest.preset.features.contains("controls") }
+pub fn Player.can_enter(p: Player) -> bool { p.journey.can_enter() }
+pub fn Player.required(p: Player) -> bool { p.journey.needs_level() }
+pub fn Player.paint(p: Player, mut pixels: [u32]) -> bool { p.journey.paint(mut pixels) }
+
+// Latch even a tap that starts and ends between presentations. Crossing
+// consumes jump once. Mote continues moving while Up remains held.
+@derive(Copy)
+priv struct Pad { held: u8 = 0, pressed: u8 = 0 }
+
+priv fn press(mut pad: Pad, bit: u8, down: bool) {
+    if down {
+        pad.pressed |= bit & ~pad.held
+        pad.held |= bit
+    } else { pad.held &= ~bit }
+}
+
+priv fn sample(mut pad: Pad, mote: bool) -> u8 {
+    let active = pad.held | pad.pressed
+    let buttons = if mote { active } else { (active & 3) | (pad.pressed & 4) }
+    pad.pressed = 0
+    buttons
+}
+
+pub fn Player.input(mut p: Player, button: u8, down: bool) -> bool {
+    if !p.manual || (button != 1 && button != 2 && button != 4 && button != 8) { return false }
+    press(mut p.pad, button, down)
+    true
+}
+
+pub fn Player.advance(mut p: Player) -> bool {
+    if !p.journey.advance(sample(mut p.pad, p.asset == "mote")) { return false }
+    let _ = p.clock.advance(0, 1)
+    true
+}
+
+pub fn Player.control(mut p: Player) -> bool {
+    if !p.controls() || !p.journey.take_control() { return false }
+    p.manual = true
+    // The live branch starts here. It owes no ticks from the recording.
+    p.clock = framewake.Clock {}
+    p.pad = Pad {}
+    true
+}
+
+/// Request a recorded transition now (0) or up to eight ticks ahead (3).
+/// In live play, request travel (1) or restart (2) for the current tick.
+pub fn Player.begin(mut p: Player, mode: u32) -> Option<u64> {
+    if p.pending is .Some || p.serial == std.u64.MAX { return .None }
+    let d = match mode {
+        0 => p.journey.prepare(0)?
+        1 | 2 => p.journey.travel(mode == 2)?
+        3 => p.journey.prepare(8)?
+        _ => return .None
+    }
+    p.serial += 1
+    p.pending = .Some(Load { ticket: p.serial, delivery: d })
+    .Some(p.serial)
+}
+
+pub fn Player.path(p: Player) -> Option<str> {
+    let .Some(l) = p.pending else { return .None }
+    .Some("${p.asset}-${l.delivery.scene.id}.fwlb")
+}
+
+pub fn Player.due(p: Player) -> bool {
+    p.pending is .Some(l) && l.delivery.tick == p.boundary()
+}
+
+pub fn Player.receive(mut p: Player, ticket: u64, bytes: [u8]) -> bool {
+    let .Some(l) = p.pending else { return false }
+    if ticket != l.ticket || l.ready { return false }
+    let .Some(name) = p.path() else { return false }
+    let .Some(file) = p.manifest.find(name) else { return false }
+    let delivery = l.delivery
+    if bytes.len() > MAX_LEVEL || !file.matches(bytes) {
+        let _ = p.finish(ticket, false)
+        return false
+    }
+    if !p.journey.receive(delivery, bytes) {
+        p.pending = .None
+        return false
+    }
+    p.pending = .Some(Load { ticket, delivery, ready: true })
+    true
+}
+
+pub fn Player.finish(mut p: Player, ticket: u64, commit: bool) -> bool {
+    let .Some(l) = p.pending else { return false }
+    if ticket != l.ticket { return false }
+    let before = p.boundary()
+    let ok = if commit { p.journey.activate(l.delivery) } else { p.journey.cancel(l.delivery) }
+    if ok {
+        p.pending = .None
+        // Opening the initial level and cancelling a load both keep the
+        // current boundary. Only a successful transition spends a tick.
+        if p.boundary() != before { let _ = p.clock.advance(0, 1) }
+    }
+    ok
+}
+
+// Pause releases both held and latched input. Time already earned on
+// this timeline, including fractions of a tick, still belongs to it.
+pub fn Player.due_ticks(mut p: Player, elapsed_ns: i64) -> u64 {
+    if elapsed_ns < 0 { p.pad = Pad {}; return 0 }
+    // Polling may start a read that fails. Settle the tick only when
+    // advance or finish moves the game to the next boundary.
+    let _ = p.clock.advance_hz(elapsed_ns.to_u64(), if p.manual { 60 } else { 30 }, 0)
+    std.num.min(p.clock.debt, 1u64)
+}
+
+@derive(std.Json)
+priv struct Status {
+    game: str, level: u64, boundary: u64, end: u64
+    x: i32, y: i32, manual: bool, can_enter: bool
+    reserved: u64, required: bool, pending: Option<str>, ready: bool
+}
+
+pub fn Player.status(p: Player) -> str {
+    let j = p.journey
+    let pos = j.coordinates() ?? framewake.Vec2 {}
+    std.json.encode(Status {
+        game: p.asset.clone(), level: j.level(), boundary: j.boundary(), x: pos.x, y: pos.y
+        end: if p.manual { doors.LIMIT } else { doors.duration(profiles.game(p.asset)) }
+        manual: p.manual, can_enter: j.can_enter(), reserved: j.reserved(), required: p.required()
+        pending: p.path(), ready: p.pending is .Some(l) && l.ready
+    })
+}
+
+// Keep file timing and resource reservations out of the exported trace.
+@derive(std.Json)
+priv struct Point { game: str, level: u64, boundary: u64, x: i32, y: i32, manual: bool }
+
+pub fn Player.trace(p: Player) -> str {
+    let .Some(pos) = p.journey.coordinates() else { return "" }
+    if !p.manifest.preset.features.contains("trace") { return "" }
+    std.json.encode(Point {
+        game: p.asset.clone(), level: p.journey.level(), boundary: p.boundary()
+        x: pos.x, y: pos.y, manual: p.manual
+    })
+}

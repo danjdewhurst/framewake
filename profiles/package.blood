@@ -1,0 +1,4 @@
+Package {
+    name: "profiles"
+    ffi: Ffi { symbols: ["fw_profile_*"] }
+}

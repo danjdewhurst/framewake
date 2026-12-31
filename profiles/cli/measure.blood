@@ -1,0 +1,79 @@
+namespace parcel
+
+@derive(Copy, std.Json)
+priv struct Reading { median_ns: u64 = 0, allocations: u64 = 0, copies: u64 = 0 }
+
+@derive(std.Json)
+priv struct ResultRow { game: str, ticks: u64, embedded: Reading, external: Reading }
+
+// Both players compare the same FWRN fields, ordered facts and checkpoint
+// bytes as they go. Keep disk reads, initial setup and reporting outside.
+priv fn timed(mut player: tour.Player, mut original: doors.Session, external: bool,
+              first: [u8], second: [u8]) -> bool {
+    if !external {
+        while original.boundary() < original.run().end() { if !original.step() { return false } }
+        return true
+    }
+    while !player.finished() {
+        if player.begin(3) is .Some(ticket) {
+            let .Some(path) = player.path() else { return false }
+            while !player.due() { if !player.advance() { return false } }
+            let bytes = if path.ends_with("-1.fwlb") { first } else { second }
+            if !player.receive(ticket, bytes) || !player.finish(ticket, true) { return false }
+        } else if !player.advance() { return false }
+    }
+    true
+}
+
+priv fn measure_game(manifest: [u8], target: str, index: u64, name: str,
+                     route: [u8], first: [u8], second: [u8]) -> Option<ResultRow> {
+    let game = profiles.game(name)
+    let ticks = doors.duration(game)
+    let times: [Vec<u64>; 2] = [Vec.with_capacity(9), Vec.with_capacity(9)]
+    let readings = [Reading {}; 2]
+    for pass in 0u64..11 {
+        for offset in 0u64..2 {
+            let mode = (pass+offset)%2
+            let total = 0u64
+            for _ in 0u64..16 {
+                let s = doors.Session.decode(game, 1, route)?
+                let p = tour.Player.new(manifest, target, index, 2, route)?
+                let open = p.begin(0)?
+                if !p.receive(open, first) || !p.finish(open, true) { return .None }
+                let allocations = std.perf.heap_allocs()
+                let copies = std.perf.buffer_copies()
+                let start = std.perf.now_ns()
+                let ok = timed(mut p, mut s, mode == 1, first, second)
+                let elapsed = std.perf.now_ns()-start
+                let count = std.perf.heap_allocs()-allocations
+                let copied = std.perf.buffer_copies()-copies
+                if !ok || (if mode == 1 { p.boundary() } else { s.boundary() }) != ticks { return .None }
+                if pass >= 2 {
+                    total += elapsed
+                    readings[mode].allocations = std.num.max(readings[mode].allocations, count)
+                    readings[mode].copies = std.num.max(readings[mode].copies, copied)
+                }
+            }
+            if pass >= 2 { times[mode].push(total/16) }
+        }
+    }
+    for i in 0u64..2 {
+        times[i].sort()
+        readings[i].median_ns = times[i][4]
+    }
+    .Some(ResultRow { game: name.clone(), ticks, embedded: readings[0], external: readings[1] })
+}
+
+priv fn measure(dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { profiles.Problem, std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/manifest.json", profiles.MAX_MANIFEST)?
+    let m = profiles.Manifest.decode(bytes, "headless") ?? fail profiles.Problem { message: "Use a headless export." }
+    for i in 0u64..m.preset.assets.len() {
+        let name = m.preset.assets[i]
+        let route = std.sys.Fs.read_regular_bounded_nofollow("$dir/$name.fwrn", profiles.MAX_ROUTE)?
+        let first = std.sys.Fs.read_regular_bounded_nofollow("$dir/$name-1.fwlb", doors.BUNDLE_LIMIT)?
+        let second = std.sys.Fs.read_regular_bounded_nofollow("$dir/$name-2.fwlb", doors.BUNDLE_LIMIT)?
+        let row = measure_game(bytes, "headless", i, name, route, first, second)
+            ?? fail profiles.Problem { message: "Replay mismatch for $name." }
+        std.sys.Stdio.write_out("${std.json.encode(row)}\n")?
+    }
+}

@@ -194,6 +194,8 @@ int SDL_PollEvent(Event *event) {
     if (sscanf(events, "%d:%d,%n", &at, &scan, &n) != 2 || at != (int)frame) return 0;
     assert(n > 0);
     events += n;
+    // Separate event batches when the host polls again before the next delay.
+    if (scan == 0) return 0;
     if (scan == 515) {
         resized = 1;
         *event = (Event){.win = {.type = 0x200, .event = 6}};
@@ -234,11 +236,11 @@ int SDL_QueueAudio(U dev, const void *samples, U n) {
 int SDL_UpdateTexture(void *tex, const void *area, const void *pixels, int pitch) {
     assert(tex == &texture && !area && pixels && pitch == 4 * width && stage == IDLE);
     stage = UPDATED;
-    if (!frame && getenv("CAPTURE")) {
-        FILE *first = fopen("device.rgba", "wb");
+    if ((!frame && getenv("CAPTURE")) || getenv("CAPTURE_LAST")) {
+        FILE *capture = fopen("device.rgba", "wb");
         size_t n = (size_t)pitch * (size_t)height;
-        assert(first && fwrite(pixels, 1, n, first) == n);
-        assert(!fclose(first));
+        assert(capture && fwrite(pixels, 1, n, capture) == n);
+        assert(!fclose(capture));
     }
     return 0;
 }

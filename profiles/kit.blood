@@ -1,0 +1,68 @@
+namespace profiles
+
+// Local compiler products are inert inputs to Studio. Only the developer
+// runs the resulting executable or opens the exported HTML.
+pub struct File { pub name: str, pub data: Vec<u8> }
+
+pub struct Kit { priv files: Vec<File> = [] }
+
+pub fn Kit.has(k: Kit, name: str) -> bool {
+    for file in k.files { if file.name == name { return true } }
+    false
+}
+
+pub fn Kit.add(mut k: Kit, name: str, move data: Vec<u8>) fails { Problem } {
+    if k.files.len() >= 16 || name.len() > 40 || name.is_empty() || k.has(name) ||
+        data.is_empty() || data.len() > MAX_ARTIFACT {
+        fail Problem { message: "Invalid, empty or duplicate kit member: $name" }
+    }
+    k.files.push(File { name: name.clone(), data: move data })
+}
+
+pub fn Kit.read(k: Kit, name: str) -> [u8] fails { Problem } {
+    for i in 0u64..k.files.len() {
+        if k.files[i].name == name { return k.files[i].data.view_of() }
+    }
+    fail Problem { message: "Prepare a kit with $name." }
+}
+
+pub fn Kit.encode(k: Kit) -> Vec<u8> fails { Problem } {
+    let out: Vec<u8> = []
+    out.push_bytes(b"FWPK")
+    out.push_u32_le(1)
+    for f in k.files {
+        if out.len()+f.data.len()+f.name.len()+37 > MAX_KIT { fail Problem { message: "Kit exceeds 32 MiB." } }
+        out.push(f.name.len().to_u8())
+        out.push_bytes(f.name)
+        out.push_u32_le(f.data.len().to_u32())
+        out.push_bytes(f.data)
+    }
+    let digest = std.crypto.sha256(out.view_of())
+    out.push_bytes(digest)
+    move out
+}
+
+priv fn read_kit(bytes: [u8]) -> Option<Kit> {
+    if bytes.len() < 40 || bytes.len() > MAX_KIT { return .None }
+    let end = bytes.len()-32
+    if bytes[end..] != std.crypto.sha256(bytes[..end]) { return .None }
+    let src = std.bytes.Reader.new(bytes[..end])
+    if src.take(4)? != b"FWPK" || src.u32_le()? != 1 { return .None }
+    let k = Kit {}
+    while src.remaining() != 0 {
+        let size = src.u8()?.to_u64()
+        let name = std.text.from_utf8_slice(src.take(size)?) ?? return .None
+        let length = src.u32_le()?.to_u64()
+        let data = src.take(length)?
+        if (try k.add(name, data.to_vec())) is .Err(_) { return .None }
+    }
+    .Some(move k)
+}
+
+pub fn Kit.decode(bytes: [u8]) -> Kit fails { Problem } {
+    let k = read_kit(bytes) ?? fail Problem { message: "Open a complete version 1 build kit." }
+    let _ = Project.decode(k.read("project.json")?)?
+    move k
+}
+
+pub fn Kit.new() -> Kit { Kit {} }

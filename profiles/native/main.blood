@@ -1,0 +1,84 @@
+namespace tourlinux
+
+priv fn display(p: tour.Player, mut pixels: [u32], trace: bool) -> bool needs { desktop.Host, std.sys.Stdio } {
+    if pixels.len() != 0 && (!p.paint(mut pixels) || desktop.Host.present(pixels) != 0) { return false }
+    if trace { std.sys.Stdio.write_out("${p.trace()}\n") ?? return false }
+    true
+}
+
+priv fn read(path: str) -> std.bytes.Bytes needs { std.sys.Fs } {
+    std.sys.Fs.read_regular_bounded_nofollow(path, tour.MAX_LEVEL) ?? std.bytes.Bytes.new()
+}
+
+// A worker only owns file bytes. It cannot observe a game, a handle, a
+// renderer or a clock. Keep playing the old level up to the recorded door.
+// The scope also joins a cancelled read before another buffer can be reserved.
+priv fn load(mut p: tour.Player, ticket: u64, mut pixels: [u32], trace: bool)
+    -> bool needs { std.sys.Fs, std.tasks.Tasks, desktop.Host, std.sys.Stdio } {
+    let .Some(path) = p.path() else { return false }
+    let bytes = scope {
+        let work = fork { read(path) }
+        let ok = true
+        while !p.due() && ok { ok = p.advance() && display(p, mut pixels, trace) }
+        if ok { std.tasks.Task.join_ok(move work) }
+        else { std.tasks.Task.cancel(move work); std.bytes.Bytes.new() }
+    }
+    if !p.receive(ticket, bytes) || !p.finish(ticket, true) {
+        let _ = p.finish(ticket, false)
+        std.sys.Stdio.eprintln("Cannot activate $path at boundary ${p.boundary()}.")
+        return false
+    }
+    true
+}
+
+priv fn smoke(mut p: tour.Player, mut pixels: [u32], trace: bool)
+    -> bool needs { std.sys.Fs, std.tasks.Tasks, desktop.Host, std.sys.Stdio } {
+    while !p.finished() {
+        if p.begin(3) is .Some(ticket) {
+            if !load(mut p, ticket, mut pixels, trace) { return false }
+        } else if !p.advance() { return false }
+        if !display(p, mut pixels, trace) { return false }
+    }
+    if !trace { std.sys.Stdio.write_out("${p.status()}\n") ?? return false }
+    true
+}
+
+pub fn run(target: str, args: [str]) -> bool
+    needs { std.sys.Fs, std.tasks.Tasks, desktop.Host, std.sys.Stdio } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("manifest.json", profiles.MAX_MANIFEST) ?? return false
+    let .Some(m) = profiles.Manifest.decode(bytes, target) else { return false }
+    let trace = args.len() > 0 && args[0] == "--trace"
+    let window = target == "desktop"
+    let batch = !window || trace || (args.len() > 0 && args[0] == "--smoke")
+    if args.len() > 1 || (trace && !m.preset.features.contains("trace")) { return false }
+    if batch && args.len() == 1 && !trace && args[0] != "--smoke" { return false }
+    let credits = std.sys.Fs.read_regular_bounded_nofollow("NOTICES.txt", 1048576) ?? return false
+    let .Some(entry) = m.find("NOTICES.txt") else { return false }
+    if !entry.matches(credits) { return false }
+    let played = false
+    for i in 0u64..m.preset.assets.len() {
+        let name = m.preset.assets[i]
+        if !batch && (if args.len() == 0 { i != 0 } else { args[0] != name }) { continue }
+        let data = std.sys.Fs.read_regular_bounded_nofollow("$name.fwrn", profiles.MAX_ROUTE) ?? return false
+        let .Some(p) = tour.Player.new(bytes, target, i, i+1, data) else { return false }
+        let (w, h) = p.dimensions()
+        if window && desktop.Host.open(c"Framewake", w, h) < 0 { return false }
+        defer { if window { desktop.Host.close() } }
+        let pixels = Vec.filled<u32>(if window { (w*h).to_u64() } else { 0 }, 0)
+        if batch {
+            if !smoke(mut p, mut pixels, trace) { return false }
+        } else if !play(mut p, mut pixels) { return false }
+        played = true
+    }
+    played
+}
+
+pub fn main() -> u8 {
+    provide { std.Unsafe } {
+        provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks, desktop.Live } {
+            if run("desktop", std.os.args()) { return 0 }
+            std.sys.Stdio.eprintln("Check the preset, recording and local files. Run ./play --smoke from the export directory.")
+            1
+        }
+    }
+}

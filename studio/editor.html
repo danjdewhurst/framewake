@@ -7,7 +7,8 @@
 <title>Framewake Studio</title>
 <style>@@CSS@@
 @@PROJECT_CSS@@
-@@LEVEL_CSS@@</style>
+@@LEVEL_CSS@@
+@@PROFILE_CSS@@</style>
 </head>
 <body>
 <svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -81,6 +82,7 @@
             <button id="exportMenu" class="accent" aria-expanded="false" aria-controls="exports"><svg><use href="#export"/></svg><span>Export</span><svg><use href="#down"/></svg></button>
             <div class="menu right" id="exports" hidden>
                 <button id="game"><svg><use href="#padIcon"/></svg>Playable game <small>HTML</small></button>
+                <button id="profileOpen"><svg><use href="#layers"/></svg>Export presets</button>
                 <button id="recording"><svg><use href="#keys"/></svg>Recording <small>JSON</small></button>
                 <button id="picture"><svg><use href="#camera"/></svg>Current frame <small>PNG</small></button>
                 <button id="clip"><svg><use href="#playIcon"/></svg>Edit clip <small>APNG</small></button>
@@ -346,6 +348,9 @@
 </dialog>
 @@PROJECT_VIEW@@
 @@LEVEL_VIEW@@
+@@PROFILE_VIEW@@
+<script type="application/octet-stream" id="profileWasm">@@PROFILES@@</script>
+<script type="application/octet-stream" id="profileSample">@@PROFILE_SAMPLE@@</script>
 <script type="application/octet-stream" id="projectWasm">@@PROJECTS@@</script>
 <script type="application/octet-stream" id="causeEngine">@@CAUSES@@</script>
 <script type="application/octet-stream" id="wasm">@@ENGINE@@</script>

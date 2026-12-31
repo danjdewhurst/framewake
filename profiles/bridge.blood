@@ -1,0 +1,31 @@
+namespace profiles
+
+// Return a positive byte count, or a negative UTF-8 diagnostic length.
+// The browser creates a separate instance for each export. No host from
+// the kit is ever instantiated by Studio.
+priv fn write(bytes: [u8], mut out: [u8]) -> i32 {
+    if bytes.len() > out.len() { return 0 }
+    let n = std.slice.copy_from(mut out[..bytes.len()], bytes)
+    n.to_i32()
+}
+
+priv fn operation(project: [u8], kit: [u8], name: [u8]) -> Vec<u8> fails { Problem } {
+    if kit.is_empty() {
+        if !name.is_empty() { fail Problem { message: "Open a build kit to export a preset." } }
+        let p = Project.decode(project)?
+        return std.bytes.of_str(std.json.encode(p))
+    }
+    let k = Kit.decode(kit)?
+    if name.is_empty() { return k.read("project.json")?.to_vec() }
+    let key = std.text.from_utf8_slice(name) ?? fail Problem { message: "Expected a preset name." }
+    k.export(Project.decode(project)?, key)?
+}
+
+@export("fw_profile_pack")
+pub fn pack(project: [u8], kit: [u8], name: [u8], mut out: [u8]) -> i32 {
+    if project.len() > MAX_PROJECT || kit.len() > MAX_KIT || name.len() > 32 { return 0 }
+    match try operation(project, kit, name) {
+        .Ok(data) => write(data, mut out)
+        .Err(e) => -write(e.message, mut out)
+    }
+}

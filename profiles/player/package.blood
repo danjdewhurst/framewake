@@ -1,0 +1,9 @@
+Package {
+    name: "tour"
+    deps: [
+        Dep { name: "doors", caps: [.Stdio] }, Dep { name: "profiles" }
+        Dep { name: "framewake" }
+    ]
+    caps: [.Stdio]
+    ffi: Ffi { symbols: ["fw_tour_*"] }
+}
