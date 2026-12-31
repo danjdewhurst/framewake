@@ -69,6 +69,14 @@ pub fn BusMix.pause(mut m: BusMix, pause: bool) { m.paused = pause }
 pub fn BusMix.volumes(m: BusMix) -> Volumes { m.volumes }
 pub fn BusMix.trying(m: BusMix) -> bool { m.trial.is_some() }
 
+/// The current trial or original schedule, in playback order.
+pub fn BusMix.cues(m: BusMix) -> [Start] {
+    match m.trial {
+        .Some(list) => list.view_of()
+        .None => m.original.view_of()
+    }
+}
+
 pub fn BusMix.levels(m: BusMix) -> Levels {
     let report = m.stats
     report.at = m.stream.time

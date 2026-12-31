@@ -5,6 +5,8 @@ namespace mix
 pub const LENGTH: u64 = 960 * sound.FRAMES_PER_TICK
 pub const READ: u64 = 4096
 pub const VOICE_BYTES: u64 = 512 * 1024
+const WEST: u32 = 21000
+const EAST: u32 = 26000
 pub const SETTINGS: sound.Volumes = sound.Volumes {
     music: sound.Strip { level: 76 }
     voice: sound.Strip { level: 90 }
@@ -68,7 +70,7 @@ pub fn Desk.open(key: inspection.Asset, header: [u8], bytes: u64, voice: [u8],
     if track.frames < sound.MAX_BLOCK { return .None }
     track.repeat = .Some(sound.Loop { first: if procedural { 96000 } else { 0 }, end: track.frames })
     let answer = if voice.len() == 0 { radio()? } else { sound.decode_wav(voice,240000)? }
-    let bank: Vec<Vec<i16>> = [chirp(21000,440,435,1)?,chirp(26000,660,642,3)?,move answer]
+    let bank: Vec<Vec<i16>> = [chirp(WEST,440,435,1)?,chirp(EAST,660,642,3)?,move answer]
     let mixer = sound.BusMix.new(track,8192,move bank,sheet(),volumes)?
     .Some(Desk { mixer: move mixer, procedural, scratch: Vec.filled<i16>(2*READ,0) })
 }
@@ -78,11 +80,13 @@ pub fn Desk.open(key: inspection.Asset, header: [u8], bytes: u64, voice: [u8],
 pub fn Desk.try_quiet(mut d: Desk) -> bool {
     let at = d.mixer.levels().at
     let future: Vec<sound.Start> = []
-    let cues = sheet()
-    for cue in cues {
-        if cue.frame >= at && cue.bus == .Effects { future.push(cue) }
+    if d.mixer.trying() { return false }
+    let changed = false
+    for cue in d.mixer.cues() {
+        if cue.frame < at { continue }
+        if cue.bus == .Effects { future.push(cue) } else { changed = true }
     }
-    d.mixer.branch(future.view_of())
+    changed && d.mixer.branch(future.view_of())
 }
 
 // Each note starts at a known sample. The two plucked strings can be

@@ -105,7 +105,7 @@ try {
     v.duck = 88
     const changed = JSON.stringify(v)
     assert(d.adjust(changed,4800))
-    for (const invalid of [changed+"x",changed.replace("88","101"),"",changed.replace("true","xyz")+"!", "{\"duck\":50}"])
+    for (const invalid of [changed+"x",changed.replace("88","101"),"",changed.replace("false","42"), "{\"duck\":50}"])
         assert(!d.adjust(invalid))
     assert.equal(d.settings(),changed)
     assert(!d.adjust(saved,480001))
@@ -164,6 +164,15 @@ try {
     assert.equal(ranges.reads.at(-2)[0],44+1512*4)
     assert(stream.render(512).some(x => x !== 0))
     assert.equal(stream.state().missing,1512)
+    ranges.slice = () => ({arrayBuffer: async () => { throw new Error("file removed") }})
+    const failed = stream.refill()
+    assert(stream.seek(400))
+    await failed // A rejected range from the old position is obsolete.
+    await assert.rejects(stream.refill(),/file removed/)
+    ranges.slice = read
+    await stream.refill()
+    assert.equal(stream.state().at,400)
+    assert.equal(stream.state().queued,8192)
     assert(stream.close())
     console.log("Stale reads, late music, pause, silent device, discard, settings and no-clobber output passed.")
 } finally {

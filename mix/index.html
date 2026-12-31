@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0e151f">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Night ferry · Framewake Sound check</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<header>
+    <div class="bar">
+        <h1><svg viewBox="-63 -72 126 144" aria-hidden="true">
+            <path d="M0 -72 63 -36 0 0 -63 -36Z" fill="#ffa58a"/>
+            <path d="M63 -36 0 0V72L63 36Z" fill="#bd3244"/>
+            <path d="M-63 -36 0 0V72L-63 36Z" fill="#ff665c"/>
+        </svg><span>Framewake</span> Sound check</h1>
+        <span class="format">48 kHz <span>·</span> Stereo</span>
+    </div>
+</header>
+<p id="boot" role="status">Preparing the mixer…</p>
+<main hidden>
+    <section id="scene" aria-labelledby="sceneTitle">
+        <div class="top"><h2 id="sceneTitle">Night ferry</h2><span id="transport">Ready</span></div>
+        <svg id="water" viewBox="0 0 660 304" role="img" aria-label="The ferry is the listener. Two bells on buoys sound from opposite sides of the channel.">
+            <defs>
+                <linearGradient id="sky" x2="0" y2="1">
+                    <stop stop-color="#1c2854"/><stop offset=".58" stop-color="#575984"/><stop offset="1" stop-color="#ed927e"/>
+                </linearGradient>
+                <linearGradient id="sea" x2=".1" y2="1">
+                    <stop stop-color="#426682"/><stop offset=".5" stop-color="#214863"/><stop offset="1" stop-color="#132b46"/>
+                </linearGradient>
+                <linearGradient id="beam"><stop stop-color="#ffd885" stop-opacity=".32"/><stop offset="1" stop-color="#ffd885" stop-opacity="0"/></linearGradient>
+                <radialGradient id="glow"><stop stop-color="#ffcb88" stop-opacity=".3"/><stop offset="1" stop-color="#ef9997" stop-opacity="0"/></radialGradient>
+                <g id="pines" fill="#1b3048">
+                    <path d="M0 0 9-18H4L12-33 19-18H15L22 0M17 0 29-26H24L35-46 44-26H40L54 0M48 0 56-20H53L60-31 68-20H64L74 0"/>
+                </g>
+                <g id="bell">
+                    <path fill="#101e30" d="M-3-15H3L8 0H-8Z"/>
+                    <path fill="currentColor" d="M-11-2H11L7 4H-7Z"/>
+                    <circle cy="-15" r="4" fill="currentColor"/>
+                    <path stroke="currentColor" d="M-11 8H8M-5 12H6M-2 16H3" opacity=".58" stroke-width="2"/>
+                </g>
+            </defs>
+            <path fill="url(#sky)" d="M0 0H660V174H0Z"/>
+            <g fill="#ffe9ca">
+                <circle cx="76" cy="45" r="1"/><circle cx="148" cy="24" r="1"/><circle cx="557" cy="65" r="1.3"/>
+                <circle cx="368" cy="33" r="1.4"/><circle cx="290" cy="69" r="1"/><circle cx="544" cy="22" r="1"/>
+                <circle cx="216" cy="43" r="1"/><circle cx="606" cy="39" r=".8"/><circle cx="30" cy="20" r="1.3"/>
+                <circle cx="411" cy="77" r="1"/><circle cx="314" cy="11" r="1"/><circle cx="201" cy="12" r=".8"/>
+                <circle cx="490" cy="72" r="118" fill="url(#glow)"/><circle cx="490" cy="72" r="32" fill="#ffdea3"/>
+            </g>
+            <path fill="#67618a" d="m0 110 124-26 68 22 46-11 44 21 54-17 38 14 59-15 52 20 94-34 81 17v65H0Z"/>
+            <path fill="#41486c" d="m0 80 115 39 78-10 101 27 122-15 106 9 138-40v84H0Z"/>
+            <path fill="#2a3c5c" d="m0 96 122 26 45 22 80 3 42 13 118-7 75-25 44-6 134-16v68H0Z"/>
+            <path fill="#eda593" opacity=".56" d="M396 91h140l32 4H431ZM240 79h78l36 3H230ZM478 86h98l22 2H466Z"/>
+            <path fill="url(#beam)" d="M109 67 320 38V107L109 71Z"/>
+            <path fill="#1b3048" d="M0 104 78 127 119 131 143 143 180 145 201 159 244 162 256 169H0ZM660 85 598 125 566 148 505 156 464 169H660Z"/>
+            <use href="#pines" x="-13" y="127"/><use href="#pines" x="579" y="146"/><use href="#pines" x="616" y="121"/>
+            <path fill="#112339" d="M82 134h52v-21l-22-9-30 12ZM94 62h25l-13-11Z"/>
+            <path fill="#edd6be" d="M96 130h23l-6-55h-11Z"/>
+            <path fill="#e16e66" d="m100 90 15 6 2 13-19-7Z"/>
+            <path fill="#182e47" d="M96 60h22v5H96ZM95 73h24v5H95ZM99 63h16v10H99Z"/>
+            <path fill="#ffda81" d="M102 65h10v7h-10ZM87 119h5v6h-5ZM123 119h5v6h-5Z"/>
+            <path fill="#142840" d="M0 125 78 128 125 129 169 153 197 159 208 173H0ZM604 148l56-16v42H524Z"/>
+            <path stroke="#f9b589" stroke-width="3" stroke-dasharray="6 4 2 9" d="M324 156h94m79-5h50"/>
+            <path fill="url(#sea)" d="M0 166H660V304H0Z"/>
+            <path fill="#eea392" opacity=".52" d="M225 166h264l-15 3H304ZM348 172h125l-68 3h-92ZM451 180h51l-57 2h-20Z"/>
+            <g fill="none" stroke-linecap="round">
+                <path stroke="#f6bb98" opacity=".61" stroke-width="2" d="M470 170h48m-33 4h41m-61 3h38m-22 4h12m-25 4h25m-20 4h45m-40 5h20m-35 3h16m16 5h13m-24 2h8m-10 5h12"/>
+                <path stroke="#87b5bb" opacity=".52" stroke-width="2" d="M38 182h98m12 3h33m40-6h55m4 5h38m33-4h32m156 4h64m-530 7h27m57 10h47m229-5h26m102-1h49m-407 34h55m150-7h47m18 33h55m-477 3h84m-27 9h84m39-9h58m284 7h35M32 292h91m340-6h93m-253-7h60"/>
+                <path stroke="#98d9cb" opacity=".45" stroke-width="2" stroke-dasharray="4 7" d="M60 216h540"/>
+            </g>
+            <g transform="translate(168 216)" color="#ff9b78"><use href="#bell"/><circle id="port" cy="-15" r="13" class="ring"/></g>
+            <g transform="translate(492 216)" color="#ffda85"><use href="#bell"/><circle id="starboard" cy="-15" r="13" class="ring"/></g>
+            <g id="boat" transform="translate(330 216)">
+                <path stroke="#85e5d4" stroke-width="2" opacity=".8" d="M-37 11H31M-18 15H3M6 15H16M-8 19H9"/>
+                <path fill="#10233a" d="M-45-4H46L32 8H-32ZM-32-4v-15H-5V-30H21V-19H32V-4Z"/>
+                <path fill="#cbebdf" d="M-42-5H45L40 0H-37ZM-31-6v-12h59V-6ZM-5-19v-10h24v10Z"/>
+                <path stroke="#233246" stroke-width="7" stroke-dasharray="6 4" d="M-27-12h52"/>
+                <path stroke="#ffbf70" stroke-width="4" stroke-dasharray="5 5" d="M-27-12h52"/>
+                <path fill="#ff926b" d="M-9-32h31v4H-9ZM-23-19v-9h8v9ZM-34 2h69l-4 4h-62Z"/>
+                <path fill="#ffca79" d="M0-26H7V-21H0ZM10-26h7v5h-7Z"/>
+                <path stroke="#f8d296" stroke-width="2" d="M7-32v-11"/>
+                <circle cx="7" cy="-44" r="2.3" fill="#ffca79"/>
+            </g>
+            <g fill="#bdd6dc" font-family="system-ui" font-size="12" font-weight="600" letter-spacing="2" text-anchor="middle">
+                <text x="168" y="248">WEST</text><text x="492" y="248">EAST</text>
+            </g>
+        </svg>
+        <div id="transportBar">
+            <button id="play" class="accent"><svg viewBox="0 0 20 20"><path id="playIcon" d="M4 2 18 10 4 18Z"/></svg><span>Play</span></button>
+            <button id="rewind" aria-label="Back to start" title="Back to start"><svg viewBox="0 0 20 20"><path d="M2 3H5V17H2ZM17 3 6 10 17 17Z"/></svg></button>
+            <input id="position" type="range" min="0" max="768000" step="800" value="0" aria-label="Seek by game tick">
+            <span class="time"><span id="elapsed">0.00</span> / 16 s</span>
+        </div>
+        <div id="spatial">
+            <div class="row"><h3>Listener</h3><button id="centre" class="link">Centre ferry</button></div>
+            <p>Move the ferry between the two bells, or farther out to sea.</p>
+            <div class="pair">
+                <label>West to east <output id="xValue">0</output><input id="x" aria-label="West to east" type="range" min="-100" max="100" value="0"></label>
+                <label>Distance <output id="yValue">0</output><input id="y" aria-label="Distance" type="range" min="0" max="140" value="0"></label>
+            </div>
+        </div>
+        <div class="tools">
+            <button id="branch">Try without radio</button>
+            <label class="toggle"><input id="silent" type="checkbox"> Silent playback</label>
+        </div>
+        <p id="help">The trial skips future radio calls. Discard it to rejoin the original at the current sample.</p>
+    </section>
+    <section id="desk" aria-labelledby="mixTitle">
+        <div class="top"><h2 id="mixTitle">Mixer</h2><button class="link" id="reset">Reset levels</button></div>
+        <div id="buses"></div>
+        <template id="channel">
+            <section class="strip">
+                <div class="row"><h3></h3><button aria-pressed="false">Mute</button></div>
+                <div class="pair">
+                    <label>Volume <output></output><input type="range" min="0" max="100"></label>
+                    <label>Low-pass <output></output><input type="range" min="0" max="100"></label>
+                </div>
+            </section>
+        </template>
+        <div class="pair" id="master">
+            <label>Music ducking <output id="duckValue"></output><input id="duck" aria-label="Music ducking" type="range" min="0" max="100"></label>
+            <label>Fade <output id="fadeValue">120 ms</output><input id="fade" aria-label="Fade in milliseconds" type="range" min="0" max="2000" step="20" value="120"></label>
+        </div>
+        <p>Voice lowers the music. Fade sets the time for volume changes.</p>
+        <div class="tools" id="storage">
+            <button id="save" class="accent">Save here</button>
+            <button id="download">Download</button>
+            <button id="open">Open mix</button>
+        </div>
+        <p id="storageInfo">Save levels, mutes, filters and ducking in this browser.</p>
+    </section>
+    <div id="notice" role="status" hidden></div>
+    <section id="meters" aria-labelledby="meterTitle">
+        <div class="peaks"><h3 id="meterTitle">Output</h3>
+            <div><label>L<meter id="left" min="0" max="32768" value="0"></meter></label>
+                 <label>R<meter id="right" min="0" max="32768" value="0"></meter></label></div>
+        </div>
+        <dl>
+            <div><dt>Tick</dt><dd id="tick">0</dd></div>
+            <div><dt>Cue starts</dt><dd id="starts">0</dd></div>
+            <div><dt>Queued frames</dt><dd id="queued">0</dd></div>
+            <div><dt>Underruns</dt><dd id="underruns">0</dd></div>
+            <div><dt>Missing</dt><dd id="missing">0</dd></div>
+            <div><dt>Silent</dt><dd id="muted">0</dd></div>
+        </dl>
+    </section>
+    <section id="files" aria-labelledby="fileTitle">
+        <div class="row"><h3 id="fileTitle">Audio sources</h3><button id="demo" class="link">Restore demo</button></div>
+        <div class="sources">
+            <button id="musicFile">Load music</button><span id="musicName">Night ferry · Loop after intro</span>
+            <button id="voiceFile">Load voice</button><span id="voiceName">Harbour radio · Synthesised</span>
+        </div>
+        <p>Use 48 kHz, 16-bit PCM WAV. Music takes a standard 44-byte header, mono or stereo, at least 2,048 frames. Voice takes up to five seconds of mono audio, 512 KiB maximum. Changing sources restarts the preview.</p>
+        <p>Times show rendered samples. The device can play them later. Underruns count gaps in the music queue since the last seek. Web Audio received <span id="late">0</span> late submissions in this interval.</p>
+        <input id="choose" type="file" hidden>
+    </section>
+</main>
+<script type="application/octet-stream" id="module">@@WASM@@</script>
+<script type="module">@@SCRIPT@@</script>
+<script type="text/plain" id="notices">@@NOTICES@@</script>
+</body>
+</html>

@@ -1,5 +1,8 @@
 # Tick-based sound effects
 
+Use the [Night ferry sound check](../mix/README.md) to stream music,
+mix dialogue and effects, move the listener or save a three-bus mix.
+
 Use `sound.Cues` when a host can simulate several ticks before it produces
 audio. Submit each effect with the tick that caused it. Render after all
 events for the requested interval are known. At 60 Hz and 48 kHz, each

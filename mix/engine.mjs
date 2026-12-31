@@ -28,13 +28,15 @@ export async function createMix(wasm) {
         data.set(call, 64)
         let id = api.mix_open(++nextAsset, scratch, header.length, BigInt(track?.size ?? 0), scratch+64, call.length)
         if (!id) throw new Error("Use 48 kHz, 16-bit PCM WAV. Check the length and channel count.")
-        let reading
+        let reading, revision = 0
         const signed = n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647
         const control = (op, x = 0, y = 0) => signed(x) && signed(y) && Boolean(api.mix_control(id, op, x, y))
         function state() {
-            if (!api.mix_state(id, scratch, 10)) throw new Error("This preview has closed.")
-            const [length, at, queued, starts, missing, underruns, silent, left, right, trial] = Array.from(words(10), Number)
-            return {length, at, queued, starts, missing, underruns, silent, left, right, trial: Boolean(trial)}
+            if (!api.mix_state(id, scratch, 13)) throw new Error("This preview has closed.")
+            const [length, at, queued, starts, missing, underruns, silent, left, right,
+                trial, west, east, calls] = Array.from(words(13), Number)
+            return {length, at, queued, starts, missing, underruns, silent, left, right,
+                trial: Boolean(trial), west: Boolean(west), east: Boolean(east), calls: Boolean(calls)}
         }
         async function load() {
             // A full 8,192-frame queue can cross four seams in the
@@ -53,7 +55,12 @@ export async function createMix(wasm) {
             }
         }
         function refill() {
-            if (!reading) reading = load().finally(() => { reading = undefined })
+            if (!reading) {
+                const started = revision
+                reading = load().catch(error => {
+                    if (id && revision === started) throw error
+                }).finally(() => { reading = undefined })
+            }
             return reading
         }
         function settings() {
@@ -84,7 +91,11 @@ export async function createMix(wasm) {
         try { await refill() } catch (error) { close(); throw error }
         return {
             state, settings, adjust, refill, render, close,
-            seek: frame => control(0, frame),
+            seek(frame) {
+                if (!control(0, frame)) return false
+                ++revision
+                return true
+            },
             pause: stopped => control(1, Number(stopped)),
             listen: (x, y) => control(2, x, y),
             trial: () => control(3),

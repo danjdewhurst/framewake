@@ -31,6 +31,7 @@ test "a quiet trial removes future calls and rejoins at the current sample" {
     assert d.mixer.levels().starts == 0 && d.mixer.levels().at == 50047
     assert d.mixer.seek(47999) && d.request().is_none() && d.mixer.render(mut block,true)
     assert d.mixer.levels().starts == 1
+    assert d.mixer.seek(LENGTH-1) && !d.try_quiet()
 }
 
 test "short replies retain their original extent while the player consumes buffered audio" {
@@ -64,7 +65,7 @@ test "reject bad identities and truncated data without damaging a second preview
     assert close(h)
     let other = open(2,[],0,[])
     assert other != 0 && h != other && !control(h,0,15,0)
-    let report = Vec.filled<u64>(10,0)
+    let report = Vec.filled<u64>(13,0)
     assert !state(h,mut report) && state(other,mut report) && report[1] == 0
     assert close(other)
 }
