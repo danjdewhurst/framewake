@@ -20,15 +20,17 @@ bash experiments/glasshouse/build.sh "$d/view"
 ```
 
 Open `garden.html` in that directory with a WebGL 2 browser. The page
-includes the pack, renderer and Wasm. Use the slider, arrow buttons or
+includes the pack, renderer and Wasm. Expand **Credits and licences**
+for the source credit and notices. The same text ships in `NOTICES.txt`. Use the slider, arrow buttons or
 the arrow keys on the slider. Home and End jump to the first and last
 positions. Select **64 × 64** for the original images or **8 × 8** for
 level three. Each selection uploads the chosen level. This example
 lets you inspect a single level without automatic filtering between
-levels. A lost WebGL context pauses input until the viewer can restore
+levels. The shader repeats the selected level and bilinearly interpolates
+four texels, decoding sRGB before blending colour. A lost WebGL context pauses input until the viewer can restore
 the same selection.
 
-![After · Start of the aisle](wide.png)
+![After · View along the aisle](wide.png)
 
 [After · Smaller textures on a narrow screen](narrow.png)
 
@@ -71,8 +73,9 @@ than 2% of components differing by more than 24 levels. Alpha is
 excluded across hosts.
 
 On Linux llvmpipe and Chrome 159 SwiftShader, all 50 comparisons passed.
-The worst frame mean was 0.126 levels or less. At most 0.152% of
+The worst frame mean was below 0.124 levels. At most 0.102% of
 components differed by more than 24. The offline test also checks
 keyboard and touch navigation, a short scrolling viewport, context
-loss, restoration and the two saved views. Physical GPU and touch
+loss, restoration and the two saved views. A separate 2 × 2 texture
+checks exact colour values at texel centres, repeated edges and corners. Physical GPU and touch
 hardware were outside this run.

@@ -28,7 +28,56 @@ def capture(page):
     return b64decode(result, validate=True)
 
 
+def check_sampling(page):
+    # Exercise the exact shader helpers in isolation. Use a 2 × 2 texture
+    # with point filtering and clamp to catch an accidental sampler fallback.
+    source = Path(__file__).with_name("view.blood").read_text()
+    helpers = source[source.index("vec3 light("):source.index("vec3 display(")]
+    samples = page.evaluate("""helpers => {
+        const canvas = document.createElement("canvas")
+        const gl = canvas.getContext("webgl2", {antialias: false})
+        const program = gl.createProgram()
+        function shader(type, text) {
+            const obj = gl.createShader(type)
+            gl.shaderSource(obj, "#version 300 es\\nprecision highp float;\\n" + text)
+            gl.compileShader(obj)
+            if (!gl.getShaderParameter(obj, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(obj))
+            gl.attachShader(program, obj)
+        }
+        shader(gl.VERTEX_SHADER, `void main() {
+            gl_Position = vec4(vec2(gl_VertexID==1 ? 3.0 : -1.0,gl_VertexID==2 ? 3.0 : -1.0),0.0,1.0);
+        }`)
+        shader(gl.FRAGMENT_SHADER, helpers + `
+            uniform sampler2D atlas;
+            out vec4 pixel;
+            void main() {
+                float x = gl_FragCoord.x;
+                vec2 at = x<1. ? vec2(.25) : x<2. ? vec2(0.,.25) : x<3. ? vec2(-.25,.25) : vec2(1.);
+                pixel = vec4(repeated(atlas,at,x>=4.),1.);
+            }`)
+        gl.linkProgram(program)
+        if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program))
+        gl.useProgram(program)
+        gl.bindTexture(gl.TEXTURE_2D,gl.createTexture())
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
+        for (const key of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])
+            gl.texParameteri(gl.TEXTURE_2D,key,gl.CLAMP_TO_EDGE)
+        const pixels = new Uint8Array([128,0,0,255, 0,128,0,255, 0,0,128,255, 0,0,0,255])
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,2,2,0,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+        gl.viewport(0,0,5,1)
+        gl.drawArrays(gl.TRIANGLES,0,3)
+        const result = new Uint8Array(20)
+        gl.readPixels(0,0,5,1,gl.RGBA,gl.UNSIGNED_BYTE,result)
+        if (gl.getError()) throw Error("sampling readback")
+        return Array.from(result)
+    }""", helpers)
+    # For 128 sRGB, round(255 * ((128/255+.055)/1.055)^2.4 / 4) = 14.
+    check(samples == [128,0,0,255, 64,64,0,255, 0,128,0,255, 32,32,32,255, 14,14,14,255], samples)
+
+
 def controls(page, work):
+    check_sampling(page)
     original = capture(page)
     page.screenshot(path=work/"wide.png", full_page=True)
     page.focus("input")
@@ -45,6 +94,10 @@ def controls(page, work):
     check(page.evaluate("scrollY > 0 && document.documentElement.scrollWidth <= innerWidth"), "scroll")
     page.set_viewport_size({"width": 360, "height": 734})
     page.screenshot(path=work/"narrow.png", full_page=True)
+    page.tap("summary")
+    check(page.is_visible("pre") and page.evaluate("document.documentElement.scrollWidth <= innerWidth"),
+          "readable credits")
+    page.tap("summary")
     sample = capture(page)
     page.evaluate("""() => {
         window.ext = document.querySelector("canvas").getContext("webgl2").getExtension("WEBGL_lose_context")
@@ -73,10 +126,17 @@ def open_page(browser, path, issues):
 def compare(browser, work):
     env = dict(os.environ, SDL_VIDEODRIVER="offscreen", LIBGL_ALWAYS_SOFTWARE="1", LP_NUM_THREADS="2")
     env.pop("DISPLAY", None)
+    notices = (work / "NOTICES.txt").read_text()
+    check("Glasshouse · original meshes and textures" in notices and
+          "Framewake contributors · MIT" in notices, "asset credit")
+    check((Path(__file__).resolve().parents[2] / "LICENSE").read_text() in notices, "project licence")
+    for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"):
+        check("Blood 0.0.25 / " + name in notices, name)
     issues, reference = [], {}
     worst, fraction = 0, 0
     for stem in ("garden", "raw"):
         page = open_page(browser, work/(stem+".html"), issues)
+        check(page.text_content("pre") == notices, "embedded licences")
         if stem == "garden":
             controls(page, work)
         for level in ("0", "3"):

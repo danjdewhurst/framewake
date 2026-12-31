@@ -268,7 +268,38 @@ def rejected(tool, folder, active, doc, binary):
     candidate.write_bytes(chain(64))
     assert run(tool, "check", candidate)["nodes"] == len(doc["nodes"]) + 64
     refuse(chain(65))
-    # A shallow graph with one small repeated resource can still exceed the draw budget.
+    # Increase the primitive count shared by all 88 pillar instances,
+    # then add single floor draws to isolate the per-instance budget.
+    changed = copy.deepcopy(doc)
+    changed["meshes"][0]["primitives"] *= 184
+    changed["meshes"][5]["primitives"] *= 80
+    candidate.write_bytes(encode(changed, binary))
+    assert run(tool, "check", candidate)["draws"] == 16384
+    changed["meshes"][5]["primitives"].append(changed["meshes"][5]["primitives"][0])
+    refuse(encode(changed, binary))
+
+    def textured(last_width):
+        def chunk(tag, body):
+            return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag+body))
+
+        changed = copy.deepcopy(doc)
+        data = bytearray(binary)
+        for i, image in enumerate(changed["images"]):
+            width = last_width if i == 3 else 1024
+            height = 1024
+            header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+            rows = zlib.compress(bytes((3*width+1)*height))
+            png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", rows) + chunk(b"IEND", b"")
+            changed["bufferViews"][image["bufferView"]].update(byteOffset=len(data), byteLength=len(png))
+            data.extend(png)
+            data.extend(bytes(-len(data) % 4))
+        changed["buffers"][0]["byteLength"] = len(data)
+        return encode(changed, data)
+
+    candidate.write_bytes(textured(1024))
+    assert run(tool, "check", candidate, "raw", "base")["rgba_bytes"] == 4 * 4194304
+    refuse(textured(2048))
+    # A shallow graph with one small repeated resource can still exceed the triangle budget.
     def crowded(count, mesh=4):
         changed = copy.deepcopy(doc)
         for k in range(count):
@@ -391,6 +422,17 @@ def main(tool, probe, folder):
         alternate.write_bytes(encode(changed, current))
         run(tool, "check", alternate, reject=True)
     print("Unsigned byte, short and int indices matched the independent mesh reader.")
+    # The occlusion channel may share an image with metallic-roughness.
+    mapped = copy.deepcopy(doc)
+    surface = next(m for m in mapped["materials"] if "normalTexture" in m)
+    surface["normalTexture"]["scale"] = 0.375
+    metal = surface["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"]
+    surface["occlusionTexture"] = {"index": metal, "strength": 0.625}
+    alternate = folder / "combined.glb"
+    dest = folder / "combined.fws"
+    alternate.write_bytes(encode(mapped, binary))
+    report = run(tool, "build", alternate, dest)["scene"]
+    match(mapped, binary, report, run(probe, dest), read_pack(dest.read_bytes(), mapped, binary, True, True))
     reverse = permute(doc)
     alternate = folder / "reordered.glb"
     alternate.write_bytes(encode(reverse, binary))

@@ -46,11 +46,14 @@ bin="$work/bin"
 run_bounded cc -std=c11 -O2 -Wall -Wextra -Werror -isystem experiments/gantry -I"$work" \
     "$src/route.c" effects3d/gl.c "$work/garden.a" -l:libGL.so.1 -l:libSDL2-2.0.so.0 -lm -lpthread -ldl -o "$bin/route"
 run_bounded "$bin/scenery" build scenery3d/glasshouse.glb "$bin/garden.fws" zlib mips
-bash "$src/page.sh" "$work/garden.wasm" "$bin/garden.fws" > "$bin/garden.html"
+variants=()
 if $verify; then
     run_bounded python3 -IB scenery3d/verify.py "$bin/scenery" "$work/probe"
     run_bounded "$bin/scenery" build scenery3d/glasshouse.glb "$bin/raw.fws" raw mips
-    bash "$src/page.sh" "$work/garden.wasm" "$bin/raw.fws" > "$bin/raw.html"
+    variants+=(--check)
+fi
+run_bounded bash experiments/viewerpack/build.sh glasshouse "$work" "${variants[@]}"
+if $verify; then
     python=(python3 -IB)
     if ! python3 -IB -c 'import playwright.sync_api' 2>/dev/null; then
         python=(uv run --offline --no-project --with playwright python -IB)

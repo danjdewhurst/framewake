@@ -107,7 +107,9 @@ before the frame loop and pass them to `stage.render(camera, mut buffer)`.
 The result is the submitted vertex count. A short buffer fails.
 `stage.pick(camera, x, y)` uses the [renderer](../renderer3d/README.md)
 coordinates. An outer `.None` means an invalid query. An inner `.None`
-means a valid miss. A hit returns an authored node ID.
+means a valid miss. A hit returns an authored node ID. For two nodes at
+the same distance, the smaller authored ID wins. Draw parts for the
+same node retain their primitive order.
 
 - Save a `Reference` with project, scene, kind and authored ID. Resolve it
   again on each import. A missing ID returns `.None`. Array positions,
@@ -152,8 +154,15 @@ optional, and unsupported encodings fail the import.
 | Sampling | Repeat, linear, trilinear minification for a full chain. No other explicit sampler settings |
 | Image format | Noninterlaced RGB8 or RGBA8 PNG. No colour profile conversion, palette transparency or JPEG |
 
+Local scale limits apply together with the [scene transform checks](../scene3d/affine.blood).
+The absolute determinant of an accumulated transform must be at least
+10⁻¹². The absolute determinant after dividing each basis vector by its
+largest absolute component must exceed 10⁻¹². A uniform scale of 0.00001
+fails the first test.
+
 Colour and emissive RGB use sRGB. Alpha, occlusion, roughness and
-metalness are linear. The mip builder averages colour in linear light.
+metalness are linear. The normal scale must be finite with absolute value
+at most 16. Occlusion strength ranges from zero through one. The mip builder averages colour in linear light.
 It renormalizes filtered normal vectors and uses positive Z when opposing
 normals cancel. One image can serve multiple compatible channels.
 Conflicting channel interpretations fail. Mips halve each dimension down
@@ -177,7 +186,8 @@ streams and four texture chains independently. Reversing the node, mesh,
 material, texture, image, accessor and view tables preserves references,
 geometry and the picked node. An invalid replacement keeps the prior
 pack. Tests exercise 4,096 and 4,097 nodes, depths 64 and 65, all three
-index widths, and both sides of the submitted triangle budget. These
+index widths, 16,384 and 16,385 draws, four 1,024 × 1,024 maps and an oversized
+combination, and both sides of the submitted triangle budget. These
 bounds are validation ceilings. They do not promise a frame rate or that
 all maxima fit in a browser at once.
 

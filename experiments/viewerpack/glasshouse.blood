@@ -1,0 +1,35 @@
+namespace viewerpack
+
+// Both variants contain the same authored scene. The second file is
+// built only for comparing lossless texture storage in the device test.
+priv fn glasshouse(here: str, work: str, compiler: str, check: bool)
+    needs { std.sys.Fs } fails { Problem } {
+    let bin = "$work/bin"
+    let template = read("$here/index.html")?
+    if !template.contains("@@LICENSE@@") || !template.contains("@@SCRIPT@@") {
+        fail Problem { message: "missing Glasshouse template marker" }
+    }
+    let wasm = bounded("$work/garden.wasm", 16777216)?
+    if !wasm_sections(wasm.view_of()) { fail Problem { message: "invalid Glasshouse module" } }
+    let credits = "Glasshouse · original meshes and textures\nFramewake contributors · MIT\n\n"
+    credits.push(notices(here,"",compiler)?)
+    let base = template.replace("@@LICENSE@@",escape(credits))
+    for name in ["garden","raw"] {
+        if name == "raw" && !check { break }
+        let scene = bounded("$bin/$name.fws",67108864)?
+        if scene.len() < 32 || std.bytes.load_u32_le(scene.view_of(),0) != 0x32535746 {
+            fail Problem { message: "invalid Glasshouse scene" }
+        }
+        let code = std.bytes.Bytes.new()
+        code.push_str("const wasmData=\"")
+        code.push_str(std.enc.base64_str(wasm.view_of(),.Standard))
+        code.push_str("\"\nconst sceneData=\"")
+        code.push_str(std.enc.base64_str(scene.view_of(),.Standard))
+        code.push_str("\"\n")
+        module(mut code,read("$here/../../effects3d/gl.mjs")?)
+        module(mut code,read("$here/walk.mjs")?)
+        let html = base.replace("@@SCRIPT@@",checked_script(mut code)?)
+        write("$bin/$name.html",html,0o666)?
+    }
+    write("$bin/NOTICES.txt",credits,0o666)?
+}

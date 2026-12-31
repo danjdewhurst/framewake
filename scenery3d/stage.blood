@@ -21,6 +21,7 @@ priv fn tint(material: Material) -> u32 {
 @derive(Copy, Eq)
 pub enum Payload { BaseColour, UV }
 
+@derive(Copy)
 priv struct PlacementOrder { id: u32, row: u64 }
 
 /// Supply a fresh nonzero session. Each instance references the same

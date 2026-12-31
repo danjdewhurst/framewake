@@ -159,6 +159,12 @@ priv fn pack(args: [str]) needs { std.sys.Fs } fails { Problem } {
         fail Problem { message: "expected viewer and absolute paths: SOURCE_DIR WORK_DIR COMPILER_ROOT" }
     }
     let app = args[0]
+    if app == "glasshouse" {
+        if args.len > 5 || (args.len == 5 && args[4] != "--check") {
+            fail Problem { message: "expected optional --check" }
+        }
+        return glasshouse(args[1],args[2],args[3],args.len == 5)?
+    }
     if app == "assets3d" {
         if args.len != 5 || !args[4].starts_with("/") {
             fail Problem { message: "expected absolute directory with view.wasm and both packs" }
