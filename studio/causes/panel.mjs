@@ -1,6 +1,6 @@
 // Only the example picker knows Watchpost. Everything below the picker
 // uses the declarations, typed values and explicit edges in the report.
-function setupCauses(editor) {
+function setupCauses(editor, beginOpen) {
     const dialog = el("causeDialog"), picker = el("causeExample"), file = el("causeFile")
     const status = el("causeStatus"), records = el("causeRecords"), steps = el("causeSteps")
     const filter = el("causeFilter")
@@ -193,7 +193,10 @@ function setupCauses(editor) {
         status.textContent = "Reading trace…"
         try {
             if (item && item.size > 262144) throw new Error("Trace files can be at most 262,144 bytes.")
-            reader ??= createCauseReader(unpack64(el("causeEngine").textContent))
+            reader ??= createCauseReader(studioBytes(el("causeEngine").textContent)).catch(error => {
+                reader = null
+                throw error
+            })
             const read = await reader
             const args = item ? [new Uint8Array(await item.arrayBuffer())] : examples[source]
             if (request === attempt && dialog.open) show(read(...args), source)
@@ -205,6 +208,7 @@ function setupCauses(editor) {
     }
     on("causeOpen", () => {
         if (editor.player.live) return
+        beginOpen()
         editor.player.pause()
         dialog.showModal()
         if (!current) load("hit")

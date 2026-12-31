@@ -1,4 +1,4 @@
-// Studio loads the second module only on first use. A failed import cannot
+// Studio loads the trace module only on first use. A failed import cannot
 // invalidate views or change memory in the current game's Wasm instance.
 export async function createCauseReader(wasm) {
     const {instance: {exports: fw}} = await WebAssembly.instantiate(wasm)

@@ -252,7 +252,6 @@ async function startStudio() {
                 const data = new Uint8Array(await item.arrayBuffer())
                 if (!current()) return
                 if (player.live) throw new Error("Finish the take before opening a file.")
-                if (el("causeDialog").open) throw new Error("Close field causes before opening a project.")
                 if (el("clipDialog").open) throw new Error("Close the clip before opening a file.")
                 if (binary) return await gameProjects(data)
                 if (asTrial) {
@@ -298,7 +297,7 @@ async function startStudio() {
     on("timelineFile", () => download(engine.archive(player.run.doc), "application/octet-stream", stem() + "-" + side + ".fwtl"))
     on("picture", picture)
     on("capture", picture)
-    setupCauses(editor)
+    setupCauses(editor, beginOpen)
     setupClip(editor, engine, stem, clip => apply(() => project.setClip(clip), player.tick, side))
     on("review", () => {
         try {

@@ -415,6 +415,7 @@ def delayed_open(browser):
     page.evaluate("""() => {
         const load = WebAssembly.instantiate
         WebAssembly.instantiate = async function(...args) {
+            WebAssembly.instantiate = load
             await new Promise(resolve => window.loadProjects = resolve)
             return load.apply(this, args)
         }
@@ -449,7 +450,7 @@ def delayed_open(browser):
     document = Path(saved.value.path()).read_bytes()
     page.fill("#tick", "19")
     page.press("#tick", "Enter")
-    for name, content in [("late.fwrn", data), ("late.fw.json", document)]:
+    for name, content in [("late.fwrn", data), ("late.fw.json", document), ("cause.fw.json", document)]:
         page.evaluate("""() => {
             const read = File.prototype.arrayBuffer
             File.prototype.arrayBuffer = async function() {
@@ -463,6 +464,14 @@ def delayed_open(browser):
             page.click("#open")
         picker.value.set_files({"name": name, "mimeType": "application/octet-stream", "buffer": content})
         page.wait_for_function("!!window.finishRead")
+        if name == "cause.fw.json":
+            page.click("#projectMenu")
+            page.click("#causeOpen")
+            expect(page.locator("#causeInfo")).to_contain_text("Replayed here")
+            page.keyboard.press("Escape")
+            page.evaluate("async () => { finishRead(); await new Promise(requestAnimationFrame) }")
+            expect(page.locator("#tick")).to_have_value("19")
+            continue
         page.click("#browseProjects")
         page.locator("#deskGames").select_option("1")
         if name.endswith(".fwrn"):
