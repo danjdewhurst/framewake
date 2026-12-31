@@ -174,19 +174,32 @@ def variations(page, game):
     original = frame(flat,0)
     deck,paint = ((358,349),(262,251)) if game == 0 else ((281,372),(227,320))
 
-    def square(point):
+    def region(point, width=25, height=25):
         x,y = point
         for row in range(113):
-            if abs(449-4*row-y) < 13:
+            if 0 <= 449-4*row-y+height//2 < height:
                 for col in range(200):
-                    if abs(4*col+row%4-x) < 13:
+                    if 0 <= 4*col+row%4-x+width//2 < width:
                         yield 4*(200*row+col)
 
     for key,affected,other in (("deck",deck,paint),("paint",paint,deck)):
         result = frame(changed(flat,"rig."+key+".colour",0xf01830),0)
         for a,b in zip(original,result):
-            assert sum(a[i:i+3]!=b[i:i+3] for i in square(affected)) > 15
-            assert all(a[i:i+3]==b[i:i+3] for i in square(other))
+            assert sum(a[i:i+3]!=b[i:i+3] for i in region(affected)) > 15
+            assert all(a[i:i+3]==b[i:i+3] for i in region(other))
+
+    if game == 0:
+        # This unoccluded patch used to self-shadow as the light swept
+        # past. Check that it is still deck and that every tap stays lit.
+        patch = list(region((558,256),20,10))
+        assert len(patch) == 10
+        for tier in ("Standard","High"):
+            enabled = changed(flat,"rig.quality",tier)
+            off = changed(enabled,"rig.shadows",False)
+            red = changed(off,"rig.deck.colour",0xff1033)
+            for tick in (5,9,13):
+                for a,b,c in zip(frame(enabled,tick),frame(off,tick),frame(red,tick)):
+                    assert all(a[i:i+3]==b[i:i+3]!=c[i:i+3] for i in patch), (tier,tick)
 
     def isolated(distance,yaw):
         obj = json.loads(flat)

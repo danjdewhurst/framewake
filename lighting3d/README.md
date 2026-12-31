@@ -89,7 +89,7 @@ billboards and its original procedural deck shader are omitted here.
   normal maps in world space and combines hemispherical environment light
   with a metallic and roughness BRDF. The key and fill use distance
   attenuation. Shadow tests average nine comparisons against the key depth.
-  The offset accounts for surface slope, depth and the texel footprint.
+  Each comparison evaluates the surface depth at that texel’s centre.
   Environment lighting here uses two colours. There are no reflection probes.
 - [The display pass](finish.blood) smooths high-contrast diagonal edges,
   combines the optional blurred quarter-resolution bright regions, applies
@@ -144,19 +144,22 @@ milliseconds for 15 frames. The VM was shared with other builds.
 
 | Game | Tier | Linux median / max | Chrome median / max |
 | --- | --- | ---: | ---: |
-| Gantry | Direct | 16.80 / 21.63 | 63.0 / 72.3 |
-| Gantry | Standard | 25.19 / 28.35 | 87.3 / 97.4 |
-| Gantry | High | 35.33 / 46.86 | 92.0 / 108.1 |
-| Skyhook | Direct | 10.20 / 12.78 | 25.5 / 30.3 |
-| Skyhook | Standard | 14.46 / 17.12 | 36.3 / 44.2 |
-| Skyhook | High | 22.53 / 28.09 | 43.8 / 47.0 |
+| Gantry | Direct | 16.41 / 19.76 | 73.6 / 88.9 |
+| Gantry | Standard | 28.00 / 31.62 | 73.9 / 106.1 |
+| Gantry | High | 30.51 / 34.05 | 85.6 / 99.5 |
+| Skyhook | Direct | 9.90 / 10.80 | 24.8 / 46.3 |
+| Skyhook | Standard | 15.29 / 37.54 | 33.8 / 45.4 |
+| Skyhook | High | 22.09 / 24.91 | 43.4 / 49.3 |
 
-The largest mean RGB difference on these paths was 0.085 levels. At ticks
-0, 60 and 120, disabling Cargo A's shadow brightened 306, 142 and 306
-sampled pixels in Gantry. The counts in Skyhook were 116, 134 and 117
-on Linux and 117, 133 and 117 in Chrome. With shadows disabled the caster
-flag changed no sampled pixel. High exceeded 16.67 ms on both software
-renderers. Physical GPU and touch performance remain unmeasured.
+The largest mean RGB difference on these paths was 0.059 levels. At ticks
+0, 60 and 120, disabling Cargo A's shadow brightened 359, 175 and 359
+sampled pixels in Gantry on Linux and 359, 174 and 359 in Chrome. Skyhook
+gave 112, 127 and 113 on Linux and 112, 128 and 113 in Chrome.
+With shadows disabled the caster flag changed no sampled pixel. In a
+clear patch of the Gantry deck, switching shadows off left all sampled
+pixels unchanged at ticks 5, 9 and 13 in Standard and High. High exceeded
+16.67 ms on both software renderers. Physical GPU and touch performance
+remain unmeasured.
 
 With shadows off and bloom at zero the original High implementation still
 drew both passes. At tick 0, skipping their geometry reduced uploaded bytes
@@ -164,6 +167,6 @@ from 1,727,760 to 863,880 in Gantry and from 575,280 to 287,640 in Skyhook.
 A separate comparison warmed at 0, 60 and 120, then used the same 15 measured
 ticks twice per version in forward and reverse build order. All Linux frames
 and all Chrome samples matched their respective originals exactly. Median
-times in ms changed from 29.14 to 24.82 and 29.98 to 17.72 on Linux, and
-from 95.1 to 93.3 and 50.5 to 48.35 in Chrome, in game order. Individual
-runs varied more than the browser differences.
+times in ms changed from 26.69 to 21.46 and 18.83 to 13.16 on Linux, and
+from 88.35 to 68.70 and 52.85 to 50.05 in Chrome, in game order. Individual
+runs varied with other work on the VM.

@@ -120,7 +120,7 @@ vec3 illuminate(vec3 base, vec3 n, vec3 v, vec3 delta, vec4 lamp, float metal, f
     vec3 response = (1.0-f)*base*((1.0-metal)/3.14159265) + f*(d*visibility);
     return response * lamp.rgb * (nl*lamp.w/max(dot(delta,delta),0.25));
 }
-float visibility(vec3 n, vec3 delta) {
+float visibility(vec3 plane) {
     if (projected.w <= 0.0) return 0.0;
     vec3 p = projected.xyz/projected.w;
     if (abs(p.z) >= 1.0) return 0.0;
@@ -128,24 +128,34 @@ float visibility(vec3 n, vec3 delta) {
 #ifdef SHADOW
     if (cone == 0.0 || keyDelta.w < 0.5) return cone;
     vec3 uv = p*0.5+0.5;
-    // The radius of a shadow texel in world space grows with distance.
-    // Perspective depth changes as near/z², so the corresponding depth
-    // offset decreases as near/z. A fixed offset erases distant casters.
-    vec2 stepUV = 1.0/vec2(textureSize(shadowMap,0));
-    float cosine = clamp(dot(n,unitOrUp(delta)),0.05,1.0);
-    float slope = sqrt(1.0-cosine*cosine)/cosine;
-    float footprint = 2.25*max(stepUV.x,stepUV.y)*min(slope,2.5);
-    float bias = (0.15/projected.w)*(0.0007+footprint)+2.0/16777216.0;
+    // The receiver is a plane in projected coordinates, including depth.
+    // Compare at each actual texel centre. Reusing the centre fragment's
+    // depth across the filter shadows the deck on sloping projections.
+    ivec2 size = textureSize(shadowMap,0);
+    ivec2 centre = ivec2(uv.xy*vec2(size));
+    vec2 slope = abs(plane.z) > 1e-12 ? -plane.xy/plane.z : vec2(0.0);
     float lit = 0.0;
     for (int y=-1; y<=1; y++) for (int x=-1; x<=1; x++) {
-        float z = textureLod(shadowMap,uv.xy+vec2(float(x),float(y))*stepUV,0.0).r;
-        lit += step(uv.z-bias,z);
+        ivec2 cell = clamp(centre+ivec2(x,y),ivec2(0),size-ivec2(1));
+        vec2 offset = (vec2(cell)+0.5)/vec2(size)-uv.xy;
+        float receiver = uv.z+dot(slope,offset);
+        float z = texelFetch(shadowMap,cell,0).r;
+        // Keep room for the rounding of both projections and D24 storage.
+        lit += step(receiver-0.000012,z);
     }
     cone *= lit/9.0;
 #endif
     return cone;
 }
 void main() {
+    vec3 plane = vec3(0.0);
+#ifdef SHADOW
+    // Differentiate before branching. The quotient rule drops a common
+    // scale and avoids dividing by w for faces crossing the light plane.
+    vec4 dx = dFdx(projected), dy = dFdy(projected);
+    plane = cross(dx.xyz*projected.w-projected.xyz*dx.w,
+                  dy.xyz*projected.w-projected.xyz*dy.w);
+#endif
     vec3 v = unitOrUp(-ray);
     vec3 result;
     if (surface == 1) {
@@ -169,7 +179,7 @@ void main() {
         vec3 reflection = environment(reflect(-v,n));
         vec3 specular = mix(vec3(0.04),base,metal)*mix(reflection,environment(n),rough);
         result = base*tint.w + (diffuse+specular)*sky.w;
-        result += illuminate(base,n,v,spot,keyLight,metal,rough) * visibility(geometric,spot);
+        result += illuminate(base,n,v,spot,keyLight,metal,rough) * visibility(plane);
         result += illuminate(base,n,v,fill,fillLight,metal,rough);
     }
 #ifdef SHADOW
