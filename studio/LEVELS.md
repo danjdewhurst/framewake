@@ -97,9 +97,11 @@ python3 -IB studio/levels_compare.py target/projects.so
 python3 studio/levels_test.py
 ```
 
-The comparison reads the packaged Wasm and a native library. It checks the example project, the full reports and every RGBA pixel from boundary 0 through 193 of **Moonlit ruins**. The browser test creates a level from scratch, wins, reopens a save, races two tabs, aborts an issued write, tries a damaged import, migrates a flat project and tests restricted storage.
+The comparison reads the packaged Wasm and a native library. It checks the example project, the full reports and every RGBA pixel from boundary 0 through 193 of **Moonlit ruins**. It also checks the live view against each full report. The browser test follows a moving group, collects a crystal, drags the player underneath it and checks that snapping an unchanged position preserves redo. It also creates a level from scratch, wins, reopens a save, races two tabs, aborts an issued write, tries a damaged import, migrates a flat project and tests restricted storage.
 
 To compare an earlier local Studio build, keep its HTML separately and run `node studio/levels_cost.mjs path/to/earlier.html`. The script alternates the two Wasm builds over Mote boundaries 0 through 124, verifies outputs and times seeks, reports and RGBA copies. It also repeats the 193-tick playtest. Timing excludes compilation, file reads, output checks and display.
+
+The paired captures show the local Harbour demo at boundary 38. **Before** uses Studio at `197a4e69`. Both phone menus include **Field causes**.
 
 | Scene builder entry | Before | After |
 | --- | --- | --- |

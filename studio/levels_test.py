@@ -25,6 +25,27 @@ def open_studio(page, errors):
     page.evaluate("window.dispatchEvent(new Event('blur'))")
 
 
+def entry_points(page, touch):
+    loc = page.locator
+    if not touch:
+        expect(loc("#browseLevels")).to_be_visible()
+        capture(page, "After-editor")
+    loc("#projectMenu").tap() if touch else loc("#projectMenu").click()
+    expect(loc("#causeOpen")).to_have_text("Field causes")
+    expect(loc("#causeOpen")).to_be_in_viewport()
+    if touch:
+        expect(loc("#menuLevels")).to_be_visible()
+        expect(loc("#menuProjects")).to_be_visible()
+        capture(page, "After-menu")
+        loc("#causeOpen").tap()
+    else:
+        loc("#causeOpen").click()
+    expect(loc("#causeTitle")).to_have_text("Trace back from #6")
+    page.keyboard.press("Escape")
+    expect(loc("#causeDialog")).to_be_hidden()
+    expect(loc("#tick")).to_have_value("38")
+
+
 def enter(page, touch=False):
     loc = page.locator
     button = loc("#browseLevels")
@@ -661,6 +682,7 @@ def main():
             try:
                 open_studio(page,errors)
                 if not t or width == 390:
+                    entry_points(page,t)
                     live_inspector(page,t)
                     snapped_draft(page,t)
                 if t:
