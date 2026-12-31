@@ -58,6 +58,27 @@ test "a failed write leaves neither a partial run nor a staging file" {
     }
 }
 
+priv layer FailedPublication: std.sys.Fs needs { std.sys.Fs } {
+    fn copy_file_with(source: str, path: str, options: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } {
+        assert options.overwrite is .FailIfExists
+        assert bay.verify(std.sys.Fs.read(source)?) == .Some(1)
+        fail std.sys.IoError { kind: .Other { code: std.os.ENOSPC }, path: path.clone() }
+    }
+    ..
+}
+
+test "a failure publishing a complete recording reports the error and cleans up the stage" {
+    provide { std.sys.MemFs, FailedPublication, std.sys.Stdio.Capture } {
+        let .Some(p) = bay.Session.new() else { assert false; return }
+        let o = Options { save: "/run" }
+        assert can_save(o)
+        p.button(.Key, 0, 79, true)
+        assert p.advance(17) && finish(p, o, []) == 1
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("Cannot save the recording to /run")
+        assert std.sys.Fs.list("/")?.is_empty()
+    }
+}
+
 test "SDL coordinates, axis limits and pad codes match the browser convention" {
     assert coordinate(0.0f32.to_bits(), 360) == 0
     assert coordinate(0.5f32.to_bits(), 360) == 180
