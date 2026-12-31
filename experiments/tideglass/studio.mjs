@@ -35,8 +35,13 @@ async function start() {
         notice.textContent = message
         retry.hidden = gl.isContextLost()
     }
-    function install(q, sources) {
-        check(api.tide_install(id,q,sources,log,4096))
+    function frameArgs() {
+        const flags = Number(el("fog").checked) + 2*Number(el("local").checked)
+        return [position,flags,Number(yaw.value),facts,10,log,4096]
+    }
+    function install(q, sources, restore = false) {
+        const sent = check(restore ? api.tide_restore(id,...frameArgs())
+                                   : api.tide_install(id,q,sources,...frameArgs()))
         tier = q
         mask = sources
         quality.value = tier
@@ -44,14 +49,17 @@ async function start() {
         capture.disabled = el("local").disabled = tier === 1 || !(mask & 6)
         yaw.disabled = !(mask & 1)
         el("fallback").textContent = mask & 1 ? "Sky" : "Ambient"
+        report(position,sent)
     }
     function installAvailable() {
-        // At startup or after a failed restore there is no usable view.
-        // A manual quality edit keeps the previous view on failure.
+        // Restore the saved graph once. On failure, try each lower
+        // tier with the same tick, sky rotation and lighting controls.
+        const restore = lost
+        lost = false
         let reason = ""
         for (let q = tier; q >= 1; q--) {
             try {
-                install(q,mask)
+                install(q,mask,restore && q === tier)
                 return reason && "Using "+quality.selectedOptions[0].text+". "+reason
             } catch (err) {
                 if (q === 1 || gl.isContextLost()) throw err
@@ -59,33 +67,33 @@ async function start() {
             }
         }
     }
+    function report(t, sent) {
+        const data = new Int32Array(api.memory.buffer,facts,10)
+        canvas.dataset.frame = [t,tier,...data,sent].join(" ")
+        tick.value = t
+        el("at").textContent = t
+        el("angle").textContent = yaw.value+"°"
+        el("prev").disabled = t === 0
+        el("next").disabled = t === end
+        el("state").textContent = data[5] ? "Docked" : "Recorded run"
+        for (const stop of stops) {
+            if (Number(stop.dataset.tick) === t) stop.setAttribute("aria-current","step")
+            else stop.removeAttribute("aria-current")
+        }
+        const weights = [data[6],data[7],1000-data[6]-data[7]]
+        for (const [i,name] of ["pier","hall","sky"].entries()) {
+            const meter = el(name)
+            meter.value = weights[i]
+            meter.nextElementSibling.textContent = (weights[i]/10).toFixed(1).replace(/\.0$/,"")+"%"
+        }
+        const face = capture.disabled ? "No probes" : (tier === 3 ? "128 px faces" : "80 px faces")
+        el("stats").textContent = face+" · "+(data[9]/1048576).toFixed(2)+" MiB textures"
+    }
     function draw(t) {
         if (!ready) return
-        const flags = Number(el("fog").checked) + 2*Number(el("local").checked)
-        try {
-            const sent = check(api.tide_draw(id,t,flags,Number(yaw.value),facts,10,log,4096))
-            const data = new Int32Array(api.memory.buffer,facts,10)
-            canvas.dataset.frame = [t,tier,...data,sent].join(" ")
-            position = t
-            tick.value = t
-            el("at").textContent = t
-            el("angle").textContent = yaw.value+"°"
-            el("prev").disabled = t === 0
-            el("next").disabled = t === end
-            el("state").textContent = data[5] ? "Docked" : "Recorded run"
-            for (const stop of stops) {
-                if (Number(stop.dataset.tick) === t) stop.setAttribute("aria-current","step")
-                else stop.removeAttribute("aria-current")
-            }
-            const weights = [data[6],data[7],1000-data[6]-data[7]]
-            for (const [i,name] of ["pier","hall","sky"].entries()) {
-                const meter = el(name)
-                meter.value = weights[i]
-                meter.nextElementSibling.textContent = (weights[i]/10).toFixed(1).replace(/\.0$/,"")+"%"
-            }
-            const face = capture.disabled ? "No probes" : (tier === 3 ? "128 px faces" : "80 px faces")
-            el("stats").textContent = face+" · "+(data[9]/1048576).toFixed(2)+" MiB textures"
-        } catch (err) { suspend(err.message) }
+        position = t
+        try { report(t,check(api.tide_draw(id,...frameArgs()))) }
+        catch (err) { suspend(err.message) }
     }
     function recover() {
         if (!id || gl.isContextLost()) return
@@ -95,17 +103,10 @@ async function start() {
                 gl.getParameter(gl.DEPTH_BITS) < 24 ||
                 [gl.RED_BITS,gl.GREEN_BITS,gl.BLUE_BITS].some(key => gl.getParameter(key) < 8))
                 throw Error("Tideglass needs an 800 × 450 RGB8 canvas with 24-bit depth.")
-            notice.textContent = ""
-            if (lost) {
-                // Restore the saved graph once. If creation or capture fails,
-                // Retry starts with a fresh renderer.
-                lost = false
-                check(api.tide_restore(id,log,4096))
-            } else notice.textContent = installAvailable()
+            notice.textContent = installAvailable()
             ready = true
             controls.inert = false
             retry.hidden = true
-            draw(position)
         } catch (err) { suspend(err.message) }
     }
     function seek(t) {
@@ -143,8 +144,9 @@ async function start() {
             quality.value = tier
             source.value = mask
             notice.textContent = "Kept the previous lighting. "+err.message
+            // A rejected candidate may have written to the screen.
+            draw(position)
         }
-        draw(position)
     }
     capture.onclick = () => {
         if (!ready || capture.disabled) return

@@ -36,9 +36,10 @@ static double elapsed(uint64_t start) {
     return 1000.0*(double)(SDL_GetPerformanceCounter()-start)/frequency;
 }
 
-static void install(uint64_t id, U tier, U mask) {
+static void install(uint64_t id, U tier, U mask, U tick, U flags, int yaw) {
+    int32_t facts[10];
     uint64_t start=SDL_GetPerformanceCounter();
-    check(tide_install(id,tier,mask,message,sizeof message)==tier,"Install");
+    check(tide_install(id,tier,mask,tick,flags,yaw,facts,10,message,sizeof message),"Install");
     glFinish();
     check(!glGetError(),"Finish install");
     fprintf(stderr,"install %u %u %.3f\n",tier,mask,elapsed(start));
@@ -62,17 +63,19 @@ int main(int argc, char **argv) {
     frequency=SDL_GetPerformanceFrequency();
     uint64_t id=tide_open();
     check(id!=0,"Open recording");
-    install(id,tier,mask);
+    U tick=0;
+    int32_t facts[10];
+    install(id,tier,mask,tick,flags,yaw);
     for (int i=5;i<argc;i++) {
         const char *step=argv[i];
         if (!strcmp(step,"restore")) {
             SDL_GL_DeleteContext(context);
             check(tide_lost(id),"Forget context");
             context=create(window);
-            check(tide_restore(id,message,sizeof message),"Restore lighting");
+            check(tide_restore(id,tick,flags,yaw,facts,10,message,sizeof message),"Restore lighting");
         } else if (*step=='q') {
             tier=number(step+1,1,3);
-            install(id,tier,mask);
+            install(id,tier,mask,tick,flags,yaw);
         } else if (!strcmp(step,"capture")) {
             uint64_t start=SDL_GetPerformanceCounter();
             U size=tide_capture(id,message,sizeof message);
@@ -81,8 +84,7 @@ int main(int argc, char **argv) {
             check(size && !glGetError(),"Capture");
             fprintf(stderr,"capture %u %.3f\n",size-1,ms);
         } else {
-            int32_t facts[10];
-            U tick=number(step,0,351);
+            tick=number(step,0,351);
             uint64_t start=SDL_GetPerformanceCounter();
             U bytes=tide_draw(id,tick,flags,yaw,facts,10,message,sizeof message);
             glReadPixels(0,0,WIDTH,HEIGHT,RGBA,UNSIGNED_BYTE,image);

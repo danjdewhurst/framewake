@@ -457,6 +457,66 @@ def full_recording(page, gameplay):
     print("Actor origin, lift height, docking count and status matched at all 352 boundaries.", flush=True)
 
 
+def bloom_failure(page, originals):
+    # Fail only High's quarter-size bright pass. All allocations and
+    # probe draws succeed, including on each retry and after context loss.
+    page.add_init_script("""{
+        if (location.search === "?bloom") {
+            const proto = WebGL2RenderingContext.prototype, draw = proto.drawArrays
+            window.failBloom = true
+            window.failures = 0
+            proto.drawArrays = function(...args) {
+                const [,,w,h] = this.getParameter(this.VIEWPORT)
+                if (failBloom && w === 200 && h === 112) {
+                    failures++
+                    return draw.call(this,this.TRIANGLES,0,-1)
+                }
+                return draw.apply(this,args)
+            }
+        }
+    }""")
+
+    def standard(count, expected, kept=False):
+        expect(page.locator("#notice")).to_contain_text("Kept the previous lighting" if kept else "Using Standard")
+        expect(page.locator("#notice")).to_contain_text("Bright regions draw failed")
+        assert page.evaluate("failures") == count
+        assert not page.evaluate("document.querySelector('#controls').inert") and page.is_hidden("#retry")
+        assert page.input_value("#quality") == "2" and web(page).rgba == expected
+
+    page.goto(URL+"?bloom")
+    standard(1, originals[2, 7, 44][1])
+    selected = web(page, 192, flags=2, yaw=35)
+    page.select_option("#quality", "3")
+    standard(2, selected.rgba, kept=True)
+    assert web(page).facts == selected.facts
+    # A working High renderer can start failing after installation.
+    # Retry must include its first screen frame in the fallback decision.
+    page.evaluate("failBloom = false")
+    select(page, 3, 7)
+    page.evaluate("failBloom = true")
+    page.click('[data-tick="192"]')
+    expect(page.locator("#notice")).to_contain_text("Bright regions draw failed")
+    assert page.evaluate("failures") == 3 and page.is_visible("#retry")
+    page.click("#retry")
+    standard(4, selected.rgba)
+    assert web(page).facts == selected.facts
+    page.evaluate("failBloom = false")
+    select(page, 3, 7)
+    page.evaluate("""() => {
+        failBloom = true
+        window.loss = document.querySelector("canvas").getContext("webgl2").getExtension("WEBGL_lose_context")
+        loss.loseContext()
+    }""")
+    expect(page.locator("#notice")).to_contain_text("Graphics paused")
+    page.evaluate("loss.restoreContext()")
+    standard(5, selected.rgba)
+    assert web(page).facts == selected.facts
+    assert page.input_value("#yaw") == "35" and not page.is_checked("#fog")
+    page.click("#next")
+    assert page.input_value("#tick") == "193"
+    print("Persistent High bloom failure preserved Standard or fell back at startup, retry and restore.", flush=True)
+
+
 def startup(page, originals):
     # Leave the attachment without storage above a simulated face limit.
     # Let the real driver report the incomplete framebuffer.
@@ -548,6 +608,7 @@ def main():
         reflections(page, gameplay, originals)
         recovery(page, gameplay, originals)
         full_recording(page, gameplay)
+        bloom_failure(page, originals)
         startup(page, originals)
         browser.close()
     assert not issues, issues
