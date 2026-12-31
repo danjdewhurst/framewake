@@ -1,5 +1,9 @@
 # Sprite sheets
 
+For keyed cells, skeletal poses, event markers and blends, see
+[Studio Animation](../studio/ANIMATION.md). For equal time per frame,
+use the grid below.
+
 Use a tightly packed grid of equal-sized frames. Number them from zero,
 left to right across each row, starting at the top. A 72 × 48 image of
 24 × 24 sprites has frames 0, 1, 2 on top and 3, 4, 5 below.
