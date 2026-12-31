@@ -212,6 +212,10 @@ python3 -IB profiles/play_test.py target/profile-proof
 target/profile-proof/parcel measure target/profile-proof/check
 ```
 
+On Linux with unprivileged user namespaces, prefix the first command with
+`unshare --user --map-current-user --net --` to run both builds and each
+native launch in a network namespace with no external interface.
+
 [The build check](verify.py) takes two separate 2D source snapshots of
 `HEAD` and uses fresh caches. It rebuilds the CLI in each and builds
 Studio from the second snapshot. It compares
@@ -220,7 +224,8 @@ It checks the exact licence documents, archive contents, bundle headers,
 checksums, Linux symbols and both native players with one and two workers.
 It compares all 316 recorded positions and level IDs with the embedded
 reference. The SDL test device checks submitted pixels for travel, live
-input, focus loss and cancellation. The [Blood tests](../doors/bundle_tests.blood)
+input, queued cancellation and focus loss. It compares steady and burst
+timing across a door. The [Blood tests](../doors/bundle_tests.blood)
 also compare state, fields, ordered facts, checkpoints and every RGBA
 frame, including at all six transitions. They reject an activation
 after staging when the recorded destination disagrees.
@@ -228,7 +233,9 @@ after staging when the recorded destination disagrees.
 [The Chrome check](play_test.py) opens only local files with networking
 disabled. It compares Studio downloads with the CLI, edits and reopens
 a project, rebuilds the edit at the terminal, checks failed loads and
-retries, and compares both smoke traces with native playback. The two
+retries, and compares both smoke traces with native playback. It also
+tests a first frame timestamp before Play, time owed at a door, arrow
+key repeats and a direction held by keyboard and touch together. The two
 scripts accept `--captures DIRECTORY` to save synthetic images.
 
 | View | Before | After |

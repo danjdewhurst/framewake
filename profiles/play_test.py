@@ -301,6 +301,50 @@ def player(page, click, out, capture, touch):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
+def player_clock_and_hold(browser, out):
+    # Drive the packaged animation frame callback on both sides of a door.
+    errors = []
+    page = browser.new_page(offline=True, has_touch=True, viewport={"width": 390, "height": 540})
+    page.on("pageerror", lambda ex: errors.append(str(ex)))
+    page.add_init_script("""{
+        performance.now = () => 100
+        window.requestAnimationFrame = fn => { window.present = fn; return 1 }
+    }""")
+    page.goto((out / "pocket.html").as_uri())
+    expect(page.locator("main")).to_be_visible()
+
+    def ticks(times):
+        return page.evaluate("""times => times.map(ms => {
+            present(ms)
+            return Number(document.getElementById("at").textContent.split(" ")[1])
+        })""", times)
+
+    page.evaluate("document.getElementById('play').click()")
+    assert ticks([90, 125, 133.333, 133.334]) == [0, 0, 0, 1]
+    page.evaluate("""() => {
+        document.getElementById("next").click()
+        document.getElementById("play").click()
+    }""")
+    assert ticks([200]) == [40]
+    expect(page.locator("#at")).to_have_text("Boundary 41 / 137")
+    assert ticks([90, 100, 125]) == [42, 43, 43]
+    page.evaluate("document.getElementById('take').click()")
+    left = page.get_by_role("button", name="Left", exact=True)
+    page.keyboard.down("ArrowLeft")
+    # The game owns the frame callback. Send real mixed input without
+    # waiting for Playwright's animation-based stability check.
+    left.tap(force=True)
+    expect(left).to_have_attribute("aria-pressed", "true")
+    page.keyboard.up("ArrowLeft")
+    expect(left).to_have_attribute("aria-pressed", "false")
+    assert page.evaluate("""() => {
+        const event = new KeyboardEvent("keydown", {code:"ArrowDown", repeat:true, cancelable:true})
+        return !window.dispatchEvent(event)
+    }""")
+    assert not errors, errors
+    page.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("proof", type=Path, help="Output of profiles/verify.py")
@@ -313,6 +357,7 @@ def main():
     errors = []
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome", chromium_sandbox=True, headless=True)
+        player_clock_and_hold(browser, out)
         for size, width, height in [("desktop", 1366, 830), ("phone", 390, 844),
                                    ("narrow", 320, 568), ("landscape", 568, 320)]:
             touch = size != "desktop"

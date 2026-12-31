@@ -58,7 +58,7 @@ async function start() {
     const names = {mote: ["Twilight Pond", "Moonpool"], crossing: ["Old Harbour", "West Causeway"]}
     let owner = 0n, id = 0n, index = 0, pending = null, opening = false
     let playing = false, checking = false, last = 0, trace = [], state
-    const held = new Set()
+    const held = new Map()
     function report(player, trace) {
         const n = api.fw_tour_status(player, trace, data, 1024)
         if (!n) throw new Error("Cannot inspect this level.")
@@ -244,16 +244,18 @@ async function start() {
         else {
             if (pending || opening || checking || state.boundary === state.end) return
             playing = true
-            last = performance.now()
+            last = Math.round(performance.now() * 1000)
         }
         update()
     }
     function frame(now) {
         if (playing && !pending && !opening && !checking) {
-            const ns = BigInt(Math.round(Math.max(0, now - last) * 1e6))
-            last = now
+            // A frame timestamp may precede Play or level activation.
+            const us = Math.max(last, Math.round(now * 1000))
+            const ns = BigInt(us - last) * 1000n
+            last = us
             if (api.fw_tour_due(id, ns)) {
-                if (state.required) load(0, true).then(ok => { if (ok) last = performance.now() })
+                if (state.required) load(0, true).then(ok => { if (ok) last = Math.round(performance.now() * 1000) })
                 else {
                     move()
                     if (state.boundary === state.end) pause()
@@ -318,29 +320,43 @@ async function start() {
         setTimeout(() => URL.revokeObjectURL(a.href), 1000)
     }
     const bits = {ArrowLeft: 1, ArrowRight: 2, ArrowUp: 4, ArrowDown: 8}
-    const press = key => {
+    const press = (key, source) => {
         if (opening || checking || pending || !state.manual) return
-        if (!api.fw_tour_input(id, bits[key], true)) return
-        held.add(key)
+        if (!held.has(key)) {
+            if (!api.fw_tour_input(id, bits[key], true)) return
+            held.set(key, new Set())
+        }
+        held.get(key).add(source)
         if (!playing) toggle()
         update()
     }
-    const release = key => { api.fw_tour_input(id, bits[key], false); held.delete(key); update() }
+    const release = (key, source) => {
+        const sources = held.get(key)
+        if (!sources?.delete(source) || sources.size) return
+        held.delete(key)
+        api.fw_tour_input(id, bits[key], false)
+        update()
+    }
     for (const button of document.querySelectorAll("[data-key]")) {
-        button.onpointerdown = event => { button.setPointerCapture(event.pointerId); press(button.dataset.key) }
-        button.onlostpointercapture = () => release(button.dataset.key)
+        button.onpointerdown = event => {
+            button.setPointerCapture(event.pointerId)
+            press(button.dataset.key, event.pointerId)
+        }
+        button.onlostpointercapture = event => release(button.dataset.key, event.pointerId)
     }
     window.onkeydown = event => {
-        if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || checking || opening) return
+        if (event.ctrlKey || event.metaKey || event.altKey || checking || opening) return
+        if (state.manual && Object.hasOwn(bits, event.code)) event.preventDefault()
+        if (event.repeat) return
         if (event.code === "Escape") { cancel(); return }
         if (pending) return
         if (event.code === "KeyP") toggle()
         if (!state.manual) return
         if (event.code === "KeyE") el("enter").click()
         if (event.code === "KeyR") el("restart").click()
-        if (event.code.startsWith("Arrow")) { event.preventDefault(); press(event.code) }
+        if (Object.hasOwn(bits, event.code)) press(event.code, event.code)
     }
-    window.onkeyup = event => { if (held.has(event.code)) release(event.code) }
+    window.onkeyup = event => release(event.code, event.code)
     function suspend() {
         if (pending && !checking) cancel()
         pause()
