@@ -28,6 +28,7 @@ for pass in first second; do
         mkdir ../results
         cd ../results
         ../latch record L.G.GL.. 1 > broken.fwrn
+        cmp "$src/early.fwrn" broken.fwrn
         ../latch first < broken.fwrn > stop.json
         ../latch explain 2 < broken.fwrn > tick.json
         ../latch trace 2 < broken.fwrn > cause.json

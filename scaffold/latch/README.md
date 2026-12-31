@@ -42,10 +42,12 @@ Each character advances one tick. `L` loads, `G` toggles the gate, `B`
 does both and `.` waits. A parcel moves from the entry to the gate on
 the next tick. A free belt can accept another parcel after dispatch.
 The first build used `const SENSOR_LAG: u32 = 1`. The last argument
-recreates its recording with the corrected build.
+recreates [its original recording](early.fwrn) with the corrected build.
+The first comparison checks every byte against that earlier file.
 
 ```sh
 ./latch record L.G.GL.. 1 > broken.fwrn
+cmp "$src/early.fwrn" broken.fwrn
 ./latch first < broken.fwrn
 ./latch explain 2 < broken.fwrn
 ./latch trace 2 < broken.fwrn > cause.json
@@ -117,8 +119,9 @@ cmp fixed.fwrn current.fwrn
 
 `discard` reopens the pair and sends the workbench's `Discard` command.
 The session returns to its original selection and future. A standalone
-recording stores no selection. The first `cmp` checks all 1,240 original
-bytes. The [session test](latch_tests.blood) also checks the bookmark.
+recording stores no selection. Comparing `restored.fwrn` with `broken.fwrn`
+checks all 1,240 original bytes. The [session test](latch_tests.blood) also
+checks the bookmark.
 
 `keep` exports the trial as a standalone recording. Keep the source change
 separately. The [default rule](belt.blood) now sets `SENSOR_LAG` to 0.
@@ -142,7 +145,7 @@ bash scaffold/latch/check.sh
 The [check](check.sh) creates two independent projects with the same
 generator, empty generator search paths and separate fresh compiler
 caches. It runs the native tests in development and release, compares
-the checked-in recording, trace and frames, then compares the two output
+the checked-in recordings, trace and frames, then compares the two output
 directories byte for byte. It deletes its temporary directories on exit.
 
 ## What the game supplies
