@@ -63,6 +63,9 @@ priv fn required_exports(game: str) -> str fails { Problem } {
         "mix" => {
             names.push(" mix_open mix_close mix_request mix_fill mix_render mix_state mix_control mix_adjust mix_settings")
         }
+        "terrain" => {
+            names.push(" terrain_open terrain_close terrain_query terrain_command terrain_slice terrain_advance terrain_paint")
+        }
         "doors" => {
             names.push(" doors_open doors_close doors_query doors_save doors_paint doors_seek doors_action")
             names.push(" doors_branch doors_load doors_complete doors_finish doors_clock")
