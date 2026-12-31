@@ -157,6 +157,62 @@ def live_inspector(page, touch):
     expect(loc("#tick")).to_have_value("38")
 
 
+def snapped_draft(page, touch):
+    enter(page,touch)
+    loc = page.locator
+    original = download(page)
+    change(page,"X",48)
+    page.click("#lvUndo")
+    expect(loc("#lvX")).to_have_value("40")
+    # A snapped position must not hide a bad name or consume redo.
+    page.fill("#lvLabel","   ")
+    change(page,"X",41)
+    expect(loc("#lvNotice")).to_contain_text("No change made")
+    expect(loc("#lvUpdate")).to_be_enabled()
+    page.fill("#lvLabel","Scout")
+    page.click("#lvUpdate")
+    expect(loc("#lvNotice")).to_be_hidden()
+    expect(loc("#lvX")).to_have_value("40")
+    expect(loc("#lvUpdate")).to_be_disabled()
+    expect(loc("#lvUndo")).to_be_disabled()
+    expect(loc("#lvRedo")).to_be_enabled()
+    expect(loc("#lvSaved")).to_have_text("In memory")
+
+    page.fill("#lvX","41")
+    page.click("#lvSave")
+    expect(loc("#lvSaved")).to_have_text("Saved here")
+    page.fill("#lvX","41")
+    page.click("#lvPlay")
+    expect(loc("#lvMode")).to_have_text("Playing")
+    page.click("#lvPlay")
+    # A real collision still blocks Resume. Correcting it to a snapped
+    # no-op must let the paused run continue without changing the player.
+    page.fill("#lvX","136")
+    page.click("#lvPlay")
+    expect(loc("#lvMode")).to_have_text("Paused")
+    expect(loc("#lvNotice")).to_contain_text("No change made")
+    page.fill("#lvX","41")
+    page.click("#lvPlay")
+    expect(loc("#lvMode")).to_have_text("Playing")
+    expect(loc("#lvX")).to_have_value("40")
+    page.click("#lvStop")
+    page.fill("#lvX","41")
+    loc("#lvGrid").select_option("1")
+    expect(loc("#lvGrid")).to_have_value("1")
+    expect(loc("#lvX")).to_have_value("40")
+    loc("#lvGrid").select_option("8")
+    page.fill("#lvX","41")
+    page.click("#lvBack")
+    expect(loc("#levelDesk")).to_be_hidden()
+    enter(page,touch)
+    page.fill("#lvX","41")
+    loc("#lvScenes button").last.click()
+    expect(loc("#lvScene")).to_have_text("Sunken steps")
+    assert download(page) == original
+    page.reload()
+    expect(loc("#tick")).to_have_value("38")
+
+
 def project_toolbar(page):
     page.click("#projectMenu")
     page.click("#rename")
@@ -606,6 +662,7 @@ def main():
                 open_studio(page,errors)
                 if not t or width == 390:
                     live_inspector(page,t)
+                    snapped_draft(page,t)
                 if t:
                     touch(page,width,height)
                 else:

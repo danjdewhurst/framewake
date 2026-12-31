@@ -40,7 +40,7 @@ The built-in playtest uses a top-down 2D game. A scene needs one player clear of
 | Step once while paused | Step button, or an arrow with the scene focused |
 | Discard play, then return to Studio | Esc once for each action |
 
-Use Command in place of Ctrl on macOS. In a text field the browser handles normal typing and text undo. **Reset** cancels the inspector draft. The inspector submits the name, group and transform together.
+Use Command in place of Ctrl on macOS. In a text field the browser handles normal typing and text undo. **Reset** cancels the inspector draft. The inspector submits the name, group and transform together. If a value snaps back to its original position or size and nothing else changed, the inspector restores the displayed value without adding an undo step. For example, with 8 px snap, changing Scout's X from 40 to 41 leaves it at 40.
 
 ## Keep only the fields you choose
 

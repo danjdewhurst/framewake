@@ -211,9 +211,17 @@ function setupLevels(player, beginOpen, projectsEngine) {
         const n = selected()
         const rect = n.rect && Object.fromEntries(coords.map(k => [k.toLowerCase(), el("lv"+k).valueAsNumber]))
         const name = el("lvLabel").value.trim(), parent = Number(el("lvParent").value)
-        if (name === n.name && parent === n.parent && (!rect || Object.keys(rect).every(k => rect[k] === n.rect[k]))) {
-            inspect()
-            return true
+        if (name === n.name && parent === n.parent) {
+            // Let Blood apply the current grid before deciding whether the
+            // draft needs a command. An invalid preview still needs refusal.
+            let target
+            try { target = rect && editor.preview({Transform: {id: n.id, rect}}) }
+            catch (error) { warn(error); return false }
+            if (!rect || (target && Object.keys(rect).every(k => target[k] === n.rect[k]))) {
+                el("lvNotice").hidden = true
+                inspect()
+                return true
+            }
         }
         return edit(editing() ? {Inspect: {id: n.id, name, rect, parent}} : {Transform: {id: n.id, rect}})
     }

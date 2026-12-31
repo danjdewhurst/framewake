@@ -134,7 +134,10 @@ test "inspector changes validate as one command and reject foreign stamps" {
     assert fresh.apply(cmd) == .Some(.Stale)
     assert act(mut s,.Undo) && s.scene().entities[1].name == "Tree" && s.scene().entities[1].parent == 0
     let close = Kind.Tree.place(9,8,1)
+    let before = s.report()
+    assert s.preview(.Transform { id: 3, rect: close }) == .Some(Kind.Tree.place(8,8,1))
     assert !edit(mut s,.Transform { id: 3,rect: close })
+    assert s.report() == before
     assert edit(mut s,.Inspect { id: 3, name: "Ash", parent: 2, rect: .Some(close) })
     assert s.scene().entities[1].name == "Ash" && s.scene().entities[1].parent == 2
     assert s.scene().entities[1].rect == Kind.Tree.place(8,8,1)
