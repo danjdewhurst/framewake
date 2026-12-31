@@ -94,7 +94,7 @@ priv fn Layout.overlay(l: Layout, mut p: [u32], s: Sample) {
 fn Layout.paint(l: Layout, e: Editor, mut pixels: [u32], visible: u8, collisions: bool) -> bool {
     if pixels.len() != e.sky.len() || visible > 7 { return false }
     let _ = std.slice.copy_from(mut pixels, e.sky)
-    let s = e.sample()
+    let s = l.sample(e)
     sails(mut pixels,s.tick)
     let drawn = false
     for item in l.art {

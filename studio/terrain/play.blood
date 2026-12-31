@@ -26,14 +26,14 @@ struct Run {
     press: u8 = 0
 }
 
-fn Editor.initial(e: Editor) -> Option<framewake.Controller> {
-    framewake.Controller.start_with_ledges(e.spawn.position(), BODY, e.layout.solids, e.layout.ledges)
+fn Layout.initial(l: Layout, spawn: Cell) -> Option<framewake.Controller> {
+    framewake.Controller.start_with_ledges(spawn.position(), BODY, l.solids, l.ledges)
 }
 
 fn Editor.start(mut e: Editor, replay: bool, tick: u64) -> Option<Error> {
     if e.run is .Some(old) { if !old.replay || !replay { return .Some(.Locked) } }
     if tick > e.inputs.len() { return .Some(.Invalid) }
-    let controller = e.initial() ?? return .Some(.Blocked)
+    let controller = e.layout.initial(e.spawn) ?? return .Some(.Blocked)
     let world = framewake.World.new(1)
     let actor = world.spawn(e.spawn.position(), .Some(framewake.Vec2 {})) ?? return .Some(.Invalid)
     let r = Run { replay, world: move world, actor, controller, played: Vec.with_capacity(MAX_TICKS) }
@@ -97,7 +97,11 @@ pub struct Sample {
     pub grace: u32, pub pending: u32, pub blocked: bool
 }
 
-pub fn Editor.sample(e: Editor) -> Sample {
+pub fn Editor.sample(e: Editor) -> Sample { e.layout.sample(e) }
+
+// A stroke preview can add or remove the solid under the start marker.
+// Sample against the same layout that supplies the visible shapes.
+fn Layout.sample(l: Layout, e: Editor) -> Sample {
     let at = e.spawn.position()
     let mode = Mode.Edit
     let tick = 0u64
@@ -110,7 +114,7 @@ pub fn Editor.sample(e: Editor) -> Sample {
         if tick > 0 { input = r.played[tick-1] }
         at = r.world.position(r.actor) ?? at
         .Some(r.controller)
-    } else { e.initial() }
+    } else { l.initial(e.spawn) }
     let empty = framewake.PlatformMotion { velocity: framewake.Vec2 {} }
     let c = control ?? framewake.Controller { motion: empty }
     let m = c.motion

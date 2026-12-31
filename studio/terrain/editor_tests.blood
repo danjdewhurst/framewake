@@ -128,3 +128,17 @@ test "clear all three layers in one step and keep the packed art, spawn and inpu
     assert e.apply(.Clear) is .None && e.apply(.Undo) is .None && e.save() == file
     assert e.apply(.Redo) is .None && e.save() == cleared
 }
+
+test "a stroke preview shows the prospective start contact without changing the level" {
+    let .Some(e) = Editor.example() else { assert false; return }
+    let preview = Vec.filled((WIDTH*HEIGHT).to_u64(),0u32)
+    let committed = preview.clone()
+    for id in [1u16,0] {
+        let before = e.save()
+        let brush = Brush { layer: 1, tile: id, fill: false, cells: [cell(1,8)] }
+        assert e.preview(brush,mut preview,7,true)
+        assert e.save() == before && e.sample().blocked == (id == 0)
+        assert e.apply(.Stroke { brush: move brush }) is .None && e.sample().blocked == (id != 0)
+        assert e.paint(mut committed,7,true) && preview == committed
+    }
+}
