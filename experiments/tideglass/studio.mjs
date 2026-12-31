@@ -11,7 +11,7 @@ async function start() {
     if (!gl) throw Error("Tideglass needs WebGL 2.")
     let api, id, log, facts
     let tier = Number(quality.value), mask = Number(source.value), position = Number(tick.value)
-    let animation = 0, ready = false, lost = false
+    let animation = 0, ready = false, installed = false, lost = false
     const device = webGL(gl, () => api.memory)
     const decoder = new TextDecoder()
     const pixel = new Uint8Array(4)
@@ -39,9 +39,11 @@ async function start() {
         const flags = Number(el("fog").checked) + 2*Number(el("local").checked)
         return [position,flags,Number(yaw.value),facts,10,log,4096]
     }
-    function install(q, sources, restore = false) {
-        const sent = check(restore ? api.tide_restore(id,...frameArgs())
-                                   : api.tide_install(id,q,sources,...frameArgs()))
+    function install(q, sources, resume = false) {
+        const sent = check(resume ? api.tide_recover(id,lost,...frameArgs())
+                                  : api.tide_install(id,q,sources,...frameArgs()))
+        installed = true
+        lost = false
         tier = q
         mask = sources
         quality.value = tier
@@ -52,14 +54,14 @@ async function start() {
         report(position,sent)
     }
     function installAvailable() {
-        // Restore the saved graph once. On failure, try each lower
-        // tier with the same tick, sky rotation and lighting controls.
-        const restore = lost
-        lost = false
+        // A failed recovery retires the suspended graph. Lower tiers
+        // start fresh with the same tick and lighting controls.
+        const resume = installed
+        installed = false
         let reason = ""
         for (let q = tier; q >= 1; q--) {
             try {
-                install(q,mask,restore && q === tier)
+                install(q,mask,resume && q === tier)
                 return reason && "Using "+quality.selectedOptions[0].text+". "+reason
             } catch (err) {
                 if (q === 1 || gl.isContextLost()) throw err

@@ -72,7 +72,7 @@ int main(int argc, char **argv) {
             SDL_GL_DeleteContext(context);
             check(tide_lost(id),"Forget context");
             context=create(window);
-            check(tide_restore(id,tick,flags,yaw,facts,10,message,sizeof message),"Restore lighting");
+            check(tide_recover(id,1,tick,flags,yaw,facts,10,message,sizeof message),"Restore lighting");
         } else if (*step=='q') {
             tier=number(step+1,1,3);
             install(id,tier,mask,tick,flags,yaw);

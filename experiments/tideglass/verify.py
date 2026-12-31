@@ -545,15 +545,32 @@ def full_recording(page, gameplay):
 
 
 def bloom_failure(page, originals):
-    # Fail only High's quarter-size bright pass. All allocations and
-    # probe draws succeed, including on each retry and after context loss.
+    # Fail High's bright pass. For the two retries, cap textures at the
+    # installed High graph's footprint. A second graph will not fit.
     page.add_init_script("""{
         if (location.search === "?bloom") {
             const proto = WebGL2RenderingContext.prototype, draw = proto.drawArrays
             window.failBloom = true
             window.failures = 0
+            window.failFace = 0
+            window.limit = Infinity
+            window.denied = 0
+            window.live = new Set()
+            const create = proto.createTexture, remove = proto.deleteTexture
+            proto.createTexture = function() {
+                if (live.size >= limit) { denied++; return null }
+                const texture = create.call(this)
+                if (texture) live.add(texture)
+                return texture
+            }
+            proto.deleteTexture = function(texture) {
+                live.delete(texture)
+                return remove.call(this,texture)
+            }
             proto.drawArrays = function(...args) {
                 const [,,w,h] = this.getParameter(this.VIEWPORT)
+                if (failFace && w === 128 && h === 128 && !--window.failFace)
+                    return draw.call(this,this.TRIANGLES,0,-1)
                 if (failBloom && w === 200 && h === 112) {
                     failures++
                     return draw.call(this,this.TRIANGLES,0,-1)
@@ -586,6 +603,14 @@ def bloom_failure(page, originals):
     page.evaluate("failBloom = false")
     select(page, 3, 7)
     assert not page.evaluate("standardIsLive()")
+    before = web(page)
+    assert page.evaluate("limit = live.size") > 0
+    page.evaluate("failFace = 7")
+    page.click("#capture")
+    expect(page.locator("#notice")).to_contain_text("Probe face draw failed")
+    page.click("#retry")
+    assert page.is_hidden("#retry") and web(page).rgba == before.rgba
+    assert page.evaluate("live.size === limit && !denied")
     page.click("#prev")
     assert page.input_value("#tick") == "191"
     page.evaluate("failBloom = true")
@@ -594,6 +619,8 @@ def bloom_failure(page, originals):
     assert page.evaluate("failures") == 3 and page.is_visible("#retry")
     page.click("#retry")
     standard(4, selected.rgba)
+    assert page.evaluate("live.size < limit && !denied")
+    page.evaluate("limit = Infinity")
     assert web(page).facts == selected.facts
     page.evaluate("failBloom = false")
     select(page, 3, 7)

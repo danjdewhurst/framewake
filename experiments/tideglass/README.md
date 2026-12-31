@@ -102,8 +102,9 @@ edit keeps the old renderer until every probe face and the first screen
 frame succeed. If either fails, the player redraws the previous view.
 
 An interrupted in-place refresh pauses the controls. **Retry graphics**
-tries the selected tier and then each lower tier. The same fallback
-applies when a restored context cannot present the saved graph. The
+recaptures and draws in the existing storage. If that fails, the player
+releases the unusable renderer before trying each lower tier. The same
+fallback applies when a restored context cannot present the saved graph. The
 tick, sky rotation and lighting switches stay selected.
 
 ## Verify both hosts
@@ -134,7 +135,10 @@ probes and the overlap. It forces unavailable attachments, interrupted
 captures, a rejected screen draw and WebGL context loss. A persistent
 error in the 200 × 112 High bloom pass tests startup, a manual upgrade,
 retry and restoration. It checks that the old display program survives
-a failed upgrade and retires on success. The check also covers keyboard,
+a failed upgrade and retires on success. During retry the test caps live
+textures at the High renderer's initial count. An interrupted probe pass
+can recover in place. Persistent bloom failure can still switch to
+Standard without exceeding this cap. The check also covers keyboard,
 simulated touch, focus loss, scrolling and widths from 320 to 1330 CSS
 pixels.
 

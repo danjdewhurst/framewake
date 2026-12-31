@@ -139,18 +139,27 @@ pub fn lost(id: u64) -> bool {
     true
 }
 
-@export("tide_restore")
-pub fn restore(id: u64, tick: u32, flags: u32, yaw: i32, mut facts: [i32], mut log: [u8]) -> u32
+// Retry a suspended graph in its existing storage. Only a lost context
+// needs new attachments. Manual edits use install and retain rollback.
+@export("tide_recover")
+pub fn recover(id: u64, after_loss: bool, tick: u32, flags: u32, yaw: i32,
+               mut facts: [i32], mut log: [u8]) -> u32
         needs { effects3d.GL } {
     let s = std.hot.try_box_take<Tour>(id) ?? return reject("Closed tour",mut log)
     defer std.hot.box_put(id,move s)
     let .Some(e) = s.active else { return reject("Install the lighting first",mut log) }
-    if (try e.restore(drawable())) is .Err(problem) { return reject(problem.message,mut log) }
+    if after_loss {
+        if (try e.restore(drawable())) is .Err(problem) {
+            let _ = e.close()
+            s.active = .None
+            return reject(problem.message,mut log)
+        }
+    }
     match try s.playback.present(e,tick,flags,yaw,mut facts,true) {
         .Ok(bytes) => bytes,
         .Err(problem) => {
-            // No live predecessor survived context loss. Release the failed
-            // restore before a lower tier allocates its attachments.
+            // A partial capture cannot be displayed. Free the failed graph
+            // before a lower tier allocates its attachments.
             let _ = e.close()
             s.active = .None
             reject(problem.message,mut log)
