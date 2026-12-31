@@ -1,0 +1,288 @@
+#browseLevels svg, #menuLevels svg, #levelDesk #lvTitle svg { color: var(--mint) }
+@media (max-width: 1180px) { #browseLevels { display: none } }
+@media (min-width: 1181px) { #menuLevels { display: none } }
+@media (min-width: 1101px) and (max-width: 1180px) { #files #menuProjects + hr { display: block } }
+@media (min-width: 1181px) and (max-width: 1270px) { #name { max-width: 17vw } }
+html:has(#levelDesk[open]) { overflow: hidden }
+#levelDesk {
+    --gap: clamp(12px,1.25vw,21px);
+    width: 100%; max-width: none; height: 100dvh; max-height: none;
+    border: 0; margin: 0; padding: 0; border-radius: 0; overflow: auto;
+    background: var(--bg); overscroll-behavior: contain; scrollbar-color: var(--edge) var(--bg);
+}
+#levelDesk p, #lvPicker p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.55 }
+#levelDesk h2 { min-width: 0; font-size: 14px; color: var(--ink) }
+#levelDesk h2 svg { color: var(--muted) }
+#levelDesk button:disabled { opacity: .48 }
+#levelDesk .top { gap: 8px }
+#lvBack, #lvTitle, #lvSaved, .lvStorage { flex: none }
+#levelDesk #lvTitle { font-size: 17px; letter-spacing: -.4px }
+#lvTitle svg { width: 21px; height: 21px }
+#lvScene, #lvName, .lvEntry span, #lvLocal button {
+    display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+#lvName { min-width: 0; font-weight: 600; color: var(--soft); margin-left: 13px; max-width: 24vw }
+#lvSaved, #lvId, #lvTick, #lvCount, #lvTarget { font-size: 12px; font-weight: 500; color: var(--muted) }
+#lvSaved { white-space: nowrap }
+#lvSaved[data-dirty=true] { color: var(--accent) }
+.lvStorage { gap: 5px }
+#lvSave svg { color: var(--mint) }
+#lvLayout {
+    max-width: 1670px; margin: auto; padding: 18px clamp(16px,2.1vw,36px) 30px;
+    display: grid; gap: var(--gap); align-items: start;
+    grid-template-columns: clamp(210px,17vw,272px) minmax(0,1fr) clamp(282px,22vw,336px);
+}
+#lvLeft, #lvCentre, #lvRight { display: grid; gap: var(--gap); grid-template-columns: minmax(0,1fr); min-width: 0 }
+.lvPanel {
+    border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+    padding: 15px; min-width: 0; color: var(--soft); font-size: 13px;
+}
+.lvHeading { justify-content: space-between; gap: 6px; min-height: 22px; margin-bottom: 12px }
+#lvFiles, #lvTree { padding: 10px }
+#lvTree .lvHeading, #lvFiles .lvHeading { padding-left: 5px; margin-bottom: 6px }
+#lvScenes, #lvNodes { display: grid; gap: 2px; grid-template-columns: minmax(0,1fr) }
+#lvNodes { max-height: max(230px,49dvh); overflow: auto; scrollbar-width: thin; padding: 3px }
+#lvScenes { max-height: 225px; overflow: auto; scrollbar-width: thin; padding: 3px }
+.lvEntry {
+    width: 100%; display: flex; justify-content: flex-start; gap: 8px; font-weight: 500;
+    padding: 0 7px; min-height: 34px; color: var(--soft); font-size: 13px;
+}
+.lvEntry svg { width: 16px; height: 16px; color: var(--muted) }
+.lvEntry small { font-size: 11px; margin-left: auto; color: var(--muted) }
+#levelDesk .lvEntry[aria-pressed=true] { border-color: #355953; color: #9cf5df; background: #203739 }
+#levelDesk .lvEntry[aria-pressed=true] svg, #levelDesk .lvEntry[aria-pressed=true] small { color: var(--mint) }
+#lvAddScene { width: 100%; justify-content: start; color: var(--mint); padding-inline: 10px }
+#levelDesk summary { color: var(--soft); font-weight: 550; cursor: pointer; user-select: none }
+#levelDesk summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+#lvFileActions { border-top: 1px solid var(--line); margin-top: 6px; padding: 6px 3px 0 }
+#lvFileActions summary { padding: 6px 5px; font-size: 12px }
+#lvFileActions button { display: block; margin-top: 4px; font-size: 12px; width: 100%; text-align: left }
+#lvDeleteScene, #lvDelete { color: #ffab9a }
+#lvNodes .lvRow { display: flex; align-items: center; padding-left: min(calc(var(--depth)*14px), 32%) }
+.lvRow .lvEntry { flex: 1; padding-left: 3px; gap: 4px }
+.lvRow canvas { width: 30px; height: 30px; image-rendering: pixelated; flex: none }
+.lvRow .lvFold { flex: none; width: 25px; padding: 0; color: var(--muted) }
+.lvFold[aria-expanded=false] svg { transform: rotate(-90deg) }
+.lvEntry[data-group=true] { padding-inline: 6px; gap: 8px; font-weight: 600 }
+.lvEntry[data-group=true] span { margin-left: 2px }
+#lvNodes p { margin: 6px 4px }
+#levelDesk #lvOrderHint { padding: 7px 7px 2px; font-size: 12px }
+#lvMonitor { min-width: 0 }
+.lvTools { margin-bottom: 11px; color: var(--soft); font-size: 12px }
+#levelDesk #lvScene { font-size: 16px; letter-spacing: -.3px }
+.lvTools button, .lvTools select, .lvTools label { flex: none }
+.lvTools .history { margin-right: 5px }
+#lvGrid { height: 34px; padding-inline: 8px }
+#lvPlay { min-width: 84px; margin-left: 6px }
+#lvStop svg { color: var(--accent) }
+#lvScreen { background: #152639; user-select: none; container-type: inline-size }
+#lvScreen:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px }
+#lvFrame { touch-action: none; cursor: crosshair }
+#lvGhost, #lvOutline, #lvGuide, #lvWin { position: absolute; pointer-events: none }
+#lvOutline, #lvGhost {
+    border-radius: 3px; outline: 2px solid #93ffe2; box-shadow: 0 0 0 3px #142a37bc;
+    background: #91ffe310;
+}
+#lvOutline i { display: none }
+#lvOutline[data-resize=true] i {
+    display: block; position: absolute; bottom: -5px; right: -5px;
+    width: 10px; height: 10px; background: #93ffe2; border: 1px solid #16232f; border-radius: 2px;
+}
+#lvGuide { inset: 0; background-image: linear-gradient(90deg,#c3f5ed28 1px, transparent 1px), linear-gradient(#c3f5ed28 1px, transparent 1px) }
+#lvGhost { background: #ffe2ae30; outline: 2px dashed #fff3be }
+#lvWin {
+    left: 50%; top: 50%; transform: translate(-50%,-50%); border: 1px solid #77948d;
+    color: #fff4cb; background: #142534f2; border-radius: 12px; text-align: center;
+    width: max-content; max-width: calc(100% - 10px); padding: clamp(5px,3cqw,18px) clamp(7px,4cqw,25px);
+    box-shadow: 0 8px 28px #08141f66;
+}
+#lvWin strong { display: block; font-size: clamp(12px,7cqw,28px); margin-bottom: 4px }
+#lvWin span { color: var(--mint); font: clamp(9px,4cqw,12px) var(--mono) }
+#lvCaption { margin-top: 10px; min-height: 22px; font-size: 12px; gap: 10px; color: var(--muted) }
+#lvMode { background: #203739; color: var(--mint); padding: 3px 8px; font-weight: 600; border-radius: 5px }
+#levelDesk[data-live=true] #lvMode { background: #422c34; color: #ffab9a }
+#lvHint { flex: 1; min-width: 0; overflow-wrap: anywhere }
+#lvPointer, #lvTick, #lvId { font-family: var(--mono); white-space: nowrap }
+#lvTray .lvHeading { justify-content: flex-start; gap: 8px }
+#lvTarget { flex: 1; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#lvPalette { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 8px }
+#lvPalette button {
+    flex-direction: column; gap: 3px; height: 82px; padding: 3px 0 8px;
+    background: #1f2535; color: var(--soft); font-size: 12px; border-radius: 7px;
+}
+#lvPalette canvas { image-rendering: pixelated; width: 48px; height: 48px }
+#lvPalette button:hover { border-color: #626d89 }
+#lvPalette button[aria-pressed=true] { border-color: var(--mint); background: #1d393c; color: #adffea }
+#lvJump { display: none; gap: 5px; margin-top: 8px }
+#lvJump button { flex: 1; padding-inline: 3px; font-size: 12px }
+#levelDesk #lvHelp, #levelDesk #lvRun p, #levelDesk #lvTips p, #levelDesk #lvInspectorHint:not(:empty) { margin-top: 11px }
+#lvCounters { flex-wrap: wrap; gap: 9px 18px; color: var(--ink); font-variant-numeric: tabular-nums }
+#lvScore { color: var(--mint); font-weight: 600 }
+#lvPad { justify-content: center; margin-top: 10px; gap: 7px }
+#lvPad button { height: 46px; flex: 1; max-width: 82px; touch-action: none; user-select: none }
+#lvPad button.pressed { background: #4c2d34; border-color: var(--accent) }
+#lvPad [data-key=ArrowUp] svg, #lvUp svg { transform: rotate(-90deg) }
+#lvPad [data-key=ArrowDown] svg, #lvDown svg { transform: rotate(90deg) }
+#lvPad svg { width: 21px; height: 21px }
+.lvSubject { margin: 5px 0 12px; gap: 11px }
+#lvIcon { width: 46px; height: 46px; image-rendering: pixelated; background: #222c3f; border: 1px solid var(--edge); border-radius: 7px }
+#lvKind { color: var(--ink); font-size: 17px; font-weight: 650; letter-spacing: -.4px }
+#lvLive { margin-left: auto; color: var(--mint); font-size: 12px }
+.lvField { display: grid; grid-template-columns: 48px minmax(0,1fr); align-items: center; margin: 9px 0 }
+.lvField input, .lvField select { color: var(--ink); width: 100%; height: 35px }
+#lvTransform { min-width: 0; border: 0; padding: 0; margin: 16px 0 12px }
+#lvTransform legend { padding: 0; font-weight: 600; margin-bottom: 8px; color: var(--ink) }
+#lvTransform small { margin-left: 3px; color: var(--muted); font-weight: 400 }
+.lvCoords { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px }
+.lvCoords label { position: relative; display: flex; align-items: center; font: 12px var(--mono); color: var(--muted) }
+.lvCoords label span { position: absolute; left: 10px; pointer-events: none }
+.lvCoords input { width: 100%; padding-left: 28px; height: 35px; color: var(--ink); text-align: right }
+.lvCoords input[readonly], .lvField input[readonly] { color: var(--soft); background: #151925 }
+#lvInspect input:invalid { border-color: var(--accent) }
+.lvSubmit { margin: 13px 0 6px }
+#lvUpdate { flex: 1 }
+#lvUpdate:enabled { color: #0d2825; background: var(--mint); border-color: var(--mint) }
+#lvActions { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 13px }
+#lvActions .bar + .bar { margin-top: 8px }
+#lvActions button { flex: 1; padding-inline: 5px; font-size: 12px; gap: 5px }
+#lvActions svg { width: 15px; height: 15px }
+#lvChoices { margin-block: 8px; max-height: 32dvh; overflow: auto }
+#lvChoices label { display: flex; gap: 6px; align-items: center; cursor: pointer; min-height: 34px; padding: 3px 0 }
+#lvChoices input { accent-color: var(--mint); width: 16px; height: 16px; flex: none }
+#lvChoices span { flex: 1; font-size: 12px; overflow-wrap: anywhere }
+#lvChoices b { font: 12px var(--mono); color: var(--mint); white-space: nowrap }
+#lvApply { width: 100% }
+#lvNotice {
+    z-index: 5; position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+    width: max-content; max-width: min(90vw,500px); pointer-events: none; padding: 10px 15px;
+    color: var(--ink); font-size: 13px; background: #282e43; border: 1px solid #444e69;
+    box-shadow: 0 8px 26px #0004; border-radius: 8px;
+}
+#lvNotice.error { color: #ffd2ca; background: #3a2530; border-color: #8c5351 }
+#lvPromptLabel { display: grid; margin-top: 16px; gap: 6px; color: var(--soft); font-size: 13px }
+#lvPromptText { color: var(--ink); height: 38px }
+#lvPromptForm .bar { margin-top: 18px; justify-content: flex-end }
+#lvPicker h3 { color: var(--soft); margin: 19px 0 8px; font-size: 13px }
+#lvPicker hr { margin: 17px 0 10px }
+#lvLocal { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px; max-height: 38dvh; overflow: auto }
+#lvLocal button { text-align: left }
+#lvExample svg, #lvBrowse svg { color: var(--mint) }
+#lvSource { color: var(--mint); font-size: 12px }
+#lvSourceDialog { width: min(94vw,690px); max-height: 92dvh; padding: 18px }
+#lvSourceDialog label { display: block; margin: 16px 0 6px; font-size: 12px; color: var(--muted) }
+#lvPaths { width: 100%; font-family: var(--mono); height: 37px }
+#lvText {
+    height: min(45dvh,490px); overflow: auto; padding: 14px; border-radius: 7px;
+    background: var(--well); border: 1px solid var(--line); color: #a6e8dc;
+    font: 12px/1.65 var(--mono); tab-size: 2; scrollbar-color: var(--edge) var(--well);
+}
+#lvSize { flex: 1; font-size: 12px; color: var(--muted) }
+@media (max-width: 1150px) {
+    #lvLayout { grid-template-columns: 196px minmax(0,1fr) 260px; padding: 13px }
+    #lvName { margin-left: 4px; max-width: 17vw }
+    #lvCopy span, #lvDownload span, #lvBack span, #levelDesk .top .separator { display: none }
+    #lvCopy, #lvDownload, #lvBack { width: 34px; padding: 0 }
+    #lvStream, #lvTray, #lvRun, #lvKeep { padding: 12px }
+    #lvPalette { gap: 5px }
+    .lvTools { gap: 6px }
+    .lvTools .history { margin-right: 0 }
+    #lvPlay { margin-left: 0; min-width: 73px }
+    #lvLeft .lvPanel { padding: 8px }
+    #lvGroup { padding-inline: 5px }
+    #lvPointer { display: none }
+}
+@media (max-width: 990px) {
+    #lvLayout { grid-template-columns: minmax(0,1fr) 268px }
+    #lvLeft { display: contents }
+    #lvCentre { grid-area: 1 / 1; position: sticky; top: 10px }
+    #lvRight { grid-area: 1 / 2 }
+    #lvFiles { grid-area: 2 / 2 }
+    #lvTree { grid-area: 3 / 2 }
+    #lvCentre { grid-row: 1 / span 3 }
+    #lvJump { display: flex }
+    #levelDesk #lvTitle { display: none }
+    #lvName { max-width: 28vw }
+    #lvPalette button { height: 75px }
+    #lvPalette canvas { width: 42px; height: 42px }
+    #lvScreen { max-width: min(100%,calc((100dvh - 320px)*16 / 9)); margin: auto }
+    #lvPalette { grid-template-columns: repeat(auto-fit,minmax(58px,1fr)) }
+}
+@media (max-width: 760px) {
+    #lvLayout { display: flex; flex-direction: column; align-items: stretch; max-width: 650px; padding: 10px; gap: 10px }
+    #lvCentre, #lvLeft, #lvRight { display: contents }
+    #lvMonitor { order: 1; padding-bottom: 8px; background: var(--bg); z-index: 2; border-bottom: 1px solid var(--line) }
+    #lvTray, #lvRun { order: 2 }
+    #lvStream { order: 3 }
+    #lvKeep { order: 4 }
+    #lvTree { order: 5 }
+    #lvFiles { order: 6 }
+    #lvTips { order: 7 }
+    #lvNodes { max-height: 56dvh }
+    #lvScenes { max-height: 46dvh }
+    #levelDesk .top { flex-wrap: wrap; gap: 4px; height: auto; padding: 6px 10px }
+    #lvName { max-width: 55vw }
+    .lvStorage { width: 100%; gap: 5px }
+    .lvStorage button { padding-inline: 7px; height: 37px }
+    #lvSave { margin-left: auto }
+    #lvScreen { max-width: 100% }
+    #lvCaption { font-size: 11.5px; margin-top: 7px; gap: 7px }
+    .lvTools { margin-bottom: 7px; gap: 4px }
+    .lvTools .icon { width: 32px; height: 37px }
+    .lvTools label { display: none }
+    #lvGrid { height: 36px; padding-inline: 5px; font-size: 12px }
+    #lvPalette { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px }
+    #lvPalette button { height: 61px; gap: 0; padding: 2px 0 5px }
+    #lvPalette canvas { width: 38px; height: 38px }
+    #lvJump button, #lvPlay, #lvStop { height: 37px }
+    #lvPlay, #lvStop { min-width: 0; padding-inline: 8px }
+    #lvTray .lvHeading { margin-bottom: 9px }
+    #levelDesk #lvScene { font-size: 14px }
+    .lvPanel button, .lvField input, .lvField select, .lvCoords input { min-height: 39px }
+    #lvChoices label { min-height: 42px }
+    #lvNodes .lvFold { width: 36px }
+    .lvRow canvas { width: 34px; height: 34px }
+    #levelDesk #lvHelp { margin-top: 7px }
+    #levelDesk summary { padding-block: 5px }
+    #lvTarget { display: none }
+    #lvPlace { margin-left: auto }
+    #lvPrompt, #lvPicker { padding: 16px }
+}
+@media (max-width: 385px) {
+    #lvNew svg, #lvOpen svg, #lvSave svg, .lvTools label, #lvStop svg, #lvPlay svg { display: none }
+    .lvStorage { gap: 3px }
+    #lvCopy, #lvDownload { width: 30px }
+    #lvJump button { font-size: 11px }
+    .lvTools .icon { width: 28px }
+    #lvTray .lvHeading { flex-wrap: wrap }
+    #lvTray .lvHeading button { padding-inline: 6px; font-size: 11px }
+    #lvTray h2 { font-size: 13px }
+}
+@media (max-width: 760px) and (orientation: portrait) and (min-height: 520px) {
+    #lvMonitor { position: sticky; top: 0; padding-top: 4px }
+    #lvScreen { max-width: min(100%,max(160px,calc((52dvh - 153px)*16 / 9))) }
+    #levelDesk { scroll-padding-top: var(--lv-monitor, 46dvh) }
+}
+@media (orientation: landscape) and (max-height: 500px) and (min-width: 520px) {
+    #levelDesk .top { flex-wrap: nowrap; height: auto; padding: 4px 7px }
+    #levelDesk #lvTitle, #lvSaved, #lvNew svg, #lvSave svg, #lvOpen svg { display: none }
+    .lvStorage { width: auto }
+    #lvName { max-width: 26vw }
+    #lvLayout { display: grid; grid-template-columns: minmax(0,1fr) minmax(212px,37vw); max-width: none; gap: 9px; padding: 9px }
+    #lvCentre, #lvLeft, #lvRight { display: contents }
+    #lvMonitor { grid-area: 1 / 1 / 8; position: sticky; top: 3px; align-self: start; min-width: 0 }
+    #lvScreen { max-width: min(100%,max(112px,calc((100dvh - 172px)*16 / 9))) }
+    #lvRun, #lvStream, #lvKeep, #lvTray, #lvTree, #lvFiles, #lvTips { grid-area: auto / 2; padding: 9px }
+    #lvMonitor .history button { width: 26px }
+    #lvPalette { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px }
+    #lvTray .lvHeading { flex-wrap: wrap; gap: 4px }
+    #lvTray .lvHeading button { padding-inline: 5px; font-size: 11px }
+    #lvTarget, #lvPointer, .lvTools label, #lvStop svg, #lvPlay svg { display: none }
+    .lvTools { gap: 3px; margin-bottom: 4px }
+    #lvPlay, #lvStop { padding-inline: 7px; min-width: 0 }
+    #lvJump { display: flex; margin-top: 5px }
+    #lvJump button { font-size: 11px; height: 32px }
+    #lvPad { margin-top: 5px }
+    #lvPad button { height: 37px }
+    #lvCaption { margin-top: 4px; font-size: 11px }
+    #lvActions svg { display: none }
+}
