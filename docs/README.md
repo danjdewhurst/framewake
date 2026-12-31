@@ -70,6 +70,12 @@ and export the recordings, decisions and frames.
 [Browse and reimport project assets](../assettool/README.md) to see which
 packs use a file and keep its credits when you move it.
 
+### Export a game for three targets
+
+[Build named presets](../profiles/README.md) in Studio or the CLI.
+Replay the same two-level routes headless, in an SDL window or in one
+offline HTML file. Cancel a pending replacement before it changes the game.
+
 ## Rewind a flight
 
 [Branch the flight example](engine-guide.md#rewind-a-flight) in Blood. Replace future input on a copy and compare each shared world state.
