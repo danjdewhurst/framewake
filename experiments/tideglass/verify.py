@@ -443,6 +443,30 @@ def full_recording(page, gameplay):
     print("Actor origin, lift height, docking count and status matched at all 352 boundaries.", flush=True)
 
 
+def startup(page, originals):
+    # Leave the attachment without storage above a simulated face limit.
+    # Let the real driver report the incomplete framebuffer.
+    page.add_init_script("""{
+        const proto = WebGL2RenderingContext.prototype, image = proto.texImage2D
+        window.limit = Number(new URL(location).searchParams.get("faces"))
+        proto.texImage2D = function(...args) {
+            if (args[8] === null && args[3] === args[4] && args[3] > limit) return
+            image.apply(this,args)
+        }
+    }""")
+    for cap, tier, label in [(80, 2, "Standard"), (0, 1, "Direct")]:
+        page.goto(URL+"?faces="+str(cap))
+        page.wait_for_selector("canvas[data-frame]")
+        expect(page.locator("#notice")).to_contain_text("Using "+label)
+        assert page.input_value("#quality") == str(tier)
+        assert web(page).rgba == originals[tier, 7, 44][1]
+        assert page.is_disabled("#capture") == (tier == 1)
+        page.evaluate("window.limit = 128")
+        select(page, 3, 7)
+        assert web(page).rgba == originals[3, 7, 44][1]
+    print("Startup selected Standard or Direct when probe attachments were unavailable.", flush=True)
+
+
 def interactions(page):
     page.screenshot(path=ROOT/"desktop-after.png", full_page=True)
     page.focus("#tick")
@@ -510,6 +534,7 @@ def main():
         reflections(page, gameplay, originals)
         recovery(page, gameplay, originals)
         full_recording(page, gameplay)
+        startup(page, originals)
         browser.close()
     assert not issues, issues
 

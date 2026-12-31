@@ -45,6 +45,20 @@ async function start() {
         yaw.disabled = !(mask & 1)
         el("fallback").textContent = mask & 1 ? "Sky" : "Ambient"
     }
+    function installAvailable() {
+        // At startup or after a failed restore there is no usable view.
+        // A manual quality edit keeps the previous view on failure.
+        let reason = ""
+        for (let q = tier; q >= 1; q--) {
+            try {
+                install(q,mask)
+                return reason && "Using "+quality.selectedOptions[0].text+". "+reason
+            } catch (err) {
+                if (q === 1 || gl.isContextLost()) throw err
+                reason = err.message
+            }
+        }
+    }
     function draw(t) {
         if (!ready) return
         const flags = Number(el("fog").checked) + 2*Number(el("local").checked)
@@ -81,15 +95,15 @@ async function start() {
                 gl.getParameter(gl.DEPTH_BITS) < 24 ||
                 [gl.RED_BITS,gl.GREEN_BITS,gl.BLUE_BITS].some(key => gl.getParameter(key) < 8))
                 throw Error("Tideglass needs an 800 × 450 RGB8 canvas with 24-bit depth.")
+            notice.textContent = ""
             if (lost) {
                 // Restore the saved graph once. If creation or capture fails,
-                // Retry starts with a fresh renderer at the accepted tier.
+                // Retry starts with a fresh renderer.
                 lost = false
                 check(api.tide_restore(id,log,4096))
-            } else install(tier,mask)
+            } else notice.textContent = installAvailable()
             ready = true
             controls.inert = false
-            notice.textContent = ""
             retry.hidden = true
             draw(position)
         } catch (err) { suspend(err.message) }
