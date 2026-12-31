@@ -217,6 +217,7 @@ def desktop(page):
         File.prototype.arrayBuffer = function () {
             File.prototype.arrayBuffer = read
             return new Promise(resolve => {
+                document.documentElement.dataset.pending = "trace"
                 window.finishRead = async () => {
                     resolve(await read.call(this))
                     await new Promise(requestAnimationFrame)
@@ -225,7 +226,7 @@ def desktop(page):
         }
     }""")
     load(page, "slow.json", other)
-    page.wait_for_function("typeof window.finishRead === 'function'")
+    expect(page.locator("html")).to_have_attribute("data-pending", "trace")
     choose.select_option("duck")
     path(page, [6, 4, 3])
     page.evaluate("window.finishRead()")
