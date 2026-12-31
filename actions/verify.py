@@ -60,6 +60,12 @@ def compare(name, actual, expected):
     raise AssertionError(f"{name}: tick {tick}, byte {offset}, got {row(actual)}, expected {row(expected)}")
 
 
+def recorded_samples(data):
+    ticks, = struct.unpack_from("<I", data, 40)
+    assert len(data) == 99 + ticks * 46
+    return [struct.unpack_from("<BBBhh", data, 124 + t * 46) for t in range(ticks)]
+
+
 # Only control the host clock and browser Gamepad API. The program receives
 # real keyboard, mouse and touch events, and uses its ordinary input loop.
 DRIVER = """
@@ -76,8 +82,9 @@ window.pad = {
     index: 2, id: 'Test pad', mapping: 'standard', connected: false, axes: [0, 0, 0, 0],
     buttons: Array.from({length: 16}, () => ({pressed: false}))
 }
+window.other = {...structuredClone(pad), index: 0, id: 'Second pad'}
 Object.defineProperty(navigator, 'getGamepads', {
-    value: () => [null, null, pad.connected ? pad : null]
+    value: () => [other.connected ? other : null, null, pad.connected ? pad : null]
 })
 window.push = code => {
     pad.buttons[code].pressed = true
@@ -217,6 +224,42 @@ class Browser:
             self.page.keyboard.press(code)
         self.page.evaluate("frame()")
 
+    def handoff(self):
+        self.open()
+        # One continuous Signal. Hand it off in both index orders, then
+        # remove the previous owner in the same snapshot as a new press.
+        self.page.evaluate("""
+            other.connected = pad.connected = true
+            other.buttons[0].pressed = true
+            other.axes[0] = .575
+            frame(17)
+            other.buttons[0].pressed = false
+            pad.buttons[0].pressed = true
+            pad.axes[0] = -.575
+            frame(17)
+            other.buttons[0].pressed = true
+            pad.buttons[0].pressed = false
+            other.axes[0] = 0
+            frame(16)
+            other.connected = false
+            pad.buttons[0].pressed = true
+            frame(17)
+            other.connected = true
+            pad.buttons[0].pressed = false
+            frame(17)
+            other.connected = false
+            dispatchEvent(Object.assign(new Event("gamepaddisconnected"), {gamepad: other}))
+            pad.buttons[0].pressed = true
+            frame(16)
+            pad.connected = false
+            frame(17)
+        """)
+        actual = self.download("save", "handoff.fwrn").read_bytes()
+        samples = recorded_samples(actual)
+        assert samples == [(16, 16, 0, 500, 0), (16, 0, 0, 0, 0), (16, 0, 0, -500, 0),
+                           (16, 0, 0, -500, 0), (16, 0, 0, -500, 0), (16, 0, 0, -500, 0),
+                           (0, 0, 16, 0, 0)], samples
+
     def profile(self):
         encoded = self.page.evaluate("localStorage.getItem('framewake.beacon-bay.controls.1')")
         assert encoded
@@ -280,7 +323,7 @@ class Browser:
             pad.axes[2] = .52; frame(17)""")
         assert self.text("position") == "6 ticks"
         actual = self.download("save", "mixed.fwrn").read_bytes()
-        samples = [struct.unpack_from("<BBBhh", actual, 124+t*46) for t in range(6)]
+        samples = recorded_samples(actual)
         assert samples == [(16, 16, 0, 500, 0), (16, 0, 0, 500, 0), (0, 0, 16, 0, 0),
                            (1, 1, 0, -1000, 0), (0, 0, 0, 0, 0), (0, 0, 0, 500, 0)], samples
         self.upload("open", invalid, "Invalid run")
@@ -342,7 +385,7 @@ class Browser:
         self.fingers("touchCancel")
         p.evaluate("frame(17)")
         actual = self.download("save", "touch.fwrn").read_bytes()
-        samples = [struct.unpack_from("<BBBhh", actual, 124+t*46) for t in range(5)]
+        samples = recorded_samples(actual)
         assert samples == [(0, 16, 16, 0, 0), (1, 1, 0, -1000, 0), (0, 0, 1, 0, 0),
                            (2, 2, 0, 1000, 0), (0, 0, 2, 0, 0)], samples
         for width, height in [(320, 568), (390, 844), (640, 360), (812, 375), (1024, 768)]:
@@ -407,6 +450,7 @@ def verify(app, exe, html, work, shots):
         browser.replay(path, replay)
         print(f"Chrome {app.version} offline and SDL matched all 153 samples, 154 states, "
               f"{len(expected)} bytes and both final RGBA frames")
+        browser.handoff()
         browser.remaps()
         # Load the browser's swapped directions, X action and right-stick
         # profile in SDL. Playback never consults it to resolve an input.

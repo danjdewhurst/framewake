@@ -97,9 +97,10 @@ An invalid import leaves the active bindings unchanged.
 Keyboard labels name physical positions on a US keyboard. Gamepad labels
 use standard positions. SDL needs a mapped controller. The browser reads
 standard Gamepad API mappings and may require a button press first. It
-cannot see a tap that starts and ends between two device polls. An observed
-press and release between simulation ticks survive together for one tick.
-Analogue axes use the most recent sample.
+cannot see a tap that starts and ends between two device polls. If one
+connected pad takes over a button from another in the same poll, the
+action stays held. An observed press and release between simulation ticks
+survive together for one tick. Analogue axes use the most recent sample.
 
 The [action map](../docs/actions.md#named-buttons-and-analogue-axes)
 accepts eight active slots per device class. SDL uses one mouse slot.

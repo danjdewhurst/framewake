@@ -153,32 +153,43 @@ function start(api) {
         pads.delete(index)
         dirty = true
     }
-    window.addEventListener("gamepaddisconnected", e => disconnect(e.gamepad.index))
+    const removed = new Set()
+    window.addEventListener("gamepaddisconnected", e => removed.add(e.gamepad.index))
+    const codes = [0, 1, 2, 3, 4, 5, 9, 12, 13, 14, 15]
+    function buttons(input, pad, down) {
+        for (const code of codes) {
+            if (input.pressed[code] === down || !!pad.buttons[code]?.pressed !== down) continue
+            input.pressed[code] = down
+            api.bay_button(id, input.slot, code, down)
+            changed()
+        }
+    }
     function poll() {
         let list
         try { list = navigator.getGamepads?.() || [] } catch { list = [] }
-        for (const [index, old] of pads) {
-            const current = list[index]
-            if (!current?.connected || current.id !== old.id || current.mapping !== "standard") disconnect(index)
+        // A poll is one snapshot. Add owners on surviving pads before any
+        // release or removal, so handing off a held button creates no tap.
+        for (const [index, input] of pads) {
+            const pad = list[index]
+            if (!pad?.connected || pad.id !== input.id || pad.mapping !== "standard") removed.add(index)
+            else if (!removed.has(index)) buttons(input, pad, true)
         }
+        // Retire stale slots before accepting replacements at the same index.
+        for (const index of removed) disconnect(index)
+        removed.clear()
         for (const pad of list) {
-            if (!pad?.connected || pad.mapping !== "standard") continue
-            let input = pads.get(pad.index)
-            if (!input) {
-                const slot = freeSlot([...pads.values()])
-                if (slot < 0) continue
-                input = {slot, id: pad.id, pressed: Array(16).fill(false), axes: [0, 0, 0, 0]}
-                pads.set(pad.index, input)
-                api.bay_hotplug(id, slot, true)
-                dirty = true
-            }
-            for (const code of [0, 1, 2, 3, 4, 5, 9, 12, 13, 14, 15]) {
-                const down = !!pad.buttons[code]?.pressed
-                if (down === input.pressed[code]) continue
-                input.pressed[code] = down
-                api.bay_button(id, input.slot, code, down)
-                changed()
-            }
+            if (!pad?.connected || pad.mapping !== "standard" || pads.has(pad.index)) continue
+            const slot = freeSlot([...pads.values()])
+            if (slot < 0) continue
+            const input = {slot, id: pad.id, pressed: Array(16).fill(false), axes: [0, 0, 0, 0]}
+            pads.set(pad.index, input)
+            api.bay_hotplug(id, slot, true)
+            dirty = true
+            buttons(input, pad, true)
+        }
+        for (const [index, input] of pads) {
+            const pad = list[index]
+            buttons(input, pad, false)
             for (let i = 0; i < 4; i++) {
                 const raw = Number.isFinite(pad.axes[i]) ? pad.axes[i] : 0
                 const value = Math.sign(raw) * Math.round(Math.min(1, Math.abs(raw)) * 1000)
