@@ -1,0 +1,50 @@
+namespace tideglass
+
+test "the recording agrees with live Skyhook at every boundary of the camera route" {
+    let plan = skyhook.route(265)
+    let .Some(s) = skyhook.Session.new(plan,4) else { assert false }
+    let ids = skyhook.Runs.new()
+    let .Some(game) = skyhook.Game.new(mut ids) else { assert false }
+    let zones = volumes()
+    for tick in 0u64..352 {
+        let rev = s.revision()
+        assert s.seek(rev,tick)
+        let .Some(m) = s.moment() else { assert false }
+        assert m.boundary == tick && m.end == 351 && !m.trial && m.grace == 4
+        assert m.status == game.status() && m.actor == game.actor() && m.dwell == game.dwell()
+        assert game.lift_bounds() == .Some(m.lift.bounds)
+        if tick > 0 {
+            let .Some(incoming) = m.incoming else { assert false }
+            assert incoming.index == tick-1 && game.trace() == .Some(incoming.trace)
+        }
+        let .Some(c) = view(tick) else { assert false }
+        let .Some(w) = zones.weights(c.eye()) else { assert false }
+        if tick <= 16 { assert w == [0.0f32,0.0] }
+        if tick >= 48 && tick <= 176 { assert w == [1.0f32,0.0] }
+        if tick == 192 { assert w == [0.5f32,0.5] }
+        if tick >= 208 { assert w == [0.0f32,1.0] }
+        if tick < 351 { assert game.step(plan[tick],4) }
+    }
+    assert game.status() == .Docked
+    for i in 0u64..plan.len() {
+        let .Some(control) = s.control(i) else { assert false }
+        assert control.input == plan[i]
+        assert (control.shift is .Some(_)) == (i < 351)
+    }
+    assert view(352) is .None
+}
+
+test "the whole scene fits its reservation and short buffers fail" {
+    let .Some(s) = skyhook.Session.new(skyhook.route(265),4) else { assert false }
+    let .Some(m) = s.moment() else { assert false }
+    let scene = Vec.filled(STATIC_WORDS,0.0f32)
+    let words = Vec.filled(FRAME_WORDS,0.0f32)
+    let .Some(n) = stage(mut scene) else { assert false }
+    assert n > 32
+    let .Some(end) = frame(scene[..n],m,mut words) else { assert false }
+    assert end > n && end <= FRAME_WORDS
+    assert frame(scene[..n],m,mut words[..end-1]) is .None
+    assert stage(mut scene[..n-1]) is .None
+    let .Some(image) = skybox() else { assert false }
+    assert image.pixels.len() == 24*SIDE.to_u64()*SIDE.to_u64()
+}

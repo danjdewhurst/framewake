@@ -1,12 +1,18 @@
 namespace viewerpack
 
-priv fn lighting(here: str, work: str, compiler: str) needs { std.sys.Fs } fails { Problem } {
+priv fn lighting(args: [str]) needs { std.sys.Fs } fails { Problem } {
+    let app = args[0]
+    if args.len != 4 { fail Problem { message: "unexpected $app arguments" } }
+    let here = args[1]
+    let work = args[2]
+    let compiler = args[3]
     let template = read("$here/index.html")?
     for marker in ["@@SCRIPT@@","@@LICENSE@@","@@STYLE@@"] {
-        if !template.contains(marker) { fail Problem { message: "missing lighting marker $marker" } }
+        if !template.contains(marker) { fail Problem { message: "missing $app marker $marker" } }
     }
-    let bytes = bounded("$work/relight.wasm",16777216)?
-    if !wasm_sections(bytes.view_of()) { fail Problem { message: "invalid lighting module" } }
+    let binary = if app == "lighting" { "relight" } else { "tideglass" }
+    let bytes = bounded("$work/$binary.wasm",16777216)?
+    if !wasm_sections(bytes.view_of()) { fail Problem { message: "invalid $app module" } }
     let credits = notices(here,"",compiler)?
     let code = std.bytes.Bytes.new()
     code.push_str("const wasmData=\"")
@@ -17,6 +23,6 @@ priv fn lighting(here: str, work: str, compiler: str) needs { std.sys.Fs } fails
     let html = template.replace("@@STYLE@@",read("$here/studio.css")?)
         .replace("@@SCRIPT@@",checked_script(mut code)?)
         .replace("@@LICENSE@@",escape(credits))
-    write("$work/bin/lighting.html",html,0o666)?
+    write("$work/bin/$app.html",html,0o666)?
     write("$work/bin/NOTICES.txt",credits,0o666)?
 }

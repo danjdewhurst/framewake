@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Tideglass · Framewake</title>
+<style>@@STYLE@@</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg viewBox="0 0 54 54" width="54" height="54" aria-hidden="true" fill="none" stroke-width="2.5">
+      <path d="M5 34V25a22 22 0 0 1 44 0v9M11 34V25a16 16 0 0 1 32 0v9" stroke="currentColor"/>
+      <circle fill="#ffc484" cx="27" cy="26" r="8"/>
+      <path d="M3 36h48M9 42h36M17 48h20" stroke="#73dbd2"/>
+    </svg>
+    <div><small>FRAMEWAKE &nbsp; / &nbsp; SKYHOOK</small><h1>Tideglass</h1></div>
+    <div class="caption">Environment lighting</div>
+  </header>
+  <section id="controls" inert>
+    <div class="stage">
+      <canvas width="800" height="450" aria-label="A recorded rider travels through a seaside observatory"></canvas>
+      <div class="timeline">
+        <div class="steps">
+          <button id="play" aria-label="Play" title="Play or pause (Space)">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path id="glyph" d="M3 1v14l12-7Z"/></svg>
+          </button>
+          <button id="prev" aria-label="Previous tick">−1</button>
+          <button id="next" aria-label="Next tick">+1</button>
+          <label for="tick">Tick <output id="at" for="tick">44</output> <span>/ 351</span></label>
+          <span id="state">Recorded run</span>
+        </div>
+        <input type="range" id="tick" min="0" max="351" value="44" aria-label="Recorded tick">
+        <nav aria-label="Camera stops">
+          <button data-tick="0">Coast</button>
+          <button data-tick="44">Pier</button>
+          <button data-tick="192">Doorway</button>
+          <button data-tick="218">Hall</button>
+          <button data-tick="351">Dock</button>
+        </nav>
+      </div>
+    </div>
+    <aside>
+      <h2>Lighting</h2>
+      <label class="line">Quality
+        <select id="quality">
+          <option value="3">High</option><option value="2">Standard</option><option value="1">Direct</option>
+        </select>
+      </label>
+      <label class="line" for="yaw">Sky rotation <output id="angle" for="yaw">0°</output></label>
+      <input id="yaw" aria-label="Sky rotation" type="range" min="-180" max="180" value="0" step="5">
+      <label class="line">Distance fog <input id="fog" type="checkbox" checked></label>
+      <label class="line">Local reflections <input id="local" type="checkbox" checked></label>
+      <div class="rule"></div>
+      <h2>Reflection sources</h2>
+      <select id="source" aria-label="Available sources">
+        <option value="7">Sky and both probes</option>
+        <option value="3">Sky and pier</option>
+        <option value="5">Sky and hall</option>
+        <option value="1">Sky only</option>
+        <option value="6">Probes without sky</option>
+        <option value="0">Ambient only</option>
+      </select>
+      <div id="weights">
+        <div><span>Pier</span><meter id="pier" min="0" max="1000" aria-label="Pier weight"></meter><output></output></div>
+        <div><span>Hall</span><meter id="hall" min="0" max="1000" aria-label="Hall weight"></meter><output></output></div>
+        <div><span id="fallback">Sky</span><meter id="sky" min="0" max="1000" aria-label="Fallback weight"></meter><output></output></div>
+      </div>
+      <button id="capture">Recapture probes</button>
+      <div id="stats"></div>
+    </aside>
+  </section>
+  <div class="status">
+    <span id="notice" role="status">Preparing the sky and recording…</span>
+    <button id="retry" hidden>Retry graphics</button>
+  </div>
+  <footer>
+    <span>Offline replay &nbsp;·&nbsp; Space to play &nbsp;·&nbsp; ← → to step</span>
+    <details><summary>Licences</summary><pre>@@LICENSE@@</pre></details>
+  </footer>
+</main>
+<script type="module">
+@@SCRIPT@@
+</script>
+</body>
+</html>

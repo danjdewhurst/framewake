@@ -1,0 +1,141 @@
+namespace tideglass
+
+struct Tour {
+    game: skyhook.Session
+    boundary: u32 = 0
+    scene: Vec<f32>
+    words: Vec<f32>
+    atlas: effects3d.Image
+    rig: lighting3d.Rig
+    active: Option<lighting3d.Environment> = .None
+}
+
+priv fn drawable() -> effects3d.Size { effects3d.Size { width: 800, height: 450 } }
+
+priv fn reject(reason: str, mut log: [u8]) -> u32 {
+    if !log.is_empty() {
+        let count = std.num.min(reason.len(),log.len()-1)
+        for i in 0u64..count { log[i] = reason.byte(i) }
+        log[count] = 0
+    }
+    0
+}
+
+@export("tide_open")
+pub fn open() -> u64 {
+    let game = skyhook.Session.new(skyhook.route(265),4) ?? return 0
+    let scene = Vec.filled(STATIC_WORDS,0.0f32)
+    let count = stage(mut scene) ?? return 0
+    scene.truncate(count)
+    let atlas = skybox() ?? return 0
+    let tour = Tour { game: move game, scene: move scene, words: Vec.filled(FRAME_WORDS,0.0f32),
+                      atlas: move atlas, rig: lights() }
+    let .Ok(token) = std.hot.try_box_new(move tour) else { return 0 }
+    token
+}
+
+priv fn Tour.install(mut tour: Tour, q: lighting3d.Quality, mask: u32)
+        needs { effects3d.GL } fails { effects3d.Error } {
+    let probes = volumes()
+    if mask&2 == 0 { probes.first = .None }
+    if mask&4 == 0 { probes.second = .None }
+    let sky: Option<effects3d.Image> = if mask&1 == 0 { .None } else { .Some(tour.atlas.clone()) }
+    let candidate = lighting3d.Environment.open(q,drawable(),water(),flat(),move sky,move probes)?
+    errdefer { let _ = candidate.close() }
+    // A linked program can still fail on its first draw. Keep the old
+    // device until all six faces of every requested probe are usable.
+    let _ = candidate.capture(tour.rig,tour.scene)?
+    if tour.active is .Some(previous) { let _ = previous.close() }
+    tour.active = .Some(move candidate)
+}
+
+@export("tide_install")
+pub fn install(id: u64, tier: u32, mask: u32, mut log: [u8]) -> u32 needs { effects3d.GL } {
+    let s = std.hot.try_box_take<Tour>(id) ?? return reject("Closed tour",mut log)
+    defer std.hot.box_put(id,move s)
+    if mask > 7 { return reject("Invalid sky and probe selection",mut log) }
+    let q: lighting3d.Quality = match tier {
+        1 => .Direct, 2 => .Standard, 3 => .High,
+        _ => return reject("Invalid quality",mut log)
+    }
+    if (try s.install(q,mask)) is .Err(problem) { return reject(problem.message,mut log) }
+    tier
+}
+
+@export("tide_capture")
+pub fn capture(id: u64, mut log: [u8]) -> u32 needs { effects3d.GL } {
+    let s = std.hot.try_box_take<Tour>(id) ?? return reject("Closed tour",mut log)
+    defer std.hot.box_put(id,move s)
+    let .Some(e) = s.active else { return reject("Install the lighting first",mut log) }
+    match try e.capture(s.rig,s.scene) {
+        .Ok(bytes) => bytes.to_u32()+1,
+        .Err(problem) => reject(problem.message,mut log)
+    }
+}
+
+@export("tide_draw")
+pub fn draw(id: u64, tick: u32, flags: u32, yaw: i32, mut facts: [i32], mut log: [u8]) -> u32
+        needs { effects3d.GL } {
+    let s = std.hot.try_box_take<Tour>(id) ?? return reject("Closed tour",mut log)
+    defer std.hot.box_put(id,move s)
+    let .Some(e) = s.active else { return reject("Install the lighting first",mut log) }
+    if tick > 351 || facts.len() != 10 || flags > 3 || yaw < -180 || yaw > 180 {
+        return reject("Invalid frame parameters",mut log)
+    }
+    // A lighting edit or a device retry at the same tick must not move
+    // the replay cursor or spend a revision.
+    if s.boundary != tick {
+        let rev = s.game.revision()
+        if !s.game.seek(rev,tick.to_u64()) { return reject("Cannot seek that boundary",mut log) }
+        s.boundary = tick
+    }
+    let m = s.game.moment() ?? return reject("Cannot read that boundary",mut log)
+    let n = frame(s.scene,m,mut s.words) ?? return reject("Frame exceeds reservation",mut log)
+    let weather = lighting3d.Weather { yaw, brightness: 196, local: flags&2 != 0 }
+    if flags&1 != 0 {
+        weather.fog = .Some(lighting3d.Fog { start: 7.0, end: 67.0, colour: 0xff946d })
+    }
+    let bytes = match try e.draw(s.rig,s.words[..n],v(0.0,1.12,-7.0),m.boundary,weather) {
+        .Ok(amount) => amount,
+        .Err(problem) => return reject(problem.message,mut log)
+    }
+    let weights = e.weights(v(s.words[16].to_f64(),s.words[17].to_f64(),s.words[18].to_f64())) ??
+                  return reject("Invalid eye",mut log)
+    let a = m.actor.bounds.lo
+    facts[0] = a.x
+    facts[1] = a.y
+    facts[2] = a.z
+    facts[3] = m.lift.bounds.hi.y
+    facts[4] = m.dwell.to_i32()
+    facts[5] = if m.status == .Docked { 1 } else { 0 }
+    for i in 0u64..2 { facts[6+i] = if weather.local { (weights[i]*1000.0+0.5).to_i32() } else { 0 } }
+    facts[8] = ((n-32)/10).to_i32()
+    facts[9] = (e.texture_bytes() ?? return reject("Missing texture count",mut log)).to_i32()
+    bytes.to_u32()
+}
+
+@export("tide_lost")
+pub fn lost(id: u64) -> bool {
+    let s = std.hot.try_box_take<Tour>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    let .Some(e) = s.active else { return false }
+    if (try e.lost()) is .Err(_) { return false }
+    true
+}
+
+@export("tide_restore")
+pub fn restore(id: u64, mut log: [u8]) -> u32 needs { effects3d.GL } {
+    let s = std.hot.try_box_take<Tour>(id) ?? return reject("Closed tour",mut log)
+    defer std.hot.box_put(id,move s)
+    let .Some(e) = s.active else { return reject("Install the lighting first",mut log) }
+    if (try e.restore(drawable())) is .Err(problem) { return reject(problem.message,mut log) }
+    if (try e.capture(s.rig,s.scene)) is .Err(problem) { return reject(problem.message,mut log) }
+    1
+}
+
+@export("tide_close")
+pub fn close(id: u64) -> bool needs { effects3d.GL } {
+    let s = std.hot.try_box_into_inner<Tour>(id) ?? return false
+    if s.active is .Some(e) { return e.close() }
+    true
+}
