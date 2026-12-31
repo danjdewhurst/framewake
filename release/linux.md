@@ -530,12 +530,14 @@ JSON
 ./wake studio explain "$out/harbour.fwrn" 29
 ```
 
-Open `turn.fwtrial` in Studio. At boundary 72 only Original lights the
-lantern. The export includes both recordings, the frames and a JSON
-report. Output paths must be new. Each version 1 reply has `ok`, `code`,
-`message` and `data`. Exit 0 means success, including a comparison with
-differences. Exit 1 means a refused request or input. Exit 2 means an
-output failure. Discard incomplete output.
+Open `turn.fwtrial` in Studio. Under **Compare runs**, choose **Explain
+tick 71**. Lantern 2 lights at boundary 72 in Original and at 74 in
+Trial. **Export evidence** downloads a JSON report at the selected
+boundary. Keep the `.fwtrial` for replay. The CLI export also saves the
+recordings and frames. Output paths must be new. Each version 1 reply
+has `ok`, `code`, `message` and `data`. Exit 0 means success, including a
+comparison with differences. Exit 1 means a refused request or input.
+Exit 2 means an output failure. Discard incomplete output.
 
 ## Export the sound of a replay
 

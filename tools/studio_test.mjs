@@ -86,41 +86,44 @@ function checkExport(name, at, trialEnd, originalEnd = at) {
     const dir = name+"-evidence-"+at
     const result = invoke(["export", name, at, dir])
     const pair = read(name)
-    const p = studio.open(pair)
-    assert.deepEqual(result.scene, p.scene)
+    const source = studio.open(pair)
+    assert.deepEqual(result.scene, source.scene)
     assert.equal(result.boundary, at)
-    const saved = p.query()
+    const saved = source.query()
     assert.deepEqual(result.selection, saved.selection)
     if (at === saved.selection.boundary) {
-        const report = p.evidence()
+        const report = source.evidence()
         for (const side of ["original", "trial"]) {
             if (report[side]) report[side].state.at.run = 1
         }
         assert.deepEqual(result, report)
-        assert.deepEqual(p.query(), saved)
-        assert.deepEqual(Buffer.from(p.save()), pair)
+        assert.deepEqual(source.query(), saved)
+        assert.deepEqual(Buffer.from(source.save()), pair)
     }
     assert.deepEqual(read(dir+"/project.fwtrial"), pair)
     const frames = []
     for (const side of ["original", "trial"]) {
         const trial = side === "trial"
-        assert.deepEqual(read(dir+"/"+side+".fwrn"), Buffer.from(p.recording(trial)))
+        assert.deepEqual(read(dir+"/"+side+".fwrn"), Buffer.from(source.recording(trial)))
         const frame = dir+"/"+side+".png"
         if (at > (trial ? trialEnd : originalEnd)) {
             assert.equal(result[side], null)
             assert(!existsSync(path(frame)))
             continue
         }
+        // Use an independent copy. Switching to the other side first would
+        // clear the staged input we are trying to check.
+        const p = studio.open(pair)
         if (p.state.selection.trial !== trial) p.send({View: {trial}})
         const state = p.send(seek(at))
-        // The export reads both sides at the saved revision. Our independent
-        // reference below has issued View and Seek commands to paint each one.
+        // Only the reference has issued View or Seek commands.
         sameState(result[side].state, {...state, at: {...state.at, revision: saved.at.revision}})
         assert.deepEqual(result[side].explanation, p.explain())
         const pixels = Buffer.alloc(p.scene.width*p.scene.height*4)
         p.paint(pixels)
         samePixels(frame, p.scene, pixels)
         frames.push(pixels)
+        assert(p.close())
     }
     if (frames.length === 2) {
         const mask = Buffer.alloc(frames[0].length)
@@ -131,12 +134,12 @@ function checkExport(name, at, trialEnd, originalEnd = at) {
             mask.writeUInt32LE(different ? 0xffffffff : 0xff000000, i)
         }
         assert.equal(result.changed_pixels, changed)
-        samePixels(dir+"/difference.png", p.scene, mask)
+        samePixels(dir+"/difference.png", source.scene, mask)
     } else {
         assert.equal(result.changed_pixels, null)
         assert(!existsSync(path(dir+"/difference.png")))
     }
-    assert(p.close())
+    assert(source.close())
     const report = read(dir+"/report.json")
     invoke(["export", name, at, dir], "create", 2)
     assert.deepEqual(read(dir+"/report.json"), report)
@@ -289,6 +292,16 @@ function checkGame({id, game, tick, end, mask, rule, level, invalid, first}) {
         const decision = invoke(["explain", name, tick, "trial"])
         sameState(decision.state, copy.send(seek(tick)))
         assert.deepEqual(decision.explanation, copy.explain())
+        if (index === 2) {
+            const draft = game+"-staged.fwtrial"
+            const staged = copy.send({Stage: {mask}})
+            assert.notEqual(staged.input, mask)
+            save(draft, copy.save())
+            const inspected = invoke(["inspect", draft]).state
+            assert.deepEqual(inspected.selection, staged.selection)
+            checkExport(draft, tick, q.state.end)
+            checkExport(draft, tick+1, q.state.end)
+        }
         assert(copy.close())
         checkExport(name, tick, q.state.end)
         checkExport(name, tick+1, q.state.end)

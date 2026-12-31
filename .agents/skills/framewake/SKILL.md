@@ -29,6 +29,10 @@ For a Game projects `.fwrn` or `.fwtrial`, use
 [the offline investigation commands](../../../docs/authoring.md#investigate-a-studio-game-project).
 Run `wake studio inspect FILE` first. Use `wake studio explain FILE TICK`
 for a played tick and `wake studio compare TRIAL` for both histories.
+For a Studio **Export evidence** report, use the corresponding recording
+or pair with `wake studio export FILE BOUNDARY NEW_DIR`. Take the boundary
+from `data.boundary`. Check `data.selection` separately. A standalone
+recording carries no bookmark. A missing side is unknown.
 Copy `data.scene.version` into the patch target. Write edits and evidence
 only to new paths. Find tested examples with
 `blood run author -- --json search "wake studio"`.

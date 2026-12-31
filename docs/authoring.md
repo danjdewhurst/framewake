@@ -15,6 +15,13 @@ bytes before accepting a file. Neither tool requires an account, model
 or network. For the earlier Crossing editor's JSON files, use
 [review](#review-a-studio-problem-report).
 
+In Studio, open [**Compare runs**](../studio/PROJECTS.md#explain-a-tick-and-export-evidence).
+Choose **Explain tick** to see the recorded step on each available side.
+**Export evidence** downloads the version 1 JSON report at the selected
+boundary. For replay, also use **Save trial** or download **Original**
+under **Recordings**. The JSON describes the observations. The recordings
+provide the inputs and initial state needed to reproduce them.
+
 Run these examples from the repository root with Blood 0.0.25 and Clang.
 The executable can then run outside the checkout. Choose new output paths.
 The shell can truncate an existing file before a redirected command runs.
@@ -163,15 +170,33 @@ the exact keys shown and one occurrence of each key.
   unmatched tails stay unknown. `first` and `first_events` give details
   of the earliest field and event differences.
 - **export** takes a file, a boundary and a new directory. Its reply is
-  also written to `report.json`. `data.original` and `data.trial` each
-  contain `state` and `explanation`, or are null for an absent side or
-  boundary. Each available side has its own Studio camera and PNG.
+  also written to `report.json`. `data.boundary` is the requested
+  observation. `data.selection` is the source selection before export.
+  For a pair it matches `inspect FILE`. A standalone recording reopens on
+  the player at zero. Studio reports the actual on-screen selection.
+  `data.original` and `data.trial` each contain `state` and `explanation`,
+  or are null for an absent side or boundary. A terminal observation
+  still has a state. Its `state.input` and `explanation` are null.
+  Look in either available `state.summary` for the comparison.
+  A pending mask belongs only to the selected side
+  at its selected boundary. Both explanations use played buttons.
+  Each available side has its own Studio camera and PNG.
   When both are present, `data.changed_pixels` counts differing RGBA pixels
   and `difference.png` marks them white. The comparison includes camera
   motion. With only one frame the count is null and there is no mask.
   The export retains `original.fwrn` and, for a pair, `trial.fwrn` and
   `project.fwtrial` with the saved bookmarks. It omits sound and editor
   overlays. Check the complete recordings before sharing them.
+
+The browser and CLI share the same [Blood evidence reader](../studio/session/report.blood).
+To reproduce a browser report, run `wake studio export FILE BOUNDARY NEW_DIR`
+with the saved recording or pair and the report's `data.boundary`.
+Compare observed rows, events, decisions and pixel counts. Session IDs,
+revisions and undo history are local to each host. A standalone recording
+also omits the selected entity, breakpoint and staged input. Two pairs can
+contain identical recordings and different bookmarks. Use `wake studio compare`
+with the two standalone recordings to compare the runs independently of
+their bookmarks.
 
 Output files and directories must be new. A failed write can leave
 partial output at the new path. Discard it. The source stays unchanged.

@@ -82,7 +82,16 @@
                 <div class="bar sectionTitle">
                     <h2 id="deskCompareTitle"><svg><use href="#branch"/></svg>Compare runs</h2>
                     <span id="deskRange"></span>
+                    <div class="bar" id="deskActions">
+                        <button id="deskExplain" aria-controls="deskExplanation" aria-expanded="false">
+                            <svg aria-hidden="true"><use href="#down"/></svg><span>Explain tick</span>
+                        </button>
+                        <button id="deskExport" title="Download a JSON report for the selected boundary">
+                            <svg aria-hidden="true"><use href="#export"/></svg>Export evidence
+                        </button>
+                    </div>
                 </div>
+                <div id="deskExplanation" hidden></div>
                 <p id="deskCoverage"></p>
                 <div id="deskDiff"></div>
             </section>

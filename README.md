@@ -32,7 +32,7 @@ To try a different input under the same rules, open [Motion](https://framewake.d
 
 From a [local Studio build](studio/README.md#build), choose **Export → Problem report** to [reproduce both runs offline](docs/authoring.md#review-a-studio-problem-report). Use [live control](live/README.md) to step through a recording or [try a new game build](rebuild/README.md) without losing the paused process.
 
-In the same local build, choose [**Game projects**](studio/PROJECTS.md) to inspect Mote and Crossing. Pause when a lantern lights or the courier leaves a pier. Try a change and save both runs together. [Use `wake studio` offline](docs/authoring.md#investigate-a-studio-game-project) to explain a tick and export the evidence.
+In the same local build, choose [**Game projects**](studio/PROJECTS.md) to inspect Mote and Crossing. Pause when a lantern lights or the courier leaves a pier. Try a change and save both runs together. [Explain a tick and export evidence](studio/PROJECTS.md#explain-a-tick-and-export-evidence) in Studio or [use `wake studio` offline](docs/authoring.md#investigate-a-studio-game-project).
 
 For a 3D jump, [open Studio 3D offline](experiments/studio3d/README.md).
 Compare two runs of Relay, replace a deck and export a playable level.

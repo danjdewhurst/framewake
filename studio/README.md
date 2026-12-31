@@ -102,14 +102,23 @@ without an environment and loads the projects module embedded in
 compares input, rule and level trials, verifies exported pixels and rejects
 bad edits and incompatible content. It checks that a shorter run leaves
 the unmatched tail unknown and that existing files and links survive.
-With `--wake`, the Chrome test shortens each game through both the command
-line and the form. It compares the saved bytes, reopens each trial and
-checks that rejected edits and incompatible content leave the trial intact.
+With `--wake`, the Chrome test changes inputs, rules and levels in both
+games through the command line and the form. It compares downloaded
+evidence with native reports, including a staged input, the last played
+boundary and the unpaired tail. It checks recording bytes separately
+from entity bookmarks. It also checks read-only views, late file reads,
+rejected edits and incompatible content. The keyboard and touch checks
+exercise the explanation table and access to the replay command.
 
-| Where to find Game projects | Before | After |
+| Studio view | Before | After |
 | --- | --- | --- |
 | Desktop toolbar | [Before](../docs/studio-projects-editor-before.png) | [After](../docs/studio-projects-editor-after.png) |
 | Phone project menu | [Before](../docs/studio-projects-menu-before.png) | [After](../docs/studio-projects-menu-after.png) |
+| Mote, desktop at tick 71 | [Before](../docs/studio-evidence-mote-desktop-before.png) | [After](../docs/studio-evidence-mote-desktop-after.png) |
+| Crossing, phone at tick 29 | [Before](../docs/studio-evidence-crossing-phone-before.png) | [After](../docs/studio-evidence-crossing-phone-after.png) |
+
+See the [expanded explanations](PROJECTS.md#explain-a-tick-and-export-evidence)
+for the same synthetic trials.
 
 ## Boundaries
 
