@@ -152,10 +152,7 @@ priv fn reduce(c: Case, first: Failure) -> Case {
             sample.events = expected.clone()
         }
     }
-    Case {
-        version: 1, target: c.target, assets: c.assets, inputs: n, input_crc: std.hash.crc32(source.inputs)
-        recording: move source, observe: move observe, expected: [move sample]
-    }
+    Case.new(c.target, c.assets, move source, move observe, [move sample])
 }
 
 priv fn check_case(bytes: [u8], index: u64, mut result: Outcome) {

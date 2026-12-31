@@ -6,6 +6,7 @@ import {existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
         rmSync, symlinkSync, writeFileSync} from "node:fs"
 import {tmpdir} from "node:os"
 import {join, resolve} from "node:path"
+import {crc32} from "node:zlib"
 import {createProjects} from "../studio/project_engine.mjs"
 
 const wake = resolve(process.argv[2] ?? "target/wake")
@@ -58,7 +59,11 @@ try {
     suite(0, "save", "pier.fwtrial", "cases/pier.fwcase")
     const before = new Map(readdirSync(path("cases")).map(n => [n, read("cases/"+n)]))
     const report = run("cases", "report", 1)
-    assert.deepEqual(report, JSON.parse(readFileSync(new URL("../docs/suite-report.json", import.meta.url))))
+    assert(read("report/report.json").equals(readFileSync(new URL("../docs/suite-report.json", import.meta.url))))
+    for (const data of [...before.values(), ...report.cases.filter(c => c.repro).map(c => read("report/"+c.artifact))]) {
+        const c = JSON.parse(data)
+        assert.equal(c.expected_crc, crc32(JSON.stringify(c.observe) + JSON.stringify(c.expected)))
+    }
     assert.deepEqual([report.pass, report.failure, report.missing], [1, 3, 1])
     const [turn, jump, pier, pond, tail] = report.cases
     assert.deepEqual(report.cases.map(c => c.name), [...before.keys()].sort())
@@ -133,12 +138,30 @@ try {
         change(c)
         save("gaps/"+reason+".fwcase", c)
     }
+    // A valid Y equal to the observed value used to turn this failure into a pass.
+    const damaged = structuredClone(pier.repro)
+    assert.equal(damaged.expected[0].values[0].I32[0], 185)
+    damaged.expected[0].values[0].I32[0] ^= 1
+    assert.deepEqual(damaged.expected[0].values[0], pier.first.difference.Field.actual)
+    save("gaps/invalid_expectations.y.fwcase", damaged)
+    const retargeted = structuredClone(pier.repro)
+    retargeted.observe.fields[0].field = 1
+    save("gaps/invalid_expectations.field.fwcase", retargeted)
+    const edited = json("cases/pond.fwcase")
+    edited.expected[0].values[0].I32[0] ^= 1
+    save("gaps/invalid_expectations.saved.fwcase", edited)
+    const event = structuredClone(jump.repro)
+    event.expected[0].events[0].Event.kind = 1
+    save("gaps/invalid_expectations.event.fwcase", event)
+    const unchecked = structuredClone(pier.repro)
+    delete unchecked.expected_crc
+    save("gaps/invalid_case.unchecked.fwcase", unchecked)
     writeFileSync(path("gaps/invalid_case.fwcase"), read("cases/pond.fwcase").subarray(0, -1))
     writeFileSync(path("gaps/too-large.fwcase"), Buffer.alloc(524289))
     symlinkSync("../cases/pond.fwcase", path("gaps/link.fwcase"))
     mkdirSync(path("gaps/directory.fwcase"))
     const gaps = run("gaps", "missing", 2)
-    assert.equal(gaps.missing, 10)
+    assert.equal(gaps.missing, 15)
     for (const c of gaps.cases) {
         const reason = /^(too-large|link|directory)\./.test(c.name) ? "unreadable" : c.name.split(".")[0]
         assert.equal(c.reason, reason)

@@ -31,9 +31,27 @@ struct Case {
     assets: u32
     inputs: u64
     input_crc: u32
+    expected_crc: u32
     recording: workbench.Source
     observe: Observations
     expected: Vec<Sample>
+}
+
+// The same values can assert different things under a different selection.
+// Bind both canonical JSON values, including field order and empty event lists.
+fn expectations_crc(observe: Observations, expected: Vec<Sample>) -> u32 {
+    let data = std.json.encode(observe)
+    data.push(std.json.encode(expected))
+    std.hash.crc32(data)
+}
+
+fn Case.new(target: inspection.Version, assets: u32, move recording: workbench.Source,
+            move observe: Observations, move expected: Vec<Sample>) -> Case {
+    Case {
+        version: 1, target, assets, inputs: recording.inputs.len(), input_crc: std.hash.crc32(recording.inputs)
+        expected_crc: expectations_crc(observe, expected)
+        recording: move recording, observe: move observe, expected: move expected
+    }
 }
 
 // These projects have built-in level data. Guard the installed geometry
@@ -100,7 +118,7 @@ fn Case.valid(c: Case, scene: workbench.Scene) -> bool {
             if entity is .Some(e) && subject_in(scene, e) is .None { return false }
         }
     }
-    true
+    c.expected_crc == expectations_crc(o, c.expected)
 }
 
 // Take.play creates the fixed roster at zero. Every subsequent fact is an
@@ -132,11 +150,7 @@ priv fn capture<G>(session: workbench.Session<G>, plan: Option<Observations>) ->
         let events: Vec<recording.Fact> = if observe.events { events_at(observed, at).to_vec() } else { [] }
         expected.push(Sample { values: move values, events: move events })
     }
-    .Some(Case {
-        version: 1, target: scene.version, assets: assets(scene.version.game, source)?
-        inputs: source.inputs.len(), input_crc: std.hash.crc32(source.inputs)
-        recording: source.to_owned(), observe: move observe, expected: move expected
-    })
+    .Some(Case.new(scene.version, assets(scene.version.game, source)?, source.to_owned(), move observe, move expected))
 }
 
 /// Use Original as the expectation. With a pair, replay Trial regardless

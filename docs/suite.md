@@ -157,8 +157,13 @@ duplicate keys and extra data in case files. Studio also reads reports
 whose JSON keys were reordered by a build tool. Cases use the fixed Mote and Crossing rosters.
 The [runner](../studio/projects/suite.blood) checks the content version
 and a CRC32 of built-in simulation level data and recorded settings.
-A separate length and CRC32 check the input. These checks detect accidental
-changes. They do not authenticate files or cover artwork and audio.
+A separate length and CRC32 check the input. In both saved and reduced
+cases, `expected_crc` covers the compact JSON for `observe` followed
+immediately by the compact JSON for `expected`. A damaged assertion counts
+as missing evidence. These checks detect accidental changes. They do not
+authenticate files or cover artwork and audio.
+If a case has no `expected_crc`, save it again from the verified recording
+or trial. Rerun the suite to regenerate the report.
 
 Use one directory with 1–128 regular `.fwcase` files, each up to 512 KiB.
 The runner skips other suffixes and counts unreadable cases as missing.

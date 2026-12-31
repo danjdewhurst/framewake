@@ -35,6 +35,13 @@ test "a suite observes the full requested interval even when the courier rejoins
     assert repro.recording.inputs.len() == 28 && repro.observe.fields.len() == 1
     assert repro.observe.first == 28 && repro.observe.through == 28 && !repro.observe.events
     assert evaluate(std.json.encode(repro)).first == result.first
+    // Both Y positions are valid. A one-bit error must not hide this failure.
+    let damaged = repro.clone()
+    damaged.expected[0].values[0] = .I32(184)
+    expect_missing(damaged, "invalid_expectations")
+    damaged.expected[0].values[0] = .I32(185)
+    damaged.observe.fields[0].field = 1
+    expect_missing(damaged, "invalid_expectations")
     let .Some(opened) = open_failure(std.json.encode(result), 9) else { assert false; return }
     assert opened.selection().boundary == 27 && opened.end(false) == .Some(28)
     let after = Observations { version: 1, first: 51, through: 341, fields: [
@@ -150,6 +157,7 @@ test "the initial boundary has no producing tick and ordered events are not a se
     let .Some(c) = Case.decode(text) else { assert false; return }
     assert c.expected.len() == 1 && c.expected[0].events.is_empty()
     c.expected[0].values[0] = .I32(25)
+    c.expected_crc = expectations_crc(c.observe, c.expected)
     let spawn = evaluate(std.json.encode(c))
     let .Some(first) = spawn.first else { assert false; return }
     assert first.boundary == 0 && first.tick is .None
@@ -164,10 +172,12 @@ test "the initial boundary has no producing tick and ordered events are not a se
     let .Some(pair) = Case.decode(good) else { assert false; return }
     assert evaluate(good).status == "pass"
     pair.expected[50].events = [event(5, 1), event(3, 1)]
+    pair.expected_crc = expectations_crc(pair.observe, pair.expected)
     let reordered = evaluate(std.json.encode(pair))
     assert reordered.status == "failure" && reordered.fields.changed == 0
     assert reordered.events.first == .Some(50) && reordered.events.changed == 1
     pair.expected[50].events = [event(3, 1), event(5, 30)]
+    pair.expected_crc = expectations_crc(pair.observe, pair.expected)
     let changed = evaluate(std.json.encode(pair))
     let .Some(at_beacon) = open_failure(std.json.encode(changed), 4) else { assert false; return }
     assert at_beacon.selection().entity == id(30) && at_beacon.selection().boundary == 49
