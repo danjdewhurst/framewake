@@ -1,6 +1,6 @@
 // The engine reports the source and all effects, including deeper copies.
 // Only the choice of fields in the pending operation belongs to the view.
-function levelTemplates({get, selected, send, edit, flush, ask, tell, pending}) {
+function levelTemplates({get, selected, send, edit, flush, ask, beginOpen, tell, pending}) {
     const panel = el("lvTemplates"), fields = el("lvFields")
     const from = el("lvFrom"), into = el("lvInto")
     let view, published, checks = []
@@ -99,6 +99,7 @@ function levelTemplates({get, selected, send, edit, flush, ask, tell, pending}) 
             if (pending()) return tell("Update or reset the object first, then check the effects.", true)
             const rows = choices(), id = selected().id, at = get().state.at
             if (how === "Apply") {
+                beginOpen()
                 const overrides = rows.filter(row => row.apply_pins).map(row => row.key)
                 const note = overrides.length ? " New local fields on this source · " + overrides.join(", ") + "." : ""
                 if (await ask("Apply to source?", describe(view.source) + "." + note + " " +
@@ -111,6 +112,7 @@ function levelTemplates({get, selected, send, edit, flush, ask, tell, pending}) 
     on("lvDetach", async () => {
         if (!flush()) return
         const at = get().state.at, id = selected().id
+        beginOpen()
         if (await ask("Detach placement #" + view.root + "?",
             "Keep the entire branch as independent objects with their current values. Undo restores the links.",
             "Detach") !== null) edit({Detach: {id}}, at)

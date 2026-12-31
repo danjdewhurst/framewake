@@ -118,6 +118,21 @@ def upload(page, data, selector="#lvBrowse", name="garden.fwproject.json"):
     picker.value.set_files({"name": name, "mimeType": "application/json", "buffer": data})
 
 
+def delay_upload(page, data):
+    page.evaluate("""() => {
+        delete document.body.dataset.reading
+        const read = File.prototype.arrayBuffer
+        File.prototype.arrayBuffer = async function() {
+            File.prototype.arrayBuffer = read
+            const bytes = await read.call(this)
+            document.body.dataset.reading = "yes"
+            return await new Promise(resolve => window.finishFile = () => resolve(bytes))
+        }
+    }""")
+    upload(page, data)
+    expect(page.locator("body")).to_have_attribute("data-reading", "yes")
+
+
 def local(page, name):
     page.click("#lvOpen")
     page.locator("#lvLocal").get_by_role("button", name=name, exact=True).click()
@@ -574,17 +589,7 @@ def files(page, original):
     page.click("#lvSave")
     expect(loc("#lvNotice")).to_contain_text("Another save")
     # A read completed after another edit must not replace that edit.
-    page.evaluate("""() => {
-        const read = File.prototype.arrayBuffer
-        File.prototype.arrayBuffer = async function() {
-            File.prototype.arrayBuffer = read
-            const data = await read.call(this)
-            document.body.dataset.reading = "yes"
-            return await new Promise(resolve => window.finishFile = () => resolve(data))
-        }
-    }""")
-    upload(page,original)
-    expect(loc("body")).to_have_attribute("data-reading","yes")
+    delay_upload(page, original)
     page.click("#lvGroup")
     edited = download(page)
     page.evaluate("async () => {finishFile(); await new Promise(requestAnimationFrame)}")

@@ -140,12 +140,35 @@ test "applying a wall preserves playable spawns across scenes without requiring 
     assert s.stamp() == stamp && s.report() == before && s.project().encode() == original
     assert edit(mut s,.Transform { id: 3, rect: Kind.Wall.place(64,0,1) })
     let .Some(extra) = s.effects(chosen[..]) else { assert false; return }
-    assert extra.len() == 1 && extra[0].scene == 4 && extra[0].fields == 1
+    assert extra.pins.is_empty() && extra.changes.len() == 1
+    assert extra.changes[0].scene == 4 && extra.changes[0].fields == 1
     assert s.project().encode() == original && s.status().mode == .Paused
     assert act(mut s,.Apply { fields: [Choice { id: 3, field: .X }] })
     assert s.project().scenes[1].entities[1].rect.x == 64
     assert act(mut s,.Undo) && s.project().encode() == original
     assert act(mut s,.Redo) && act(mut s,.Scene { id: 4 }) && act(mut s,.Play)
+}
+
+test "preview new overrides when a live copy and its source reach the same value" {
+    let .Some(s) = Editor.new("Pier",44) else { assert false; return }
+    assert add(mut s,.Player,0,64) && add(mut s,.Wall,0,0)
+    assert edit(mut s,.Publish { id: 3, enabled: true })
+    assert edit(mut s,.Instantiate { source: 3, parent: 0 })
+    let original = s.project().encode()
+    assert act(mut s,.Play) && act(mut s,.Pause)
+    for id in [3u32,4u32] {
+        assert edit(mut s,.Transform { id, rect: Kind.Wall.place(64,0,1) })
+    }
+    let from = Choice { id: 3, field: .X }
+    let copy = Choice { id: 4, field: .X }
+    let .Some(single) = s.effects([from]) else { assert false; return }
+    assert single.pins.is_empty() && single.changes.len() == 1 && single.changes[0].fields == 1
+    let .Some(both) = s.effects([copy,from]) else { assert false; return }
+    assert both.changes.is_empty() && both.pins == [NewOverride { id: 4, key: .X }]
+    assert s.project().encode() == original && s.status().mode == .Paused
+    assert act(mut s,.Apply { fields: [copy,from] })
+    assert s.project().library.instances[0].members[0].overrides == [Property.X]
+    assert act(mut s,.Undo) && s.project().encode() == original
 }
 
 test "resolve an inherited width before checking an applied batch at the right edge" {

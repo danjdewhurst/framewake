@@ -14,7 +14,7 @@ function setupLevels(player, beginOpen, projectsEngine) {
     const scene = () => state().files.find(f => f.id === state().active)
     const input = levelInput({get: () => editor, selected, send, edit, flush, render, warn, save, close, frameUpdate,
         blocked: () => saving})
-    const templates = levelTemplates({get: () => editor, selected, send, edit, flush, ask, tell, pending: () => draft})
+    const templates = levelTemplates({get: () => editor, selected, send, edit, flush, ask, beginOpen, tell, pending: () => draft})
     const takes = levelTakes({get: () => editor, engine: () => engine, beginOpen, warn, tell})
     function tell(text, error = false) {
         const box = el("lvNotice")
@@ -254,14 +254,19 @@ function setupLevels(player, beginOpen, projectsEngine) {
             if (!fields.length) return
             el("lvApply").disabled = true
             try {
-                const extra = editor.effects(fields)
-                if (!extra) {
+                const effects = editor.effects(fields)
+                if (!effects) {
                     hint.textContent = "Cannot keep this combination. Check bounds and player starts in linked scenes."
                     return
                 }
+                const {changes: extra, pins} = effects
                 hint.textContent = extra.length ? "Other fields that will change in linked copies · " +
                     extra.map(item => label(state().files.find(f => f.id === item.scene), state().files) +
                         " × " + item.fields).join(", ") : "No other fields will change."
+                if (pins.length) {
+                    hint.textContent += " New local fields · " +
+                        pins.map(pin => "#" + pin.id + " " + pin.key).join(", ") + "."
+                }
                 el("lvApply").disabled = false
             } catch (error) { warn(error) }
         }

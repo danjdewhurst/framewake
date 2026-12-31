@@ -7,7 +7,7 @@ import sys
 from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from levels_test import capture, download, enter, layout, local as open_saved, open_studio, upload
+from levels_test import capture, delay_upload, download, enter, layout, local as open_saved, open_studio, upload
 
 
 def scene_data():
@@ -105,6 +105,15 @@ def exercise(page, touch):
     loc("#lvLinked").evaluate("d => d.scrollIntoView({block:'center'})")
     capture(page, f"overrides-{width}-after")
     local = download(page)
+    if not touch:
+        for button, action in (("#lvPush", "Apply"), ("#lvDetach", "Detach")):
+            delay_upload(page, source)
+            click(button)
+            expect(loc("#lvConfirm")).to_have_text(action)
+            page.evaluate("async () => {finishFile(); await new Promise(requestAnimationFrame)}")
+            expect(loc("#lvConfirm")).to_have_text(action)
+            click("#lvPromptCancel")
+            assert download(page) == local
     click("#lvPush")
     expect(loc("#lvPromptNote")).to_contain_text("New local fields on this source · Name, Locked")
     click("#lvPromptCancel")
@@ -151,6 +160,27 @@ def exercise(page, touch):
     layout(page)
     loc("#lvKeep").evaluate("d => d.scrollIntoView({block:'center'})")
     capture(page, f"linked-effects-{width}-after")
+    expect(loc("#lvKeepHint")).not_to_contain_text("New local")
+    # Selecting both identical X edits pins the copy, even though
+    # the source alone produces that same value in all three scenes.
+    for group in (5, 13):
+        selector = f"#lvNodes [data-focus=fold{group}]"
+        if loc(selector).get_attribute("aria-expanded") == "false":
+            click(selector)
+    select_node(14)
+    loc("#lvX").fill("216")
+    click("#lvUpdate")
+    checks = loc("#lvChoices input")
+    expect(checks).to_have_count(2)
+    checks.first.check()
+    expect(loc("#lvKeepHint")).not_to_contain_text("New local")
+    checks.last.check()
+    expect(loc("#lvKeepHint")).to_contain_text("New local fields · #14 X")
+    expect(loc("#lvKeepHint")).to_contain_text("Estuary × 1")
+    expect(loc("#lvKeepHint")).not_to_contain_text("Workshop")
+    checks.last.uncheck()
+    expect(loc("#lvKeepHint")).to_contain_text("Workshop × 1, Estuary × 1")
+    expect(loc("#lvKeepHint")).not_to_contain_text("New local")
     click("#lvApply")
     assert json.loads(download(page))["scenes"][1]["entities"][-2]["rect"]["x"] == 216
     click("#lvUndo")

@@ -60,9 +60,15 @@ priv fn Library.impact(b: Library, key: Property, id: u32) -> u32 {
 @derive(Copy, std.Json)
 pub struct InheritedChanges { pub scene: u32, pub fields: u64 }
 
+@derive(Copy, Eq, std.Json)
+pub struct NewOverride { pub id: u32, pub key: Property }
+
+@derive(std.Json)
+pub struct Effects { pub changes: Vec<InheritedChanges>, pub pins: Vec<NewOverride> }
+
 // Resolve all checked fields together. A local edit in the same batch
 // can interrupt inheritance, so separate per-field counts cannot be added.
-pub fn Editor.effects(s: Editor, fields: [Choice]) -> Option<Vec<InheritedChanges>> {
+pub fn Editor.effects(s: Editor, fields: [Choice]) -> Option<Effects> {
     let next = s.kept(fields)?
     let changes: Vec<InheritedChanges> = []
     for i in 0u64..next.project.scenes.len() {
@@ -80,7 +86,21 @@ pub fn Editor.effects(s: Editor, fields: [Choice]) -> Option<Vec<InheritedChange
         if i == next.active { count -= fields.len() }
         if count > 0 { changes.push(InheritedChanges { scene: after.id, fields: count }) }
     }
-    .Some(move changes)
+    // Play keeps placements and their member order intact. Check the
+    // links too. A copy may acquire a pin even if it ends at the same
+    // position it would have inherited from a source in this batch.
+    let pins: Vec<NewOverride> = []
+    let instances = next.project.library.instances
+    for i in 0u64..instances.len() {
+        for j in 0u64..instances[i].members.len() {
+            let changed = instances[i].members[j]
+            let before = s.project().library.instances[i].members[j]
+            for key in changed.overrides {
+                if !before.local(key) { pins.push(NewOverride { id: changed.id, key }) }
+            }
+        }
+    }
+    .Some(Effects { changes: move changes, pins: move pins })
 }
 
 pub fn Editor.inheritance(s: Editor) -> str {
