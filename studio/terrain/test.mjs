@@ -50,6 +50,16 @@ equal(changed.save(),packed,"Native repack")
 equal(changed.atlas(),cli(["atlas"],packed),"Repacked atlas PNG")
 equal(changed.manifest(),cli(["manifest"],packed),"Repacked atlas JSON")
 assert.notEqual(initial.manifest(),changed.manifest())
+for (const id of [1,12,16,17,28,35]) {
+    const art = cli(["sheet",String(id)],authored)
+    equal(art,initial.sheet(id),"Source pixels for " + id)
+    equal(art,changed.sheet(id),"Repacked source pixels for " + id)
+    if (id <= 16) equal(art,initial.sheet(1),"One sheet for all masks")
+}
+for (const bad of [0,36,129,2**32+1]) {
+    assert.throws(() => initial.sheet(bad))
+    cli(["sheet",String(bad)],authored,true)
+}
 assert.deepEqual(initial.report().tiles,changed.report().tiles)
 assert.deepEqual(initial.report().resolved,changed.report().resolved)
 assert(changed.close() && !changed.close())
@@ -156,6 +166,8 @@ try {
     initial.slice(src,2,2,true)
     const imported = cli(["slice",file,"2","2","auto"],painted)
     equal(initial.save(),imported)
+    const output = Buffer.from(initial.sheet(38))
+    equal(inflateSync(output.subarray(41,41+output.readUInt32BE(33))),rows,"Sheet pixels in mask order")
     const sprite = {Sprite:{id:36,settings:{kind:"OneWay",x:0,y:1,width:2,height:1,pivot_x:0,pivot_y:2}}}
     const path = stroke(36,[origin,{x:1,y:0}])
     for (const action of [sprite,path]) initial.command(action)

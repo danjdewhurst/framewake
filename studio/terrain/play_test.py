@@ -14,7 +14,8 @@ PAGE = Path("target/terrain.html").resolve().as_uri()
 
 
 def native(cmd, level=b""):
-    return subprocess.run(["target/terrainctl", cmd], input=level, check=True,
+    args = [cmd] if isinstance(cmd, str) else cmd
+    return subprocess.run(["target/terrainctl", *args], input=level, check=True,
                           capture_output=True, timeout=10).stdout
 
 
@@ -244,10 +245,28 @@ def upload(page, data):
 def atlas(page):
     loc = page.locator
     original = canvas(page)
+    page.click("#tiles [data-id='1']")
+    page.click("#openAtlas")
+    expect(loc("#sheetPng")).to_have_text("Set PNG")
+    meadow = save(page, "#sheetPng")
+    assert meadow == native(["sheet", "1"], native("example"))
+    page.click("#addSheet")
+    loc("#sheetFile").set_input_files({"name": "set-1-16x16.png", "mimeType": "image/png", "buffer": meadow})
+    loc("#auto").check()
+    expect(loc("#cuts canvas")).to_have_count(16)
+    assert loc("#cuts span").all_text_contents() == [str(i) for i in range(16)]
+    layout(page)
+    capture(page, "slice")
+    loc("#auto").uncheck()
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    assert canvas(page) == original
     page.click("#tiles [data-id='19']")
     page.click("#openAtlas")
     layout(page)
     capture(page, "atlas")
+    expect(loc("#sheetPng")).to_have_text("Sprite PNG")
+    assert save(page, "#sheetPng") == native(["sheet", "19"], native("example"))
     loc("#width").fill("53")
     page.click("#pack")
     expect(loc("#atlasSize")).to_contain_text("53 ×")
@@ -392,6 +411,15 @@ def touch(page, width):
     expect(loc("#spriteName")).to_have_text("Boulder")
     loc("#openAtlas").tap()
     layout(page, True)
+    if width == 320:
+        loc("#addSheet").tap()
+        meadow = native(["sheet", "1"], native("example"))
+        loc("#sheetFile").set_input_files({"name": "set-1-16x16.png", "mimeType": "image/png", "buffer": meadow})
+        loc("#auto").check()
+        expect(loc("#cuts canvas")).to_have_count(16)
+        layout(page, True)
+        loc("#slice").tap()
+        expect(loc("#frame")).to_have_value("36")
     loc("#shape").tap()
     loc("#apply").tap()
     expect(loc("#atlas")).to_be_hidden()

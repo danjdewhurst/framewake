@@ -67,8 +67,31 @@ pub fn Atlas.manifest(a: Atlas) -> str {
 
 pub fn Atlas.png(a: Atlas) -> Option<Vec<u8>> { draw.encode_png(a.width, a.height, a.pixels) }
 
+// Copy words directly so even RGB under zero alpha survives a round trip.
+fn Piece.write(p: Piece, mut pixels: [u32], stride: i32, x: i32, y: i32) {
+    let f = p.frame
+    for row in 0i32..f.height {
+        let dest = (row+y)*stride+x
+        for col in 0i32..f.width { pixels[(dest+col).to_u64()] = p.rgba[(row*f.width+col).to_u64()] }
+    }
+}
+
+/// Export the source art for a brush independently of its packed location.
+/// Each auto-tile set yields a tight 4 by 4 sheet in mask order.
+pub fn Atlas.sheet(a: Atlas, id: u16) -> Option<Vec<u8>> {
+    let f = a.frame(id)?
+    if f.family == 0 { return draw.encode_png(f.width,f.height,a.pieces[id.to_u64()-1].rgba) }
+    let w = 4*f.width
+    let h = 4*f.height
+    let pixels = Vec.filled((w*h).to_u64(),0u32)
+    for mask in 0i32..16 {
+        let i = f.family.to_u64()-1+mask.to_u64()
+        a.pieces[i].write(mut pixels,w,(mask%4)*f.width,(mask/4)*f.height)
+    }
+    draw.encode_png(w,h,pixels)
+}
+
 /// Shelf order is ID order, with a transparent tail on each short row.
-/// Copy words directly so even RGB under zero alpha survives a round trip.
 fn Atlas.pack(mut a: Atlas, width: i32) {
     let x = 0i32
     let y = 0i32
@@ -86,12 +109,7 @@ fn Atlas.pack(mut a: Atlas, width: i32) {
     a.height = y+h
     a.pixels = Vec.filled((width*a.height).to_u64(), 0u32)
     for p in a.pieces {
-        if !p.active { continue }
-        let f = p.frame
-        for row in 0i32..f.height {
-            let dest = (row+f.y)*width+f.x
-            for col in 0i32..f.width { a.pixels[(dest+col).to_u64()] = p.rgba[(row*f.width+col).to_u64()] }
-        }
+        if p.active { p.write(mut a.pixels,width,p.frame.x,p.frame.y) }
     }
 }
 

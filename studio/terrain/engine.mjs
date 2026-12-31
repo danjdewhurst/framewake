@@ -27,11 +27,11 @@ export async function createTerrain(wasm) {
     function editor(mode, bytes = empty) {
         const handle = fw.terrain_open(mode, input, put(bytes))
         if (!handle) throw new Error("Cannot read this terrain level. Check the file and version.")
-        function query(kind) {
-            const n = fw.terrain_query(handle, kind, output, capacity)
+        function read(n) {
             if (n <= 0 || n > capacity) throw new Error("Cannot read terrain data.")
             return new Uint8Array(fw.memory.buffer, output, n)
         }
+        const query = kind => read(fw.terrain_query(handle, kind, output, capacity))
         function command(action) {
             check(fw.terrain_command(handle, input, write(action)))
         }
@@ -53,6 +53,10 @@ export async function createTerrain(wasm) {
             atlas: () => query(3).slice(),
             sample: () => JSON.parse(decode.decode(query(4))),
             frame: (collisions = false) => query(collisions ? 6 : 5).slice(),
+            sheet(id) {
+                if (!Number.isInteger(id) || id < 1 || id > 128) throw new RangeError("Choose an active sprite.")
+                return read(fw.terrain_sheet(handle, id, output, capacity)).slice()
+            },
             slice(png, width, height, auto = false) {
                 if (![width, height].every(n => Number.isInteger(n) && n >= 1 && n <= 32))
                     throw new RangeError("Use whole frame sizes from 1 to 32 pixels.")

@@ -156,7 +156,12 @@
             <p id="packingNote"></p>
         </div>
         <form id="properties">
-            <label for="frame">Sprite</label><select id="frame"></select>
+            <div class="bar"><label for="frame">Sprite</label><div class="space"></div>
+                <button type="button" class="flat link" id="sheetPng" title="Download the selected art">
+                    <svg><use href="#download"/></svg><span></span>
+                </button>
+            </div>
+            <select id="frame"></select>
             <div class="bar modes">
                 <button type="button" class="flat" id="pivot" aria-pressed="true">Pivot</button>
                 <button type="button" class="flat" id="shape" aria-pressed="false">Collision</button>
@@ -183,7 +188,7 @@
 </dialog>
 <dialog id="sliceDialog" aria-labelledby="sheetTitle">
     <div class="bar"><h2 id="sheetTitle">Slice a sheet</h2><div class="space"></div><button class="icon flat" data-close aria-label="Close sheet"><svg><use href="#close"/></svg></button></div>
-    <p>Choose a non-interlaced RGB or RGBA PNG up to 1 MiB. Each frame must fit a 32 × 32 box. Use a tight grid without gutters.</p>
+    <p>Choose a non-interlaced RGB8 or RGBA8 PNG up to 1 MiB. Each frame must fit a 32 × 32 box. Use a tight grid without gutters.</p>
     <input id="sheetFile" type="file" aria-label="PNG sheet" accept="image/png">
     <div class="pair">
         <label>Frame width<input type="number" id="sw" min="1" max="32" value="16"></label>

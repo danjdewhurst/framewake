@@ -205,6 +205,12 @@ dt { color: var(--mint) }
 #apply, #slice { margin-top: 14px }
 #sheetFile { width: 100%; padding: 10px }
 #cuts { grid-template-columns: repeat(auto-fill,minmax(44px,1fr)); max-height: 176px }
+#cuts.masks { grid-template-columns: repeat(4,minmax(0,1fr)); max-height: none }
+#cuts.masks span {
+    display: flex; align-items: center; justify-content: space-evenly; gap: 3px;
+    color: var(--soft); background: var(--well); font: 12px var(--mono); border-radius: 5px; padding: 4px 2px;
+}
+#cuts.masks canvas { width: min(52%,44px) }
 @media (max-width: 1100px) {
     #brushes button { padding-inline: 9px; gap: 6px }
     #run { padding: 12px }

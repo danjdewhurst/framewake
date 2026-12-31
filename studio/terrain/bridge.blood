@@ -51,6 +51,14 @@ pub fn command(handle: u64, data: [u8]) -> i32 {
     result(e.apply(cmd))
 }
 
+@export("terrain_sheet")
+pub fn sheet(handle: u64, id: u32, mut out: [u8]) -> i32 {
+    if id > MAX_SPRITES.to_u32() { return -1 }
+    let .Some(e) = std.hot.try_box_take<Editor>(handle) else { return -1 }
+    defer std.hot.box_put(handle,move e)
+    copy(e.atlas.sheet(id.to_u16()) ?? return -1,mut out)
+}
+
 @export("terrain_slice")
 pub fn slice(handle: u64, w: i32, h: i32, auto: bool, data: [u8]) -> i32 {
     let .Some(e) = std.hot.try_box_take<Editor>(handle) else { return -1 }

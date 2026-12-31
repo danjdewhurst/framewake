@@ -100,3 +100,20 @@ test "a pivot and collider move in lockstep on the physical layer and share one 
     assert e.apply(.Play) == .Some(.Blocked) && e.apply(.Replay) == .Some(.Blocked)
     assert e.apply(.Undo) is .None && !e.sample().blocked
 }
+
+test "reuse sprite art between atlases without exposing packed coordinates" {
+    let .Some(e) = Editor.example() else { assert false; return }
+    let .Some(meadow) = e.atlas().sheet(12) else { assert false; return }
+    let .Some(gate) = e.atlas().sheet(28) else { assert false; return }
+    assert e.atlas().sheet(0) is .None && e.atlas().sheet(36) is .None
+    assert e.apply(.Pack { width: 53 }) is .None
+    assert e.atlas().sheet(1) == .Some(meadow.clone()) && e.atlas().sheet(28) == .Some(gate.clone())
+    let .Some(clean) = Editor.example(true) else { assert false; return }
+    assert clean.slice(meadow,16,16,true) is .None
+    assert clean.slice(gate,24,32,false) is .None
+    for mask in 0u64..16 {
+        assert clean.atlas().pieces[35+mask].rgba == e.atlas().pieces[mask].rgba
+    }
+    assert clean.atlas().sheet(51) == .Some(meadow) && clean.atlas().sheet(52) == .Some(gate)
+    assert clean.apply(.Undo) is .None && clean.atlas().sheet(52) is .None
+}

@@ -54,6 +54,8 @@ function inspectFrame(id) {
     const f = manifest.frames.find(item => item.id === id)
     activeFrame = f
     $("frame").value = f.id
+    $("sheetPng").querySelector("span").textContent = f.family ? "Set PNG" : "Sprite PNG"
+    $("sheetPng").title = f.family ? "Download all 16 variants in a 4 × 4 grid" : "Download just this sprite"
     const canvas = $("sprite")
     canvas.width = f.width
     canvas.height = f.height
@@ -144,7 +146,9 @@ function openSlice() {
 // Validate with a disposable Blood editor. This avoids a second PNG decoder
 // in the browser and leaves both undo and redo unchanged on cancellation.
 function cutPreview() {
-    $("maskNote").hidden = !$("auto").checked
+    const auto = $("auto").checked
+    $("maskNote").hidden = !auto
+    $("cuts").classList.toggle("masks",auto)
     $("slice").disabled = true
     $("cuts").replaceChildren()
     text("slice","Add sprites")
@@ -152,11 +156,18 @@ function cutPreview() {
     let candidate
     try {
         candidate = engine.open(editor.save())
-        candidate.slice(sheet,+$("sw").value,+$("sh").value,$("auto").checked)
+        candidate.slice(sheet,+$("sw").value,+$("sh").value,auto)
         const meta = JSON.parse(candidate.manifest())
         const pixels = atlasImage(candidate,meta)
         const fresh = meta.frames.filter(f => f.id > report.issued)
-        for (const f of fresh) $("cuts").append(thumbnail(pixels,f))
+        for (const f of fresh) {
+            const image = thumbnail(pixels,f)
+            if (auto) {
+                const item = document.createElement("span")
+                item.append(image,String(f.id-f.family))
+                $("cuts").append(item)
+            } else $("cuts").append(image)
+        }
         $("slice").disabled = false
         text("slice","Add " + fresh.length + (fresh.length === 1 ? " sprite" : " sprites"))
         message("Frames run left to right, then down.")
@@ -205,6 +216,11 @@ function bindAtlas() {
         if (!edit({Pack:{width:+$("width").value}})) return
         updateAtlas(id,true)
         message("Atlas repacked. Tile references kept.")
+    }
+    $("sheetPng").onclick = () => {
+        const f = activeFrame
+        const name = f.family ? "set-" + f.family : "sprite-" + f.id
+        download(editor.sheet(f.id),name + "-" + f.width + "x" + f.height + ".png","image/png")
     }
     $("png").onclick = () => download(editor.atlas(),"terrain.png","image/png")
     $("json").onclick = () => download(editor.manifest(),"terrain.json","application/json")
