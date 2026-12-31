@@ -86,7 +86,7 @@ priv fn resume_pair(bytes: [u8], selected: u64, fresh: u32) -> Option<(Paired, P
 // A canonical round trip also rejects duplicate or unrecognised members.
 priv fn answer(text: str) -> Option<PairAnswer> {
     let a = std.json.decode<PairAnswer>(text) ?? return .None
-    if a.trial || a.ok != (a.error == "") || a.state.run == 0 || (a.state.game != 3 && a.state.game != 4) ||
+    if a.trial || a.ok != (a.error == "") || a.state.run == 0 || (a.state.game != PAIR_MOTION && a.state.game != PAIR_CROSSING) ||
         a.state.queue.len() != 3 || a.state.start > a.state.boundary ||
         a.state.boundary > a.state.end || a.state.end > 36_000 || std.json.encode(a) != text {
         return .None

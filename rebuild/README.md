@@ -153,7 +153,7 @@ body and inputs. Each build attempt gets a fresh session-local number.
 The copied prefix keeps its producer and the actors keep their birth keys.
 Use a new output directory for each session.
 
-Game 3 is paired Motion. Game 4 is paired Crossing. The leader and
+Game 4 is paired Crossing. Game 5 is paired Motion. The leader and
 follower have serials 1 and 2 in birth run 1. Event 1 delivers a mask.
 Event 2 schedules one. Keep this order and meaning when editing a
 movement rule. Changing the event protocol requires a new schema.

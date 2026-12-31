@@ -17,8 +17,11 @@ priv fn inputs_of(scene: Scene) -> [framewake.Buttons] {
     }
 }
 
+priv const PAIR_CROSSING: u32 = 4
+priv const PAIR_MOTION: u32 = 5
+
 priv fn game_id(scene: Scene) -> u32 {
-    match scene { .Motion { .. } => 3, .Crossing(_) => 4 }
+    match scene { .Motion { .. } => PAIR_MOTION, .Crossing(_) => PAIR_CROSSING }
 }
 
 priv fn initial_pair(scene: Scene) -> Option<Runners> {
