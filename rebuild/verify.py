@@ -58,6 +58,27 @@ LATE_REPLY = r"""
 """
 
 
+# A worker that ignores EOF must not renew the shutdown budget with each
+# write. Limit the fixture itself to four seconds if a regression lets it run.
+NOISY = r"""
+    if args[0] == "--resume-pair" {
+        std.sys.Stdio.write_out("invalid reply\n") ?? ()
+        let input = std.bytes.Bytes.with_capacity(1)
+        if (std.sys.Stdio.read_in_max(mut input, 1) ?? 1) == 0 {
+            std.sys.write_text("noisy-start", "eof") ?? ()
+            provide { std.tasks.PoolTasks } {
+                for _ in 0u64..200 {
+                    std.sys.Stdio.write_out("late reply\n") ?? ()
+                    std.tasks.sleep(std.time.millis(20)) ?? ()
+                }
+            }
+            std.sys.write_text("noisy-end", "finished") ?? ()
+        }
+        return 0
+    }
+"""
+
+
 @contextmanager
 def session(binary, root, env, args):
     with subprocess.Popen([binary, *args], cwd=root, env=env,
@@ -270,6 +291,10 @@ def paired(binary, root, env, args, at, y):
             worker.write_text(edited(clean, entry, entry + LATE_REPLY))
             ask("rebuild", "migration_failed")
             assert ask("inspect") == before and (root / "late-exit").read_text() == "joined"
+            worker.write_text(edited(clean, entry, entry + NOISY))
+            ask("rebuild", "migration_failed")
+            assert ask("inspect") == before and (root / "noisy-start").read_text() == "eof"
+            assert not (root / "noisy-end").exists()
             worker.write_text(clean)
 
         # Any attempt to simulate tick zero in this build would also fail.

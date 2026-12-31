@@ -247,5 +247,7 @@ It also checks a broken build, incompatible schema, rejected queued jump,
 shorter and longer futures, a lost candidate and another preview after
 acceptance. A test-only exit callback joins a delayed job and writes a
 marker before the supervisor acknowledges retirement. Another worker
-sends a late reply after timeout and joins a job before exit. Compiler and
+sends a late reply after timeout and joins a job before exit. A worker that
+keeps writing after EOF reaches the shutdown deadline. The original game
+remains available in both cases. Compiler and
 migration errors during the rejection cases are expected.
