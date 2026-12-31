@@ -28,8 +28,7 @@ fn Take.inspect(take: Take, tick: u64, req: Request) -> Option<Inspection> {
     }
     let probe = controller3d.Probe { filter: controller3d.Filter { mask: req.mask },
         exclude: req.exclude }
-    // The loader exists through boundary 63. Tick 63 removes it before moving.
-    let world = scene(take.setup,rider,tick,tick <= REMOVAL)
+    let world = scene(take.setup,rider,tick,take.rows[tick].loader)
     let view = Inspection { world: move world, shape }
     let n = req.capacity
     let result = probe.query(shape,view.world.bodies[..view.world.count],mut view.hits[..n],mut view.skips[..n])?
@@ -82,7 +81,7 @@ fn Take.report(take: Take, tick: u64, view: Inspection, req: Request, mut out: [
         out[23+2*i] = t.events[i].id
         out[24+2*i] = event(t.events[i].change)
     }
-    out[47] = flag(tick <= REMOVAL)
+    out[47] = flag(take.rows[tick].loader)
     out[48] = view.result.accepted.to_u32()
     out[49] = view.result.rejected.to_u32()
     out[50] = view.result.dropped.to_u32()

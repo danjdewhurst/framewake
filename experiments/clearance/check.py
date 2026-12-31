@@ -40,10 +40,16 @@ def native():
                 assert row[:48] == captured
                 assert row[50] == sum(max(0, total-q[-1]) for total in row[48:50])
                 expected.extend(bytes(row))
-            args = (handle, t, *QUERIES[t % len(QUERIES)])
-            off, on = [api.yard_draw(*args, 1.6, 1.05, draw, frame, FRAME) for draw in (False, True)]
-            assert 0 < off < on <= 8192
-            assert api.yard_read(*args, row, SIZE) and row[:48] == captured
+            q = QUERIES[4 if t == 38 else t % len(QUERIES)]
+            args = (handle, t, *q)
+            vertices = 0
+            for overlay in (False, True):
+                count = api.yard_draw(*args, 1.6, 1.05, overlay, frame, FRAME)
+                assert vertices < count <= 8192
+                vertices = count
+                assert api.yard_read(*args, row, SIZE) and row[:48] == captured
+                if t == 38 and layer == 2 and radius == 50400:
+                    assert row[22:27] == [2, 21, 3, 32, 1] and row[50] > 0
         api.yard_close(handle)
     assert not api.blood_last_trap_code()
     return base64.b64encode(expected).decode()
@@ -65,17 +71,21 @@ def compare(page, expected):
                 const tick = (n*37)%121
                 for (const [j,q] of queries.entries()) {
                     const base = ((121*i+tick)*queries.length+j)*size
-                    if (j === n%queries.length) {
+                    function check() {
+                        if (!a.yard_read(id,tick,...q,ptr,size)) throw Error("read")
+                        const result = new Uint32Array(a.memory.buffer,ptr,size)
+                        for (let k=0; k<size; ++k) {
+                            if (result[k] !== reference[base+k])
+                                throw Error("Different setup, tick, query, word "+[i,tick,j,k])
+                        }
+                    }
+                    check()
+                    if (j === (tick === 38 ? 4 : tick%queries.length)) {
                         for (const show of [false,true]) {
                             const count = a.yard_draw(id,tick,...q,1.6,1.05,show,ptr+size*4,frame)
                             if (count <= 0 || count > 8192) throw Error("frame")
+                            check()
                         }
-                    }
-                    if (!a.yard_read(id,tick,...q,ptr,size)) throw Error("read")
-                    const result = new Uint32Array(a.memory.buffer,ptr,size)
-                    for (let k=0; k<size; ++k) {
-                        if (result[k] !== reference[base+k])
-                            throw Error("Different setup, tick, query, word "+[i,tick,j,k])
                     }
                 }
             }
@@ -97,7 +107,15 @@ def exercise(page):
     expect(page.locator("#hits li")).to_have_count(5)
     expect(page.locator("#hits .rejected")).to_have_count(2)
     snap("transfer")
-    page.locator("canvas").focus()
+    canvas = page.locator("canvas")
+    for display in ("none", ""):
+        canvas.evaluate("""(c,display) => new Promise(resolve => {
+            c.style.display = display
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))
+        })""", display)
+        expect(page.locator("#error")).to_be_hidden()
+    expect(canvas).to_be_visible()
+    canvas.focus()
     page.keyboard.press("ArrowRight")
     expect(page.locator("#event")).to_contain_text("Stay · Loading bay")
     page.get_by_label("Exit Loading bay at 64").click()
@@ -119,40 +137,75 @@ def exercise(page):
     page.get_by_label("Zones", exact=True).uncheck()
     expect(page.locator("#totals")).to_have_text("1 accepted · 1 rejected · Mask 1")
     expect(page.locator("#event")).to_contain_text("Enter · Loading bay")
-    canvas = page.locator("canvas")
-    # Exclude controls and hold the canvas still when the error banner appears.
-    def pixels():
-        return canvas.screenshot(style=".viewbar, .legend { visibility:hidden !important } #error { display:none !important }")
-
-    shown = pixels()
-    page.locator("#overlay").uncheck()
-    assert pixels() != shown
-    expect(page.locator(".legend")).to_be_hidden()
-    page.locator("#overlay").check()
-    assert pixels() == shown
-    canvas.focus()
-    page.keyboard.press("a")
-    assert pixels() != shown
-    page.click("#home")
-    assert pixels() == shown
-    page.select_option("#radius", "50400")
-    # Force a presentation error after the candidate has written pixels.
+    # Read each draw before compositing can discard the WebGL buffer.
+    # Page controls and a moving error banner do not belong to the scene.
     page.evaluate("""() => {
-        const gl = document.querySelector("canvas").getContext("webgl2")
-        const draw = gl.drawArrays.bind(gl)
+        const canvas = document.querySelector("canvas")
+        const gl = canvas.getContext("webgl2"), draw = gl.drawArrays.bind(gl)
+        window.views = []
         gl.drawArrays = (...args) => {
-            delete gl.drawArrays
             draw(...args)
-            draw(gl.TRIANGLES,0,-1)
+            views.push(canvas.toDataURL())
+            if (window.failOnce) {
+                window.failOnce = false
+                draw(gl.TRIANGLES,0,-1)
+            }
         }
     }""")
-    page.click("#record")
-    expect(page.locator("#error")).to_contain_text("Failed to present")
+    page.click("#home")
+    page.evaluate("window.shown = views.at(-1)")
+    page.locator("#overlay").uncheck()
+    assert page.evaluate("views.at(-1) !== shown")
+    expect(page.locator(".legend")).to_be_hidden()
+    page.locator("#overlay").check()
+    assert page.evaluate("views.at(-1) === shown")
+    canvas.focus()
+    page.keyboard.press("a")
+    assert page.evaluate("views.at(-1) !== shown")
+    page.click("#home")
+    assert page.evaluate("views.at(-1) === shown")
+    # A failed draw must leave the controls, next step and pixels in sync.
+    def reject_draw(action):
+        previous = page.evaluate("""() => {
+            window.shown = views.at(-1)
+            views.length = 0
+            window.failOnce = true
+            window.panel = () => ["#tick","#event","#totals","#hits",".tabs [aria-pressed=true]"]
+                .map(s=>document.querySelector(s).innerText)
+            return panel()
+        }""")
+        action()
+        expect(page.locator("#error")).to_contain_text("Failed to present")
+        assert page.evaluate("panel()") == previous
+        assert page.evaluate("views.length >= 2 && views[0] !== shown && views[1] === shown")
+
+    reject_draw(lambda: page.get_by_role("button", name="Sweep").click())
+    page.click("#next")
+    expect(page.locator(".tabs [aria-pressed=true]")).to_have_text("Overlap")
+    page.get_by_label("Exit Loading bay at 64").click()
+    page.click("#prev")
+    expect(page.locator("#tick")).to_have_text("63")
+    expect(page.locator("#event")).to_contain_text("Stay · Loading bay")
+    reject_draw(lambda: page.click("#next"))
+    expect(page.locator("#cursor")).to_have_value("63")
+    page.click("#next")
+    expect(page.locator("#event")).to_contain_text("ID 32 removed")
+    page.get_by_label("Enter Loading bay at 47").click()
+    page.select_option("#radius", "50400")
+    # Fail a presentation after the trial has drawn. Check both frames
+    # before any later resize or repaint can hide a missing rollback.
+    reject_draw(lambda: page.click("#record"))
     expect(page.locator("#mode")).to_have_text("Original")
-    assert pixels() == shown
+    canvas.evaluate('c => { delete c.getContext("webgl2").drawArrays }')
     page.click("#record")
     expect(page.locator("#mode")).to_have_text("Trial")
     expect(page.locator("#event")).to_contain_text("Stay · Loading bay")
+    page.get_by_label("Exit Entry gate at 38").click()
+    assert page.inner_text("#event").splitlines() == [
+        "Exit · Entry gate · ID 21", "Enter · Loading bay · ID 32 · Riding platform 11"]
+    page.get_by_label("Enter Loading bay at 38").click()
+    expect(page.locator(".stops [aria-current=true]")).to_have_count(2)
+    page.locator("#cursor").fill("47")
     page.select_option("#layer", "4")
     page.click("#record")
     expect(page.locator("#event")).to_contain_text("No trigger event")

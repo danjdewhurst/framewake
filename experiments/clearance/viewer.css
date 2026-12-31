@@ -49,7 +49,7 @@ label { gap: 7px; cursor: pointer; font-weight: 500 }
 #cursor { min-width: 50px; flex: 1; margin: 0 10px; height: 36px }
 output { text-align: right; color: #b2c1d2; font: 13px ui-monospace, monospace; white-space: nowrap; min-width: 79px }
 #tick { color: white }
-#event { margin: 14px 0; font-size: 15px; line-height: 1.6 }
+#event { margin: 14px 0; font-size: 15px; line-height: 1.6; white-space: pre-line }
 #event b { color: var(--mint) }
 .stops { flex-wrap: wrap; gap: 6px }
 .stops button { font: 12px ui-monospace,monospace; min-height: 34px; padding: 5px 9px }

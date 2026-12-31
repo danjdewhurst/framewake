@@ -46,6 +46,7 @@ fn scene(setup: Setup, rider: controller3d.State, at: u64, loader: bool) -> Scen
 struct Sample {
     rider: controller3d.State
     support: u32
+    loader: bool
     triggers: controller3d.TriggerStep
 }
 
@@ -53,18 +54,19 @@ struct Take { setup: Setup, rows: Vec<Sample> }
 
 fn advance(setup: Setup, tick: u64, before: Sample) -> Option<Sample> {
     let rules = controller3d.Rules { filter: controller3d.Filter { mask: 3 } }
-    let world = scene(setup,before.rider,tick,tick < REMOVAL)
+    let world = scene(setup,before.rider,tick,before.loader && tick != REMOVAL)
     let bodies = world.bodies[1..world.count]
     let row = controller3d.tick(before.rider,rules,controller3d.Input {},bodies)?
     let triggers = before.triggers.next.advance(rules.filter,bodies,row.motion)?
-    .Some(Sample { rider: row.next, support: row.support.id, triggers: move triggers })
+    let loader = for body in bodies { if body.id == 32 { break true } } else { false }
+    .Some(Sample { rider: row.next, support: row.support.id, loader, triggers: move triggers })
 }
 
 fn record(setup: Setup) -> Option<Take> {
     if !setup.valid() { return .None }
     let rows: Vec<Sample> = Vec.with_capacity(END+1)
     let rider = controller3d.State { bounds: box(START-10800,0,-10800,21600,50400,21600) }
-    rows.push(Sample { rider, support: 0, triggers: controller3d.TriggerStep {} })
+    rows.push(Sample { rider, support: 0, loader: true, triggers: controller3d.TriggerStep {} })
     for tick in 0u64..END {
         let next = advance(setup,tick,rows[tick])?
         rows.push(move next)

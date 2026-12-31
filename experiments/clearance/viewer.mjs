@@ -29,7 +29,7 @@ async function startYard({wasm,vert,frag}) {
     let renderer = createRenderer(canvas,vert,frag)
     const original = a.yard_open(2,27000)
     if (!original) throw Error("Cannot record the rail journey.")
-    let active = original, tick = 47, kind = 0, yaw = 1.05, lost = false, drag, playback
+    let active = original, tick = 47, kind = 0, yaw = 1.05, lost = false, drag, playback, visible
     const tabs = [...document.querySelectorAll(".tabs button")]
     const layers = [...document.querySelectorAll("fieldset input")]
     function request() {
@@ -44,11 +44,33 @@ async function startYard({wasm,vert,frag}) {
         if (lost || gl.isContextLost()) throw Error("Waiting for the graphics context.")
         if (!canvas.clientWidth || !canvas.clientHeight) throw Error("The scene has no visible area.")
         const aspect = renderer.resize(devicePixelRatio,1920,1080)
-        const count = a.yard_draw(handle,at,...q,aspect,yaw,el("overlay").checked,ptr,limit)
+        const overlay = el("overlay").checked
+        const count = a.yard_draw(handle,at,...q,aspect,yaw,overlay,ptr,limit)
         if (count <= 0) throw Error("Cannot draw the rail line.")
         gl.clearColor(.064,.102,.15,1)
         renderer.draw(new Float32Array(a.memory.buffer,ptr,limit),count)
-        if (gl.getError() !== gl.NO_ERROR) throw Error("Failed to present the scene.")
+        if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()) throw Error("Failed to present the scene.")
+        visible = {q,yaw,overlay}
+        canvas.style.visibility = ""
+    }
+    function rollback(error) {
+        pause()
+        drag = null
+        if (visible) {
+            const {q,overlay} = visible
+            kind = q[0]
+            yaw = visible.yaw
+            for (const box of layers) box.checked = !!(q[1] & Number(box.value))
+            el("exclude").checked = !!q[2]
+            el("capacity").value = q[3]
+            el("overlay").checked = overlay
+            el("cursor").value = tick
+            // A failed draw may already have written pixels. Never show
+            // them beside the previous tick's events or query results.
+            try { draw(active,tick,q) }
+            catch { canvas.style.visibility = "hidden" }
+        }
+        showFailure(error)
     }
     function report(row) {
         el("tick").textContent = tick
@@ -64,6 +86,7 @@ async function startYard({wasm,vert,frag}) {
             const id = row[23+i*2], action = row[24+i*2]
             const name = document.createElement("b")
             name.textContent = change[action]+" · "+names[id]
+            if (i) events.append("\n")
             events.append(name,"  ·  ID "+id+(id === 32 && !row[47] ? " removed" : ""))
         }
         if (!row[22]) events.textContent = tick ? "No trigger event" : "Initial boundary"
@@ -108,9 +131,7 @@ async function startYard({wasm,vert,frag}) {
             if (!redrawOnly) el("error").hidden = true
             return true
         } catch (error) {
-            pause()
-            el("cursor").value = tick
-            showFailure(error)
+            rollback(error)
             return false
         }
     }
@@ -170,7 +191,6 @@ async function startYard({wasm,vert,frag}) {
             draw(handle,tick,q)
         } catch (error) {
             if (handle !== original) a.yard_close(handle)
-            if (!lost && active !== handle) draw(active,tick,q)
             throw error
         }
         if (active !== original) a.yard_close(active)
@@ -188,7 +208,7 @@ async function startYard({wasm,vert,frag}) {
     function replace(restore) {
         try {
             install(restore ? original : a.yard_open(Number(el("layer").value),Number(el("radius").value)))
-        } catch (error) { showFailure(error) }
+        } catch (error) { rollback(error) }
     }
     el("record").onclick = () => replace(false)
     el("undo").onclick = () => replace(true)
@@ -236,7 +256,10 @@ async function startYard({wasm,vert,frag}) {
             document.querySelector(".layout").inert = false
         } catch (error) { showFailure(error) }
     })
-    const observer = new ResizeObserver(() => present(tick,true))
+    const observer = new ResizeObserver(() => {
+        // A hidden or minimised viewport can briefly have no area.
+        if (canvas.clientWidth && canvas.clientHeight) present(tick,true)
+    })
     document.addEventListener("visibilitychange",() => { if (document.hidden) pause() })
     window.addEventListener("pagehide",e => {
         pause()

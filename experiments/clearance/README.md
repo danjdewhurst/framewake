@@ -31,11 +31,15 @@ shaders and scene. It needs no server, asset download or account.
    occupied boundary. Turn off **Overlays** and repeat.
 3. At 47, set **Width** to **2.8 m**. Select **Record trial**. The
    courier is already inside at 47. The rail and rider follow the same
-   path. Select **Service · 4** and record again. The rider accepts
+   path. Select **Exit 38**. The courier exits the entry gate and
+   enters the bay at the same boundary. Select **Service · 4**
+   and record again. The rider accepts
    layers 1 and 2, so both bay markers disappear.
 4. Select **Restore original**. The original recording opens at the same
    boundary. This discards the trial. A failed replacement keeps the
-   active recording. Reloading always starts with the original.
+   active recording. A failed draw restores the last successful query,
+   camera and boundary. If the redraw also fails, the picture stays
+   hidden until the next successful draw. Reloading starts with the original.
 
 Drag the picture to orbit or focus it and press A or D. Press Space to
 play or pause. Use the left and right arrow keys to step. The slider
@@ -78,7 +82,7 @@ bash experiments/clearance/build.sh --check target/checked-clearance
 
 The [recording](take.blood) advances the real controller. Its
 [tests](take_tests.blood) check every transition on the original run
-and continue from nine checkpoints using the saved actor and inside IDs.
+and continue from nine checkpoints using the saved actor, bay presence and inside IDs.
 The [inspector](inspect.blood) exports 112 words per query. Words 0–47
 represent the recording and setup. The rest describe the reconstruction.
 
@@ -86,7 +90,9 @@ The [host check](check.py) compares all 112 words from Linux and Chrome
 for 2,904 queries across four recordings. Chrome visits the boundaries
 out of order. Both hosts generate geometry with overlays off and on.
 The check compares recorded data, query results and event order across
-hosts. Pixel checks cover browser orbit, overlays and failed replacement.
+hosts after each overlay mode, including the two events at 38 with a
+truncated results list. Pixel checks cover browser orbit, overlays,
+failed seeks, failed shape changes and failed replacement.
 There is no Linux window or cross-device image claim for this viewer.
 
 ### Existing controller workload
@@ -99,6 +105,5 @@ pairs produced the same 5,231,820 bytes. Median stepping time rose from
 4.649 to 4.694 ms per run. Recording went from 4.809 to 4.796 ms.
 A batch of 10,000 checkpoint round trips went from 3.703 to 3.695 ms.
 The simulation thread reported zero heap allocations, heap bytes and
-buffer copies. These
-figures cover the existing controller workload. They exclude the new
+buffer copies. These figures cover the existing controller workload. They exclude the new
 inspector, browser and rendering.

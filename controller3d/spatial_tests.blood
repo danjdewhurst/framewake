@@ -36,6 +36,29 @@ test "accepted and rejected intersections have independent ordered capacities" {
     assert alt == hits && rejected == skips
 }
 
+test "tied box hits keep their stable order through removal and truncation" {
+    let probe = Probe {}
+    let low = slab(2,5)
+    let high = slab(9,5)
+    let start = Bounds { lo: point(0,0,0), hi: point(1,1,1) }
+    let shapes = [ShapeQuery.Sweep { bounds: start, delta: point(8,0,0) },
+                  ShapeQuery.Overlap { bounds: low.bounds }]
+    let hits = [Hit {}; 2]
+    let rejects = [Hit {}; 1]
+    for shape in shapes {
+        let .Some(r) = probe.query(shape,[high,low],mut hits,mut rejects) else { assert false; return }
+        assert r.accepted == 2 && r.rejected == 0
+        assert hits[0].at == hits[1].at && hits[0].id == 2 && hits[1].id == 9
+        let other = [Hit {}; 2]
+        assert probe.query(shape,[low,high],mut other,mut rejects) == .Some(r)
+        assert hits == other
+        let .Some(one) = probe.query(shape,[high,low],mut other[..1],mut rejects) else { assert false; return }
+        assert one.dropped == 1 && other[0] == hits[0]
+        let .Some(last) = probe.query(shape,[high],mut other[..1],mut rejects) else { assert false; return }
+        assert last.accepted == 1 && last.dropped == 0 && other[0] == hits[1]
+    }
+}
+
 test "segment extremes and simultaneous faces compare fractions without overflowing" {
     let p = Probe {}
     let low = -1800000000
