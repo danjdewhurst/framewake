@@ -1,0 +1,42 @@
+namespace bayweb
+
+test "browser buffers are bounded and bad input leaves the session usable" {
+    let id = new()
+    assert id != 0
+    defer std.hot.box_drop<bay.Session>(id)
+    let out = Vec.filled(9, 99u32)
+    assert !info(id, mut out[..8]) && out[0] == 99
+    assert !paint(id, mut out) && out[0] == 99
+    assert info(id, mut out) && out[0] == 360 && out[1] == 392
+    assert out[2] == bay.MAX_BYTES.to_u32() && out[3] == actionmap.MAX_PROFILE.to_u32()
+    let data = Vec.filled(512, 99u8)
+    assert help(id, mut data[..1]) == -1 && data[0] == 99
+    assert save(id, true, mut data[..1]) == -1 && data[0] == 99
+    assert help(id, mut data) > 0
+    assert !load(id, true, data) && !load(id, false, data)
+    assert advance(id, -1) == -1
+    contact(id, true, 0, 3, 300, 300)
+    assert advance(id, 17) == 0
+    key(id, 79, true)
+    key(id, 79, false)
+    hotplug(id, 0, true)
+    axis(id, 0, 1, -575)
+    button(id, 0, 0, true)
+    button(id, 0, 0, false)
+    contact(id, false, 0, 0, 35, 300)
+    contact(id, false, 0, 2, 35, 300)
+    assert advance(id, 17) == 1 && info(id, mut out)
+    assert out[4] == 1 && out[5] == 1 && out[6] == 0 && out[8] == 1
+    let count = save(id, false, mut data)
+    assert count == 145 && bay.verify(data[..145]) == .Some(1)
+    hotplug(id, 0, false)
+    assert load(id, false, data[..145])
+    assert advance(id, 0) == 0 && advance(id, 17) == 1
+    assert info(id, mut out) && out[4] == 1 && out[6] == 1 && out[8] == 0
+    assert save(id, true, mut data) == 96 && load(id, true, data[..96])
+    focus(id, false)
+    assert advance(id, 1000) == 0
+    focus(id, true)
+    let pixels = Vec.filled((bay.WIDTH*bay.HEIGHT).to_u64(), 0u32)
+    assert paint(id, mut pixels) && pixels[0] != 0
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "bayweb"
+    deps: [Dep { name: "bay" }, Dep { name: "actionmap" }]
+    caps: []
+    ffi: Ffi { symbols: ["bay_*"] }
+}
