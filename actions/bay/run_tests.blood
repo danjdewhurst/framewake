@@ -77,6 +77,13 @@ test "a divergent middle checkpoint, invalid action or bad envelope cannot repla
         fix_crc(mut bad)
         assert !p.open(bad) && p.state() == before && p.save() == bytes
     }
+    // These alter edges without changing a single state. Recompute the CRC.
+    for i in [0u64, 2] {
+        let bad = bytes.clone()
+        bad[first+46+i] |= 16
+        fix_crc(mut bad)
+        assert !p.open(bad) && p.state() == before && p.save() == bytes
+    }
     for n in 0u64..bytes.len() { assert !p.open(bytes[..n]) }
     let long = bytes.clone()
     long.push(0)

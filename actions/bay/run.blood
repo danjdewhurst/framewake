@@ -132,6 +132,7 @@ priv fn record(mut run: recording.Run, mut s: State, input: actionmap.Sample) ->
 priv struct Voyage {
     state: State
     saved: Snapshot
+    previous: u64 = 0
 }
 
 impl recording.Game for Voyage {
@@ -146,7 +147,13 @@ impl recording.Game for Voyage {
     }
     fn advance(mut g: Self, at: inspection.Stamp, inputs: [u8], save: bool) -> bool {
         let .Some(input) = unpack(inputs) else { return false }
+        // Focus loss may silently drop an old hold. A new hold or
+        // release still needs a press if the last boundary was up.
+        let b = input.buttons
+        let possible = g.previous | b.pressed
+        if ((b.held | b.released) & possible) != (b.held | b.released) { return false }
         if !save || at.boundary != g.state.tick+1 || !step(mut g.state, input) { return false }
+        g.previous = b.held
         g.saved = snapshot(g.state)
         true
     }
