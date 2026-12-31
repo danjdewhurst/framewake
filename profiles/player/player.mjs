@@ -56,7 +56,7 @@ async function start() {
     const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d")
     const controls = preset.features.includes("controls"), tracing = preset.features.includes("trace")
     const names = {mote: ["Twilight Pond", "Moonpool"], crossing: ["Old Harbour", "West Causeway"]}
-    let owner = 0n, id = 0n, index = 0, pending = null, opening = false
+    let owner = 0n, id = 0n, index = 0, pending = null
     let playing = false, checking = false, last = 0, trace = [], state
     const held = new Map()
     function report(player, trace) {
@@ -77,15 +77,17 @@ async function start() {
     }
     function update() {
         const s = state
-        const locked = opening || checking || !!pending
+        const locked = checking || !!pending
+        const opening = pending?.opening
+        const reserved = s.reserved + (opening?.reserved ?? 0)
         const canLoad = s.manual ? s.can_enter && s.boundary < s.end : s.required
         el("level").textContent = names[s.game][s.level - 1]
         el("at").textContent = "Boundary " + s.boundary + " / " + s.end
         el("mode").textContent = s.manual ? "Live" : "Recording"
         el("active").textContent = s.game + "-" + s.level + ".fwlb"
-        el("pending").textContent = s.pending || "None"
-        el("amount").textContent = s.reserved.toLocaleString("en-US") + " / " + preset.budget.toLocaleString("en-US") + " B"
-        el("budget").value = s.reserved
+        el("pending").textContent = opening?.pending || s.pending || "None"
+        el("amount").textContent = reserved.toLocaleString("en-US") + " / " + preset.budget.toLocaleString("en-US") + " B"
+        el("budget").value = reserved
         el("play").textContent = playing ? "Pause" : "Play"
         el("play").disabled = el("step").disabled = locked || s.boundary === s.end
         el("next").disabled = locked || s.required || s.boundary === s.end
@@ -100,7 +102,7 @@ async function start() {
         el("load").hidden = el("replace").hidden = !!pending
         el("load").disabled = el("replace").disabled = locked || !canLoad
         el("cancel").hidden = !pending
-        el("activate").hidden = !pending || checking
+        el("activate").hidden = !pending || !!opening || checking
         el("activate").disabled = !s.ready
         el("trace").hidden = !tracing
         for (const key of ["reset", "trace", "check"]) el(key).disabled = locked
@@ -127,10 +129,11 @@ async function start() {
     }
     function cancel() {
         if (!pending) return
-        const {ticket, controller} = pending
+        const job = pending
         pending = null
-        controller.abort()
-        api.fw_tour_finish(id, ticket, false)
+        job.controller.abort()
+        // A reset or game switch owns a separate player, closed by open().
+        if (!job.opening) api.fw_tour_finish(id, job.ticket, false)
         pause()
         state = status()
         note("Load cancelled. The active level is unchanged.")
@@ -150,7 +153,7 @@ async function start() {
         return true
     }
     async function load(mode, auto = false, file) {
-        if (pending || opening) return false
+        if (pending) return false
         const ticket = api.fw_tour_begin(id, mode)
         if (!ticket) { note("No load is available here.", true); return false }
         const job = pending = {ticket, controller: new AbortController()}
@@ -177,10 +180,9 @@ async function start() {
         }
     }
     async function open(i) {
-        if (opening || pending) return false
+        if (pending) return false
         if (id) pause()
-        opening = true
-        if (state) update()
+        const job = pending = {controller: new AbortController()}
         let candidate = 0n
         try {
             const name = preset.assets[i]
@@ -190,7 +192,13 @@ async function start() {
             if (!candidate) throw new Error("Cannot verify the recording.")
             const ticket = api.fw_tour_begin(candidate, 0)
             if (!ticket) throw new Error("Cannot reserve the first level.")
-            const chunk = await readLevel(status(candidate).pending, null, new AbortController().signal)
+            job.opening = status(candidate)
+            if (state) {
+                update()
+                note("Opening " + job.opening.pending + "…")
+            }
+            const chunk = await readLevel(job.opening.pending, null, job.controller.signal)
+            if (pending !== job) return false
             if (chunk.length > 8192) throw new Error("Bundle too large.")
             memory(chunk.length).set(chunk)
             if (!api.fw_tour_receive(candidate, ticket, data, chunk.length) ||
@@ -207,13 +215,16 @@ async function start() {
             note("Choose Next door to prepare a level.")
             return true
         } catch (error) {
+            if (pending !== job) return false
             if (!id) throw error
             note(error.message + " The active level is unchanged.", true)
             return false
         } finally {
             if (candidate) api.fw_tour_close(candidate)
-            opening = false
-            if (state) update()
+            if (pending === job) {
+                pending = null
+                if (state) update()
+            }
         }
     }
     function move() {
@@ -242,14 +253,14 @@ async function start() {
     function toggle() {
         if (playing) pause()
         else {
-            if (pending || opening || checking || state.boundary === state.end) return
+            if (pending || checking || state.boundary === state.end) return
             playing = true
             last = Math.round(performance.now() * 1000)
         }
         update()
     }
     function frame(now) {
-        if (playing && !pending && !opening && !checking) {
+        if (playing && !pending && !checking) {
             // A frame timestamp may precede Play or level activation.
             const us = Math.max(last, Math.round(now * 1000))
             const ns = BigInt(us - last) * 1000n
@@ -321,7 +332,7 @@ async function start() {
     }
     const bits = {ArrowLeft: 1, ArrowRight: 2, ArrowUp: 4, ArrowDown: 8}
     const press = (key, source) => {
-        if (opening || checking || pending || !state.manual) return
+        if (checking || pending || !state.manual) return
         if (!held.has(key)) {
             if (!api.fw_tour_input(id, bits[key], true)) return
             held.set(key, new Set())
@@ -345,11 +356,11 @@ async function start() {
         button.onlostpointercapture = event => release(button.dataset.key, event.pointerId)
     }
     window.onkeydown = event => {
-        if (event.ctrlKey || event.metaKey || event.altKey || checking || opening) return
+        if (event.ctrlKey || event.metaKey || event.altKey) return
         if (state.manual && Object.hasOwn(bits, event.code)) event.preventDefault()
         if (event.repeat) return
         if (event.code === "Escape") { cancel(); return }
-        if (pending) return
+        if (pending || checking) return
         if (event.code === "KeyP") toggle()
         if (!state.manual) return
         if (event.code === "KeyE") el("enter").click()

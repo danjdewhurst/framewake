@@ -179,6 +179,65 @@ def bounded_restarts(page):
     print("Wasm linear memory after 32 and 1200 restarts per game", sizes, flush=True)
 
 
+def cancel_open(page, click, capture, unchanged):
+    # Hold real worker replies until the test delivers them, even if the
+    # worker has since been terminated. Also exercise a resolved read whose
+    # continuation is still queued when cancellation arrives.
+    trace = download(page, click, "trace", "mote.jsonl")
+    page.evaluate("""() => {
+        window.jobs = []
+        window.NormalWorker = Worker
+        window.Worker = class extends Worker {
+            constructor(url) {
+                super(url)
+                jobs.push(this)
+                this.addEventListener("message", event => {
+                    event.stopImmediatePropagation()
+                    this.deliver = () => this.onmessage(event)
+                })
+            }
+            terminate() { this.stopped = true; super.terminate() }
+        }
+    }""")
+    crossing = page.get_by_role("button", name="Crossing", exact=True)
+
+    def staged(i, game):
+        page.wait_for_function("i => !!jobs[i]?.deliver", arg=i)
+        expect(page.locator("#at")).to_have_text("Boundary 40 / 137")
+        expect(page.locator("#pending")).to_have_text(game + "-1.fwlb")
+        expect(page.locator("#amount")).to_have_text("22,432 / 24,576 B")
+        expect(page.locator("#cancel")).to_be_visible()
+        expect(page.locator("#activate")).to_be_hidden()
+        expect(page.locator("#reset")).to_be_disabled()
+
+    click("reset")
+    staged(0, "mote")
+    click("cancel")
+    unchanged()
+    crossing.click()
+    staged(1, "crossing")
+    page.evaluate("jobs[0].deliver()")
+    expect(page.locator("#notice")).to_contain_text("Opening crossing-1.fwlb")
+    page.evaluate("scrollTo(0,0)")
+    capture("opening", full=True)
+    page.keyboard.press("Escape")
+    expect(page.locator("#notice")).to_contain_text("cancelled")
+    unchanged()
+    crossing.click()
+    staged(2, "crossing")
+    page.evaluate("""() => {
+        jobs[2].deliver()
+        document.getElementById("cancel").click()
+        document.getElementById("reset").click()
+    }""")
+    staged(3, "mote")
+    page.evaluate("window.dispatchEvent(new Event('blur'))")
+    unchanged()
+    assert page.evaluate("jobs.every(job => job.stopped)")
+    page.evaluate("() => { window.Worker = NormalWorker; delete window.NormalWorker; delete window.jobs }")
+    assert download(page, click, "trace", "mote.jsonl") == trace
+
+
 def player(page, click, out, capture, touch):
     page.goto((out / "pocket.html").as_uri())
     expect(page.locator("main")).to_be_visible()
@@ -204,6 +263,7 @@ def player(page, click, out, capture, touch):
         assert pixels(page) == first
 
     unchanged()
+    cancel_open(page, click, capture, unchanged)
     # Opening a whole game also stages its first level before releasing
     # the running game and its canvas.
     page.evaluate("""() => {

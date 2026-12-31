@@ -144,6 +144,11 @@ same directory. Choose **Activate** to enter Moonpool at boundary 41.
 The player can also read the embedded copy without a separate file.
 **Reset** opens the original recording. Live input never writes to it.
 
+While **Reset** or a game switch loads its first bundle, **Cancel load**
+or Escape keeps the current game paused at the same boundary. The
+player retains the frame and trace. A late reply cannot replace either
+one or cancel a newer request.
+
 ![After · the old level stays visible until activation](../docs/profiles-player-desktop-after.png)
 
 ### What the loader reserves
