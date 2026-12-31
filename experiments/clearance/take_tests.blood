@@ -1,0 +1,106 @@
+namespace clearance
+
+priv fn normal() -> Setup { Setup { layer: 2, radius: 27000 } }
+
+test "lift carries the actor through two gates and a deleted volume" {
+    let .Some(take) = record(normal()) else { assert false; return }
+    assert take.rows.len() == 121
+    for t in 0u64..121 {
+        let row = take.rows[t]
+        assert row.rider.bounds.lo.x == -172800+t.to_i32()*2700
+        assert row.rider.bounds.lo.y == 0
+        assert row.loader == (t <= 63)
+        if t != 0 { assert row.support == 11 }
+        let id = if t >= 9 && t <= 38 { 21u32 }
+                 else if t >= 47 && t <= 64 { 32 }
+                 else if t >= 91 && t <= 111 { 47 }
+                 else { 0 }
+        if id == 0 {
+            assert row.triggers.count == 0
+            continue
+        }
+        assert row.triggers.count == 1 && row.triggers.events[0].id == id
+        let change: controller3d.Transition = match t {
+            9 | 47 | 91 => .Enter,
+            38 | 64 | 111 => .Exit,
+            _ => .Stay
+        }
+        assert row.triggers.events[0].change == change
+    }
+    for cursor in [0u64,9,37,46,60,63,64,90,111] {
+        let saved = take.rows[cursor]
+        let previous = Sample { rider: saved.rider, support: saved.support, loader: saved.loader,
+            triggers: controller3d.TriggerStep { next: saved.triggers.next } }
+        for tick in cursor..END {
+            let .Some(actual) = advance(normal(),tick,previous) else { assert false; return }
+            assert actual == take.rows[tick+1]
+            previous = move actual
+        }
+    }
+}
+
+test "re-recording independent filter and size trials retains the baseline" {
+    let .Some(base) = record(normal()) else { assert false; return }
+    let .Some(masked) = record(Setup { layer: 4, radius: 50400 }) else { assert false; return }
+    let .Some(wide) = record(Setup { layer: 2, radius: 50400 }) else { assert false; return }
+    assert base.rows[40].triggers.count == 0
+    let both = wide.rows[38].triggers
+    assert both.count == 2
+    assert both.events[0] == controller3d.TriggerEvent { id: 21, change: .Exit }
+    assert both.events[1] == controller3d.TriggerEvent { id: 32, change: .Enter }
+    assert wide.rows[40].triggers.events[0].id == 32
+    assert masked.rows[60].triggers.count == 0
+    assert base.rows[60].triggers.events[0].id == 32
+    for tick in 0u64..121 {
+        assert base.rows[tick].rider == masked.rows[tick].rider
+        assert base.rows[tick].rider == wide.rows[tick].rider
+    }
+    assert record(Setup { layer: 0, radius: 27000 }) is .None
+    assert record(Setup { layer: 2, radius: 0 }) is .None
+}
+
+test "recorded presence drives both the exit label and reconstructed query scene" {
+    let .Some(take) = record(normal()) else { assert false; return }
+    let req = Request { kind: 0, mask: 3, exclude: 10, capacity: 7 }
+    let words = [0u32; 112]
+    // A checkpoint with the bay removed earlier than the standard fixture.
+    take.rows[8].loader = false
+    let .Some(view) = take.inspect(8,req) else { assert false; return }
+    assert take.report(8,view,req,mut words)
+    assert words[47] == 0 && words[55] == 6
+    for hit in view.hits { assert hit.id != 32 }
+    let .Some(next) = advance(normal(),8,take.rows[8]) else { assert false; return }
+    assert !next.loader
+}
+
+test "query capacity, exclusions and overlays never rewrite captured events" {
+    let .Some(take) = record(normal()) else { assert false; return }
+    let req = Request { kind: 0, mask: 3, exclude: 10, capacity: 7 }
+    let .Some(ray) = take.inspect(0,req) else { assert false; return }
+    assert ray.result == controller3d.Results { accepted: 4, rejected: 2 }
+    assert ray.hits[0].id == 21 && ray.hits[3].id == 60
+    assert ray.skips[0].decision == .Excluded && ray.skips[1].decision == .Masked
+    let .Some(short) = take.inspect(0,Request { capacity: 1, ..req }) else { assert false; return }
+    assert short.hits[0] == ray.hits[0] && short.skips[0] == ray.skips[0]
+    assert short.result.dropped == 4
+    let .Some(empty) = take.inspect(0,Request { capacity: 0, ..req }) else { assert false; return }
+    assert empty.result == controller3d.Results { accepted: 4, rejected: 2, dropped: 6 }
+    assert empty.hits[0].id == 0 && empty.skips[0].id == 0
+    let .Some(all) = take.inspect(0,Request { mask: 7, exclude: 0, ..req }) else { assert false; return }
+    assert all.result.accepted == 6 && all.result.rejected == 0 && all.hits[0].id == 10
+    let words = [0u32; 112]
+    let baseline = [0u32; 112]
+    for tick in 0u64..121 {
+        let .Some(saved) = take.inspect(tick,req) else { assert false; return }
+        assert take.report(tick,saved,req,mut baseline)
+        for kind in 0u32..3 {
+            let changed = Request { kind, mask: 4, capacity: 1, exclude: 0 }
+            let .Some(view) = take.inspect(tick,changed) else { assert false; return }
+            assert take.report(tick,view,changed,mut words)
+            assert words[..48] == baseline[..48]
+        }
+    }
+    assert take.inspect(121,req) is .None
+    assert take.inspect(0,Request { capacity: 8, ..req }) is .None
+    assert !take.report(0,ray,req,mut words[..111])
+}

@@ -1,0 +1,35 @@
+namespace clearance
+
+// Only a complete recording gets a handle. A currently displayed recording
+// stays available until its replacement has passed the host's first draw.
+@export("yard_open")
+pub fn open(layer: u32, radius: i32) -> u64 {
+    let take = record(Setup { layer, radius }) ?? return 0
+    std.hot.box_new(move take)
+}
+
+@export("yard_close")
+pub fn close(id: u64) {
+    std.hot.box_drop<Take>(id)
+}
+
+@export("yard_read")
+pub fn read(id: u64, tick: u32, kind: u32, mask: u32, exclude: u32, capacity: u32,
+            mut out: [u32]) -> bool {
+    let take = std.hot.try_box_take<Take>(id) ?? return false
+    defer std.hot.box_put(id,move take)
+    let req = Request { kind, mask, exclude, capacity: capacity.to_u64() }
+    let view = take.inspect(tick.to_u64(),req) ?? return false
+    take.report(tick.to_u64(),view,req,mut out)
+}
+
+@export("yard_draw")
+pub fn frame(id: u64, tick: u32, kind: u32, mask: u32, exclude: u32, capacity: u32,
+             aspect: f64, yaw: f64, show: bool, mut out: [f32]) -> i32 {
+    let take = std.hot.try_box_take<Take>(id) ?? return -1
+    defer std.hot.box_put(id,move take)
+    let req = Request { kind, mask, exclude, capacity: capacity.to_u64() }
+    let view = take.inspect(tick.to_u64(),req) ?? return -1
+    let count = draw(view,aspect,yaw,show,mut out) ?? return -1
+    count.to_i32()
+}

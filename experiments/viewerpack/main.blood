@@ -88,6 +88,8 @@ priv fn viewer(app: str) -> Viewer fails { Problem } {
             scripts: ["flight.mjs", "readout.mjs", "inspect.mjs"] },
         "skyview" => Viewer { prefix: "sky", define: "SKY_SCENE", start: "startSkyhook",
             scripts: ["player.mjs", "inspect.mjs"] },
+        "clearance" => Viewer { prefix: "yard", define: "LOOKOUT", start: "startYard",
+            scripts: ["viewer.mjs"] },
         "lookout" => Viewer { prefix: "look", define: "LOOKOUT", start: "startLookout",
             scripts: ["viewer.mjs"] },
         "bloodrush" => Viewer { prefix: "rush", define: "RUSH_SCENE", start: "startRush",
@@ -97,7 +99,11 @@ priv fn viewer(app: str) -> Viewer fails { Problem } {
 }
 
 priv fn shaders(here: str, app: str, define: str) -> (str, str) needs { std.sys.Fs } fails { Problem } {
-    let base = if app == "skyview" || app == "bloodrush" || app == "lookout" { here.clone() } else { "$here/../gantryart" }
+    let base = match app {
+        "skyview" | "bloodrush" | "lookout" => here.clone(),
+        "clearance" => "$here/../lookout",
+        _ => "$here/../gantryart"
+    }
     let vertex = if app == "bloodrush" { "$here/../skyview" } else { base.clone() }
     let vert = "#define $define\n"
     vert.push(read("$vertex/vert.glsl")?)

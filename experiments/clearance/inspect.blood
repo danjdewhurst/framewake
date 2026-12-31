@@ -1,0 +1,98 @@
+namespace clearance
+
+@derive(Copy, Eq)
+struct Request {
+    kind: u32
+    mask: u32
+    exclude: u32
+    capacity: u64
+}
+
+struct Inspection {
+    world: Scene
+    shape: controller3d.ShapeQuery
+    hits: [controller3d.Hit; 7] = [controller3d.Hit {}; 7]
+    skips: [controller3d.Hit; 7] = [controller3d.Hit {}; 7]
+    result: controller3d.Results = controller3d.Results {}
+}
+
+fn Take.inspect(take: Take, tick: u64, req: Request) -> Option<Inspection> {
+    if tick > END || req.mask > 7 || req.capacity > 7 { return .None }
+    let rider = take.rows[tick].rider
+    let bounds = rider.bounds
+    let shape: controller3d.ShapeQuery = match req.kind {
+        0 => .Ray { start: grid(bounds.lo.x+10800,25200,0), end: grid(207000,25200,0) },
+        1 => .Sweep { bounds, delta: grid(207000-bounds.lo.x-10800,0,0) },
+        2 => .Overlap { bounds },
+        _ => return .None
+    }
+    let probe = controller3d.Probe { filter: controller3d.Filter { mask: req.mask },
+        exclude: req.exclude }
+    let world = scene(take.setup,rider,tick,take.rows[tick].loader)
+    let view = Inspection { world: move world, shape }
+    let n = req.capacity
+    let result = probe.query(shape,view.world.bodies[..view.world.count],mut view.hits[..n],mut view.skips[..n])?
+    view.result = result
+    .Some(move view)
+}
+
+fn flag(b: bool) -> u32 { if b { 1 } else { 0 } }
+
+priv fn event(change: controller3d.Transition) -> u32 {
+    match change { .Enter => 1, .Stay => 2, .Exit => 3 }
+}
+
+priv fn why(reason: controller3d.Decision) -> u32 {
+    match reason { .Accepted => 0, .Excluded => 1, .Masked => 2, .IgnoredKind => 3 }
+}
+
+priv fn hits(view: Inspection, rows: [controller3d.Hit], mut out: [u32]) {
+    for i in 0u64..rows.len() {
+        let hit = rows[i]
+        let at = 8*i
+        out[at] = hit.id
+        out[at+1] = hit.at.numerator
+        out[at+2] = hit.at.denominator
+        out[at+3] = why(hit.decision)
+        out[at+4] = flag(hit.trigger)
+        for b in view.world.bodies[..view.world.count] {
+            if b.id != hit.id { continue }
+            out[at+5] = b.filter.layer
+            out[at+6] = b.filter.mask
+        }
+    }
+}
+
+// Words 0..47 contain only the captured boundary and authored setup.
+// The two ordered query slices share seven rows because each body can
+// contribute to exactly one of the two.
+fn Take.report(take: Take, tick: u64, view: Inspection, req: Request, mut out: [u32]) -> bool {
+    if out.len() != 112 || tick > END { return false }
+    out.fill(0)
+    out[0] = tick.to_u32()
+    out[1] = take.rows[tick].support
+    out[2] = take.setup.layer
+    out[3] = take.setup.radius.to_u32()
+    if !take.rows[tick].rider.save(mut out[4..18]) { return false }
+    let t = take.rows[tick].triggers
+    for i in 0u64..4 { out[18+i] = t.next.inside[i] }
+    out[22] = t.count.to_u32()
+    for i in 0u64..t.count {
+        out[23+2*i] = t.events[i].id
+        out[24+2*i] = event(t.events[i].change)
+    }
+    out[47] = flag(take.rows[tick].loader)
+    out[48] = view.result.accepted.to_u32()
+    out[49] = view.result.rejected.to_u32()
+    out[50] = view.result.dropped.to_u32()
+    out[51] = req.capacity.to_u32()
+    out[52] = req.kind
+    out[53] = req.mask
+    out[54] = req.exclude
+    out[55] = view.world.count.to_u32()
+    let n = std.num.min(req.capacity, view.result.accepted)
+    let m = std.num.min(req.capacity, view.result.rejected)
+    hits(view, view.hits[..n], mut out[56..])
+    hits(view, view.skips[..m], mut out[56+n*8..])
+    true
+}

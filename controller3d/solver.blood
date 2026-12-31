@@ -16,7 +16,7 @@ pub struct Bounds { pub lo: V3, pub hi: V3 }
 @derive(Copy, Eq)
 pub struct Filter { pub layer: u32 = 1, pub mask: u32 = std.u32.MAX }
 
-fn Filter.accepts(a: Filter, b: Filter) -> bool {
+pub fn Filter.accepts(a: Filter, b: Filter) -> bool {
     (a.layer & b.mask) != 0 && (b.layer & a.mask) != 0
 }
 
@@ -53,7 +53,7 @@ priv fn coordinate(p: i32, d: i32) -> Option<i32> {
     .Some(n.to_i32())
 }
 
-priv fn V3.shift(p: V3, d: V3) -> Option<V3> {
+fn V3.shift(p: V3, d: V3) -> Option<V3> {
     .Some(V3 { x: coordinate(p.x, d.x)?, y: coordinate(p.y, d.y)?, z: coordinate(p.z, d.z)? })
 }
 
@@ -72,6 +72,23 @@ fn Bounds.crosses(a: Bounds, b: Bounds, axis: Axis) -> bool {
     (axis == .Y || (a.lo.y < b.hi.y && a.hi.y > b.lo.y))
 }
 
+fn valid_row(scene: [Body], i: u64) -> bool {
+    let b = scene[i]
+    if b.id == 0 || !b.bounds.valid() || b.bounds.shift(b.delta) is .None { return false }
+    for j in 0u64..i {
+        if b.id == scene[j].id { return false }
+    }
+    true
+}
+
+fn valid_scene(scene: [Body]) -> bool {
+    if scene.len() > 32 { return false }
+    for i in 0u64..scene.len() {
+        if !valid_row(scene, i) { return false }
+    }
+    true
+}
+
 /// Validate even masked bodies so a later mask change cannot reveal bad geometry.
 pub fn inspect(actor: Bounds, filter: Filter, scene: [Body]) -> Option<Support> {
     if scene.len() > 32 { return .None }
@@ -84,12 +101,7 @@ priv fn support_in(actor: Bounds, filter: Filter, scene: [Body], validated: bool
     let support = Support {}
     for i in 0u64..scene.len() {
         let b = scene[i]
-        if !validated {
-            if b.id == 0 || !b.bounds.valid() || b.bounds.shift(b.delta) is .None { return .None }
-            for j in 0u64..i {
-                if b.id == scene[j].id { return .None }
-            }
-        }
+        if !validated && !valid_row(scene, i) { return .None }
         if b.trigger || !filter.accepts(b.filter) || !actor.crosses(b.bounds, .Y) { continue }
         if actor.lo.y < b.bounds.hi.y && actor.hi.y > b.bounds.lo.y { return .None }
         if actor.lo.y == b.bounds.hi.y && (support.id == 0 || b.id < support.id) {

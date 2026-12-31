@@ -25,6 +25,10 @@ in the root workspace. The [research programme](https://github.com/danjdewhurst/
 keeps the games and comparison builds separate. The 2D packages keep their
 own coordinates, recordings and dependencies.
 
+In [Clearance](clearance/README.md), pause a moving platform as the
+courier leaves a deleted trigger. Compare the captured exit with a ray,
+sweep or overlap at the same boundary. Edit the volume and replay.
+
 ## Movement and rendering precision
 
 At 60 ticks per second, the f32 jumper landed one tick late on every

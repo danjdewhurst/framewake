@@ -1,0 +1,122 @@
+namespace controller3d
+
+priv fn slab(id: u32, x: i32) -> Body {
+    block(id, point(x, -2, -2), point(x+1, 2, 2))
+}
+
+test "accepted and rejected intersections have independent ordered capacities" {
+    let p = Probe { filter: Filter { layer: 4, mask: 3 }, exclude: 7, triggers: false }
+    let bodies = [
+        slab(99, 8), slab(6, 5), slab(4, 5), slab(7, 0),
+        Body { filter: Filter { layer: 8 }, ..slab(17, 5) },
+        Body { filter: Filter { layer: 1, mask: 2 }, ..slab(19, 3) },
+        Body { trigger: true, ..slab(16, 5) },
+        slab(3, 12)
+    ]
+    let q = ShapeQuery.Ray { start: V3 {}, end: V3 { x: 10 } }
+    let hits = [Hit {}; 2]
+    let skips = [Hit {}; 4]
+    let .Some(r) = p.query(q, bodies, mut hits, mut skips) else { assert false; return }
+    assert r == Results { accepted: 3, rejected: 4, dropped: 1 }
+    assert hits[0].id == 4 && hits[1].id == 6
+    assert hits[0].at == Fraction { numerator: 5, denominator: 10 }
+    assert skips[0].id == 7 && skips[0].decision == .Excluded
+    assert skips[1].id == 19 && skips[1].decision == .Masked
+    assert skips[2].id == 16 && skips[2].decision == .IgnoredKind && skips[2].trigger
+    assert skips[3].id == 17 && skips[3].decision == .Masked
+    assert p.query(q, bodies, mut hits[..0], mut skips[..0]) ==
+        .Some(Results { accepted: 3, rejected: 4, dropped: 7 })
+    assert p.query(q, bodies, mut hits[..1], mut skips[..1]) ==
+        .Some(Results { accepted: 3, rejected: 4, dropped: 5 })
+    assert hits[0].id == 4 && skips[0].id == 7
+    let reversed = [bodies[7], bodies[6], bodies[5], bodies[4], bodies[3], bodies[2], bodies[1], bodies[0]]
+    let alt = [Hit {}; 2]
+    let rejected = [Hit {}; 4]
+    assert p.query(q, reversed, mut alt, mut rejected) == .Some(r)
+    assert alt == hits && rejected == skips
+}
+
+test "tied box hits keep their stable order through removal and truncation" {
+    let probe = Probe {}
+    let low = slab(2,5)
+    let high = slab(9,5)
+    let start = Bounds { lo: point(0,0,0), hi: point(1,1,1) }
+    let shapes = [ShapeQuery.Sweep { bounds: start, delta: point(8,0,0) },
+                  ShapeQuery.Overlap { bounds: low.bounds }]
+    let hits = [Hit {}; 2]
+    let rejects = [Hit {}; 1]
+    for shape in shapes {
+        let .Some(r) = probe.query(shape,[high,low],mut hits,mut rejects) else { assert false; return }
+        assert r.accepted == 2 && r.rejected == 0
+        assert hits[0].at == hits[1].at && hits[0].id == 2 && hits[1].id == 9
+        let other = [Hit {}; 2]
+        assert probe.query(shape,[low,high],mut other,mut rejects) == .Some(r)
+        assert hits == other
+        let .Some(one) = probe.query(shape,[high,low],mut other[..1],mut rejects) else { assert false; return }
+        assert one.dropped == 1 && other[0] == hits[0]
+        let .Some(last) = probe.query(shape,[high],mut other[..1],mut rejects) else { assert false; return }
+        assert last.accepted == 1 && last.dropped == 0 && other[0] == hits[1]
+    }
+}
+
+test "segment extremes and simultaneous faces compare fractions without overflowing" {
+    let p = Probe {}
+    let low = -1800000000
+    let high = 1800000000
+    let start = point(low, low, 0)
+    let end = point(high, high, 0)
+    let bodies = [
+        block(8, point(high-2, high-2, 0), point(high, high, 1)),
+        block(4, point(high-2, high-3, 0), point(high, high, 1)),
+        block(6, point(high-1, high-1, 0), point(high, high, 1)),
+        block(3, point(high-2, low, 0), point(high, low+1, 1))
+    ]
+    let hits = [Hit {}; 4]
+    let other = [Hit {}; 1]
+    let .Some(r) = p.query(.Ray { start, end }, bodies, mut hits, mut other) else { assert false; return }
+    assert r == Results { accepted: 3 }
+    assert hits[0].id == 4 && hits[1].id == 8 && hits[2].id == 6
+    assert hits[2].at == Fraction { numerator: 3599999999, denominator: 3600000000 }
+    assert p.query(.Ray { start: end, end: start }, bodies, mut hits, mut other) == .Some(r)
+    assert hits[0].id == 4 && hits[1].id == 6 && hits[2].id == 8
+    assert hits[0].at == Fraction {}
+}
+
+test "a straight sweep sees a corner and an overlap needs positive volume" {
+    let p = Probe {}
+    let hits = [Hit {}; 3]
+    let other = [Hit {}; 1]
+    let bounds = Bounds { lo: point(-1,-1,-1), hi: point(1,1,1) }
+    let bodies = [slab(2, 1), slab(9, 0), block(5,point(5,5,5),point(7,7,7))]
+    assert p.query(.Overlap { bounds }, bodies, mut hits, mut other) == .Some(Results { accepted: 1 })
+    assert hits[0].id == 9
+    let delta = point(4,4,4)
+    assert p.query(.Sweep { bounds, delta }, bodies, mut hits, mut other) ==
+        .Some(Results { accepted: 3 })
+    assert hits[0].id == 2 && hits[1].id == 9 && hits[2].id == 5
+    assert hits[2].at == Fraction { numerator: 4, denominator: 4 }
+    let corner = point(5,5,5)
+    assert p.query(.Ray { start: corner, end: corner }, bodies, mut hits, mut other) ==
+        .Some(Results { accepted: 1 })
+    assert hits[0].id == 5 && hits[0].at.numerator == 0
+    assert p.query(.Ray { start: corner, end: corner }, [], mut hits, mut other) == .Some(Results {})
+}
+
+test "removed or invalid bodies do not leak through or corrupt the old query" {
+    let p = Probe { exclude: 17 }
+    let hits = [Hit { id: 99 }; 1]
+    let rejected = [Hit { id: 79 }; 1]
+    let q = ShapeQuery.Ray { start: V3 {}, end: point(8,0,0) }
+    let gone = slab(17, 4)
+    let b = slab(12, 1)
+    assert p.query(q, [b, gone, gone], mut hits, mut rejected) is .None
+    assert p.query(q, [b, slab(0, 1)], mut hits, mut rejected) is .None
+    let out = Body { delta: point(1800000000,0,0), ..gone }
+    assert p.query(q, [b, out], mut hits, mut rejected) is .None
+    assert p.query(.Sweep { bounds: b.bounds, delta: out.delta }, [b], mut hits, mut rejected) is .None
+    assert p.query(.Ray { start: V3 {}, end: point(0,1800000001,0) }, [b], mut hits, mut rejected) is .None
+    assert hits[0].id == 99 && rejected[0].id == 79
+    assert p.query(q, [b, gone], mut hits, mut rejected) == .Some(Results { accepted: 1, rejected: 1 })
+    assert p.query(q, [b], mut hits, mut rejected) == .Some(Results { accepted: 1 })
+    assert hits[0].id == 12
+}

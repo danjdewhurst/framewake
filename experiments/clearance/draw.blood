@@ -1,0 +1,168 @@
+namespace clearance
+
+priv const ACCEPT: u32 = 0x5ff2c2
+priv const REJECT: u32 = 0xff795f
+priv const CAST: u32 = 0xffce56
+
+priv fn v(x: f64, y: f64, z: f64) -> camera3d.Vec3 { camera3d.vec(x,y,z) }
+
+priv fn metres(a: controller3d.V3) -> camera3d.Vec3 {
+    v(a.x.to_f64(),a.y.to_f64(),a.z.to_f64()).mul(1.0/36000.0)
+}
+
+priv fn centre(b: controller3d.Bounds) -> camera3d.Vec3 {
+    metres(b.lo).add(metres(b.hi)).mul(0.5)
+}
+
+priv fn wire(mut w: geometry3d.Writer, mut out: [f32], b: controller3d.Bounds, colour: u32) {
+    let lo = metres(b.lo)
+    let hi = metres(b.hi)
+    w.mat = 1
+    for y in [lo.y,hi.y] {
+        for z in [lo.z,hi.z] { w.beam(mut out,v(lo.x,y,z),v(hi.x,y,z),0.022,colour) }
+        for x in [lo.x,hi.x] { w.beam(mut out,v(x,y,lo.z),v(x,y,hi.z),0.022,colour) }
+    }
+    for z in [lo.z,hi.z] {
+        for x in [lo.x,hi.x] { w.beam(mut out,v(x,lo.y,z),v(x,hi.y,z),0.022,colour) }
+    }
+    w.mat = 0
+}
+
+priv fn rail(mut w: geometry3d.Writer, mut out: [f32]) {
+    w.mat = 2
+    w.block(mut out,v(0.0,-1.04,0.0),v(12.2,0.48,3.9),0x304456)
+    w.mat = 0
+    w.block(mut out,v(0.0,-1.38,0.0),v(11.8,0.2,3.54),0x172736)
+    for side in [-1.0f64,1.0] {
+        w.block(mut out,v(0.0,-0.73,1.88*side),v(12.2,0.16,0.14),0x698093)
+        w.block(mut out,v(0.0,-0.48,0.53*side),v(11.8,0.14,0.12),0x8aa1ad)
+        w.block(mut out,v(0.0,-1.04,1.96*side),v(11.6,0.055,0.03),0x178894)
+        for i in 0..15 {
+            w.block(mut out,v((i.to_f64()-7.0)*0.74,-0.79,1.48*side),v(0.13,0.03,0.22),0x9cbcc1)
+        }
+        for i in 0..5 {
+            w.block(mut out,v((i.to_f64()-2.0)*2.7,-1.08,1.96*side),v(0.24,0.5,0.12),0x43566a)
+        }
+    }
+    for i in 0..23 {
+        w.block(mut out,v((i.to_f64()-11.0)*0.5,-0.68,0.0),v(0.17,0.23,1.56),0x172a3a)
+    }
+}
+
+priv fn fixture(mut w: geometry3d.Writer, mut out: [f32], body: controller3d.Body) {
+    let b = body.bounds
+    let c = centre(b)
+    let size = metres(b.hi).sub(metres(b.lo))
+    if body.trigger {
+        let ink = if body.filter.layer == 4 { 0xad94ef } else { 0x35b3c7 }
+        w.block(mut out,v(c.x,0.12,-1.23),v(0.14,1.84,0.17),0x61778b)
+        w.block(mut out,v(c.x,1.15,-1.23),v(0.35,0.5,0.24),0x1b303e)
+        w.mat = 1
+        w.block(mut out,v(c.x,1.21,-1.1),v(0.22,0.19,0.05),ink)
+        for z in [-1.1f64,1.1] {
+            w.block(mut out,v(c.x,-0.79,z),v(size.x,0.04,0.08),ink)
+        }
+        w.mat = 0
+    } else if body.id == 11 {
+        w.mat = 2
+        w.block(mut out,c,size,0x237584)
+        w.mat = 0
+        for side in [-1.0f64,1.0] {
+            w.block(mut out,v(c.x,-0.2,0.8*side),v(1.72,0.14,0.035),0x122832)
+            for part in [-0.65f64,0.65] {
+                w.block(mut out,v(c.x+part,-0.19,0.82*side),v(0.29,0.09,0.025),0xffb94f)
+            }
+        }
+    } else if body.id == 60 {
+        w.block(mut out,c,size,0x984135)
+        for i in 0..5 {
+            w.block(mut out,v(c.x,1.11,(i.to_f64()-2.0)*0.28),v(0.38,0.04,0.14),0xffbd49)
+        }
+    }
+}
+
+priv fn courier(mut w: geometry3d.Writer, mut out: [f32], x: f64) {
+    w.reset(v(x,0.0,0.0))
+    for side in [-1.0f64,1.0] {
+        w.block(mut out,v(0.0,0.21,0.14*side),v(0.24,0.42,0.18),0x173647)
+        w.block(mut out,v(0.05,0.1,0.14*side),v(0.33,0.2,0.2),0x526a7c)
+        w.block(mut out,v(0.0,0.7,0.24*side),v(0.22,0.44,0.12),0xe67d32)
+    }
+    w.block(mut out,v(0.0,0.65,0.0),v(0.38,0.58,0.4),0xf9b44b)
+    w.block(mut out,v(-0.23,0.72,0.0),v(0.13,0.37,0.34),0x53697b)
+    w.block(mut out,v(0.0,1.16,0.0),v(0.52,0.45,0.54),0xfff0c4)
+    w.block(mut out,v(0.09,1.16,0.0),v(0.38,0.23,0.57),0x102434)
+    w.mat = 1
+    w.block(mut out,v(0.23,1.16,0.0),v(0.11,0.09,0.58),0x79ead9)
+    w.reset(v(0.0,0.0,0.0))
+}
+
+priv fn Inspection.colour(view: Inspection, id: u32) -> u32 {
+    for hit in view.hits { if hit.id == id { return ACCEPT } }
+    for hit in view.skips { if hit.id == id { return REJECT } }
+    0x5b7788
+}
+
+priv fn overlay(mut w: geometry3d.Writer, mut out: [f32], view: Inspection) -> bool {
+    for body in view.world.bodies[..view.world.count] {
+        wire(mut w,mut out,body.bounds,view.colour(body.id))
+    }
+    let (from,to) = match view.shape {
+        .Ray { start, end } => (metres(start),metres(end)),
+        .Sweep { bounds, delta } => {
+            let .Some(target) = bounds.shift(delta) else { return false }
+            wire(mut w,mut out,target,CAST)
+            let lo = metres(bounds.lo)
+            let hi = metres(bounds.hi)
+            w.mat = 1
+            for y in [lo.y,hi.y] {
+                for z in [lo.z,hi.z] {
+                    w.beam(mut out,v(hi.x,y,z),v(metres(target.hi).x,y,z),0.015,CAST)
+                }
+            }
+            (centre(bounds),centre(target))
+        },
+        .Overlap { bounds } => {
+            // The volume coincides with the courier. Draw a belt on the
+            // faces so that its accepted or rejected edges remain visible.
+            let lo = metres(bounds.lo)
+            let hi = metres(bounds.hi)
+            let y = centre(bounds).y
+            w.mat = 1
+            for x in [lo.x,hi.x] { w.beam(mut out,v(x,y,lo.z),v(x,y,hi.z),0.034,CAST) }
+            for z in [lo.z,hi.z] { w.beam(mut out,v(lo.x,y,z),v(hi.x,y,z),0.034,CAST) }
+            return true
+        }
+    }
+    w.mat = 1
+    w.beam(mut out,from,to,0.032,CAST)
+    for series in 0..2 {
+        for i in 0u64..7 {
+            let hit = if series == 0 { view.hits[i] } else { view.skips[i] }
+            if hit.id == 0 { break }
+            let t = hit.at.numerator.to_f64()/hit.at.denominator.to_f64()
+            let point = from.add(to.sub(from).mul(t))
+            w.block(mut out,point,v(0.135,0.135,0.135),view.colour(hit.id))
+        }
+    }
+    true
+}
+
+fn draw(view: Inspection, aspect: f64, yaw: f64, show: bool, mut out: [f32]) -> Option<u64> {
+    if !aspect.is_finite() || aspect < 0.15 || aspect > 8.0 || !yaw.is_finite() { return .None }
+    let pose = camera3d.Orbit { yaw, pitch: 0.54, distance: 20.0 }
+    let lens = camera3d.Orthographic { aspect, half_height: std.num.max(4.55,7.05/aspect), near: 0.1, far: 60.0 }
+    let camera = camera3d.orthographic(v(0.0,0.1,0.0),pose,lens)?
+    if !geometry3d.write_view(mut out,camera,geometry3d.Uniforms {}) { return .None }
+    let x = centre(view.world.bodies[0].bounds).x
+    out[24] = x.to_f32()
+    out[25] = 0.0
+    out[26] = 0.0
+    out[31] = 0.0
+    let w = geometry3d.Writer.for_camera(out,geometry3d.HEADER,camera)?
+    rail(mut w,mut out)
+    for body in view.world.bodies[..view.world.count] { fixture(mut w,mut out,body) }
+    courier(mut w,mut out,x)
+    if show && !overlay(mut w,mut out,view) { return .None }
+    w.count()
+}

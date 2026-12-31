@@ -35,6 +35,7 @@ failed jump offline and lists the checks for new development tools.
 | [Movement recordings](movement.md#keep-a-tile-movement-recording) | Verify every saved pose on a tile map. Retry the same controls with different rules and keep the original recording. |
 | [Movement traces](movement.md) | Inspect one controller decision. Check the jump source, ground contact and motion before and after collisions. |
 | [3D character controller](../controller3d/README.md) | Ride a moving box, jump, sweep against solids and inspect crossed triggers. Gantry and Skyhook use this optional Blood package. |
+| [Spatial queries](../controller3d/README.md#inspect-a-boundary) | In [Clearance](../experiments/clearance/README.md), inspect accepted and rejected hits, edit a trigger and replay its removal. |
 | [3D scenes](../scene3d/README.md) | Reserve a scene, keep identities across seeks and reject stale handles. |
 | [3D collision stage](../stage3d/README.md) | Move a character and its platforms together. Try an edit on a fork and restore the original. |
 | [3D camera](../camera3d/README.md) | Orbit a point, project labels and keep millimetre motion visible far from the world origin. |

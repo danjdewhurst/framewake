@@ -9,8 +9,10 @@ controller3d/map.blood vendor/controller3d/map.blood
 controller3d/package.blood vendor/controller3d/package.blood
 controller3d/path.blood vendor/controller3d/path.blood
 controller3d/solver.blood vendor/controller3d/solver.blood
+controller3d/spatial.blood vendor/controller3d/spatial.blood
 controller3d/terrain.blood vendor/controller3d/terrain.blood
 controller3d/trace.blood vendor/controller3d/trace.blood
+controller3d/transitions.blood vendor/controller3d/transitions.blood
 controller3d/turntable.blood vendor/controller3d/turntable.blood
 scene3d/affine.blood vendor/scene3d/affine.blood
 scene3d/instances.blood vendor/scene3d/instances.blood
