@@ -51,6 +51,35 @@ for pass in first second; do
         ../latch keep < accepted.fwtrial > fixed.fwrn
         cmp "$src/hold.fwrn" fixed.fwrn
         ../latch first < fixed.fwrn > fixed-stop.json
+        python3 -IB - <<'PY'
+import json
+from pathlib import Path
+
+
+def read(name):
+    return json.loads(Path(name + ".json").read_text(encoding="utf-8"))
+
+
+for name, boundary in (("stop", 3), ("fixed-stop", 5)):
+    stop = read(name)
+    assert stop["hit"] is True and stop["at"]["boundary"] == boundary
+    assert stop["selection"]["stop"] == {"Event": {"kind": 1}}
+
+for name, released in (("tick", True), ("held-tick", False)):
+    step = read(name)
+    assert (step["tick"], step["input"], step["boundary"]) == (2, 2, 3)
+    assert step["decision"]["after"]["open"] is False
+    assert step["decision"]["sampled_open"] is released
+    assert step["decision"]["released"] is released
+
+comparison = read("comparison")
+assert comparison["observed"]["inputs"]["same"] == 8
+assert comparison["observed"]["fields"]["first"] == 3
+assert comparison["first"] == {
+    "before": {"entity": {"birth_run": 1, "serial": 1}, "field": 1, "value": {"U32": {"0": 1}}},
+    "after": {"U32": {"0": 0}},
+}
+PY
         ../latch check < "$src/hold.fwrn"
         ../latch record L.G.GL.. > current.fwrn
         cmp fixed.fwrn current.fwrn

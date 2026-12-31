@@ -90,6 +90,12 @@ so **#2** returns false. There is no shipment to count.
 Open `held.json` in **Field causes** to compare
 [Before](studio-before.png) and [After](studio-after.png) in Studio.
 
+Each CLI invocation opens one session with run number 1. A cause ID
+identifies a decision within that report. When collecting reports, keep
+the file identity with the ID. For example, `cause.json` and `held.json`
+both have a decision #2 at tick 2, with opposite results. Studio replaces
+the whole report when you open another one.
+
 In the comparison, read `observed.fields.first` for the first visible
 state change and `observed.facts.first` for the first event difference.
 The earlier change in `observed.snapshots.first` is the rule edit itself.
@@ -136,7 +142,7 @@ The gate test fails on the slot at boundary 3. Rebuild the executable and
 
 ## Repeat in two clean directories
 
-Run this from the repository root.
+Use Python 3 for the JSON checks. Run this from the repository root.
 
 ```sh
 bash scaffold/latch/check.sh
@@ -145,7 +151,8 @@ bash scaffold/latch/check.sh
 The [check](check.sh) creates two independent projects with the same
 generator, empty generator search paths and separate fresh compiler
 caches. It runs the native tests in development and release, compares
-the checked-in recordings, trace and frames, then compares the two output
+the checked-in recordings, trace and frames, checks the stops, input,
+decisions and first field difference, then compares the two output
 directories byte for byte. It deletes its temporary directories on exit.
 
 ## What the game supplies
