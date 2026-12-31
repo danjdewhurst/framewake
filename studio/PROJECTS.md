@@ -114,6 +114,16 @@ a difference mask when both frames exist. The browser downloads just the
 report for **Export evidence**. Open a recording or pair in Studio to
 continue the investigation.
 
+## Open a regression report
+
+Use [`wake suite save` and `wake suite run`](../docs/suite.md) to keep
+expectations with a recording and run a directory offline. Choose **Open**
+and select the resulting `report.json` or [try this example](../docs/suite-report.json).
+Studio replays the first failed assertion and pauses before the step that
+produced it. Choose **Boundary** for the result or **Failed case** for
+another failure. The report includes only the inputs up to each first
+difference. Keep the complete recording for experiments beyond that point.
+
 ## Keep or discard a trial
 
 - Toggling an input stages a replacement for the selected tick. **Clear**

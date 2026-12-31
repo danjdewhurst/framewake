@@ -47,6 +47,7 @@ different states after a rule edit. Different inputs can also cancel out.
 
 | Command | Fields checked | Where the scan stops |
 | --- | --- | --- |
+| [`wake suite run`](../docs/suite.md) | Saved Mote or Crossing fields and ordered events | End of the requested interval, with missing observations counted separately |
 | [`wake compare`](recordings.md) | Engine world, including position and velocity | First difference or shared end |
 | [`wake compare-all`](recordings.md#compare-every-recorded-state) | Courier position, controller state and outcome | Shared end |
 | [`firefly --compare-all`](../starter/README.md#save-and-inspect-a-flight) | Status, score and actor slots, including empty slots | Shared end |
