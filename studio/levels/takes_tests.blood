@@ -1,0 +1,56 @@
+namespace levels
+
+test "an archived win replays its resolved door even after the source locks" {
+    let .Some(s) = gates() else { assert false; return }
+    assert act(mut s,.Play) && act(mut s,.Pause)
+    for _ in 0u64..33 { assert act(mut s,.Step { input: 2 }) }
+    assert s.status().mode == .Won
+    let win = s.status()
+    let .Some(file) = s.save_take() else { assert false; return }
+    let .Some(project) = s.project().encode() else { assert false; return }
+    let .Some(reopened) = Editor.open(project,89,false) else { assert false; return }
+    assert act(mut reopened,.Scene { id: 9 }) && act(mut reopened,.Play) && act(mut reopened,.Pause)
+    for _ in 0u64..33 { assert act(mut reopened,.Step { input: 2 }) }
+    assert reopened.save_take() == .Some(file.clone())
+    let pixels = Vec.filled<u32>((WIDTH*HEIGHT).to_u64(),0)
+    assert s.paint(mut pixels)
+    assert act(mut s,.Stop) && act(mut s,.Scene { id: 1 })
+    assert edit(mut s,.Lock { id: 2, locked: true })
+    assert act(mut s,.Scene { id: 9 }) && act(mut s,.Play) && act(mut s,.Pause)
+    for _ in 0u64..33 { assert act(mut s,.Step { input: 2 }) }
+    assert s.status().mode == .Paused && s.status().gate == .Sealed
+    let at = s.stamp()
+    let .Some(t) = Take.open(file.view_of()) else { assert false; return }
+    assert t.status() == win && t.end() == 33
+    assert !t.seek(34) && t.status() == win
+    assert t.seek(0) && t.status().position.x == 16 && t.status().gate == .Open
+    assert t.seek(32) && t.status().mode == .Playing
+    assert t.seek(33) && t.status() == win
+    let other = Vec.filled<u32>((WIDTH*HEIGHT).to_u64(),0)
+    assert t.paint(mut other) && other == pixels
+    assert s.stamp() == at && s.status().gate == .Sealed
+    assert Take.open(file.view_of()[..file.len()-1]) is .None
+    file[24] ^= 1
+    let n = file.len()-4
+    let crc = std.hash.crc32(file.view_of()[..n])
+    file.truncate(n)
+    file.push_u32_le(crc)
+    assert Take.open(file.view_of()) is .None
+}
+
+test "refuse incomplete takes after a live transform or an exhausted input buffer" {
+    let .Some(s) = gates() else { assert false; return }
+    assert act(mut s,.Play) && !s.can_save_take() && act(mut s,.Pause)
+    let .Some(empty) = s.save_take() else { assert false; return }
+    let .Some(zero) = Take.open(empty.view_of()) else { assert false; return }
+    assert zero.end() == 0 && zero.status().position.x == 16
+    assert edit(mut s,.Transform { id: 10, rect: Kind.Player.place(24,40,1) })
+    assert !s.can_save_take() && s.save_take() is .None
+    assert act(mut s,.Stop) && act(mut s,.Play) && act(mut s,.Pause)
+    for _ in 0u64..TAKE_TICKS { assert act(mut s,.Step { input: 0 }) }
+    let .Some(full) = s.save_take() else { assert false; return }
+    let .Some(t) = Take.open(full.view_of()) else { assert false; return }
+    assert t.end() == TAKE_TICKS && t.status().position.x == 16
+    assert act(mut s,.Step { input: 2 }) && s.status().position.x == 18
+    assert !s.can_save_take() && s.save_take() is .None
+}

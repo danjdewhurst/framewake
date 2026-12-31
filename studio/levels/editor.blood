@@ -15,6 +15,11 @@ pub enum Edit {
     Order { id: u32, down: bool }
     Duplicate { id: u32 }
     Delete { id: u32 }
+    Publish { id: u32, enabled: bool }
+    Instantiate { source: u32, parent: u32 }
+    Detach { id: u32 }
+    Lock { id: u32, locked: bool }
+    Transfer { id: u32, fields: Vec<Property>, how: Transfer }
 }
 
 @derive(std.Json)
@@ -107,7 +112,7 @@ fn Editor.taken(s: Editor, i: u64) -> bool { !s.editing() && s.live.taken[i] }
 
 pub fn Editor.stamp(s: Editor) -> inspection.Stamp {
     inspection.Stamp {
-        version: inspection.Version { game: 6, build: 1, schema: FORMAT, content: 1 }
+        version: inspection.Version { game: 6, build: 1, schema: s.project().framewake_project, content: 1 }
         run: s.instance, boundary: s.live.status.tick, revision: s.revision
     }
 }
@@ -151,7 +156,8 @@ priv fn Editor.travel(mut s: Editor, redo: bool) -> bool {
 }
 
 priv fn Editor.install(mut s: Editor, move candidate: Draft) -> bool {
-    if candidate.project == s.draft.project || !candidate.project.valid() { return false }
+    if !candidate.project.resolve(s.draft.project) || candidate.project == s.draft.project ||
+       !candidate.project.valid() { return false }
     let old = std.mem.replace(mut s.draft, move candidate)
     remember(mut s.past, move old)
     s.future.clear()
@@ -168,6 +174,16 @@ priv fn Draft.append(mut d: Draft, move scene: Scene) -> bool {
 priv fn Draft.change(mut d: Draft, edit: Edit, grid: i32) -> bool {
     let i = d.active
     match edit {
+        .Publish { id, enabled } => { return d.publish(id,enabled) }
+        .Instantiate { source, parent } => { return d.instantiate(source,parent) }
+        .Transfer { id, fields, how } => { return d.transfer(id,fields.view_of(),how) }
+        .Detach { id } => { return d.detach(id) }
+        .Lock { id, locked } => {
+            let j = d.project.scenes[i].index(id) ?? return false
+            if d.project.scenes[i].entities[j].kind.base() != .Gate { return false }
+            d.project.scenes[i].entities[j].kind = if locked { .SealedGate } else { .Gate }
+            d.selected = id
+        }
         .AddScene { name } => {
             let id = issue(mut d.project.next_id) ?? return false
             return d.append(Scene { id, name: name.clone(), entities: [] })

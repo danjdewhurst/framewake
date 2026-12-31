@@ -215,20 +215,24 @@ priv fn draw_object(mut p: [u32], kind: Kind, r: Rect, id: u32, t: i32, lit: boo
         .Thorns => briars(mut p,r)
         .Crystal => crystal(mut p,r.x,r.y,t)
         .Gate => gate(mut p,r.x,r.y,lit,t)
+        .SealedGate => gate(mut p,r.x,r.y,false,t)
         .Group => {}
     }
 }
 
 /// Tightly packed RGBA8. Editor guides, focus rings and handles are host UI.
 pub fn Editor.paint(s: Editor, mut pixels: [u32]) -> bool {
+    paint_scene(s.scene(),s.live,mut pixels)
+}
+
+fn paint_scene(scene: Scene, game: Play, mut pixels: [u32]) -> bool {
     if pixels.len() != (WIDTH*HEIGHT).to_u64() { return false }
-    let t = (s.status().tick%7200).to_i32()
+    let t = (game.status.tick%7200).to_i32()
     meadow(mut pixels,t)
-    let scene = s.scene()
-    let lit = if s.editing() { !scene.entities.any { e => e.kind == .Crystal } }
-              else { s.status().gate == .Open }
+    let lit = if game.status.mode == .Editing { !scene.entities.any { e => e.kind == .Crystal } }
+              else { game.status.gate == .Open }
     for i in 0u64..scene.entities.len() {
-        if s.taken(i) { continue }
+        if game.status.mode != .Editing && game.taken[i] { continue }
         let e = scene.entities[i]
         draw_object(mut pixels,e.kind,e.rect,e.id,t,lit)
     }

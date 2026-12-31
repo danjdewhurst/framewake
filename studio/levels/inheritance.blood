@@ -1,0 +1,93 @@
+namespace levels
+
+@derive(std.Json)
+priv struct Source { id: u32, scene: u32, title: str, name: str }
+
+@derive(std.Json)
+priv struct OptionRow {
+    key: Property
+    inherited: str
+    value: str
+    local: bool
+    apply_count: u32
+    revert_count: u32
+}
+
+@derive(std.Json)
+priv struct Inheritance {
+    sources: Vec<Source> = []
+    source: Option<Source> = .None
+    rows: Vec<OptionRow> = []
+    root: u32 = 0
+    copies: u32 = 0
+}
+
+priv fn Property.describe(k: Property, e: Entity) -> str {
+    match k {
+        .Name => e.name.clone()
+        .X => "${e.rect.x}"
+        .Y => "${e.rect.y}"
+        .Width => "${e.rect.width}"
+        .Height => "${e.rect.height}"
+        .Locked => if e.kind == .SealedGate { "Yes" } else { "No" }
+    }
+}
+
+priv fn Project.origin(p: Project, a: Address) -> Source {
+    let file = p.scenes[a.file]
+    let object = file.entities[a.row]
+    Source { id: object.id, scene: file.id, title: file.name.clone(), name: object.name.clone() }
+}
+
+// Follow only inherited paths, stopping at a local value. Creation order
+// puts the source of a nested field before each use of it.
+priv fn Library.impact(b: Library, key: Property, id: u32) -> u32 {
+    let changing = Set.new<u32>()
+    let _ = changing.insert(id)
+    let count = 1u32
+    for instance in b.instances {
+        for pair in instance.members {
+            if changing.contains(pair.source) && !pair.local(key) {
+                let _ = changing.insert(pair.id)
+                count += 1
+            }
+        }
+    }
+    count
+}
+
+pub fn Editor.inheritance(s: Editor) -> str {
+    let view = Inheritance {}
+    let project = s.project()
+    let book = project.library
+    if !s.editing() || book.empty() { return std.json.encode(view) }
+    let positions = project.addresses()
+    for id in book.templates {
+        if positions.lookup(id) is .Some(a) { view.sources.push(project.origin(a)) }
+    }
+    for placement in book.instances {
+        if placement.members[0].source == s.selected() { view.copies += 1 }
+    }
+    if book.binding(s.selected()) is .Some(link) {
+        let placement = book.instances[link.file]
+        let pair = placement.members[link.row]
+        let .Some(here) = positions.lookup(pair.id) else { return "" }
+        let .Some(there) = positions.lookup(pair.source) else { return "" }
+        let target = project.object(here)
+        let original = project.object(there)
+        view.root = placement.members[0].id
+        view.source = .Some(project.origin(there))
+        for key in PROPERTIES {
+            if !key.supported(target.kind) { continue }
+            let inherited = key.describe(original)
+            let value = key.describe(target)
+            let same = inherited == value
+            view.rows.push(OptionRow {
+                key, inherited: move inherited, value: move value, local: pair.local(key)
+                apply_count: if same { 0 } else { book.impact(key,pair.source) }
+                revert_count: if same { 0 } else { book.impact(key,pair.id) }
+            })
+        }
+    }
+    std.json.encode(view)
+}

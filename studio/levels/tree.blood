@@ -2,7 +2,7 @@ namespace levels
 
 fn Scene.label(s: Scene, kind: Kind) -> str {
     let label = match kind {
-        .Player => "Player", .Wall => "Wall", .Crystal => "Crystal", .Gate => "Gate"
+        .Player => "Player", .Wall => "Wall", .Crystal => "Crystal", .Gate | .SealedGate => "Gate"
         .Thorns => "Thorns", .Tree => "Tree", .Group => "Group"
     }
     let name = label.clone()

@@ -1,0 +1,105 @@
+namespace levels
+
+// Gate #2 is reused inside group #3 as gate #4. The two playable
+// scenes place that group, keeping independent gates #8 and #12.
+fn gates() -> Option<Editor> {
+    let s = Editor.new("Harbour",77)?
+    assert add(mut s,.Gate,96,32)
+    assert edit(mut s,.Publish { id: 2, enabled: true })
+    assert add(mut s,.Group,0,0)
+    assert edit(mut s,.Instantiate { source: 2, parent: 3 })
+    assert edit(mut s,.Publish { id: 3, enabled: true })
+    for name in ["Pier","Ferry"] {
+        assert edit(mut s,.AddScene { name: name.clone() })
+        assert add(mut s,.Player,16,40)
+        assert edit(mut s,.Instantiate { source: 3, parent: 0 })
+    }
+    .Some(move s)
+}
+
+test "nested gates propagate only inherited changes and keep ids after a rename, save and reload" {
+    let .Some(s) = gates() else { assert false; return }
+    assert act(mut s,.Scene { id: 5 })
+    assert edit(mut s,.Lock { id: 8, locked: true })
+    assert edit(mut s,.Transfer { id: 8, how: .Pin, fields: [.X] })
+    assert act(mut s,.Scene { id: 1 })
+    assert edit(mut s,.Inspect { id: 2, name: "Dawn", parent: 0,
+        rect: .Some(Kind.Gate.place(120,48,1)) })
+    assert edit(mut s,.Rename { id: 3, name: "Arch" })
+    let .Some(file) = s.project().encode() else { assert false; return }
+    let .Some(t) = Editor.open(file,78,false) else { assert false; return }
+    assert t.project().encode() == .Some(file.clone())
+    assert t.project().framewake_project == 3
+    assert t.project().scenes[0].entities[2].id == 4 && t.project().scenes[0].entities[2].rect.x == 120
+    for id in [5u32,9] {
+        assert act(mut t,.Scene { id })
+        let group = t.scene().entities[1]
+        let door = t.scene().entities[2]
+        assert group.name == "Arch" && group.id == id+2
+        assert door.name == "Dawn" && door.parent == group.id && door.id == id+3
+        assert door.rect.x == (if id == 5 { 96 } else { 120 }) && door.rect.y == 48
+        let .Some(one) = t.scene().encode() else { assert false; return }
+        let .Some(frozen) = Scene.decode(one) else { assert false; return }
+        assert frozen.entities[2].kind == (if id == 5 { .SealedGate } else { .Gate })
+        assert act(mut t,.Play) && act(mut t,.Pause)
+        for _ in 0u64..45 { assert act(mut t,.Step { input: 2 }) }
+        if id == 5 {
+            assert t.status().gate == .Sealed && t.status().mode == .Paused
+        } else { assert t.status().mode == .Won }
+        assert act(mut t,.Stop)
+    }
+}
+
+test "apply and revert a batch in one history step across two levels" {
+    let .Some(s) = gates() else { assert false; return }
+    assert edit(mut s,.Lock { id: 12, locked: true })
+    assert edit(mut s,.Rename { id: 12, name: "Closed" })
+    let before = s.project().encode()
+    assert !edit(mut s,.Transfer { id: 12, fields: [.Name,.Width], how: .Apply })
+    assert !edit(mut s,.Transfer { id: 12, fields: [.Name,.Name], how: .Apply })
+    assert s.project().encode() == before
+    assert edit(mut s,.Transfer { id: 12, fields: [.Locked,.Name], how: .Apply })
+    let published = s.project().encode()
+    assert s.project().scenes[1].entities[2].kind == .SealedGate
+    assert s.project().scenes[1].entities[2].name == "Closed"
+    // Applying to the outer template creates overrides on the nested gate.
+    assert s.project().scenes[0].entities[0].kind == .Gate
+    assert act(mut s,.Undo) && s.project().encode() == before
+    assert act(mut s,.Redo) && s.project().encode() == published
+    assert act(mut s,.Scene { id: 1 })
+    assert edit(mut s,.Transfer { id: 4, fields: [.Name,.Locked], how: .Revert })
+    assert s.project().scenes[2].entities[2].kind == .Gate
+    assert s.project().scenes[1].entities[2].name == "Gate"
+    assert act(mut s,.Undo) && s.project().encode() == published
+}
+
+test "refuse cycles, stale sources, partial branch edits and inconsistent files atomically" {
+    let .Some(s) = gates() else { assert false; return }
+    let before = s.project().encode()
+    assert !edit(mut s,.Delete { id: 12 })
+    assert !add(mut s,.Tree,8,8,11)
+    assert act(mut s,.Scene { id: 1 })
+    let stamp = s.stamp()
+    assert !edit(mut s,.DeleteScene)
+    assert !edit(mut s,.Delete { id: 2 })
+    assert !edit(mut s,.Publish { id: 3, enabled: false })
+    assert !edit(mut s,.Instantiate { source: 3, parent: 3 })
+    assert !edit(mut s,.Instantiate { source: 404, parent: 0 })
+    assert s.stamp() == stamp && s.project().encode() == before
+    let p = s.project().to_owned()
+    let source = p.library.instances[0].members[0].source
+    for broken in [4u32,12,9999] {
+        p.library.instances[0].members[0].source = broken
+        assert Project.decode(std.json.encode(p)) is .None
+    }
+    p.library.instances[0].members[0].source = source
+    p.scenes[1].entities[2].name = "Unmarked edit"
+    assert Project.decode(std.json.encode(p)) is .None
+    assert act(mut s,.Scene { id: 9 })
+    assert edit(mut s,.Detach { id: 12 })
+    assert edit(mut s,.Delete { id: 12 })
+    assert act(mut s,.Undo) && act(mut s,.Undo) && s.project().encode() == before
+    assert edit(mut s,.Delete { id: 11 })
+    assert s.project().library.instances.len() == 2
+    assert act(mut s,.Undo) && s.project().encode() == before
+}

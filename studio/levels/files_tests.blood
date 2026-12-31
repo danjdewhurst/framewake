@@ -23,7 +23,7 @@ test "migrate a flat project without changing its IDs or source" {
 
 test "refuse broken project and scene references, invalid sizes and accidental data loss" {
     let .Some(p) = Project.decode(LEGACY) else { assert false; return }
-    let text = std.json.encode(p)
+    let text = p.document()
     for pair in [("\"start\":10", "\"start\":9"), ("\"parent\":0", "\"parent\":9"),
                  ("\"parent\":0", "\"parent\":32"), ("\"id\":9", "\"id\":10"),
                  ("\"x\":24", "\"x\":2147483647"), ("\"width\":24", "\"width\":23"),
