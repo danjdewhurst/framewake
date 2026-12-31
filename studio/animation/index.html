@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#10131d">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Animation · Framewake Studio</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<svg aria-hidden="true" width="0" height="0" class="icons" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="cube" viewBox="0 0 24 24"><path fill="#ff8a75" stroke="none" d="M1 6 12 0l11 6-11 6zm0 2 10 5.5V24L1 18zm22 0v10l-10 6V13.5z"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+    <symbol id="undo" viewBox="0 0 24 24"><path d="m8 4-6 6 6 6m-6-6h11a8 8 0 0 1 8 8v2"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M2 18V5h7l3 3h8v4M2 19l3-8h17l-3 8z"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 2v13m-5-5 5 5 5-5M3 15v6h18v-6"/></symbol>
+    <symbol id="bones" viewBox="0 0 24 24"><circle cx="5" cy="18" r="3"/><circle cx="13" cy="5" r="3"/><circle cx="19" cy="16" r="2"/><path d="m7 15 5-7m3 0 3 6"/></symbol>
+    <symbol id="diamond" viewBox="0 0 24 24"><path d="m12 2 10 10-10 10L2 12z"/></symbol>
+    <symbol id="branch" viewBox="0 0 24 24"><path d="M5 3v16m0-4c0-8 13-3 13-10m-4 2 4-4 4 4"/><circle cx="5" cy="20" r="2"/></symbol>
+    <symbol id="start" viewBox="0 0 24 24"><path d="M4 4v16M20 5 9 12l11 7z"/></symbol>
+    <symbol id="prev" viewBox="0 0 24 24"><path d="M6 5v14m12-14-8 7 8 7"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M5 3v18l15-9z" fill="currentColor"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M7 4v16m10-16v16" stroke-width="5"/></symbol>
+    <symbol id="wave" viewBox="0 0 24 24"><path d="M2 12h4l3-8 5 16 3-8h5"/></symbol>
+</svg>
+<header>
+    <div class="brand"><svg><use href="#cube"/></svg><strong>Studio</strong><span>/</span>Animation</div>
+    <div class="projectTitle">Signal pier <span>·</span> Tern</div>
+    <div class="actions">
+        <button id="back" aria-label="Undo edit" title="Undo edit" disabled><svg><use href="#undo"/></svg></button>
+        <button id="redo" aria-label="Redo edit" title="Redo edit" disabled><svg class="flip"><use href="#undo"/></svg></button>
+        <button id="open"><svg><use href="#file"/></svg>Open</button>
+        <input type="file" id="upload" accept=".json,.fwrn" hidden>
+        <button id="save" class="primary"><svg><use href="#down"/></svg>Save take</button>
+    </div>
+</header>
+<div id="status" role="status">Opening the offline animation project…</div>
+<main hidden>
+    <aside class="library">
+        <section>
+            <h2><svg><use href="#diamond"/></svg>Clips<button class="small" id="new" title="Create a clip" aria-label="Create a clip"><svg><use href="#plus"/></svg></button></h2>
+            <div id="clips"></div>
+            <button id="sequence" class="full"><svg><use href="#wave"/></svg>Play sequence</button>
+        </section>
+        <section id="edgesPanel">
+            <h2><svg><use href="#branch"/></svg>Transitions<button class="small" id="addEdge" title="Create a transition" aria-label="Create a transition"><svg><use href="#plus"/></svg></button></h2>
+            <div id="edges"></div>
+        </section>
+        <section id="assets">
+            <h2>Helmet cells</h2>
+            <canvas width="512" height="120" id="sheet" aria-label="Helmet cells 0 to 3"></canvas>
+            <p>Tern · Atlas 1 · Revision 1</p>
+        </section>
+    </aside>
+    <article>
+        <div class="above">
+            <div class="segmented"><button id="original">Original</button><button id="trial" disabled>Trial</button></div>
+            <span id="context"></span>
+            <button id="rig" aria-pressed="false"><svg><use href="#bones"/></svg>Rig</button>
+        </div>
+        <div class="scene"><canvas id="stage" width="1280" height="660" aria-label="Tern, a mechanical harbour courier, on Signal pier"></canvas>
+            <span id="sceneState"></span><span id="sceneEffect"></span>
+        </div>
+        <div class="transport">
+            <button id="rewind" title="Start" aria-label="Go to start"><svg><use href="#start"/></svg></button>
+            <button id="previous" title="Previous tick" aria-label="Previous tick"><svg><use href="#prev"/></svg></button>
+            <button id="toggle" class="primary" aria-label="Play"><svg><use href="#play"/></svg></button>
+            <button id="next" title="Next tick" aria-label="Next tick"><svg class="flip"><use href="#prev"/></svg></button>
+            <input type="range" min="0" max="180" id="scrub" aria-label="Seek">
+            <label for="at" id="unit">Boundary</label><input type="number" id="at" aria-label="Go to tick" min="0" max="180"><output id="end"></output>
+        </div>
+        <section class="timeline">
+            <h2><svg><use href="#wave"/></svg><span id="timelineTitle">Sequence</span><small>60 ticks / s</small></h2>
+            <div id="tracks"></div>
+            <p id="hint"></p>
+        </section>
+        <div class="foot">
+            <span id="difference"></span>
+            <button id="export">Export JSON</button>
+            <button id="reset">Discard edits</button>
+        </div>
+    </article>
+    <aside class="details">
+        <section id="inspection">
+            <h2><svg><use href="#branch"/></svg><span id="decisionTitle">Transition</span><small id="boundary"></small></h2>
+            <div id="decision">
+                <h3 id="statePair"></h3>
+                <span id="reason" class="reason"></span>
+                <p id="sample"></p>
+                <div class="pair"><span>Blend weight</span><output id="weight"></output></div>
+                <meter id="blend" max="1000" aria-label="Destination weight"></meter>
+            </div>
+        </section>
+        <section id="controls"></section>
+        <section id="score">
+            <h2>Gameplay</h2>
+            <div class="numbers"><span><output id="health"></output>HP</span><span><output id="steps"></output>Steps</span><span><output id="strikes"></output>Strikes</span></div>
+            <p id="lastEvent"></p>
+        </section>
+    </aside>
+</main>
+<dialog id="editor">
+    <form id="fields">
+        <h2 id="editorTitle"></h2>
+        <div id="options"></div>
+        <p id="failure" role="alert"></p>
+        <div class="buttons"><button type="button" id="remove">Remove</button><button type="button" id="cancel">Cancel</button><button class="primary" id="apply">Apply</button></div>
+    </form>
+</dialog>
+<script type="application/octet-stream" id="module">@@WASM@@</script>
+<script type="module">@@SCRIPT@@</script>
+<script type="text/plain" id="notices">@@NOTICES@@</script>
+</body>
+</html>

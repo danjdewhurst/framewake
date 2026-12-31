@@ -4,6 +4,13 @@ priv fn render(work: str, game: str, paths: [str])
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
     match game {
         "studio" => studio(work, paths)?
+        "animation" => {
+            let dir = "studio/animation"
+            let wasm = module(work, game, "animator")?
+            let page = shell(dir, ("index","animation"), notices(".")?)?
+            let js = scripts(dir, ["engine", "art", "animation"])?
+            publish(prepare(work, game, fill(fill(page, "WASM", wasm)?, "SCRIPT", js)?, paths)?)?
+        }
         "inspector" | "doors" => {
             let wasm = module(work, game, game)?
             let page = shell(game, ("index", game.clone()), notices(".")?)?

@@ -68,3 +68,29 @@ test "refuse malformed edits and mismatched or damaged assets before replacing a
     file.push_u32_le(checksum)
     assert open(file.view_of(),.None) is .None
 }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn compare_stream(mut player: pose2d.Player, shots: [Shot]) {
+    // Advance the runtime without the editor, its timeline or any rendering.
+    for i in 0u64..shots.len() {
+        let expected = shots[i]
+        if i > 0 { assert player.step(expected.signal) == expected.decision }
+        assert player.frame().pose.cell == expected.cell
+        assert player.frame().pose.joints[..9] == expected.local.view_of()
+        let skin = player.skin()
+        assert skin.joints() == expected.joints.view_of()
+        for j in 0u64..10 {
+            let column = (j/2).to_u32()
+            let v = pose2d.Vertex { x: -14-16*column.to_i32(), y: if j%2 == 0 { -49 } else { -35 },
+                                    first: 7, second: 8, weight: 250*column }
+            assert skin.vertex(v) == .Some(expected.scarf[j])
+        }
+    }
+}
+
+test "the streaming runtime reproduces every editor pose and weighted vertex without heap work" {
+    let .Some(frames) = trace(demo(),.None) else { assert false; return }
+    let data = demo()
+    let .Some(player) = pose2d.Player.open(move data.graph,CELLS,0) else { assert false; return }
+    compare_stream(mut player,frames.view_of())
+}
