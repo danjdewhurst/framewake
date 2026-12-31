@@ -1,0 +1,93 @@
+namespace game
+
+const ROUTE: str = "L.G.GL.."
+
+test "closing the gate on arrival holds the parcel until it reopens" {
+    let .Some(s) = play(ROUTE, SENSOR_LAG, 1) else { assert false; return }
+    let held = State { open: false, slot: 2 }
+    let expected = [
+        State {}, State { slot: 1 }, State { slot: 2 }, held, held,
+        State { shipped: 1 }, State { shipped: 1, slot: 1 },
+        State { shipped: 1, slot: 2 }, State { shipped: 2 }
+    ]
+    assert s.active().end()+1 == expected.len()
+    for at in 0u64..expected.len() {
+        let .Some(b) = s.active().at(at) else { assert false; return }
+        let fields = b.observed.fields
+        assert workbench.lookup(fields, GATE, OPEN) == .Some(.Bool(expected[at].open))
+        assert workbench.lookup(fields, BELT, SLOT) == .Some(.U32(expected[at].slot))
+        assert workbench.lookup(fields, BELT, SHIPPED) == .Some(.U32(expected[at].shipped))
+        if at == 0 { continue }
+        if at == 1 || at == 5 || at == 6 || at == 8 {
+            let kind = if at == 1 || at == 6 { LOADED } else { DISPATCH }
+            assert b.observed.facts == [recording.Fact.Event { kind, entity: .Some(BELT), value: 1 }]
+        } else { assert b.observed.facts.is_empty() }
+    }
+}
+
+test "follow the premature shipment back to the stale reading on the same input tick" {
+    let .Some(s) = play(ROUTE, 1, 1) else { assert false; return }
+    assert first_dispatch(mut s) && s.selection().boundary == 3
+    assert send(mut s, .Seek { boundary: 2 })
+    let .Some(text) = trace(s) else { assert false; return }
+    let .Some(report) = inspection.CauseReport.decode(text) else { assert false; return }
+    let .Some(chain) = report.follow(3) else { assert false; return }
+    assert chain.stop == .Root && chain.steps.len() == 3
+    for i in 0u64..3 {
+        assert chain.steps[i].decision.tick == 2 && chain.steps[i].decision.sequence == 3-i
+    }
+    let gate = chain.steps[2].decision
+    assert gate.inputs == [inspection.Value.Bool(true), .Bool(false), .U32(1)]
+    assert gate.output.value == .Bool(true)
+    assert send(mut s, .Edit { rows: [lag_setting(0)] })
+    let .Some(trial) = trace(s) else { assert false; return }
+    let .Some(fixed) = inspection.CauseReport.decode(trial) else { assert false; return }
+    assert fixed.entries.len() == 2 && fixed.entries[1].output.value == .Bool(false)
+    assert fixed.follow(3) is .None
+}
+
+test "a rule trial preserves the pause and the original future even after reopening" {
+    let .Some(s) = play(ROUTE, 1, 1) else { assert false; return }
+    let saved = s.active().encode()
+    assert send(mut s, .Seek { boundary: 2 }) && send(mut s, .Select { entity: GATE })
+    let pause = s.selection()
+    let stamp = s.stamp()
+    assert !send(mut s, .Edit { rows: [lag_setting(2)] })
+    assert s.stamp() == stamp && !s.has_trial() && s.active().encode() == saved
+    assert send(mut s, .Edit { rows: [lag_setting(0)] })
+    let .Some(summary) = s.comparison() else { assert false; return }
+    assert summary.changed_inputs == 0 && summary.observed.inputs == (recording.Counts { same: 8 })
+    assert summary.observed.snapshots == (recording.Counts { unknown: 8, changed: 1, first: .Some(0), last: .Some(0) })
+    assert summary.observed.fields == (recording.Counts { same: 7, changed: 2, first: .Some(3), last: .Some(4) })
+    assert summary.observed.facts == (recording.Counts { same: 7, changed: 2, first: .Some(3), last: .Some(5) })
+    let .Some(first) = summary.first else { assert false; return }
+    assert first.before == (inspection.Row { entity: BELT, field: SHIPPED, value: .U32(1) })
+    assert first.after == .U32(0)
+    for at in 0u64..=8 {
+        let .Some(frame) = s.evidence(at) else { assert false; return }
+        assert (frame.original != frame.trial) == (at == 3 || at == 4)
+    }
+    let .Some(fixed) = play(ROUTE, SENSOR_LAG, 2) else { assert false; return }
+    assert fixed.active().encode() == s.active().encode()
+    assert send(mut s, .Seek { boundary: 8 })
+    let .Some(pair) = s.save_trial() else { assert false; return }
+    assert workbench.Session.open<Depot>(scene(), pair[..pair.len()-1], 3) is .None
+    let .Some(reopened) = workbench.Session.open<Depot>(scene(), pair, 4) else { assert false; return }
+    assert reopened.selection() == s.selection()
+    assert first_dispatch(mut reopened) && reopened.selection().boundary == 5
+    assert send(mut reopened, .Discard) && reopened.selection() == pause
+    assert !reopened.has_trial() && !send(mut reopened, .Redo)
+    assert reopened.active().encode() == saved && reopened.active().end() == 8
+}
+
+test "a fresh load can follow dispatch on one tick and impossible controls are rejected" {
+    assert play("L?", 0, 1) is .None
+    assert play(std.text.repeat(".", workbench.MAX_TICKS+1), 0, 2) is .None
+    let .Some(s) = play("B..B", SENSOR_LAG, 3) else { assert false; return }
+    let .Some(last) = s.active().at(4) else { assert false; return }
+    assert last.observed.facts == [
+        recording.Fact.Event { kind: DISPATCH, entity: .Some(BELT), value: 1 },
+        .Event { kind: LOADED, entity: .Some(BELT), value: 1 }
+    ]
+    assert workbench.lookup(last.observed.fields, BELT, SLOT) == .Some(.U32(1))
+}

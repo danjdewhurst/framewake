@@ -45,7 +45,7 @@ before choosing a target.
 
 ## Build with Framewake
 
-- **Find the first difference.** Compare positions, inputs and game state one tick at a time, even when the two runs end in the same place.
+- **Find the first difference.** [Trace an early shipment in a new game](scaffold/latch/README.md). Compare inputs and game state one tick at a time, even when the two runs end with the same score.
 - **Test without a screen.** Use the same simulation in a game window and in a command-line test. The simulation clock runs independently of the display.
 - **Own the project.** [Create a game](docs/getting-started.md#start-your-own-game) with local Blood source, engine packages and tests. Play and edit offline.
 

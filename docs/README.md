@@ -4,11 +4,14 @@ Use the same Blood simulation in a browser, an SDL window or a test without a di
 
 ## Quick start
 
-[Try the editor and games](play.md) with one offline HTML download. To make a game, [install Blood and run the first example](getting-started.md#quick-start). A new project includes the engine packages, a playable example and tests.
+[Try the editor and games](play.md) with one offline HTML download. To make a game, [install Blood and run the first example](getting-started.md#quick-start). A new project includes local engine packages and tests.
 
 ### Start your own game
 
 [Create an editable project](getting-started.md#start-your-own-game) from the Linux download or build the generator from source. Use an empty destination. See the [project templates](../scaffold/README.md) and [upgrade instructions](../release/README.md#upgrade-an-edited-2d-game).
+
+[Start from a blank project](../scaffold/latch/README.md). Find out why a
+parcel went through a closed gate, try a rule change and save a regression test.
 
 ## Try Framewake Studio
 

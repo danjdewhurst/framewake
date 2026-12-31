@@ -1,0 +1,36 @@
+namespace game
+
+const LOAD: u8 = 1
+const TOGGLE: u8 = 2
+const SENSOR_LAG: u32 = 0
+
+@derive(Copy, Eq, std.Json)
+struct State {
+    open: bool = true
+    // 0 empty, 1 on the belt, 2 waiting at the gate.
+    slot: u32 = 0
+    shipped: u32 = 0
+}
+
+@derive(Copy, Eq, std.Json)
+struct Step {
+    before: State
+    after: State
+    lag: u32
+    sampled_open: bool
+    released: bool
+    loaded: bool
+}
+
+// Operate the gate, move one parcel, then accept a load if the belt is free.
+fn State.step(before: State, buttons: u8, lag: u32) -> Step {
+    let after = before
+    if buttons & TOGGLE != 0 { after.open = !before.open }
+    let sampled_open = if lag == 0 { after.open } else { before.open }
+    let released = before.slot == 2 && sampled_open
+    if released { after.slot = 0; after.shipped += 1 }
+    else if before.slot == 1 { after.slot = 2 }
+    let loaded = buttons & LOAD != 0 && after.slot == 0
+    if loaded { after.slot = 1 }
+    Step { before, after, lag, sampled_open, released, loaded }
+}

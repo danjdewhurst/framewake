@@ -1,0 +1,73 @@
+namespace game
+
+priv fn number(text: str) -> Option<u32> {
+    let n: Option<u32> = try std.num.parse_u32(text)
+    n
+}
+
+priv fn line(text: str) -> Vec<u8> { std.bytes.of_str("$text\n") }
+
+priv fn command(args: [str]) -> Option<Vec<u8>> needs { std.sys.Stdio } {
+    if args.is_empty() { return .None }
+    let op = args[0]
+    if op == "record" && (args.len() == 2 || args.len() == 3) {
+        let lag = if args.len() == 3 { number(args[2])? } else { SENSOR_LAG }
+        let session = play(args[1], lag, 1)?
+        return .Some(session.active().encode())
+    }
+    let count = match op {
+        "first" | "compare" | "discard" | "keep" | "check" => 1u64
+        "explain" | "trace" | "frame" => 2
+        "try" => 3
+        _ => return .None
+    }
+    if args.len() != count { return .None }
+    let bytes = std.sys.Stdio.read_all_bytes(workbench.MAX_FILE) ?? return .None
+    let session = workbench.Session.open<Depot>(scene(), bytes, 1)?
+    if args.len() == 1 {
+        match op {
+            "first" => {
+                if !first_dispatch(mut session) { return .None }
+                return .Some(line(session.report()?))
+            }
+            "compare" => {
+                let .Some(summary) = session.comparison() else { return .None }
+                return .Some(line(std.json.encode(summary)))
+            }
+            "discard" => {
+                if !send(mut session, .Discard) { return .None }
+                return .Some(session.active().encode())
+            }
+            "keep" => return .Some(session.run(true)?.encode())
+            "check" => {
+                if session.has_trial() || session.source(false)?.settings != [lag_setting(SENSOR_LAG)] { return .None }
+                return .Some(line("Verified boundaries 0–${session.active().end()}"))
+            }
+            _ => return .None
+        }
+    }
+    let boundary = number(args[1])?.to_u64()
+    if !send(mut session, .Seek { boundary }) { return .None }
+    if op == "try" && !session.has_trial() {
+        let lag = number(args[2])?
+        if !send(mut session, .Edit { rows: [lag_setting(lag)] }) { return .None }
+        return session.save_trial()
+    }
+    if op == "explain" { return .Some(line(session.explain()?)) }
+    if op == "trace" { return .Some(line(trace(session)?)) }
+    if op == "frame" {
+        let pixels = Vec.filled<u32>((WIDTH*HEIGHT).to_u64(), 0)
+        if !session.paint(mut pixels) { return .None }
+        return draw.encode_png(WIDTH, HEIGHT, pixels)
+    }
+    .None
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let .Some(out) = command(std.os.args()) else {
+        std.sys.Stdio.eprintln("Refused input or arguments. Usage: latch record BUTTONS [LAG] | first | explain TICK | trace TICK | try BOUNDARY LAG | compare | discard | keep | check | frame BOUNDARY")
+        return 1
+    }
+    std.sys.Stdio.write_out(out) ?? return 2
+    0
+}

@@ -34,7 +34,12 @@ blood run headless.main --release
 blood test --engine native
 ```
 
-The executable creates projects offline without Python or Blood. Each project includes the game, tests, guide and engine packages. Building the game needs Blood 0.0.25 and Clang.
+The executable creates projects offline without Python or Blood. Each project includes tests, a guide and the local engine packages. The default project also includes Firefly. Building the game needs Blood 0.0.25 and Clang.
+
+To start without a sample game, build the generator from this checkout
+and run `target/framewake new ../my-depot --template blank` from the
+repository root. [Build Latch](../scaffold/latch/README.md) in a blank
+project, trace a parcel through a closed gate and keep the fix as a test.
 
 Try the experimental **Skyhook** 3D game from the extracted Linux package. The first command runs without a compiler. The others create and run an editable Blood project.
 
@@ -50,7 +55,7 @@ Move a lift five centimetres. The rider leaves one tick later and docks with the
 
 Run `./framewake assets --help` from the extracted Linux package to [edit game assets offline](../scaffold/README.md#edit-game-assets-offline). The same tool can extract and replace Windpost and Tidewatch sprites and sounds, or convert a static GLB from the experimental Blender profile.
 
-[Download Mote](https://github.com/danjdewhurst/framewake/releases/download/v0.40.0/mote.html) and open it offline to try the smallest project. To make your own copy, run these commands from the extracted Linux package. From a source checkout use `target/framewake` in place of `./framewake`.
+[Download Mote](https://github.com/danjdewhurst/framewake/releases/download/v0.40.0/mote.html) and open it offline to try a small playable project. To make your own copy, run these commands from the extracted Linux package. From a source checkout use `target/framewake` in place of `./framewake`.
 
 ```sh
 ./framewake new ../my-pond --template minimal

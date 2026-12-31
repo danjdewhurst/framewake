@@ -4,6 +4,10 @@ Start with a saved input and one observation that failed. A tick consumes
 the state at its starting boundary. Tick 12 produces boundary 13. Record
 both numbers when reporting a movement error.
 
+For a new game, [start with a blank project](../scaffold/latch/README.md).
+Use the workbench directly to find the first early shipment in Latch,
+inspect its cause in Studio and discard a change to the gate sensor.
+
 ## Investigate a Studio game project
 
 Use `wake studio` for the **Game projects** view of a
