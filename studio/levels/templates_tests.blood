@@ -122,6 +122,27 @@ test "inheritance cannot approve a live wall over the saved spawn" {
     assert act(mut s,.Redo) && s.project().encode() == original
 }
 
+test "applying a wall preserves playable spawns across scenes without requiring complete drafts" {
+    let .Some(s) = Editor.new("Jetty",43) else { assert false; return }
+    assert add(mut s,.Player,0,64) && add(mut s,.Wall,128,0)
+    assert edit(mut s,.Publish { id: 3, enabled: true })
+    assert edit(mut s,.AddScene { name: "Far bank" })
+    assert add(mut s,.Player,0,0) && edit(mut s,.Instantiate { source: 3, parent: 0 })
+    assert edit(mut s,.AddScene { name: "Unfinished" })
+    assert act(mut s,.Scene { id: 1 }) && act(mut s,.Play) && act(mut s,.Pause)
+    assert edit(mut s,.Transform { id: 3, rect: Kind.Wall.place(0,0,1) })
+    let before = s.report()
+    let stamp = s.stamp()
+    let original = s.project().encode()
+    assert !act(mut s,.Apply { fields: [Choice { id: 3, field: .X }] })
+    assert s.stamp() == stamp && s.report() == before && s.project().encode() == original
+    assert edit(mut s,.Transform { id: 3, rect: Kind.Wall.place(64,0,1) })
+    assert act(mut s,.Apply { fields: [Choice { id: 3, field: .X }] })
+    assert s.project().scenes[1].entities[1].rect.x == 64
+    assert act(mut s,.Undo) && s.project().encode() == original
+    assert act(mut s,.Redo) && act(mut s,.Scene { id: 4 }) && act(mut s,.Play)
+}
+
 test "resolve an inherited width before checking an applied batch at the right edge" {
     let .Some(s) = Editor.new("Quay",42) else { assert false; return }
     assert add(mut s,.Player,0,64) && add(mut s,.Wall,0,0)

@@ -158,11 +158,14 @@ priv fn Editor.travel(mut s: Editor, redo: bool) -> bool {
 priv fn Editor.install(mut s: Editor, move candidate: Draft) -> bool {
     if !candidate.project.resolve(s.draft.project) || candidate.project == s.draft.project ||
        !candidate.project.valid() { return false }
-    // Applying playtest fields cannot add, remove or reorder actors.
-    // Check the saved spawn only after all linked walls have moved.
+    // A live batch keeps scene order. Check spawns after inheritance
+    // resolves, including other levels that share a wall or player.
+    // Unfinished scenes need not have a playable spawn yet.
     if !s.editing() {
-        let scene = candidate.project.scenes[candidate.active]
-        if scene.blocked(scene.entities[s.live.actor].rect,true) { return false }
+        for i in 0u64..candidate.project.scenes.len() {
+            if candidate.project.scenes[i].spawn().is_none() &&
+               s.draft.project.scenes[i].spawn().is_some() { return false }
+        }
     }
     let old = std.mem.replace(mut s.draft, move candidate)
     remember(mut s.past, move old)

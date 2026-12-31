@@ -81,26 +81,33 @@ fn Status.unlock(mut s: Status) {
     if s.gate == .Locked && s.collected == s.total { s.gate = .Open }
 }
 
-fn Play.start(scene: Scene, record: bool = false) -> Option<Play> {
-    let game = Play.off()
+fn Scene.spawn(scene: Scene) -> Option<u64> {
+    let actor: Option<u64> = .None
     for i in 0u64..scene.entities.len() {
         let e = scene.entities[i]
+        if e.kind != .Player { continue }
+        if actor.is_some() || scene.blocked(e.rect,true) { return .None }
+        actor = .Some(i)
+    }
+    actor
+}
+
+fn Play.start(scene: Scene, record: bool = false) -> Option<Play> {
+    let game = Play.off()
+    game.actor = scene.spawn()?
+    let player = scene.entities[game.actor]
+    game.spawn = player.rect
+    game.selected = player.id
+    game.status.player = player.id
+    game.status.position = player.rect
+    for e in scene.entities {
         match e.kind {
-            .Player => {
-                if game.selected != 0 || scene.blocked(e.rect,true) { return .None }
-                game.actor = i
-                game.spawn = e.rect
-                game.selected = e.id
-                game.status.player = e.id
-                game.status.position = e.rect
-            }
             .Crystal => game.status.total += 1
             .Gate => game.status.gate = .Locked
             .SealedGate => { if game.status.gate == .Absent { game.status.gate = .Sealed } }
             _ => {}
         }
     }
-    if game.selected == 0 { return .None }
     game.status.unlock()
     game.status.mode = .Playing
     game.scene = scene.clone()
