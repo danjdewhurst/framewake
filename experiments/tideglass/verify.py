@@ -37,21 +37,24 @@ READ = """([tick, flags, yaw]) => {
 }"""
 
 
-def native(tier, mask, flags, yaw, steps):
+def native(tier, mask, flags, yaw, steps, *, pixels=True):
     args = [str(ROOT / "route"), *map(str, [tier, mask, flags, yaw, *steps])]
-    run = subprocess.run(args, env=ENV, capture_output=True, timeout=90)
+    output = subprocess.PIPE if pixels else subprocess.DEVNULL
+    run = subprocess.run(args, env=ENV, stdout=output, stderr=subprocess.PIPE, timeout=90)
     assert run.returncode == 0, run.stderr.decode()
     frames, captures = [], []
     for row in run.stderr.decode().splitlines():
         if row.startswith("frame "):
             k = len(frames)*N
             fields = row.split()
-            frames.append(Frame(list(map(int, fields[1:-1])), float(fields[-1]), run.stdout[k:k+N]))
+            rgba = run.stdout[k:k+N] if pixels else None
+            frames.append(Frame(list(map(int, fields[1:-1])), float(fields[-1]), rgba))
         if row.startswith("capture "):
             _, size, cost = row.split()
             captures.append((int(size), float(cost)))
     assert len(frames) == sum(isinstance(t, int) for t in steps)
-    assert len(captures) == steps.count("capture") and len(frames)*N == len(run.stdout)
+    assert len(captures) == steps.count("capture")
+    assert not pixels or len(frames)*N == len(run.stdout)
     return frames, captures
 
 
@@ -364,20 +367,31 @@ def recovery(page, gameplay, originals):
     expect(page.locator("#notice")).to_contain_text("Kept the previous lighting")
     assert page.input_value("#quality") == "3" and web(page).rgba == before.rgba
     page.evaluate("""() => {
-        const draw = gl.drawArrays.bind(gl)
-        let left = 7
-        gl.drawArrays = (...args) => {
-            draw(...args)
-            if (--left === 0) {
-                delete gl.drawArrays
-                gl.getError = () => { delete gl.getError; return gl.INVALID_OPERATION }
+        window.failCapture = () => {
+            const draw = gl.drawArrays.bind(gl)
+            let left = 7
+            gl.drawArrays = (...args) => {
+                draw(...args)
+                if (--left === 0) {
+                    delete gl.drawArrays
+                    gl.getError = () => { delete gl.getError; return gl.INVALID_OPERATION }
+                }
             }
         }
+        failCapture()
     }""")
     page.select_option("#quality", "2")
     expect(page.locator("#notice")).to_contain_text("Probe face draw failed")
     assert page.input_value("#quality") == "3" and web(page).rgba == before.rgba
     page.click("#capture")
+    assert web(page).rgba == before.rgba
+    # A failed in-place refresh may have overwritten part of a probe.
+    # Block presentation until Retry has produced a complete new set.
+    page.evaluate("failCapture()")
+    page.click("#capture")
+    expect(page.locator("#notice")).to_contain_text("Probe face draw failed")
+    assert not page.get_attribute("canvas", "data-frame") and page.evaluate("document.querySelector('#controls').inert")
+    page.click("#retry")
     assert web(page).rgba == before.rgba
     # Use a non-default sky and fog to exercise recovery of user state.
     selected = web(page, 270, flags=2, yaw=35)
@@ -400,6 +414,35 @@ def recovery(page, gameplay, originals):
     print("Quality changes, recapture, context replacement, failed edits and retry passed.", flush=True)
 
 
+def full_recording(page, gameplay):
+    # Replay every boundary on the recovered browser and across a native
+    # context replacement. Discard the images for this state comparison.
+    ticks = list(range(352))
+    baseline, _ = native(1, 7, 3, 0, ticks, pixels=False)
+    switches = {0: 1, 176: 2, 192: 3, 208: 1}
+    steps = []
+    for t in ticks:
+        if t in switches:
+            steps.append("q" + str(switches[t]))
+        steps.append(t)
+        if t == 192:
+            steps.append("restore")
+    actual, _ = native(3, 7, 3, 0, steps, pixels=False)
+    for t, original, frame in zip(ticks, baseline, actual, strict=True):
+        if t in switches:
+            select(page, switches[t], 7)
+        values = page.evaluate("""t => {
+            const slider = document.querySelector("#tick")
+            slider.value = t
+            slider.dispatchEvent(new Event("input"))
+            return document.querySelector("canvas").dataset.frame
+        }""", t)
+        assert values and list(map(int, values.split())) == frame.facts, ("devices", t)
+        assert original.facts[0] == frame.facts[0] == t
+        assert original.facts[2:8] == frame.facts[2:8] == gameplay.setdefault(t, frame.facts[2:8]), ("replay", t)
+    print("Actor origin, lift height, docking count and status matched at all 352 boundaries.", flush=True)
+
+
 def interactions(page):
     page.screenshot(path=ROOT/"desktop-after.png", full_page=True)
     page.focus("#tick")
@@ -411,10 +454,15 @@ def interactions(page):
     assert page.input_value("#tick") == "350"
     page.tap("#next")
     page.click("#play")
-    page.wait_for_function("Number(document.querySelector('#tick').value)<351")
+    expect(page.locator("#tick")).not_to_have_value("351")
     page.evaluate("window.dispatchEvent(new Event('blur'))")
     assert page.get_attribute("#play", "aria-label") == "Play"
     page.tap('[data-tick="218"]')
+    page.click("canvas")
+    page.keyboard.press("ArrowRight")
+    assert page.input_value("#tick") == "219"
+    page.keyboard.press("ArrowLeft")
+    assert page.input_value("#tick") == "218"
     page.tap("#fog")
     assert not page.is_checked("#fog")
     page.tap("#fog")
@@ -461,6 +509,7 @@ def main():
         fog_and_sky(page, gameplay, originals)
         reflections(page, gameplay, originals)
         recovery(page, gameplay, originals)
+        full_recording(page, gameplay)
         browser.close()
     assert not issues, issues
 
