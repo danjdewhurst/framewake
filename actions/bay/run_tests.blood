@@ -150,12 +150,17 @@ test "the last signal freezes the tick and replay uses only recorded actions" {
         if i == 66 { p.button(.Key, 0, 82, false) }
         if i == 93 { p.button(.Key, 0, 81, true) }
         if i == 123 { p.button(.Key, 0, 79, false) }
-        if i == 39 || i == 92 || i == 138 { tap(mut p, .Key, 44) }
+        if i == 39 || i == 92 { tap(mut p, .Key, 44) }
+        if i == 138 { p.contact(.Pointer, 0, .Down, 305, 300) }
         assert p.advance(if i%3 == 0 { 16 } else { 17 })
     }
     assert p.state.won() && p.end() == 138
     let saved = p.save()
     assert verify(saved) == .Some(138)
+    // Signal won the game while the mouse was still down. Release it
+    // outside the play area, then reuse that mouse without changing focus.
+    p.contact(.Pointer, 0, .Up, -1, -1)
+    assert p.controls.consume().buttons.released == SIGNAL && p.save() == saved
     press(mut p, .Pointer, toolbar(1))
     assert p.watching && p.advance(0)
     for _ in 0..46 { assert p.advance(50) }

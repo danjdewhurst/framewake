@@ -357,10 +357,18 @@ class Browser:
 
     def capacity(self):
         self.open()
-        self.page.keyboard.press("ArrowLeft")
+        self.fingers("touchStart", (305, 300))
         # Four ticks per frame, then an extra frame past the limit.
         self.page.evaluate("for (let i = 0; i < 1801; i++) frame(67)")
         assert self.text("position") == "7200 ticks" and "Recording full" in self.text("help")
+        # Reuse the finger slot before a download or a focus change can clear it.
+        self.fingers("touchEnd")
+        self.click(180, 365, True)
+        self.page.evaluate("frame()")
+        assert self.text("position") == "0 / 7200 ticks"
+        self.click(180, 365, True)
+        self.page.evaluate("frame()")
+        assert self.text("position") == "7200 ticks"
         full = self.download("save", "full.fwrn")
         data = full.read_bytes()
         assert len(data) == 331299
