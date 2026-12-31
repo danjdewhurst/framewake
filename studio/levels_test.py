@@ -195,11 +195,24 @@ def boundary_keys(page):
     page.keyboard.up("ArrowRight")
     assert download(page) == original, "repeat changed the original"
     expect(page.locator("#lvUndo")).to_be_disabled()
+    page.click("#lvPlay")
+    page.keyboard.press("p")
+    expect(page.locator("#lvMode")).to_have_text("Paused")
+    frame.focus()
+    tick = page.locator("#lvTick").text_content()
+    page.keyboard.down("ArrowRight")
+    assert page.locator("#lvTick").text_content() != tick, "fresh key did not step"
+    page.click("#lvStop")
+    page.keyboard.down("ArrowRight")
+    page.keyboard.up("ArrowRight")
+    assert download(page) == original, "repeat from pause changed the original"
+    expect(page.locator("#lvUndo")).to_be_disabled()
     frame.press("ArrowRight")
     expect(page.locator("#lvX")).to_have_value("48")
     page.click("#lvUndo")
     assert download(page) == original
     page.reload()
+    expect(page.locator("#tick")).to_have_value("38")
 
 
 def draft_keys(page):
@@ -225,11 +238,15 @@ def draft_keys(page):
     page.click("#lvUndo")
     assert b'Heron' in download(page), "lost the name when placing the tree"
     page.reload()
+    expect(page.locator("#tick")).to_have_value("38")
 
 
 def renamed_projects(page):
     enter(page)
+    page.fill("#lvLabel", "Kestrel")
+    page.click("#lvUpdate")
     original = download(page)
+    assert b'Kestrel' in original
     for filename, payload in (("garden.json", original), ("garden.fwproject (1).json", b' ' * 530000 + original)):
         page.reload()
         expect(page.locator("#tick")).to_have_value("38")
@@ -237,6 +254,7 @@ def renamed_projects(page):
         expect(page.locator("#levelDesk")).to_be_visible(timeout=2500)
         assert download(page) == original
     page.reload()
+    expect(page.locator("#tick")).to_have_value("38")
 
 
 def snapped_draft(page, touch):
