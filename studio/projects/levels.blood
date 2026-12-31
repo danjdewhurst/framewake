@@ -38,6 +38,11 @@ pub fn level_query(handle: u64, kind: u32, scene: u32, mut out: [u8]) -> i32 {
         }
         3 => copy(levels.catalogue(),mut out)
         4 => copy(std.json.encode(e.pickups()),mut out)
+        5 => copy(e.inheritance(),mut out)
+        6 => {
+            let .Some(bytes) = e.save_take() else { return -1 }
+            copy(bytes.view_of(),mut out)
+        }
         _ => -1
     }
 }
@@ -79,6 +84,16 @@ pub fn level_preview(handle: u64, data: [u8], mut out: [u8]) -> i32 {
     copy(std.json.encode(e.preview(request)),mut out)
 }
 
+@export("project_level_effects")
+pub fn level_effects(handle: u64, data: [u8], mut out: [u8]) -> i32 {
+    if data.len() > 65536 { return -1 }
+    let text = std.text.from_utf8_slice(data) ?? return -1
+    let fields = std.json.decode<Vec<levels.Choice>>(text) ?? return -1
+    let .Some(e) = std.hot.try_box_take<levels.Editor>(handle) else { return -1 }
+    defer std.hot.box_put(handle,move e)
+    copy(std.json.encode(e.effects(fields)),mut out)
+}
+
 @export("project_level_prepare")
 pub fn level_prepare(handle: u64, present: bool, data: [u8], mut out: [u8]) -> i32 {
     if data.len() > levels.MAX_FILE { return -1 }
@@ -98,3 +113,22 @@ pub fn level_ack(handle: u64, data: [u8]) -> bool {
     defer std.hot.box_put(handle,move e)
     e.acknowledge(stamp)
 }
+
+// A take has no edit commands. Loading one cannot replace the open
+// project, and a stale editor handle cannot seek a replay.
+@export("project_take_open")
+pub fn take_open(data: [u8]) -> u64 {
+    let .Some(t) = levels.Take.open(data) else { return 0 }
+    std.hot.box_new(move t)
+}
+
+@export("project_take_frame")
+pub fn take_frame(handle: u64, tick: u32, mut pixels: [u32], mut out: [u8]) -> i32 {
+    let .Some(t) = std.hot.try_box_take<levels.Take>(handle) else { return -1 }
+    defer std.hot.box_put(handle,move t)
+    if !t.seek(tick.to_u64()) || !t.paint(mut pixels) { return -1 }
+    copy(t.report(),mut out)
+}
+
+@export("project_take_close")
+pub fn take_close(handle: u64) -> bool { std.hot.try_box_drop<levels.Take>(handle) }

@@ -1,6 +1,6 @@
 // Usage: node studio/levels_cost.mjs PATH_TO_PRIOR_FRAMEWAKE_HTML
 // Both versions run through the same host bridge. Exclude startup, comparison,
-// disk and browser presentation. The earlier Studio has no scene builder.
+// disk and browser presentation. Older builds can lack the scene builder.
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {cpus} from "node:os"
@@ -10,7 +10,10 @@ async function load(path) {
     const html = readFileSync(path,"utf8")
     const wasm = Buffer.from(html.match(/id="projectWasm">([A-Za-z0-9+/=]+)<\/script>/)[1],"base64")
     const engine = await createProjects(wasm)
-    return {page: Buffer.byteLength(html), module: wasm.length, engine, project: engine.open(1), samples: []}
+    const available = WebAssembly.Module.exports(new WebAssembly.Module(wasm))
+        .some(item => item.name === "project_level_open")
+    return {page: Buffer.byteLength(html), module: wasm.length, project: engine.open(1), samples: [],
+        level: available ? engine.levels.example() : null, times: []}
 }
 const before = await load(process.argv[2]), after = await load("target/framewake.html")
 console.log(process.version,cpus()[0].model)
@@ -52,10 +55,9 @@ for (let i = 0; i < 15; ++i) {
 timing("Mote · 125 seeks, reports and paints before",before.samples)
 timing("Mote · 125 seeks, reports and paints after",after.samples)
 assert(before.project.close() && after.project.close())
-const level = after.engine.levels.example(), samples = []
-const output = Buffer.alloc(level.catalogue.width*level.catalogue.height*4)
+const output = Buffer.alloc(after.level.catalogue.width*after.level.catalogue.height*4)
 const frames = []
-for (let pass = 0; pass < 12; ++pass) {
+function measurePlay(level, reference = false) {
     level.send("Play")
     let elapsed = 0n
     for (let i = 1; i <= 193; ++i) {
@@ -65,7 +67,7 @@ for (let pass = 0; pass < 12; ++pass) {
         const {status} = level.advance(nanos,held)
         level.paint(output)
         elapsed += process.hrtime.bigint()-start
-        if (pass === 0) frames.push({status, pixels: Buffer.from(output)})
+        if (reference) frames.push({status, pixels: Buffer.from(output)})
         else {
             assert.deepEqual(status,frames[i-1].status)
             assert(output.equals(frames[i-1].pixels),"Frame mismatch at " + i)
@@ -73,7 +75,17 @@ for (let pass = 0; pass < 12; ++pass) {
     }
     assert.equal(level.state.status.mode,"Won")
     level.send("Stop")
-    if (pass >= 3) samples.push(Number(elapsed)/1e6)
+    return Number(elapsed)/1e6
 }
-timing("Glow garden · 193 ticks, observations and paints",samples)
-assert(level.close())
+const versions = before.level ? [before, after] : [after]
+measurePlay(versions[0].level, true)
+for (let pass = 0; pass < 15; ++pass) {
+    for (const version of pass%2 ? versions : versions.toReversed()) {
+        const elapsed = measurePlay(version.level)
+        if (pass >= 4) version.times.push(elapsed)
+    }
+}
+for (const version of versions) {
+    timing("Glow garden · 193 ticks, observations and paints " + (version === after ? "after" : "before"), version.times)
+    assert(version.level.close())
+}

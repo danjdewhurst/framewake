@@ -8,7 +8,9 @@ pub const MAX_ENTITIES: u64 = 128
 pub const FORMAT: u32 = 2
 
 @derive(Copy, Eq, std.Json, Show)
-pub enum Kind { Player, Wall, Crystal, Gate, Thorns, Tree, Group }
+pub enum Kind { Player, Wall, Crystal, Gate, Thorns, Tree, Group, SealedGate }
+
+fn Kind.base(k: Kind) -> Kind { if k == .SealedGate { .Gate } else { k } }
 
 @derive(Copy, Eq, std.Json)
 pub struct Rect { pub x: i32, pub y: i32, pub width: i32, pub height: i32 }
@@ -34,6 +36,22 @@ pub struct Project {
     pub next_id: u32
     pub start: u32
     pub scenes: Vec<Scene>
+    pub library: Library = Library {}
+}
+
+// Ordinary levels keep their version 2 wire format, including after a
+// round trip through the template-aware editor.
+@derive(std.Json)
+priv struct Plain {
+    framewake_project: u32, name: str, next_id: u32, start: u32, scenes: Vec<Scene>
+}
+
+fn Scene.format(s: Scene) -> u32 {
+    if (s.entities.any { e => e.kind == .SealedGate }) { 3 } else { FORMAT }
+}
+
+fn Project.format(p: Project) -> u32 {
+    if !p.library.empty() || (p.scenes.any { s => s.format() != FORMAT }) { 3 } else { FORMAT }
 }
 
 @derive(std.Json)
@@ -58,8 +76,8 @@ pub fn valid_name(name: str) -> bool {
 }
 
 pub fn Kind.size(k: Kind) -> Rect {
-    let w = match k { .Wall => 64, .Thorns => 32, .Gate | .Tree => 24, .Group => 0, _ => 16 }
-    let h = match k { .Gate | .Tree => 32, .Group => 0, _ => 16 }
+    let w = match k { .Wall => 64, .Thorns => 32, .Gate | .SealedGate | .Tree => 24, .Group => 0, _ => 16 }
+    let h = match k { .Gate | .SealedGate | .Tree => 32, .Group => 0, _ => 16 }
     Rect { x: 0, y: 0, width: w, height: h }
 }
 
@@ -88,12 +106,12 @@ pub fn Scene.index(s: Scene, id: u32) -> Option<u64> {
 // The file is in paint order, with a group's descendants contiguous. Only
 // an open ancestor can be a parent. This also rejects cycles, child-before-
 // parent, cross-scene references and pointers to ordinary objects.
-fn Scene.valid(s: Scene, mut used: Set<u32>, limit: u32) -> bool {
+fn Scene.valid(s: Scene, mut used: Set<u32>, limit: u32, structure_only: bool = false) -> bool {
     if !valid_name(s.name) || s.id == 0 || s.id >= limit || !used.insert(s.id) ||
        s.entities.len() > MAX_ENTITIES { return false }
     let path: Vec<u32> = [0]
     for e in s.entities {
-        if !e.valid() || e.id == 0 || e.id >= limit || !used.insert(e.id) { return false }
+        if (!structure_only && !e.valid()) || e.id == 0 || e.id >= limit || !used.insert(e.id) { return false }
         while !path.is_empty() && path[path.len()-1] != e.parent { path.truncate(path.len()-1) }
         if path.is_empty() { return false }
         if e.kind == .Group {
@@ -104,11 +122,11 @@ fn Scene.valid(s: Scene, mut used: Set<u32>, limit: u32) -> bool {
     true
 }
 
-pub fn Project.valid(p: Project) -> bool {
-    if p.framewake_project != FORMAT || !valid_name(p.name) || p.scenes.len() > MAX_SCENES ||
+fn Project.valid_scenes(p: Project, structure_only: bool = false) -> bool {
+    if p.framewake_project != p.format() || !valid_name(p.name) || p.scenes.len() > MAX_SCENES ||
        p.index(p.start) is .None { return false }
     let used = Set.new<u32>()
-    for scene in p.scenes { if !scene.valid(mut used, p.next_id) { return false } }
+    for scene in p.scenes { if !scene.valid(mut used, p.next_id, structure_only) { return false } }
     true
 }
 
@@ -142,22 +160,41 @@ fn pretty(data: str) -> Option<str> {
     .Some(move text)
 }
 
+pub fn Project.valid(p: Project) -> bool {
+    if !p.valid_scenes() || !p.links_valid(true) { return false }
+    // Dense links can push the indented representation over the transfer
+    // limit. Allow the compact form and reserve digits for next_id on undo.
+    p.framewake_project == FORMAT || p.document().len()+11-"${p.next_id}".len() <= MAX_FILE
+}
+
+fn Project.document(p: Project) -> str {
+    if p.framewake_project == FORMAT {
+        return std.json.encode(Plain { framewake_project: FORMAT, name: p.name.clone(),
+            next_id: p.next_id, start: p.start, scenes: p.scenes.clone() })
+    }
+    std.json.encode(p)
+}
+
 pub fn Project.encode(p: Project) -> Option<str> {
     if !p.valid() { return .None }
-    pretty(std.json.encode(p))
+    let compact = p.document()
+    if pretty(compact) is .Some(text) { return .Some(text) }
+    if compact.len() >= MAX_FILE { return .None }
+    compact.push("\n")
+    .Some(move compact)
 }
 
 pub fn Scene.encode(s: Scene) -> Option<str> {
     let used = Set.new<u32>()
     if !s.valid(mut used, std.u32.MAX) { return .None }
-    pretty(std.json.encode(SceneFile { framewake_scene: FORMAT, scene: s.clone() }))
+    pretty(std.json.encode(SceneFile { framewake_scene: s.format(), scene: s.clone() }))
 }
 
 pub fn Scene.decode(text: str) -> Option<Scene> {
     let count = members(text)?
     let .Ok(file) = try std.json.decode<SceneFile>(text) else { return .None }
     let used = Set.new<u32>()
-    if file.framewake_scene != FORMAT || !file.scene.valid(mut used, std.u32.MAX) ||
+    if file.framewake_scene != file.scene.format() || !file.scene.valid(mut used, std.u32.MAX) ||
         members(std.json.encode(file))? != count { return .None }
     .Some(move file.scene)
 }
@@ -190,11 +227,17 @@ priv fn migrate(text: str, count: u64) -> Option<Project> {
 pub fn Project.decode(text: str) -> Option<Project> {
     let count = members(text)?
     let version = std.json.Cursor.new(text).field("framewake_project") ?? return .None
-    let p = if (version.as_u64() ?? 0) == 1 { migrate(text, count)? } else {
+    let n = version.as_u64() ?? return .None
+    let p = if n == 1 { migrate(text, count)? } else if n == 2 {
+        let .Ok(doc) = try std.json.decode<Plain>(text) else { return .None }
+        if members(std.json.encode(doc))? != count { return .None }
+        Project { framewake_project: FORMAT, name: move doc.name, next_id: doc.next_id,
+                  start: doc.start, scenes: move doc.scenes }
+    } else if n == 3 {
         let .Ok(doc) = try std.json.decode<Project>(text) else { return .None }
         if members(std.json.encode(doc))? != count { return .None }
         move doc
-    }
+    } else { return .None }
     if !p.valid() { return .None }
     .Some(move p)
 }

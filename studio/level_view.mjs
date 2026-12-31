@@ -14,6 +14,8 @@ function setupLevels(player, beginOpen, projectsEngine) {
     const scene = () => state().files.find(f => f.id === state().active)
     const input = levelInput({get: () => editor, selected, send, edit, flush, render, warn, save, close, frameUpdate,
         blocked: () => saving})
+    const templates = levelTemplates({get: () => editor, selected, send, edit, flush, ask, beginOpen, tell, pending: () => draft})
+    const takes = levelTakes({get: () => editor, engine: () => engine, beginOpen, warn, tell})
     function tell(text, error = false) {
         const box = el("lvNotice")
         clearTimeout(timer)
@@ -148,6 +150,7 @@ function setupLevels(player, beginOpen, projectsEngine) {
                 row.append(fold)
             }
             if (n.taken) button.append(make("small", "Taken"))
+            if (n.locked) button.append(make("small", "Locked"))
             button.onclick = () => {
                 input.pause()
                 if (flush()) send({Select: {id: n.id}})
@@ -182,7 +185,7 @@ function setupLevels(player, beginOpen, projectsEngine) {
         const group = n.kind === "Group"
         el("lvIcon").hidden = group
         if (!group) el("lvIcon").getContext("2d").putImageData(icons.get(n.kind), 0, 0)
-        el("lvKind").textContent = n.kind
+        el("lvKind").textContent = n.locked ? "Locked gate" : n.kind
         el("lvLive").textContent = author ? "" : n.taken ? "Collected" : "Live"
         el("lvLabel").value = n.name
         el("lvLabel").readOnly = !author
@@ -228,19 +231,49 @@ function setupLevels(player, beginOpen, projectsEngine) {
     form.oninput = () => { pending(true); beginOpen() }
     form.onsubmit = event => { event.preventDefault(); flush() }
     form.onreset = event => { event.preventDefault(); inspect() }
+    function checkedFields() {
+        const rows = el("lvChoices").children
+        return state().changes.filter((_,i) => rows[i].firstChild.checked).map(c => c.key)
+    }
     function keep() {
         const {changes, status} = state()
         const choices = el("lvChoices")
         choices.replaceChildren()
         el("lvKeep").hidden = editing()
         el("lvApply").disabled = true
-        el("lvKeepHint").textContent = status.mode === "Playing" ? "Pause to compare positions and sizes." :
-            changes.length ? "Only checked fields will enter the project. All other live changes will be discarded." :
-            "No transform changes yet. Move or resize an object while paused."
+        const hint = el("lvKeepHint")
+        const instruction = state().linked ? "Check fields to preview changes to linked copies." :
+            "Only checked fields will enter the project. All other live changes will be discarded."
+        hint.textContent = status.mode === "Playing" ? "Pause to compare positions and sizes." :
+            changes.length ? instruction : "No transform changes yet. Move or resize an object while paused."
+        function preview() {
+            const fields = checkedFields()
+            el("lvApply").disabled = !fields.length
+            if (!state().linked) return
+            hint.textContent = instruction
+            if (!fields.length) return
+            el("lvApply").disabled = true
+            try {
+                const effects = editor.effects(fields)
+                if (!effects) {
+                    hint.textContent = "Cannot keep this combination. Check bounds and player starts in linked scenes."
+                    return
+                }
+                const {changes: extra, pins} = effects
+                hint.textContent = extra.length ? "Other fields that will change in linked copies · " +
+                    extra.map(item => label(state().files.find(f => f.id === item.scene), state().files) +
+                        " × " + item.fields).join(", ") : "No other fields will change."
+                if (pins.length) {
+                    hint.textContent += " New local fields · " +
+                        pins.map(pin => "#" + pin.id + " " + pin.key).join(", ") + "."
+                }
+                el("lvApply").disabled = false
+            } catch (error) { warn(error) }
+        }
         for (const change of changes) {
             const row = make("label"), check = make("input")
             check.type = "checkbox"
-            check.onchange = () => { el("lvApply").disabled = !choices.querySelector(":checked") }
+            check.onchange = preview
             row.append(check, make("span", label(node(change.key.id), state().nodes) + " · " + change.key.field),
                 make("b", change.before + " → " + change.after))
             choices.append(row)
@@ -248,7 +281,7 @@ function setupLevels(player, beginOpen, projectsEngine) {
     }
     on("lvApply", () => {
         if (draft) { tell("Try the transform first, then choose the fields to keep.", true); return }
-        const fields = state().changes.filter((_,i) => el("lvChoices").children[i].firstChild.checked).map(c => c.key)
+        const fields = checkedFields()
         if (send({Apply: {fields}})) tell("Selected fields applied. Undo restores the project.")
     })
     function frameUpdate(previous) {
@@ -304,6 +337,8 @@ function setupLevels(player, beginOpen, projectsEngine) {
         files()
         tree()
         inspect()
+        templates.render()
+        takes.render()
         keep()
         frameUpdate()
         input.show()
@@ -341,6 +376,9 @@ function setupLevels(player, beginOpen, projectsEngine) {
         input.cancel()
         el("lvNotice").hidden = true
         el("lvFileActions").open = false
+        el("lvTemplates").open = false
+        el("lvFrom").replaceChildren()
+        el("lvInto").replaceChildren()
         render()
         old?.close()
         desk.scrollTop = 0
@@ -357,15 +395,16 @@ function setupLevels(player, beginOpen, projectsEngine) {
             if (candidate !== editor) candidate.close()
         }
     }
-    async function show(data) {
+    async function show(data, playtest = false) {
         if (player.live) return
         const current = beginOpen()
         player.pause()
         try {
             engine = (await projectsEngine()).levels
             if (!current() || player.live || document.querySelector("dialog[open]")) return
-            const candidate = data ? engine.open(data) : null
             player.pause()
+            if (playtest) return takes.open(data)
+            const candidate = data ? engine.open(data) : null
             previousTitle = document.title
             desk.showModal()
             if (!editor) install(candidate || engine.example())

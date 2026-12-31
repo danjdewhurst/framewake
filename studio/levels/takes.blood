@@ -1,0 +1,115 @@
+namespace levels
+
+// Keep the tick path bounded. Build the evidence outside play on request.
+// The snapshot is a self-contained resolved scene, not a template lookup.
+pub const TAKE_TICKS: u64 = 3600
+priv const LIMITS: recording.Limits = recording.Limits {
+    ticks: TAKE_TICKS, data: 131072 + TAKE_TICKS, facts: 1, fields: 5*(TAKE_TICKS+1)
+}
+
+priv fn recorded_scene(scene: Scene, controls: [u8], live: [PlaySample], mut game: Play) -> Option<Vec<u8>> {
+    if live.len() != 0 && live.len() != controls.len() { return .None }
+    let file = scene.encode()?
+    let version = inspection.Version {
+        game: 6, build: 1, schema: 3, content: std.num.max(1u32,std.hash.crc32(file))
+    }
+    // Each file owns one root. Reloading in another editor must not assign
+    // the same authored player a different identity at tick zero.
+    let header = recording.Header { version, run: 1, interval: (TAKE_TICKS+1).to_u32() }
+    let player = inspection.Entity { birth_run: header.run, serial: game.status.player.to_u64() }
+    let facts = [recording.Fact.Created(player)]
+    let result: Option<recording.Run> = .None
+    for i in 0u64..controls.len()+1 {
+        if i != 0 {
+            if game.status.mode == .Won || controls[i-1] > 15 { return .None }
+            game.step(controls[i-1])
+            if live.len() != 0 && game.status.sample(controls[i-1]) != live[i-1] { return .None }
+        }
+        let s = game.status
+        let rows = [
+            inspection.Row { entity: player, field: 1, value: .I32(s.position.x) },
+            inspection.Row { entity: player, field: 2, value: .I32(s.position.y) },
+            inspection.Row { entity: player, field: 3, value: .U32(s.collected) },
+            inspection.Row { entity: player, field: 4, value: .U32(s.falls) },
+            inspection.Row { entity: player, field: 5, value: .Bool(s.mode == .Won) }
+        ]
+        let from = if i == 0 { 0u64 } else { 1u64 }
+        let bytes: [u8] = if i == 0 { file } else { b"" }
+        let event = recording.Observation {
+            coverage: recording.Coverage { fields: true, events: false }
+            snapshot: bytes, fields: rows[..], facts: facts[from..]
+        }
+        if i == 0 { result = recording.Run.start(header,[],LIMITS,event) }
+        else {
+            let .Some(tape) = move result else { return .None }
+            if !tape.record(i-1,controls[i-1..i],event) { return .None }
+            result = .Some(move tape)
+        }
+    }
+    .Some(result?.encode())
+}
+
+pub fn Editor.can_save_take(s: Editor) -> bool {
+    s.live.recordable && (s.status().mode == .Won || s.status().mode == .Paused)
+}
+
+pub fn Editor.save_take(s: Editor) -> Option<Vec<u8>> {
+    if !s.can_save_take() { return .None }
+    let origin = s.draft.project.scenes[s.draft.active]
+    let game = Play.start(origin)?
+    let controls = Vec.with_capacity<u8>(s.live.history.len())
+    for sample in s.live.history { controls.push(sample.input) }
+    let bytes = recorded_scene(origin,controls.view_of(),s.live.history.view_of(),mut game)?
+    if s.live.status.mode == .Paused { game.status.mode = .Paused }
+    if game.status != s.status() || game.taken != s.live.taken || bytes.len() > MAX_FILE { return .None }
+    .Some(move bytes)
+}
+
+pub struct Take {
+    priv source: Scene
+    priv controls: Vec<u8>
+    priv revision: u32
+    priv game: Play
+}
+
+pub fn Take.open(bytes: [u8]) -> Option<Take> {
+    if bytes.len() > MAX_FILE { return .None }
+    let tape = recording.Run.decode(bytes,LIMITS)?
+    let file = tape.at(0)?.observed.snapshot.to_str() ?? return .None
+    let scene = Scene.decode(file)?
+    let controls: Vec<u8> = Vec.with_capacity(tape.end())
+    for i in 1u64..tape.end()+1 {
+        let input = tape.at(i)?.inputs
+        if input.len() != 1 { return .None }
+        controls.push(input[0])
+    }
+    // Reproduce the whole file, including the content revision and every
+    // observation. Reject incompatible input before presenting any frame.
+    let game = Play.start(scene)?
+    let expected = recorded_scene(scene,controls.view_of(),[],mut game)?
+    if bytes != expected.view_of() { return .None }
+    .Some(Take { source: move scene, controls: move controls,
+                 revision: tape.header().version.content, game: move game })
+}
+
+pub fn Take.end(t: Take) -> u64 { t.controls.len() }
+pub fn Take.status(t: Take) -> Status { t.game.status }
+
+pub fn Take.seek(mut t: Take, at: u64) -> bool {
+    if at > t.end() { return false }
+    if at < t.game.status.tick {
+        t.game = Play.start(t.source) ?? return false
+    }
+    while t.game.status.tick < at { t.game.step(t.controls[t.game.status.tick]) }
+    true
+}
+
+@derive(std.Json)
+priv struct Playback { name: str, revision: u32, end: u64, status: Status }
+
+pub fn Take.report(t: Take) -> str {
+    std.json.encode(Playback { name: t.source.name.clone(), revision: t.revision,
+                              end: t.end(), status: t.status() })
+}
+
+pub fn Take.paint(t: Take, mut pixels: [u32]) -> bool { paint_scene(t.game.scene,t.game,mut pixels) }

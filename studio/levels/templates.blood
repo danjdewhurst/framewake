@@ -1,0 +1,254 @@
+namespace levels
+
+// Each placement keeps a concrete, independently playable subtree. An
+// override stays explicit even when the source later reaches the same value.
+@derive(Copy, Eq, std.Json, Show)
+pub enum Property { Name, X, Y, Width, Height, Locked }
+
+@derive(Copy, Eq, std.Json)
+pub enum Transfer { Pin, Apply, Revert }
+
+@derive(Eq, std.Json)
+pub struct Binding { pub source: u32, pub id: u32, pub overrides: Vec<Property> = [] }
+
+@derive(Eq, std.Json)
+pub struct Instance { pub members: Vec<Binding> }
+
+@derive(Eq, std.Json)
+pub struct Library {
+    pub templates: Vec<u32> = []
+    pub instances: Vec<Instance> = []
+}
+
+fn Library.empty(b: Library) -> bool { b.templates.is_empty() && b.instances.is_empty() }
+
+@derive(Copy)
+struct Address { file: u64, row: u64 }
+
+fn Project.addresses(p: Project) -> Map<u32,Address> {
+    let result = Map.new<u32,Address>()
+    for file in 0u64..p.scenes.len() {
+        for row in 0u64..p.scenes[file].entities.len() {
+            result.insert(p.scenes[file].entities[row].id, Address { file, row })
+        }
+    }
+    move result
+}
+
+fn Project.object(p: Project, a: Address) -> view Entity { p.scenes[a.file].entities[a.row] }
+
+fn Library.binding(b: Library, id: u32) -> Option<Address> {
+    for file in 0u64..b.instances.len() {
+        let list = b.instances[file].members
+        for row in 0u64..list.len() {
+            if list[row].id == id { return .Some(Address { file, row }) }
+        }
+    }
+    .None
+}
+
+const PROPERTIES: [Property;6] = [.Name, .X, .Y, .Width, .Height, .Locked]
+
+fn Property.supported(key: Property, k: Kind) -> bool {
+    match key {
+        .Name => true
+        .X | .Y => k != .Group
+        .Width | .Height => k.sizable()
+        .Locked => k.base() == .Gate
+    }
+}
+
+priv fn Property.same(key: Property, a: Entity, b: Entity) -> bool {
+    match key {
+        .Name => a.name == b.name
+        .X => a.rect.x == b.rect.x
+        .Y => a.rect.y == b.rect.y
+        .Width => a.rect.width == b.rect.width
+        .Height => a.rect.height == b.rect.height
+        .Locked => a.kind == b.kind
+    }
+}
+
+priv fn Entity.assign(mut a: Entity, b: Entity, key: Property) {
+    match key {
+        .Name => a.name = b.name.clone()
+        .X => a.rect.x = b.rect.x
+        .Y => a.rect.y = b.rect.y
+        .Width => a.rect.width = b.rect.width
+        .Height => a.rect.height = b.rect.height
+        .Locked => a.kind = b.kind
+    }
+}
+
+fn Binding.local(b: Binding, key: Property) -> bool { b.overrides.any { k => k == key } }
+
+priv fn Binding.matches(b: Binding, source: Entity, copy: Entity, values: bool) -> bool {
+    if source.id != b.source || copy.id != b.id || source.kind.base() != copy.kind.base() ||
+        b.overrides.len() > PROPERTIES.len() { return false }
+    let known = 0u64
+    for key in PROPERTIES {
+        if b.local(key) {
+            if !key.supported(copy.kind) { return false }
+            known += 1
+        } else if values && !key.same(source,copy) { return false }
+    }
+    known == b.overrides.len()
+}
+
+// Check both trees against the complete mapping. Source ids must precede
+// the whole placement and copy ids must increase in creation order. This
+// gives a dependency order independent of scene names and paint order.
+fn Project.links_valid(p: Project, values: bool) -> bool {
+    let b = p.library
+    if b.empty() { return true }
+    let positions = p.addresses()
+    let roots = Set.new<u32>()
+    for id in b.templates {
+        if positions.lookup(id) is .None || !roots.insert(id) { return false }
+    }
+    let last = 0u32
+    for instance in b.instances {
+        let list = instance.members
+        if list.is_empty() || list.len() > MAX_ENTITIES { return false }
+        let first = list[0]
+        let a = positions.lookup(first.source) ?? return false
+        let z = positions.lookup(first.id) ?? return false
+        let source = p.scenes[a.file]
+        let copy = p.scenes[z.file]
+        if !roots.contains(first.source) || source.end(a.row) != a.row+list.len() ||
+           copy.end(z.row) != z.row+list.len() { return false }
+        let parents = Map.new<u32,u32>()
+        for i in 0u64..list.len() {
+            let part = list[i]
+            let original = source.entities[a.row+i]
+            let placed = copy.entities[z.row+i]
+            if part.source >= first.id || part.id <= last || roots.contains(part.id) ||
+               !part.matches(original,placed,values) { return false }
+            if i != 0 && parents.lookup(original.parent) != .Some(placed.parent) { return false }
+            parents.insert(part.source,part.id)
+            last = part.id
+        }
+    }
+    true
+}
+
+fn Draft.publish(mut d: Draft, id: u32, enabled: bool) -> bool {
+    if d.project.scenes[d.active].index(id) is .None { return false }
+    let names = d.project.library.templates
+    for i in 0u64..names.len() {
+        if names[i] == id {
+            if enabled { return false }
+            let _ = d.project.library.templates.remove(i) ?? return false
+            return true
+        }
+    }
+    if !enabled { return false }
+    d.project.library.templates.push(id)
+    true
+}
+
+fn Draft.instantiate(mut d: Draft, source: u32, parent: u32) -> bool {
+    if (!d.project.library.templates.any { id => id == source }) { return false }
+    let start = d.project.addresses().lookup(source) ?? return false
+    let scene = d.project.scenes[start.file]
+    let after = scene.end(start.row)
+    let dest = d.project.scenes[d.active].destination(parent) ?? return false
+    if d.project.scenes[d.active].entities.len()+after-start.row > MAX_ENTITIES { return false }
+    let branch = scene.entities.slice(start.row,after)
+    let original = branch[0].parent
+    let members: Vec<Binding> = []
+    for e in branch { members.push(Binding { source: e.id, id: 0 }) }
+    if !remap(mut branch,mut d.project.next_id,original) { return false }
+    branch[0].parent = parent
+    d.selected = branch[0].id
+    for i in 0u64..branch.len() {
+        members[i].id = branch[i].id
+        d.project.scenes[d.active].entities.insert(dest+i,branch[i].clone()) ?? return false
+    }
+    d.project.library.instances.push(Instance { members: move members })
+    true
+}
+
+fn Draft.detach(mut d: Draft, id: u32) -> bool {
+    if d.project.scenes[d.active].index(id) is .None { return false }
+    let a = d.project.library.binding(id) ?? return false
+    let _ = d.project.library.instances.remove(a.file) ?? return false
+    d.selected = id
+    true
+}
+
+fn Draft.transfer(mut d: Draft, id: u32, fields: [Property], how: Transfer) -> bool {
+    let addr = d.project.library.binding(id) ?? return false
+    let positions = d.project.addresses()
+    let dest = positions.lookup(id) ?? return false
+    if fields.is_empty() || fields.len() > PROPERTIES.len() || dest.file != d.active { return false }
+    let link = d.project.library.instances[addr.file].members[addr.row].clone()
+    let source = positions.lookup(link.source) ?? return false
+    let copy = d.project.object(dest).to_owned()
+    for key in fields {
+        if !key.supported(copy.kind) || link.local(key) == (how == .Pin) { return false }
+        if how == .Pin { link.overrides.push(key) }
+        else {
+            if how == .Apply { d.project.scenes[source.file].entities[source.row].assign(copy,key) }
+            for j in 0u64..link.overrides.len() {
+                if link.overrides[j] == key { let _ = link.overrides.remove(j) ?? return false; break }
+            }
+        }
+    }
+    d.project.library.instances[addr.file].members[addr.row] = move link
+    d.selected = id
+    true
+}
+
+// Deleting a whole placed branch also deletes its links. A missing
+// source, a partial deletion or a structure change is still an error.
+priv fn Project.prune(mut p: Project, positions: Map<u32,Address>) -> bool {
+    let i = p.library.instances.len()
+    while i != 0 {
+        i -= 1
+        let list = p.library.instances[i].members
+        if (!list.any { b => positions.lookup(b.id) is .Some }) {
+            let _ = p.library.instances.remove(i) ?? return false
+        }
+    }
+    i = p.library.templates.len()
+    while i != 0 {
+        i -= 1
+        if positions.lookup(p.library.templates[i]) is .None {
+            let _ = p.library.templates.remove(i) ?? return false
+        }
+    }
+    true
+}
+
+// Only edits to a concrete value create local overrides. Do this before
+// resolving a single inherited field, including for group and live edits.
+fn Project.resolve(mut p: Project, old: Project) -> bool {
+    if p.library.empty() { p.framewake_project = p.format(); return true }
+    let positions = p.addresses()
+    if !p.prune(positions) { return false }
+    p.framewake_project = p.format()
+    // Subtree walks need bounded depth and unique IDs. A placement's
+    // position can still refer to an inherited size from the previous edit.
+    if !p.valid_scenes(true) || !p.links_valid(false) { return false }
+    let previous = old.addresses()
+    for i in 0u64..p.library.instances.len() {
+        for j in 0u64..p.library.instances[i].members.len() {
+            let link = p.library.instances[i].members[j].clone()
+            let dest = positions.lookup(link.id) ?? return false
+            let origin = positions.lookup(link.source) ?? return false
+            let source = p.object(origin).to_owned()
+            let placed = p.object(dest).to_owned()
+            for key in PROPERTIES {
+                if link.local(key) { continue }
+                if previous.lookup(link.id) is .Some(before) && !key.same(placed,old.object(before)) {
+                    link.overrides.push(key)
+                } else if !key.same(source,placed) {
+                    p.scenes[dest.file].entities[dest.row].assign(source,key)
+                }
+            }
+            p.library.instances[i].members[j] = move link
+        }
+    }
+    true
+}

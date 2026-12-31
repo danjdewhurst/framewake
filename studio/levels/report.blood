@@ -6,14 +6,14 @@ priv struct File { id: u32, name: str, count: u64 }
 @derive(std.Json)
 priv struct Node {
     id: u32, parent: u32, name: str, kind: Kind, depth: u64
-    rect: Option<Rect>, sizable: bool, up: bool, down: bool, taken: bool
+    rect: Option<Rect>, sizable: bool, up: bool, down: bool, taken: bool, locked: bool
 }
 
 @derive(std.Json)
 priv struct View {
-    at: inspection.Stamp, name: str, start: u32, active: u32, files: Vec<File>
+    at: inspection.Stamp, name: str, start: u32, active: u32, files: Vec<File>, linked: bool
     nodes: Vec<Node>, selected: u32, grid: i32, dirty: bool, stored: bool
-    parents: Vec<u32>, undo: bool, redo: bool, status: Status, changes: Vec<Difference>
+    parents: Vec<u32>, undo: bool, redo: bool, status: Status, changes: Vec<Difference>, can_save_take: bool
 }
 
 @derive(Copy, std.Json)
@@ -103,7 +103,7 @@ pub fn Editor.report(s: Editor) -> str {
             depth += 1
         }
         nodes.push(Node {
-            id: e.id, parent: e.parent, name: e.name.clone(), kind: e.kind, depth
+            id: e.id, parent: e.parent, name: e.name.clone(), kind: e.kind.base(), depth, locked: e.kind == .SealedGate
             rect: scene.bounds(i), sizable: e.kind.sizable(), up: scene.sibling(i,false) is .Some
             down: scene.sibling(i,true) is .Some, taken: s.taken(i)
         })
@@ -121,7 +121,8 @@ pub fn Editor.report(s: Editor) -> str {
         parents: move parents,
         at: s.stamp(), name: s.project().name.clone(), start: s.project().start, active: scene.id
         files: move files, nodes: move nodes, selected: s.selected(), grid: s.grid
+        linked: !s.project().library.instances.is_empty()
         dirty: s.dirty(), stored: s.stored(), undo: s.editing() && !s.past.is_empty()
-        redo: s.editing() && !s.future.is_empty(), status: s.status(), changes: s.changes()
+        redo: s.editing() && !s.future.is_empty(), status: s.status(), changes: s.changes(), can_save_take: s.can_save_take()
     })
 }

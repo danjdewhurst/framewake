@@ -33,6 +33,7 @@
                     <button id="lvImport">Import a scene</button>
                     <button id="lvDeleteScene">Delete scene</button>
                 </details>
+                <button id="lvOpenTake" class="flat"><svg><use href="#playIcon"/></svg>Open playtest</button>
             </section>
             <section class="lvPanel" id="lvTree" tabindex="-1" aria-labelledby="lvTreeTitle">
                 <div class="bar lvHeading">
@@ -101,6 +102,10 @@
                 </div>
                 <p>Move with the arrow keys or WASD. Collect the crystals and reach a gate. Thorns return you to the start.</p>
                 <p>Pause to try a transform. Stop discards the live copy.</p>
+                <div class="bar" id="lvArchive">
+                    <button id="lvSaveTake"><svg><use href="#export"/></svg>Save playtest</button>
+                    <span id="lvTakeNote"></span>
+                </div>
             </section>
         </div>
         <div id="lvRight">
@@ -114,6 +119,7 @@
                     <div class="bar lvSubject"><canvas width="48" height="48" aria-hidden="true" id="lvIcon"></canvas><strong id="lvKind"></strong><span id="lvLive"></span></div>
                     <label class="lvField">Name<input type="text" id="lvLabel" required maxlength="40" autocomplete="off"></label>
                     <label class="lvField" id="lvParentField">Group<select id="lvParent"></select></label>
+                    <button type="button" id="lvLock" aria-pressed="false" hidden>Lock gate</button>
                     <fieldset id="lvTransform">
                         <legend>Transform <small>px</small></legend>
                         <div class="lvCoords">
@@ -137,6 +143,31 @@
                     </div>
                 </div>
             </section>
+            <details class="lvPanel" id="lvTemplates">
+                <summary>Templates <span id="lvLinkState"></span></summary>
+                <div id="lvLibrary">
+                    <p id="lvPublishNote"></p>
+                    <button id="lvPublish">Use as template</button>
+                    <div id="lvPlacement">
+                        <label for="lvFrom">Place a template</label>
+                        <select id="lvFrom"></select>
+                        <label for="lvInto">Inside</label>
+                        <select id="lvInto"></select>
+                        <button id="lvMakeCopy"><svg><use href="#plus"/></svg>Place linked copy</button>
+                    </div>
+                    <div id="lvLinked">
+                        <button class="flat" id="lvGoTo"></button>
+                        <div id="lvFields"></div>
+                        <p id="lvImpact" aria-live="polite"></p>
+                        <div class="bar" id="lvTransfer">
+                            <button id="lvPin">Keep local</button>
+                            <button id="lvPush">Apply to source</button>
+                            <button id="lvRevert">Revert</button>
+                        </div>
+                        <button class="flat" id="lvDetach">Detach placement</button>
+                    </div>
+                </div>
+            </details>
             <section class="lvPanel" id="lvKeep" tabindex="-1" aria-labelledby="lvKeepTitle" hidden>
                 <div class="bar lvHeading"><h2 id="lvKeepTitle"><svg><use href="#branch"/></svg>Live changes</h2></div>
                 <p id="lvKeepHint"></p>
@@ -154,6 +185,22 @@
     </div>
     <div id="lvNotice" role="status" hidden></div>
     <input type="file" id="lvFile" accept=".json,application/json" hidden>
+    <input type="file" id="lvTakeFile" accept=".fwrn,application/octet-stream" hidden>
+</dialog>
+<dialog id="lvReplay" aria-labelledby="lvReplayTitle">
+    <div class="bar lvHeading">
+        <h2 id="lvReplayTitle">Recorded playtest</h2>
+        <button id="lvReplayClose" class="icon flat" aria-label="Close"><svg><use href="#cross"/></svg></button>
+    </div>
+    <div id="lvOriginal"></div>
+    <canvas id="lvReplayFrame" aria-label="Recorded scene"></canvas>
+    <div class="bar" id="lvTrace"><strong id="lvReplayTick"></strong><span id="lvReplayScore"></span></div>
+    <input type="range" id="lvSeek" min="0" step="1" aria-label="Recorded tick">
+    <div class="bar" id="lvReplayButtons">
+        <button id="lvReplayPlay" class="mintButton">Play</button>
+        <button id="lvReplayBack">Previous tick</button>
+        <button id="lvReplayNext">Next tick</button>
+    </div>
 </dialog>
 <dialog id="lvPrompt" aria-labelledby="lvPromptTitle">
     <form id="lvPromptForm">

@@ -1,0 +1,142 @@
+namespace levels
+
+@derive(std.Json)
+priv struct Source { id: u32, scene: u32, title: str, name: str }
+
+@derive(std.Json)
+priv struct OptionRow {
+    key: Property
+    inherited: str
+    value: str
+    local: bool
+    apply_pins: bool
+    apply_count: u32
+    revert_count: u32
+}
+
+@derive(std.Json)
+priv struct Inheritance {
+    sources: Vec<Source> = []
+    source: Option<Source> = .None
+    rows: Vec<OptionRow> = []
+    root: u32 = 0
+    copies: u32 = 0
+}
+
+priv fn Property.describe(k: Property, e: Entity) -> str {
+    match k {
+        .Name => e.name.clone()
+        .X => "${e.rect.x}"
+        .Y => "${e.rect.y}"
+        .Width => "${e.rect.width}"
+        .Height => "${e.rect.height}"
+        .Locked => if e.kind == .SealedGate { "Yes" } else { "No" }
+    }
+}
+
+priv fn Project.origin(p: Project, a: Address) -> Source {
+    let file = p.scenes[a.file]
+    let object = file.entities[a.row]
+    Source { id: object.id, scene: file.id, title: file.name.clone(), name: object.name.clone() }
+}
+
+// Follow only inherited paths, stopping at a local value. Creation order
+// puts the source of a nested field before each use of it.
+priv fn Library.impact(b: Library, key: Property, id: u32) -> u32 {
+    let changing = Set.new<u32>()
+    let _ = changing.insert(id)
+    let count = 1u32
+    for instance in b.instances {
+        for pair in instance.members {
+            if changing.contains(pair.source) && !pair.local(key) {
+                let _ = changing.insert(pair.id)
+                count += 1
+            }
+        }
+    }
+    count
+}
+
+@derive(Copy, std.Json)
+pub struct InheritedChanges { pub scene: u32, pub fields: u64 }
+
+@derive(Copy, Eq, std.Json)
+pub struct NewOverride { pub id: u32, pub key: Property }
+
+@derive(std.Json)
+pub struct Effects { pub changes: Vec<InheritedChanges>, pub pins: Vec<NewOverride> }
+
+// Resolve all checked fields together. A local edit in the same batch
+// can interrupt inheritance, so separate per-field counts cannot be added.
+pub fn Editor.effects(s: Editor, fields: [Choice]) -> Option<Effects> {
+    let next = s.kept(fields)?
+    let changes: Vec<InheritedChanges> = []
+    for i in 0u64..next.project.scenes.len() {
+        let after = next.project.scenes[i]
+        let before = s.project().scenes[i]
+        let count = 0u64
+        for j in 0u64..after.entities.len() {
+            let a = after.entities[j].rect
+            let b = before.entities[j].rect
+            if a.x != b.x { count += 1 }
+            if a.y != b.y { count += 1 }
+            if a.width != b.width { count += 1 }
+            if a.height != b.height { count += 1 }
+        }
+        if i == next.active { count -= fields.len() }
+        if count > 0 { changes.push(InheritedChanges { scene: after.id, fields: count }) }
+    }
+    // Play keeps placements and their member order intact. Check the
+    // links too. A copy may acquire a pin even if it ends at the same
+    // position it would have inherited from a source in this batch.
+    let pins: Vec<NewOverride> = []
+    let instances = next.project.library.instances
+    for i in 0u64..instances.len() {
+        for j in 0u64..instances[i].members.len() {
+            let changed = instances[i].members[j]
+            let before = s.project().library.instances[i].members[j]
+            for key in changed.overrides {
+                if !before.local(key) { pins.push(NewOverride { id: changed.id, key }) }
+            }
+        }
+    }
+    .Some(Effects { changes: move changes, pins: move pins })
+}
+
+pub fn Editor.inheritance(s: Editor) -> str {
+    let view = Inheritance {}
+    let project = s.project()
+    let book = project.library
+    if !s.editing() || book.empty() { return std.json.encode(view) }
+    let positions = project.addresses()
+    for id in book.templates {
+        if positions.lookup(id) is .Some(a) { view.sources.push(project.origin(a)) }
+    }
+    for placement in book.instances {
+        if placement.members[0].source == s.selected() { view.copies += 1 }
+    }
+    if book.binding(s.selected()) is .Some(link) {
+        let placement = book.instances[link.file]
+        let pair = placement.members[link.row]
+        let .Some(here) = positions.lookup(pair.id) else { return "" }
+        let .Some(there) = positions.lookup(pair.source) else { return "" }
+        let target = project.object(here)
+        let original = project.object(there)
+        let upstream = book.binding(pair.source)
+        view.root = placement.members[0].id
+        view.source = .Some(project.origin(there))
+        for key in PROPERTIES {
+            if !key.supported(target.kind) { continue }
+            let inherited = key.describe(original)
+            let value = key.describe(target)
+            let same = inherited == value
+            view.rows.push(OptionRow {
+                key, inherited: move inherited, value: move value, local: pair.local(key)
+                apply_pins: !same && upstream is .Some(a) && !book.instances[a.file].members[a.row].local(key)
+                apply_count: if same { 0 } else { book.impact(key,pair.source) }
+                revert_count: if same { 0 } else { book.impact(key,pair.id) }
+            })
+        }
+    }
+    std.json.encode(view)
+}

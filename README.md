@@ -34,7 +34,7 @@ From a [local Studio build](studio/README.md#build), choose **Export → Problem
 
 In the same local build, choose [**Game projects**](studio/PROJECTS.md) to inspect Mote and Crossing. Pause when a lantern lights or the courier leaves a pier. Try a change and save both runs together. [Explain a tick and export evidence](studio/PROJECTS.md#explain-a-tick-and-export-evidence) in Studio or [use `wake studio` offline](docs/authoring.md#investigate-a-studio-game-project).
 
-Choose [**Scene builder**](studio/LEVELS.md) to start a blank 2D project. Build a level, play it, keep selected changes and save a readable project file offline.
+Choose [**Scene builder**](studio/LEVELS.md) to start a blank 2D project. Reuse [nested templates](studio/LEVELS.md#change-every-door-except-one), keep local overrides and replay an earlier playtest after the level changes. Save the complete project offline.
 
 For a 3D jump, [open Studio 3D offline](experiments/studio3d/README.md).
 Compare two runs of Relay, replace a deck and export a playable level.
