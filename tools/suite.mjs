@@ -1,12 +1,17 @@
 // Offline Wasm host. The packaged Blood module owns the game, comparison,
 // aggregate and reduced cases. The host owns directory and file access.
-import {closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, writeFileSync} from "node:fs"
-import {join} from "node:path"
+import {closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, writeFileSync} from "node:fs"
+import {sep} from "node:path"
 import {createProjects, PROJECT_CASE_LIMIT} from "../studio/project_engine.mjs"
+
+// Let the filesystem resolve the same directory as readdir and mkdir.
+// path.join would collapse ".." before following a preceding symlink.
+const child = (dir, name) => dir + sep + name
 
 function readCase(path) {
     let fd
     try {
+        if (!lstatSync(path).isFile()) return null
         fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
         const stat = fstatSync(fd)
         if (!stat.isFile() || stat.size > PROJECT_CASE_LIMIT) return null
@@ -23,11 +28,13 @@ function readCase(path) {
 }
 
 function* entries(dir) {
-    const names = readdirSync(dir, {encoding: "buffer", withFileTypes: true})
+    // When a filesystem omits file types, Node's Dirent fallback can also
+    // normalize the path. Check the type on the exact child path instead.
+    const names = readdirSync(dir, {encoding: "buffer"})
     const decoder = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true})
-    for (const file of names.sort((a, b) => Buffer.compare(a.name, b.name))) {
-        const name = decoder.decode(file.name)
-        if (name.endsWith(".fwcase")) yield {name, data: file.isFile() ? readCase(join(dir, name)) : null}
+    for (const file of names.sort(Buffer.compare)) {
+        const name = decoder.decode(file)
+        if (name.endsWith(".fwcase")) yield {name, data: readCase(child(dir, name))}
     }
 }
 
@@ -41,11 +48,11 @@ async function run(dir, out, studio = "target/framewake.html") {
     for (const [i, item] of report.cases.entries()) {
         if (item.repro) {
             if (item.artifact !== "failure-" + (i+1) + ".fwcase") throw new Error("Invalid artifact name.")
-            writeFileSync(join(out, item.artifact), JSON.stringify(item.repro), {flag: "wx"})
+            writeFileSync(child(out, item.artifact), JSON.stringify(item.repro), {flag: "wx"})
         }
     }
     const text = JSON.stringify(report) + "\n"
-    writeFileSync(join(out, "report.json"), text, {flag: "wx"})
+    writeFileSync(child(out, "report.json"), text, {flag: "wx"})
     process.stdout.write(text)
     return report.failure ? 1 : report.missing ? 2 : 0
 }

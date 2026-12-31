@@ -26,12 +26,12 @@ function exec(cmd, args, status) {
 }
 const studio = (...args) => JSON.parse(exec(wake, ["studio", ...args.map(String)], 0)).data
 const suite = (status, ...args) => JSON.parse(exec(wake, ["suite", ...args], status))
-function run(dir, out, status) {
+function run(dir, out, status, actual = out) {
     const native = exec(wake, ["suite", "run", dir, out], status)
     const wasm = exec(process.execPath, [host, dir, out+"-wasm", html], status)
-    assert(native.equals(wasm) && read(out+"/report.json").equals(native))
-    assert.deepEqual(readdirSync(path(out)), readdirSync(path(out+"-wasm")))
-    for (const name of readdirSync(path(out))) assert(read(out+"/"+name).equals(read(out+"-wasm/"+name)))
+    assert(native.equals(wasm) && read(actual+"/report.json").equals(native))
+    assert.deepEqual(readdirSync(path(actual)), readdirSync(path(actual+"-wasm")))
+    for (const name of readdirSync(path(actual))) assert(read(actual+"/"+name).equals(read(actual+"-wasm/"+name)))
     return JSON.parse(native)
 }
 function edit(game, boundary, name, change) {
@@ -77,6 +77,20 @@ try {
     assert.equal(tail.repro, null)
     const reduced = run("report", "again", 1)
     assert.deepEqual(reduced.cases.map(c => c.first), [turn.first, jump.first, pier.first])
+    // The OS follows the link before "..". Lexical normalization would
+    // read the opposite verdict and write into the existing decoy directory.
+    mkdirSync(path("real/child"), {recursive: true})
+    symlinkSync("real/child", path("route"))
+    for (const [input, decoy, status] of [["pier", "pond", 1], ["pond", "pier", 0]]) {
+        const dir = input+"-cases", out = input+"-out"
+        for (const folder of [dir, "real/"+dir, out, out+"-wasm"]) mkdirSync(path(folder))
+        linkSync(path("cases/"+input+".fwcase"), path("real/"+dir+"/case.fwcase"))
+        linkSync(path("cases/"+decoy+".fwcase"), path(dir+"/case.fwcase"))
+        const check = run("route/../"+dir, "route/../"+out, status, "real/"+out)
+        assert.equal(check.cases[0].status, status ? "failure" : "pass")
+        assert.deepEqual(readdirSync(path(out)), [])
+        assert.deepEqual(readdirSync(path(out+"-wasm")), [])
+    }
     const wasm = Buffer.from(readFileSync(html, "utf8").match(/id="projectWasm">([A-Za-z0-9+/=]+)<\/script>/)[1], "base64")
     assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])
     const game = await createProjects(wasm)
