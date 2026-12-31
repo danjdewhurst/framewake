@@ -1,0 +1,52 @@
+namespace clips
+
+/// Age is the number of ticks since entry. A length of N plays 0 through
+/// N-1, then loops or holds the final pose.
+@derive(Copy, Eq, std.Json)
+pub struct Timing { pub ticks: u32, pub looping: bool }
+
+@derive(Copy, Eq, std.Json)
+pub struct Sample { pub tick: u32, pub cycle: u64, pub held: bool }
+
+@derive(Copy, Eq, std.Json)
+pub struct Marker { pub tick: u32, pub event: u32 }
+
+pub fn Timing.at(t: Timing, age: u64) -> Option<Sample> {
+    let n = t.ticks.to_u64()
+    if n == 0 { return .None }
+    if !t.looping && age >= n {
+        return .Some(Sample { tick: t.ticks-1, cycle: 0, held: true })
+    }
+    .Some(Sample { tick: (age%n).to_u32(), cycle: age/n, held: false })
+}
+
+/// One gameplay marker per local tick. Reserve event zero for "no event".
+pub fn Timing.accepts(t: Timing, marks: [Marker]) -> bool {
+    if t.ticks == 0 { return false }
+    for i in 0..marks.len() {
+        let m = marks[i]
+        if m.event == 0 || m.tick >= t.ticks || (i > 0 && marks[i-1].tick >= m.tick) { return false }
+    }
+    true
+}
+
+/// Query from the simulation when entering a new boundary, including
+/// age zero on transition. Seeking and drawing only read the recorded
+/// result. A held last pose cannot repeat its event.
+pub fn Sample.event(s: Sample, marks: [Marker]) -> u32 {
+    if !s.held {
+        for m in marks {
+            if m.tick == s.tick { return m.event }
+            if m.tick > s.tick { break }
+        }
+    }
+    0
+}
+
+/// Destination weight in thousandths. The first new pose consumes one
+/// blend tick. With a zero- or one-tick transition the cut is immediate.
+pub fn weight(age: u64, duration: u32) -> u32 {
+    let length = duration.to_u64()
+    if age >= length { return 1000 }
+    (1000*(age+1)/length).to_u32()
+}

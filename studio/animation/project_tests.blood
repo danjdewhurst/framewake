@@ -1,0 +1,125 @@
+namespace animator
+
+test "damage interrupts the blend before its strike and never replays from a held pose" {
+    let .Some(t) = open(std.json.encode(demo()),.None) else { assert false; return }
+    assert t.shots.len() == 181
+    let before = t.shots[40].decision
+    assert before.state == 2 && before.age == 6 && before.weight == 437
+    let hit = t.shots[41].decision
+    assert hit.state == 3 && hit.source == 2 && hit.interrupted && hit.reason == 3
+    assert hit.event == 3 && hit.sample.tick == 0
+    assert t.shots[42].decision.event == 0 && t.shots[42].score.health == 90
+    assert t.shots[103].score.strikes == 0 && t.shots[104].score.strikes == 1
+    assert t.shots[180].score == Score { steps: 7, strikes: 1, health: 90 }
+    let .Some(r) = recording.Run.decode(t.file.view_of(),BUDGET) else { assert false; return }
+    assert r.end() == 180 && r.unknown().fields == 0 && r.unknown().events == 0
+    for at in [104u64,41,0,104,42,180,41,103,104] {
+        let .Some(b) = r.at(at) else { assert false; return }
+        let s = t.shots[at]
+        assert b.observed.fields[8].value == .U32(s.score.health)
+        assert b.observed.fields[7].value == .U32(s.score.strikes)
+        if at > 0 {
+            assert b.inputs[0] == s.signal.to_u8()
+            assert b.observed.facts.len() == (if s.decision.event == 0 { 0 } else { 1 })
+        }
+    }
+    let .Some(reopened) = open(t.file.view_of(),.None) else { assert false; return }
+    assert reopened.report() == t.report() && reopened.file == t.file
+}
+
+test "removing Hit keeps Tern's identity and first changes fields and events at 41" {
+    let p = demo()
+    let .Some(original) = open(std.json.encode(p),.None) else { assert false; return }
+    let saved = original.file.view_of().to_vec()
+    p.take = 2
+    let removed = p.cues.remove(2)?
+    assert removed == Cue { at: 41, signal: 3 }
+    let .Some(trial) = open(std.json.encode(p),.None) else { assert false; return }
+    for i in 0u64..41 { assert std.json.encode(trial.shots[i]) == std.json.encode(original.shots[i]) }
+    assert trial.shots[41].decision.state == 2 && trial.shots[41].score.health == 100
+    assert trial.shots[42].decision.event == 2 && trial.shots[42].score.strikes == 1
+    assert trial.shots[180].score.strikes == 2 && original.shots[180].score.strikes == 1
+    assert saved == original.file && saved != trial.file
+    let .Some(a) = recording.Run.decode(original.file.view_of(),BUDGET) else { assert false; return }
+    let .Some(b) = recording.Run.decode(trial.file.view_of(),BUDGET) else { assert false; return }
+    assert a.header().run == 1 && b.header().run == 2
+    let .Some(diff) = a.compare(b) else { assert false; return }
+    assert diff.common_through == 180
+    assert diff.inputs.changed == 1 && diff.inputs.first == .Some(40)
+    assert diff.lifecycle == recording.Counts { same: 181 }
+    assert diff.fields.first == .Some(41) && diff.fields.unknown == 0
+    assert diff.facts.first == .Some(41) && diff.facts.unknown == 0
+    assert diff.snapshots.first == .Some(0) && diff.snapshots.unknown == 180
+    let .Some(reopened) = open(trial.file.view_of(),.None) else { assert false; return }
+    assert reopened.file == trial.file && reopened.report() == trial.report()
+}
+
+test "solo preview includes every key of a clip without following its completion edge" {
+    let .Some(t) = open(std.json.encode(demo()),.Some(2)) else { assert false; return }
+    assert t.file.is_empty() && t.shots[8].decision.event == 2
+    assert t.shots[180].decision.state == 2 && t.shots[180].decision.sample.held
+    assert t.shots[180].score.strikes == 1
+    assert open(std.json.encode(demo()),.Some(4)) is .None
+}
+
+test "early trial files must replay exactly before correcting the birth identity" {
+    let p = demo()
+    p.take = 3
+    let .Some(t) = open(std.json.encode(p),.None) else { assert false; return }
+    let .Some(r) = recording.Run.decode(t.file.view_of(),BUDGET) else { assert false; return }
+    let .Some(old) = archive(t.text,p.take,r.header().version.content,t.shots.view_of(),3) else { assert false; return }
+    assert old != t.file
+    let .Some(corrected) = open(old.view_of(),.None) else { assert false; return }
+    assert corrected.file == t.file && corrected.report() == t.report()
+    // Change the last input and repair the envelope checksum.
+    old.truncate(old.len()-4)
+    old[old.len()-1] = 1
+    old.push_u32_le(std.hash.crc32(old.view_of()))
+    assert open(old.view_of(),.None) is .None
+}
+
+test "refuse malformed edits and mismatched or damaged assets before replacing a take" {
+    let p = demo()
+    let text = std.json.encode(p)
+    assert open(text.replace("\"version\":1","\"version\":1,\"extra\":1"),.None) is .None
+    assert open(text.replace("\"version\":1","\"version\":1,\"version\":1"),.None) is .None
+    p.atlas.revision += 1
+    assert open(std.json.encode(p),.None) is .None
+    p.atlas = ATLAS
+    p.cues[1].at = p.cues[0].at
+    assert open(std.json.encode(p),.None) is .None
+    let .Some(t) = open(text,.None) else { assert false; return }
+    let file = move t.file
+    file[64] = file[64] ^ 1
+    assert open(file.view_of(),.None) is .None
+    let checksum = std.hash.crc32(file[..file.len()-4])
+    file.truncate(file.len()-4)
+    file.push_u32_le(checksum)
+    assert open(file.view_of(),.None) is .None
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn compare_stream(mut player: pose2d.Player, shots: [Shot]) {
+    // Advance the runtime without the editor, its timeline or any rendering.
+    for i in 0u64..shots.len() {
+        let expected = shots[i]
+        if i > 0 { assert player.step(expected.signal) == expected.decision }
+        assert player.frame().pose.cell == expected.cell
+        assert player.frame().pose.joints[..9] == expected.local.view_of()
+        let skin = player.skin()
+        assert skin.joints() == expected.joints.view_of()
+        for j in 0u64..10 {
+            let column = (j/2).to_u32()
+            let v = pose2d.Vertex { x: -14-16*column.to_i32(), y: if j%2 == 0 { -49 } else { -35 },
+                                    first: 7, second: 8, weight: 250*column }
+            assert skin.vertex(v) == .Some(expected.scarf[j])
+        }
+    }
+}
+
+test "the streaming runtime reproduces every editor pose and weighted vertex without heap work" {
+    let .Some(frames) = trace(demo(),.None) else { assert false; return }
+    let data = demo()
+    let .Some(player) = pose2d.Player.open(move data.graph,CELLS,0) else { assert false; return }
+    compare_stream(mut player,frames.view_of())
+}

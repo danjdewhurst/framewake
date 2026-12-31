@@ -30,6 +30,9 @@ The editor build also compiles the [field cause reader](../docs/causes.md)
 into a separate Wasm module inside the HTML. Studio loads it on first use.
 Standalone Crossing exports omit it.
 
+Build [Studio Animation](ANIMATION.md) to author 2D clips, sprite keys,
+transitions, blends and markers. Scrub a hit or edit the input that caused it.
+
 Build [Studio Lighting](../lighting3d/README.md) separately to edit the
 materials, lamps, shadows and post-processing of two recorded 3D games.
 The 2D player and project editor keep their existing graphics requirements.

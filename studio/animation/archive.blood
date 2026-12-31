@@ -1,0 +1,91 @@
+namespace animator
+
+// One origin and 180 input bytes. Rebuild every boundary on import so a
+// valid file checksum cannot hide a mismatched cue, marker or score.
+priv const BUDGET: recording.Limits = recording.Limits {
+    ticks: 180, data: 65716, facts: 182, fields: 1810
+}
+
+priv fn archive(text: str, take: u32, content: u32, shots: [Shot], birth_run: u64 = 1) -> Option<Vec<u8>> {
+    let version = inspection.Version { game: 7, build: 1, schema: 1, content }
+    // Each project starts with the same authored Tern. Fork after birth
+    // so a new take number never changes the subject of an observation.
+    let origin = recording.Header { version, run: birth_run, interval: END+1 }
+    let id = inspection.Entity { birth_run: origin.run, serial: 1 }
+    let run: Option<recording.Run> = .None
+    for i in 0u64..shots.len() {
+        let s = shots[i]
+        let d = s.decision
+        let facts: [recording.Fact;2] = [.Created(id),.Event {
+            entity: .Some(id), kind: d.event, value: d.state.to_i64()
+        }]
+        let fields = [
+            inspection.Row { entity: id, field: 1, value: .U32(d.state) },
+            inspection.Row { entity: id, field: 2, value: .U32(d.sample.tick) },
+            inspection.Row { entity: id, field: 3, value: .U32(d.weight) },
+            inspection.Row { entity: id, field: 4, value: .U32(d.reason) },
+            inspection.Row { entity: id, field: 5, value: .Bool(d.interrupted) },
+            inspection.Row { entity: id, field: 6, value: .U32(s.cell) },
+            inspection.Row { entity: id, field: 7, value: .U32(s.score.steps) },
+            inspection.Row { entity: id, field: 8, value: .U32(s.score.strikes) },
+            inspection.Row { entity: id, field: 9, value: .U32(s.score.health) },
+            inspection.Row { entity: id, field: 10, value: .Asset(ATLAS) }
+        ]
+        let from = if i == 0 { 0u64 } else { 1u64 }
+        let to = if d.event == 0 { 1u64 } else { 2u64 }
+        let snapshot: [u8] = if i == 0 { text } else { b"" }
+        let o = recording.Observation { coverage: recording.Coverage { fields: true, events: true },
+            facts: facts[from..to], fields: fields[..], snapshot }
+        if i == 0 {
+            let root = recording.Run.start(origin,[],BUDGET,o)?
+            run = if take.to_u64() == birth_run { .Some(move root) }
+                  else { root.copy_prefix(0,take.to_u64(),version.build,BUDGET) }
+        } else {
+            let .Some(r) = move run else { return .None }
+            if !r.record(i-1,[s.signal.to_u8()],o) { return .None }
+            run = .Some(move r)
+        }
+    }
+    .Some(run?.encode())
+}
+
+pub struct Tape {
+    pub text: str
+    pub shots: Vec<Shot>
+    pub file: Vec<u8>
+}
+
+pub fn Tape.report(t: Tape) -> str {
+    "{\"project\":${t.text},\"shots\":${std.json.encode(t.shots)}}"
+}
+
+priv fn bake(text: str, solo: Option<u32>, saved: [u8] = b"") -> Option<Tape> {
+    let p = Project.read(text)?
+    let take = p.take
+    let canonical = std.json.encode(p)
+    if canonical.len() > inspection.MAX_BYTES { return .None }
+    let content = std.num.max(1u32,std.hash.crc32(std.json.encode(p.graph)))
+    let shots = trace(move p,solo)?
+    let file = if solo is .None { archive(canonical,take,content,shots.view_of())? } else { [] }
+    if saved.len() != 0 && file.view_of() != saved {
+        // Early trials created Tern in the take itself. Require an exact
+        // replay of those bytes before returning the corrected recording.
+        if take == 1 { return .None }
+        let early = archive(canonical,take,content,shots.view_of(),take.to_u64())?
+        if early.view_of() != saved { return .None }
+    }
+    .Some(Tape { text: move canonical, shots: move shots, file: move file })
+}
+
+pub fn open(bytes: [u8], solo: Option<u32>) -> Option<Tape> {
+    if bytes.len() > MAX_FILE { return .None }
+    if bytes.len() >= 4 && bytes[..4] == b"FWRN" {
+        if solo is .Some { return .None }
+        let source = recording.Run.decode(bytes,BUDGET)?
+        let origin = source.at(0)?
+        let text = origin.observed.snapshot.to_str() ?? return .None
+        return bake(text,.None,bytes)
+    }
+    if bytes.len() > inspection.MAX_BYTES { return .None }
+    bake(bytes.to_str() ?? return .None,solo)
+}

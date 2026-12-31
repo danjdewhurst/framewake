@@ -1,0 +1,65 @@
+namespace animator
+
+@derive(Copy, Eq, std.Json)
+pub struct Score {
+    pub steps: u32 = 0
+    pub strikes: u32 = 0
+    pub health: u32 = 100
+}
+
+priv fn Score.emit(mut s: Score, event: u32) {
+    if event == 1 { s.steps += 1 }
+    if event == 2 { s.strikes += 1 }
+    if event == 3 { s.health = if s.health < 10 { 0 } else { s.health-10 } }
+}
+
+@derive(std.Json)
+pub struct Shot {
+    pub signal: u32
+    pub decision: pose2d.Decision
+    pub score: Score
+    pub cell: u32
+    pub local: Vec<pose2d.Local>
+    pub joints: Vec<pose2d.Joint>
+    pub scarf: Vec<pose2d.Point>
+}
+
+priv fn observe(player: pose2d.Player, signal: u32, mut score: Score) -> Option<Shot> {
+    let d = player.frame().decision
+    score.emit(d.event)
+    let skin = player.skin()
+    let scarf: Vec<pose2d.Point> = Vec.with_capacity(10)
+    for i in 0u32..5 {
+        // A strip of four textured quads. Columns share their two
+        // vertices and gradually transfer from collar to tip.
+        for y in [-49i32,-35] {
+            let v = pose2d.Vertex { x: -14-16*i.to_i32(), y, first: 7, second: 8, weight: 250*i }
+            scarf.push(skin.vertex(v)?)
+        }
+    }
+    .Some(Shot { signal, decision: d, score, cell: player.frame().pose.cell,
+        local: player.frame().pose.joints[..9].to_vec(), joints: skin.joints().to_vec(), scarf: move scarf })
+}
+
+/// Build a read-only timeline before Studio replaces the visible take.
+/// Solo mode previews even an unreachable clip, without firing graph edges.
+pub fn trace(move p: Project, solo: Option<u32>) -> Option<Vec<Shot>> {
+    if !p.valid() { return .None }
+    let initial = solo ?? 0
+    let graph = move p.graph
+    if solo is .Some { graph.edges.clear() }
+    let player = pose2d.Player.open(move graph,CELLS,initial)?
+    let score = Score {}
+    let shots: Vec<Shot> = Vec.with_capacity(END.to_u64()+1)
+    let next = 0u64
+    for at in 0u32..END+1 {
+        let signal = 0u32
+        if solo is .None && next < p.cues.len() && p.cues[next].at == at {
+            signal = p.cues[next].signal
+            next += 1
+        }
+        if at != 0 { let _ = player.step(signal) }
+        shots.push(observe(player,signal,mut score)?)
+    }
+    .Some(move shots)
+}

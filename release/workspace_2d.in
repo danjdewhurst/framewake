@@ -3,6 +3,7 @@ Workspace {
     members: [
         "engine",
         "recording", "recording/pond", "scenes", "doors", "doors/cli",
+        "clips", "pose2d", "studio/animation", "studio/animation/cli",
         "recording/watchpost", "recording/watchpost/cli", "studio/causes",
         "decisions", "decisions/patrol",
         "example", "ledges/model", "ledges/web", "motion/web", "bench", "crossing", "draw", "sound", "assets", "tools",

@@ -1,0 +1,37 @@
+namespace clips
+
+test "the last marker enters once and the next cycle can enter at zero" {
+    let head = Marker { tick: 0, event: 7 }
+    let tail = Marker { tick: 3, event: 9 }
+    let t = Timing { ticks: 4, looping: true }
+    assert t.accepts([head,tail])
+    assert t.accepts([])
+    assert !t.accepts([head,head])
+    assert !t.accepts([tail,head])
+    assert !t.accepts([Marker { tick: 4, ..head }])
+    assert !t.accepts([Marker { event: 0, ..head }])
+    let times = [0u64,1,2,3,4,7,8,std.u64.MAX]
+    let looped = [7u32,0,0,9,7,9,7,9]
+    let stopped = [7u32,0,0,9,0,0,0,0]
+    for i in 0..times.len {
+        let .Some(a) = t.at(times[i]) else { assert false; return }
+        assert a.cycle == times[i]/4 && a.event([head,tail]) == looped[i]
+        let once = Timing { looping: false, ..t }
+        let .Some(b) = once.at(times[i]) else { assert false; return }
+        assert b.event([head,tail]) == stopped[i] && b.held == (times[i] >= 4)
+    }
+}
+
+test "zero is invalid and a single-frame loop does not overflow" {
+    let t = Timing { ticks: 0, looping: true }
+    assert t.at(0) is .None && !t.accepts([])
+    let one = Timing { ticks: 1, ..t }
+    assert one.at(std.u64.MAX) == .Some(Sample { tick: 0, cycle: std.u64.MAX, held: false })
+}
+
+test "the first pose consumes a blend tick and the last reaches full weight" {
+    assert weight(0,0) == 1000 && weight(0,1) == 1000
+    assert weight(0,4) == 250 && weight(2,4) == 750 && weight(3,4) == 1000
+    assert weight(std.u64.MAX,std.u32.MAX) == 1000
+    assert weight(std.u32.MAX.to_u64()-1,std.u32.MAX) == 1000
+}

@@ -47,32 +47,6 @@ priv fn valid_link(link: Link, sequence: u64, evicted: u64) -> bool {
     }
 }
 
-// The typed reader permits extra members and duplicate names. Compare
-// with the writer's unique keys, ignoring only member order and layout.
-// Keep sequence order and the exact integer spelling, even for u64 IDs.
-priv fn matches_json(actual: std.json.Value, expected: std.json.Value) -> bool {
-    if actual.len() != expected.len() { return false }
-    match expected {
-        .Object { keys, values } => {
-            if !(actual is .Object { .. }) { return false }
-            for i in 0u64..keys.len() {
-                let .Some(v) = actual.get_view(keys.get(i)) else { return false }
-                if !matches_json(v, values.get(i)) { return false }
-            }
-            true
-        }
-        .List { items } => {
-            if !(actual is .List { .. }) { return false }
-            for i in 0u64..items.len() {
-                let .Some(v) = actual.at_view(i) else { return false }
-                if !matches_json(v, items.get(i)) { return false }
-            }
-            true
-        }
-        _ => actual == expected
-    }
-}
-
 /// Validate every record and edge before a host replaces an open report.
 pub fn CauseReport.decode(text: str) -> Option<CauseReport> {
     if text.len() > MAX_CAUSE_BYTES { return .None }
@@ -91,12 +65,7 @@ pub fn CauseReport.decode(text: str) -> Option<CauseReport> {
             !accepts(schema, r.systems, entry.system, entry.output, entry.before, entry.inputs) { return .None }
         tick = entry.tick
     }
-    let canonical = std.json.encode(r)
-    if canonical != text.trim() {
-        let .Ok(actual) = try std.json.Value.parse(text) else { return .None }
-        let .Ok(expected) = try std.json.Value.parse(canonical) else { return .None }
-        if !matches_json(actual, expected) { return .None }
-    }
+    if !exact_json(text, r) { return .None }
     .Some(move r)
 }
 

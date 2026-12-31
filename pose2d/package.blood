@@ -1,0 +1,5 @@
+Package {
+    name: "pose2d"
+    deps: [Dep { name: "clips" }]
+    caps: []
+}
