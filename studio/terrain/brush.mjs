@@ -141,6 +141,10 @@ function up(e) {
     if (!edit({Stroke:{brush}})) draw()
     if (e.pointerType !== "touch") cursor(at)
 }
+function showCell() {
+    cursor(point)
+    $("cursor").scrollIntoView({block:"nearest",inline:"nearest"})
+}
 function keydown(e) {
     if (document.querySelector("dialog[open]") || e.altKey) return
     const code = e.code
@@ -155,7 +159,11 @@ function keydown(e) {
     }
     if (e.key === "Escape") {
         if (!editing()) stop()
-        else { cancelStroke(); if (pan) setTool(tool) }
+        else {
+            cancelStroke()
+            if (pan) setTool(tool)
+            if (e.target === scene) showCell()
+        }
         return
     }
     if (live() && e.target.closest("button[data-mask]") && (code === "Space" || e.key === "Enter")) {
@@ -167,29 +175,32 @@ function keydown(e) {
         if (!e.repeat) press(code,directions[code],e)
         return
     }
-    if (e.key === "?") { $("help").click(); return }
+    if (e.key === "?") { help(e); return }
     if (code === "KeyR" && !editing()) return
     if (code === "KeyP" || code === "KeyR" || code === "KeyC" || code === "KeyG") {
         e.preventDefault()
         if (e.repeat) return
-        if (code === "KeyP" && running) pause(e)
-        else $({KeyP:"play",KeyR:"replay",KeyC:"collisions",KeyG:"grid"}[code]).click()
+        // Preserve the original keyboard timestamp, including resume.
+        if (code === "KeyP" || code === "KeyR") {
+            const replay = code === "KeyR"
+            if (!$(replay ? "replay" : "play").disabled) play(replay,e)
+        } else $(code === "KeyC" ? "collisions" : "grid").click()
         return
     }
     if (!editing()) return
-    if (shortcuts[code]) { setTool(shortcuts[code]); scene.focus({preventScroll:true}); cursor(point); return }
+    if (shortcuts[code]) { setTool(shortcuts[code]); scene.focus({preventScroll:true}); showCell(); return }
     if (e.target !== scene || drag) return
     if (code.startsWith("Arrow")) {
         e.preventDefault()
         if (pan) setTool(tool)
         point.x = Math.max(0,Math.min(report.columns-1,point.x+(code === "ArrowRight")-(code === "ArrowLeft")))
         point.y = Math.max(0,Math.min(report.rows-1,point.y+(code === "ArrowDown")-(code === "ArrowUp")))
-        cursor(point)
-        $("cursor").scrollIntoView({block:"nearest",inline:"nearest"})
+        showCell()
     }
     if (code === "Enter" || code === "Delete") {
         e.preventDefault()
         if (pan) return
+        if ($("cursor").hidden) { showCell(); return }
         const brush = actionAt(point,code === "Delete" ? "Erase" : tool)
         if (brush?.cells) edit({Stroke:{brush}})
         cursor(point)

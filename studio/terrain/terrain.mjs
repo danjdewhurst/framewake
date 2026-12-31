@@ -368,7 +368,12 @@ for (const id of ["blank","example"]) $(id).onclick = () => {
 $("open").onclick = () => $("file").click()
 $("file").onchange = openLevel
 $("save").onclick = save
-$("help").onclick = e => { if (running) pause(e); cancelStroke(); $("guide").showModal() }
+function help(event) {
+    if (running) pause(event)
+    cancelStroke()
+    $("guide").showModal()
+}
+$("help").onclick = help
 for (const b of all("[data-close]")) b.onclick = () => b.closest("dialog").close()
 $("undo").onclick = () => edit("Undo")
 $("redo").onclick = () => edit("Redo")

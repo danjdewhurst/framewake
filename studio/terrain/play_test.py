@@ -555,7 +555,44 @@ def pan_keys(browser, errors):
         page.keyboard.press(key)
         assert count(page) == n, key
         assert page.locator("#capacity").text_content() == before
+        page.keyboard.press("Escape")
+        assert page.locator("#cursor").is_visible()
+        expect(page.locator("#cursor")).to_be_in_viewport()
+        assert count(page) == n
         page.click("#zoom")
+    page.context.close()
+
+
+def queued_shortcuts(browser, errors):
+    page = open_page(browser, 1440, 900, errors)
+    page.evaluate("""() => {
+        const raf = window.requestAnimationFrame
+        let clock = 0
+        try {
+            performance.now = () => clock
+            window.requestAnimationFrame = () => 1
+            function send(at, code, type="keydown", key="") {
+                clock = at + 75
+                const event = new KeyboardEvent(type,{code,key,bubbles:true})
+                Object.defineProperty(event, "timeStamp", {value:at})
+                document.body.dispatchEvent(event)
+            }
+            send(100,"KeyP")
+            send(125,"KeyD")
+            send(145,"KeyD","keyup")
+            send(200,"KeyP")
+            send(350,"KeyP")
+            send(450,"Slash","keydown","?")
+        } finally {
+            delete performance.now
+            window.requestAnimationFrame = raf
+        }
+    }""")
+    expect(page.locator("#guide")).to_be_visible()
+    page.keyboard.press("Escape")
+    page.click("#keep")
+    tape = [json.loads(row)["input"] for row in native("trace", save(page)).splitlines()[1:]]
+    assert tape == [0, 2] + [0]*10, tape
     page.context.close()
 
 
@@ -622,7 +659,9 @@ def delayed_events(browser, errors):
         try {
             performance.now = () => 100
             window.requestAnimationFrame = fn => {frame = fn; return 1}
-            document.getElementById("replay").click()
+            const replay = new MouseEvent("click")
+            Object.defineProperty(replay, "timeStamp", {value:100})
+            document.getElementById("replay").dispatchEvent(replay)
             return [65,100,116,117].map(time => {
                 frame(time)
                 return Number(document.getElementById("timeline").value)
@@ -666,6 +705,7 @@ def main():
         browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
         live_timing(browser, errors)
         pan_keys(browser, errors)
+        queued_shortcuts(browser, errors)
         paused_buttons(browser, errors)
         interrupted_save(browser, errors)
         collision_switch(browser, errors)
