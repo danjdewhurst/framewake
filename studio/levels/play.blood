@@ -200,5 +200,5 @@ fn Play.keep(g: Play, mut scene: Scene, fields: [Choice]) -> bool {
             .Height => scene.entities[i].rect.height = n
         }
     }
-    !scene.blocked(scene.entities[g.actor].rect,true)
+    true
 }

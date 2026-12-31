@@ -106,12 +106,12 @@ pub fn Scene.index(s: Scene, id: u32) -> Option<u64> {
 // The file is in paint order, with a group's descendants contiguous. Only
 // an open ancestor can be a parent. This also rejects cycles, child-before-
 // parent, cross-scene references and pointers to ordinary objects.
-fn Scene.valid(s: Scene, mut used: Set<u32>, limit: u32) -> bool {
+fn Scene.valid(s: Scene, mut used: Set<u32>, limit: u32, structure_only: bool = false) -> bool {
     if !valid_name(s.name) || s.id == 0 || s.id >= limit || !used.insert(s.id) ||
        s.entities.len() > MAX_ENTITIES { return false }
     let path: Vec<u32> = [0]
     for e in s.entities {
-        if !e.valid() || e.id == 0 || e.id >= limit || !used.insert(e.id) { return false }
+        if (!structure_only && !e.valid()) || e.id == 0 || e.id >= limit || !used.insert(e.id) { return false }
         while !path.is_empty() && path[path.len()-1] != e.parent { path.truncate(path.len()-1) }
         if path.is_empty() { return false }
         if e.kind == .Group {
@@ -122,11 +122,11 @@ fn Scene.valid(s: Scene, mut used: Set<u32>, limit: u32) -> bool {
     true
 }
 
-fn Project.valid_scenes(p: Project) -> bool {
+fn Project.valid_scenes(p: Project, structure_only: bool = false) -> bool {
     if p.framewake_project != p.format() || !valid_name(p.name) || p.scenes.len() > MAX_SCENES ||
        p.index(p.start) is .None { return false }
     let used = Set.new<u32>()
-    for scene in p.scenes { if !scene.valid(mut used, p.next_id) { return false } }
+    for scene in p.scenes { if !scene.valid(mut used, p.next_id, structure_only) { return false } }
     true
 }
 

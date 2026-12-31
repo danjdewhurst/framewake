@@ -228,7 +228,9 @@ fn Project.resolve(mut p: Project, old: Project) -> bool {
     let positions = p.addresses()
     if !p.prune(positions) { return false }
     p.framewake_project = p.format()
-    if !p.valid_scenes() || !p.links_valid(false) { return false }
+    // Subtree walks need bounded depth and unique IDs. A placement's
+    // position can still refer to an inherited size from the previous edit.
+    if !p.valid_scenes(true) || !p.links_valid(false) { return false }
     let previous = old.addresses()
     for i in 0u64..p.library.instances.len() {
         for j in 0u64..p.library.instances[i].members.len() {

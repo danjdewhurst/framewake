@@ -103,3 +103,38 @@ test "refuse cycles, stale sources, partial branch edits and inconsistent files 
     assert s.project().library.instances.len() == 2
     assert act(mut s,.Undo) && s.project().encode() == before
 }
+
+test "inheritance cannot approve a live wall over the saved spawn" {
+    let .Some(s) = Editor.new("Shelter",41) else { assert false; return }
+    assert add(mut s,.Player,0,64) && add(mut s,.Wall,128,0)
+    assert edit(mut s,.Publish { id: 3, enabled: true })
+    assert edit(mut s,.Instantiate { source: 3, parent: 0 })
+    assert edit(mut s,.Transform { id: 4, rect: Kind.Wall.place(128,64,1) })
+    let original = s.project().encode()
+    assert act(mut s,.Play) && act(mut s,.Pause)
+    assert edit(mut s,.Transform { id: 3, rect: Kind.Wall.place(0,0,1) })
+    let before = s.report()
+    let stamp = s.stamp()
+    assert !act(mut s,.Apply { fields: [Choice { id: 3, field: .X }] })
+    assert s.stamp() == stamp && s.report() == before && s.project().encode() == original
+    assert act(mut s,.Resume) && act(mut s,.Stop) && act(mut s,.Play) && act(mut s,.Stop)
+    assert act(mut s,.Undo) && s.scene().entities[2].rect.y == 0
+    assert act(mut s,.Redo) && s.project().encode() == original
+}
+
+test "resolve an inherited width before checking an applied batch at the right edge" {
+    let .Some(s) = Editor.new("Quay",42) else { assert false; return }
+    assert add(mut s,.Player,0,64) && add(mut s,.Wall,0,0)
+    assert edit(mut s,.Publish { id: 3, enabled: true })
+    assert edit(mut s,.Instantiate { source: 3, parent: 0 })
+    let original = s.project().encode()
+    assert act(mut s,.Play) && act(mut s,.Pause)
+    let smaller = Rect { x: 0, y: 0, width: 32, height: 16 }
+    assert edit(mut s,.Transform { id: 3, rect: smaller })
+    smaller.x = 352
+    assert edit(mut s,.Transform { id: 4, rect: smaller })
+    assert act(mut s,.Apply { fields: [Choice { id: 3, field: .Width },Choice { id: 4, field: .X }] })
+    assert s.editing() && s.scene().entities[2].rect == smaller
+    assert s.project().library.instances[0].members[0].overrides == [Property.X]
+    assert act(mut s,.Undo) && s.project().encode() == original
+}
