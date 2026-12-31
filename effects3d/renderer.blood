@@ -6,7 +6,10 @@ struct Target { size: Size, id: u32 = 0, colour: u32 = 0, depth: u32 = 0 }
 struct Bank {
     targets: Vec<Target> = []
     images: Vec<u32> = []
+    // Each linked program owns one VAO and its buffers. Passes index
+    // their first program here so matching views can share one owner.
     programs: Vec<Program> = []
+    first_program: Vec<u64> = []
 }
 
 priv fn Target.release(t: Target) needs { GL } {
@@ -59,6 +62,11 @@ priv fn build(e: Effect, extent: Size) -> Bank needs { GL } fails { Error } {
     let b = Bank {}
     errdefer b.release()
     for i in 0u64..e.passes.len() {
+        if i > 0 && i+1 < e.passes.len() && e.shared_view(i) {
+            b.first_program.push(0)
+            continue
+        }
+        b.first_program.push(b.programs.len())
         for draw in e.passes[i].draws {
             match try link(draw) {
                 .Ok(p) => b.programs.push(move p),
@@ -145,26 +153,13 @@ pub fn Renderer.draw(r: Renderer, batches: [Batch]) -> u64 needs { GL } fails { 
     s.ready()?
     s.effect.check_frame(batches)?
     s.captured = 0
-    s.bank.submit(s.effect,0,s.effect.passes.len(),0,batches)?
-}
-
-/// Render a nonempty prefix of offscreen passes once. A failed preflight
-/// leaves the old capture intact. A driver error can overwrite part of a
-/// target, so subsequent draws must wait for a complete new capture.
-pub fn Renderer.capture(r: Renderer, count: u64, batches: [Batch]) -> u64 needs { GL } fails { Error } {
-    let s = r.take()?
-    defer std.hot.box_put(r.token,move s)
-    s.ready()?
-    if count >= s.effect.passes.len() { fail Error { message: "Cannot capture the screen" } }
-    let _ = s.effect.check_range(0,count,batches)?
-    s.captured = 0
-    let bytes = s.bank.submit(s.effect,0,count,0,batches)?
-    s.captured = count
-    bytes
+    s.bank.submit(s.effect,0,batches)?
 }
 
 /// Capture one stream from multiple viewpoints. Each prefix pass must
 /// have the same single draw. Its program, VAO and upload are shared.
+/// Failed preflight keeps the old capture. A driver error may overwrite
+/// a target, so subsequent draws must wait for a complete new capture.
 pub fn Renderer.capture_views(r: Renderer, words: [f32], views: [View]) -> u64 needs { GL } fails { Error } {
     let s = r.take()?
     defer std.hot.box_put(r.token,move s)
@@ -184,9 +179,8 @@ pub fn Renderer.draw_after(r: Renderer, count: u64, batches: [Batch]) -> u64 nee
     defer std.hot.box_put(r.token,move s)
     s.ready()?
     if count != s.captured { fail Error { message: "Capture the first $count passes before drawing" } }
-    let end = s.effect.passes.len()
-    let offset = s.effect.check_range(count,end,batches)?
-    s.bank.submit(s.effect,count,end,offset,batches)?
+    s.effect.check_frame(batches,count)?
+    s.bank.submit(s.effect,count,batches)?
 }
 
 /// Call after the old context has been lost. Never delete its names in

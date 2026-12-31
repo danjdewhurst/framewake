@@ -139,19 +139,16 @@ Drawable and image dimensions must be in 1…16384 and fit the device.
 
 Use `.Fixed(effects3d.Size { width: 128, height: 128 })` for a target
 independent of the drawable aspect. Put static views first in the pass
-list. Call `r.capture(count,batches)?` with a positive number of offscreen
-passes and all their batches. Call `r.draw_after(count,remaining)?` with
-the same pass count and only the remaining batches for each presentation.
-The returned byte counts cover the respective uploads. Captures clear and
-draw their own targets. A presentation leaves those targets untouched.
-
-For several views of the same triangles, use `r.capture_views(words,views)?`
-instead. Give each prefix pass an identical, single stream draw. Supply
+list. Give each of these passes an identical single stream draw. Supply
 one `effects3d.View { arguments }` per pass. Bind each viewpoint with
 named arguments. The stream header and triangles are common to all views.
-The renderer validates every argument before the first clear. It uploads
-the vertices once, then reuses that buffer and program for the remaining
-targets. Use `views.len()` as the pass count for `draw_after`.
+
+Call `r.capture_views(words,views)?` with at least one view. The renderer
+validates every argument before the first clear. It links a single
+program for matching views, uploads the vertices once and draws each
+target with its own arguments. Call `r.draw_after(views.len(),remaining)?`
+with just the remaining batches for each presentation. This leaves the
+captured targets untouched. Both calls return their submitted byte counts.
 The bundled GL adapters implement `fwfx_redraw(vertices)` with a
 non-indexed triangle draw from the bound vertex array. Custom adapters
 using this path must implement the same call without replacing its data.

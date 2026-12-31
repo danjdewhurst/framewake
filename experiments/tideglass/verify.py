@@ -215,28 +215,41 @@ def storage(page, originals):
     page.evaluate("""() => {
         const gl = document.querySelector("canvas").getContext("webgl2")
         window.calls = []
-        for (const name of ["texImage2D","bufferData","deleteTexture","deleteBuffer"]) {
+        const deleted = new Set()
+        window.tracked = ["texImage2D","bufferData","deleteTexture","deleteBuffer",
+                          "createProgram","createVertexArray","createBuffer","deleteProgram","deleteVertexArray"]
+        for (const name of tracked) {
             const call = gl[name].bind(gl)
             gl[name] = (...args) => {
                 if (name === "texImage2D")
                     calls.push(["image",args[3]*args[4]*(args[2] === gl.DEPTH_COMPONENT24 ? 3 : 4)])
                 else if (name === "bufferData") calls.push(["buffer",args[1].byteLength ?? args[1]])
-                else calls.push([name,1])
+                else {
+                    if (name.startsWith("delete")) {
+                        if (!args[0] || deleted.has(args[0])) throw Error("Invalid "+name)
+                        deleted.add(args[0])
+                    }
+                    calls.push([name,1])
+                }
                 return call(...args)
             }
         }
     }""")
-    previous = (33, 16)
-    for tier, count in [(1, 1), (2, 15), (3, 16)]:
+    old_images, old_programs = 33, 5
+    for tier, passes, programs in [(1, 1, 1), (2, 15, 4), (3, 16, 5)]:
         select(page, tier, 7)
         f = web(page)
         assert f.rgba == originals[tier, 7, 192][1]
         calls = page.evaluate("calls.splice(0)")
-        assert tuple(sum(k == name for k, _ in calls) for name in ["deleteTexture", "deleteBuffer"]) == previous
-        previous = (3+2*(count-1), count)
+        names = [k for k, _ in calls]
+        assert names.count("deleteTexture") == old_images
+        for kind in ["Program", "VertexArray", "Buffer"]:
+            assert names.count("create"+kind) == programs
+            assert names.count("delete"+kind) == old_programs
+        old_images, old_programs = 3+2*(passes-1), programs
         images = [n for k, n in calls if k == "image"]
         buffers = [n for k, n in calls if k == "buffer"]
-        assert len(images) == previous[0] and sum(images) == f.facts[11]
+        assert len(images) == old_images and sum(images) == f.facts[11]
         assert len(buffers) == (1 if tier == 1 else tier+2)
         if tier > 1:
             assert 0 < buffers[0] < f.facts[10]*40
@@ -247,7 +260,8 @@ def storage(page, originals):
         print("tier", tier, "WebGL image and buffer payloads", sum(images), sum(buffers), flush=True)
     page.evaluate("""() => {
         const gl = document.querySelector("canvas").getContext("webgl2")
-        for (const name of ["texImage2D","bufferData","deleteTexture","deleteBuffer"]) delete gl[name]
+        for (const name of tracked) delete gl[name]
+        delete window.tracked
         delete window.calls
     }""")
 

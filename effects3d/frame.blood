@@ -70,14 +70,11 @@ priv fn Batch.check_arguments(b: Batch, d: Draw) fails { Error } {
     }
 }
 
-// Check the entire request before clearing a target. Return the offset
-// into the flat program table, including multi-draw passes we skipped.
-fn Effect.check_range(e: Effect, first: u64, end: u64, batches: [Batch]) -> u64 fails { Error } {
-    if first >= end || end > e.passes.len() { fail Error { message: "Invalid pass range" } }
-    let offset = 0u64
-    for i in 0u64..first { offset += e.passes[i].draws.len() }
+// Check the entire presentation before clearing a target.
+fn Effect.check_frame(e: Effect, batches: [Batch], first: u64 = 0) fails { Error } {
+    if first >= e.passes.len() { fail Error { message: "Missing screen pass" } }
     let at = 0u64
-    for i in first..end {
+    for i in first..e.passes.len() {
         for d in e.passes[i].draws {
             if at >= batches.len() { fail Error { message: "Missing batch $at for ${d.name}" } }
             batches[at].check(d)?
@@ -85,23 +82,22 @@ fn Effect.check_range(e: Effect, first: u64, end: u64, batches: [Batch]) -> u64 
         }
     }
     if at != batches.len() { fail Error { message: "Unexpected batch $at" } }
-    offset
 }
 
-fn Effect.check_frame(e: Effect, batches: [Batch]) fails { Error } {
-    let _ = e.check_range(0,e.passes.len(),batches)?
+fn Effect.shared_view(e: Effect, i: u64) -> bool {
+    let draws = e.passes[i].draws
+    draws.len() == 1 && draws[0].layout == .Stream && draws[0] == e.passes[0].draws[0]
 }
 
 // Only the arguments can vary. Check the shared triangles once and all
-// inputs before the first clear. Reuse is confined to this one call.
+// inputs before the first clear. Reuse the upload only within this call.
 fn Effect.check_views(e: Effect, words: [f32], views: [View]) fails { Error } {
     if views.len() == 0 || views.len() >= e.passes.len() {
         fail Error { message: "Expected at least one view before the screen" }
     }
     let d = e.passes[0].draws[0]
     for i in 0u64..views.len() {
-        let pass = e.passes[i]
-        if pass.draws.len() != 1 || pass.draws[0] != d {
+        if !e.shared_view(i) {
             fail Error { message: "Pass $i must use the same single stream draw as pass 0" }
         }
         let batch = Batch { geometry: .Stream(words), arguments: views[i].arguments }
@@ -180,15 +176,15 @@ fn Bank.capture_views(bank: Bank, e: Effect, words: [f32], views: [View]) -> u64
     vertices.len()*4
 }
 
-fn Bank.submit(bank: Bank, e: Effect, first: u64, end: u64, offset: u64,
-               batches: [Batch]) -> u64 needs { GL } fails { Error } {
+fn Bank.submit(bank: Bank, e: Effect, first: u64, batches: [Batch]) -> u64 needs { GL } fails { Error } {
     let at = 0u64
     let bytes = 0u64
-    for i in first..end {
+    for i in first..e.passes.len() {
         let target = bank.targets[i]
         GL.begin(target.id,target.size.width,target.size.height)
-        for d in e.passes[i].draws {
-            bytes += batches[at].submit(bank,d,bank.programs[offset+at])
+        for j in 0u64..e.passes[i].draws.len() {
+            let d = e.passes[i].draws[j]
+            bytes += batches[at].submit(bank,d,bank.programs[bank.first_program[i]+j])
             let code = GL.error()
             if code != 0 { fail Error { message: "Pass $i ${d.name} draw failed${device_error(code)}" } }
             at += 1
