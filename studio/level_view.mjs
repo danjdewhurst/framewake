@@ -231,19 +231,44 @@ function setupLevels(player, beginOpen, projectsEngine) {
     form.oninput = () => { pending(true); beginOpen() }
     form.onsubmit = event => { event.preventDefault(); flush() }
     form.onreset = event => { event.preventDefault(); inspect() }
+    function checkedFields() {
+        const rows = el("lvChoices").children
+        return state().changes.filter((_,i) => rows[i].firstChild.checked).map(c => c.key)
+    }
     function keep() {
         const {changes, status} = state()
         const choices = el("lvChoices")
         choices.replaceChildren()
         el("lvKeep").hidden = editing()
         el("lvApply").disabled = true
-        el("lvKeepHint").textContent = status.mode === "Playing" ? "Pause to compare positions and sizes." :
-            changes.length ? "Only checked fields will enter the project. All other live changes will be discarded." :
-            "No transform changes yet. Move or resize an object while paused."
+        const hint = el("lvKeepHint")
+        const instruction = state().linked ? "Check fields to preview changes to linked copies." :
+            "Only checked fields will enter the project. All other live changes will be discarded."
+        hint.textContent = status.mode === "Playing" ? "Pause to compare positions and sizes." :
+            changes.length ? instruction : "No transform changes yet. Move or resize an object while paused."
+        function preview() {
+            const fields = checkedFields()
+            el("lvApply").disabled = !fields.length
+            if (!state().linked) return
+            hint.textContent = instruction
+            if (!fields.length) return
+            el("lvApply").disabled = true
+            try {
+                const extra = editor.effects(fields)
+                if (!extra) {
+                    hint.textContent = "Cannot keep this combination. Check bounds and player starts in linked scenes."
+                    return
+                }
+                hint.textContent = extra.length ? "Other fields that will change in linked copies · " +
+                    extra.map(item => label(state().files.find(f => f.id === item.scene), state().files) +
+                        " × " + item.fields).join(", ") : "No other fields will change."
+                el("lvApply").disabled = false
+            } catch (error) { warn(error) }
+        }
         for (const change of changes) {
             const row = make("label"), check = make("input")
             check.type = "checkbox"
-            check.onchange = () => { el("lvApply").disabled = !choices.querySelector(":checked") }
+            check.onchange = preview
             row.append(check, make("span", label(node(change.key.id), state().nodes) + " · " + change.key.field),
                 make("b", change.before + " → " + change.after))
             choices.append(row)
@@ -251,7 +276,7 @@ function setupLevels(player, beginOpen, projectsEngine) {
     }
     on("lvApply", () => {
         if (draft) { tell("Try the transform first, then choose the fields to keep.", true); return }
-        const fields = state().changes.filter((_,i) => el("lvChoices").children[i].firstChild.checked).map(c => c.key)
+        const fields = checkedFields()
         if (send({Apply: {fields}})) tell("Selected fields applied. Undo restores the project.")
     })
     function frameUpdate(previous) {

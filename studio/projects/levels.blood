@@ -84,6 +84,16 @@ pub fn level_preview(handle: u64, data: [u8], mut out: [u8]) -> i32 {
     copy(std.json.encode(e.preview(request)),mut out)
 }
 
+@export("project_level_effects")
+pub fn level_effects(handle: u64, data: [u8], mut out: [u8]) -> i32 {
+    if data.len() > 65536 { return -1 }
+    let text = std.text.from_utf8_slice(data) ?? return -1
+    let fields = std.json.decode<Vec<levels.Choice>>(text) ?? return -1
+    let .Some(e) = std.hot.try_box_take<levels.Editor>(handle) else { return -1 }
+    defer std.hot.box_put(handle,move e)
+    copy(std.json.encode(e.effects(fields)),mut out)
+}
+
 @export("project_level_prepare")
 pub fn level_prepare(handle: u64, present: bool, data: [u8], mut out: [u8]) -> i32 {
     if data.len() > levels.MAX_FILE { return -1 }

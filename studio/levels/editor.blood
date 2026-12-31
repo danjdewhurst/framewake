@@ -155,7 +155,7 @@ priv fn Editor.travel(mut s: Editor, redo: bool) -> bool {
     true
 }
 
-priv fn Editor.install(mut s: Editor, move candidate: Draft) -> bool {
+priv fn Editor.prepare_change(s: Editor, mut candidate: Draft) -> bool {
     if !candidate.project.resolve(s.draft.project) || candidate.project == s.draft.project ||
        !candidate.project.valid() { return false }
     // A live batch keeps scene order. Check spawns after inheritance
@@ -167,10 +167,21 @@ priv fn Editor.install(mut s: Editor, move candidate: Draft) -> bool {
                s.draft.project.scenes[i].spawn().is_some() { return false }
         }
     }
+    true
+}
+
+fn Editor.kept(s: Editor, fields: [Choice]) -> Option<Draft> {
+    let next = s.draft.clone()
+    let i = next.active
+    if !s.live.keep(mut next.project.scenes[i],fields) || !s.prepare_change(mut next) { return .None }
+    next.selected = fields[0].id
+    .Some(move next)
+}
+
+priv fn Editor.install(mut s: Editor, move candidate: Draft) {
     let old = std.mem.replace(mut s.draft, move candidate)
     remember(mut s.past, move old)
     s.future.clear()
-    true
 }
 
 priv fn Draft.append(mut d: Draft, move scene: Scene) -> bool {
@@ -297,7 +308,8 @@ priv fn Editor.dispatch(mut s: Editor, action: Action) -> Option<Error> {
             if ((op is .AddScene || op is .Import) && s.project().scenes.len() == MAX_SCENES) ||
                ((op is .Add || op is .Duplicate) && s.scene().entities.len() == MAX_ENTITIES) { return .Some(.Limit) }
             let next = s.draft.clone()
-            if !next.change(op,s.grid) || !s.install(move next) { return .Some(.Invalid) }
+            if !next.change(op,s.grid) || !s.prepare_change(mut next) { return .Some(.Invalid) }
+            s.install(move next)
         }
         .Undo | .Redo => {
             if !s.editing() || !s.travel(action is .Redo) { return .Some(.Locked) }
@@ -325,11 +337,8 @@ priv fn Editor.dispatch(mut s: Editor, action: Action) -> Option<Error> {
             s.live = Play.off()
         }
         .Apply { fields } => {
-            let next = s.draft.clone()
-            let i = next.active
-            if !s.live.keep(mut next.project.scenes[i],fields) { return .Some(.Invalid) }
-            next.selected = fields[0].id
-            if !s.install(move next) { return .Some(.Invalid) }
+            let next = s.kept(fields) ?? return .Some(.Invalid)
+            s.install(move next)
             s.live = Play.off()
         }
     }

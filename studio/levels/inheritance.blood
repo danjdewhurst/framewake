@@ -9,6 +9,7 @@ priv struct OptionRow {
     inherited: str
     value: str
     local: bool
+    apply_pins: bool
     apply_count: u32
     revert_count: u32
 }
@@ -56,6 +57,32 @@ priv fn Library.impact(b: Library, key: Property, id: u32) -> u32 {
     count
 }
 
+@derive(Copy, std.Json)
+pub struct InheritedChanges { pub scene: u32, pub fields: u64 }
+
+// Resolve all checked fields together. A local edit in the same batch
+// can interrupt inheritance, so separate per-field counts cannot be added.
+pub fn Editor.effects(s: Editor, fields: [Choice]) -> Option<Vec<InheritedChanges>> {
+    let next = s.kept(fields)?
+    let changes: Vec<InheritedChanges> = []
+    for i in 0u64..next.project.scenes.len() {
+        let after = next.project.scenes[i]
+        let before = s.project().scenes[i]
+        let count = 0u64
+        for j in 0u64..after.entities.len() {
+            let a = after.entities[j].rect
+            let b = before.entities[j].rect
+            if a.x != b.x { count += 1 }
+            if a.y != b.y { count += 1 }
+            if a.width != b.width { count += 1 }
+            if a.height != b.height { count += 1 }
+        }
+        if i == next.active { count -= fields.len() }
+        if count > 0 { changes.push(InheritedChanges { scene: after.id, fields: count }) }
+    }
+    .Some(move changes)
+}
+
 pub fn Editor.inheritance(s: Editor) -> str {
     let view = Inheritance {}
     let project = s.project()
@@ -75,6 +102,7 @@ pub fn Editor.inheritance(s: Editor) -> str {
         let .Some(there) = positions.lookup(pair.source) else { return "" }
         let target = project.object(here)
         let original = project.object(there)
+        let upstream = book.binding(pair.source)
         view.root = placement.members[0].id
         view.source = .Some(project.origin(there))
         for key in PROPERTIES {
@@ -84,6 +112,7 @@ pub fn Editor.inheritance(s: Editor) -> str {
             let same = inherited == value
             view.rows.push(OptionRow {
                 key, inherited: move inherited, value: move value, local: pair.local(key)
+                apply_pins: !same && upstream is .Some(a) && !book.instances[a.file].members[a.row].local(key)
                 apply_count: if same { 0 } else { book.impact(key,pair.source) }
                 revert_count: if same { 0 } else { book.impact(key,pair.id) }
             })

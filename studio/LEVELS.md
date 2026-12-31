@@ -55,7 +55,7 @@ Use Command in place of Ctrl on macOS. In a text field the browser handles norma
 
 ### Apply and revert fields
 
-Select the **local** fields you want to change. Studio shows the number of object values that each choice would change for each field. **Apply to source** updates the immediate source and all copies that inherit that field. When the source is a nested placement, this can create an override on that placement. Follow **Source** again to edit the next level. **Revert** takes the current source values and updates any inheriting copies below this placement. Both actions restore inheritance for your selection. **Undo** restores the entire batch, including overrides and values in other scenes.
+Select the **local** fields you want to change. Studio shows the number of object values that each choice would change for each field. **Apply to source** updates the immediate source and all copies that inherit that field. When the source is a nested placement, the confirmation lists any new overrides on that placement. Follow **Source** again to edit the next level. **Revert** takes the current source values and updates any inheriting copies below this placement. Both actions restore inheritance for your selection. **Undo** restores the entire batch, including overrides and values in other scenes.
 
 Names, X, Y, adjustable width and height, and gate locks can be inherited. Moving a group edits its children's coordinates. Other changes such as inserting a child into a linked branch, reordering part of it or deleting a source still in use fail together. **Detach placement** keeps the entire branch, its IDs and its values, and removes the link. Deleting a whole placement removes its links. Detach or remove all uses before changing the structure of a source. Undo can restore the links.
 
@@ -75,9 +75,11 @@ Use Studio’s **Open** button or **Open playtest** in Scene builder. Both check
 
 If you select a group and resume, the inspector tracks its bounds as the player moves. Collected crystals disappear from the canvas and show **Taken** in **Objects**. You can drag the player where a crystal used to be. Select the crystal in **Objects** to inspect it.
 
-While paused, drag a wall or enter a new position and choose **Try transform**. Make all your changes before checking fields. **Live changes** refreshes with unchecked boxes after each edit. Check individual X, Y, width or height changes, even across several objects. Choose **Apply selected & stop**. The inspector selects the first object kept. Undo reverts the entire batch.
+While paused, drag a wall or enter a new position and choose **Try transform**. Make all your changes before checking fields. **Live changes** refreshes with unchecked boxes after each edit. Check individual X, Y, width or height changes, even across several objects. For a project with linked copies, check the number of other fields that will change in each scene. Studio accounts for local overrides and the whole selected batch. Choose **Apply selected & stop**. The inspector selects the first object kept. Undo reverts the entire batch.
 
-If the chosen combination would leave an object outside the scene or the player inside a wall, the editor keeps the paused copy for correction. **Stop** discards the copy. Ticks, pickups, resets and unchecked fields never enter the project. **Replay** after a win starts from the authored scene.
+Studio refuses a batch that would put an object outside the scene or block a previously valid player start in any scene. You can correct the paused copy. **Stop** discards it. Ticks, pickups, resets and unchecked live values never enter the project. Inherited values follow the new source. **Replay** after a win starts from the authored scene.
+
+![After — workshop and estuary changes with an override in the third scene](../docs/studio-doors-effects-after.png)
 
 ![After — keep the new Y while discarding X on a phone](../docs/studio-levels-apply-after.png)
 

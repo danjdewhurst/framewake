@@ -98,8 +98,12 @@ function levelTemplates({get, selected, send, edit, flush, ask, tell, pending}) 
         on(button, async () => {
             if (pending()) return tell("Update or reset the object first, then check the effects.", true)
             const rows = choices(), id = selected().id, at = get().state.at
-            if (how === "Apply" && await ask("Apply to source?", describe(view.source) + ". " +
-                el("lvImpact").textContent + " Undo restores this batch.", "Apply") === null) return
+            if (how === "Apply") {
+                const overrides = rows.filter(row => row.apply_pins).map(row => row.key)
+                const note = overrides.length ? " New local fields on this source · " + overrides.join(", ") + "." : ""
+                if (await ask("Apply to source?", describe(view.source) + "." + note + " " +
+                    el("lvImpact").textContent + " Undo restores this batch.", "Apply") === null) return
+            }
             if (edit({Transfer: {id, how, fields: rows.map(row => row.key)}}, at))
                 tell("Updated " + rows.map(row => row.key).join(", ") + ". Undo restores this batch.")
         })

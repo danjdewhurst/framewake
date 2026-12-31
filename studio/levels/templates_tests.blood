@@ -134,9 +134,14 @@ test "applying a wall preserves playable spawns across scenes without requiring 
     let before = s.report()
     let stamp = s.stamp()
     let original = s.project().encode()
+    let chosen = [Choice { id: 3, field: .X }]
+    assert s.effects(chosen[..]).is_none()
     assert !act(mut s,.Apply { fields: [Choice { id: 3, field: .X }] })
     assert s.stamp() == stamp && s.report() == before && s.project().encode() == original
     assert edit(mut s,.Transform { id: 3, rect: Kind.Wall.place(64,0,1) })
+    let .Some(extra) = s.effects(chosen[..]) else { assert false; return }
+    assert extra.len() == 1 && extra[0].scene == 4 && extra[0].fields == 1
+    assert s.project().encode() == original && s.status().mode == .Paused
     assert act(mut s,.Apply { fields: [Choice { id: 3, field: .X }] })
     assert s.project().scenes[1].entities[1].rect.x == 64
     assert act(mut s,.Undo) && s.project().encode() == original

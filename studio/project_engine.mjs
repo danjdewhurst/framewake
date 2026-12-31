@@ -108,6 +108,7 @@ export async function createProjects(wasm) {
                 edit: (op, at) => send({Edit: {0: op}}, at),
                 fork: name => level(4, name, id),
                 inheritance: () => json(query(5)),
+                effects: fields => json(api.project_level_effects(id, input, encode(fields), scratch, LEVEL_FILE_LIMIT)),
                 recording() {
                     const size = query(6)
                     if (size <= 0) throw new Error("Cannot save the complete playtest. Start a new run.")

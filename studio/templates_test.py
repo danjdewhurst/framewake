@@ -106,6 +106,7 @@ def exercise(page, touch):
     capture(page, f"overrides-{width}-after")
     local = download(page)
     click("#lvPush")
+    expect(loc("#lvPromptNote")).to_contain_text("New local fields on this source · Name, Locked")
     click("#lvPromptCancel")
     assert download(page) == local
     click("#lvPush")
@@ -137,6 +138,23 @@ def exercise(page, touch):
     for name, key, x, kind in (("Old quay", 26, 200, "SealedGate"), ("Estuary", 20, 208, "Gate")):
         gate = next(s for s in levels["scenes"] if s["name"] == name)["entities"][-2]
         assert (gate["id"], gate["rect"]["x"], gate["name"], gate["kind"]) == (key, x, "North gate", kind)
+    # The live source affects the intermediate gate here and Estuary.
+    # Old quay's local X is not part of this change.
+    click("#lvPlay")
+    click("#lvPlay")
+    select_node(3)
+    loc("#lvX").fill("216")
+    click("#lvUpdate")
+    loc("#lvChoices input").check()
+    expect(loc("#lvKeepHint")).to_contain_text("Workshop × 1, Estuary × 1")
+    expect(loc("#lvKeepHint")).not_to_contain_text("Old quay")
+    layout(page)
+    loc("#lvKeep").evaluate("d => d.scrollIntoView({block:'center'})")
+    capture(page, f"linked-effects-{width}-after")
+    click("#lvApply")
+    assert json.loads(download(page))["scenes"][1]["entities"][-2]["rect"]["x"] == 216
+    click("#lvUndo")
+    assert download(page) == updated
     click("#lvSave")
     expect(loc("#lvSaved")).to_have_text("Saved here")
     page.reload()
