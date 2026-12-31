@@ -31,6 +31,18 @@ done
 echo "Workspace { toolchain: \"0.0.25\", members: [$members] }" > "$work/src/workspace.blood"
 echo '{"affine":["skyhook.Runs"]}' > "$work/src/blood-lint.json"
 bin="$work/bin"
+build_pair() {
+    local name=$1
+    run_bounded blood build tideglass --release --frozen --emit staticlib \
+        --emit-header "$work/$name.h" -o "$work/$name.a"
+    # In Wasm only, import the device interface from the embedded WebGL driver.
+    cp tideglass/package.blood "$work/native.blood"
+    sed -i '/ffi: Ffi/s/\["tide_\*"\]/["tide_*"], common: Link { ld_flags: ["--allow-undefined"] }/' tideglass/package.blood
+    run_bounded blood build tideglass --release --frozen --target wasm32-unknown-unknown \
+        --emit cdylib -o "$work/$name.wasm"
+    mv "$work/native.blood" tideglass/package.blood
+}
+if $verify; then cp "$src/check/device.blood" "$work/src/tideglass/"; fi
 (
     cd "$work/src"
     if $verify; then
@@ -40,18 +52,18 @@ bin="$work/bin"
         run_bounded blood test "${test_packages[@]}" --engine native --frozen --dev
         run_bounded blood test "${test_packages[@]}" --engine native --frozen --release
         run_bounded blood test "${test_packages[@]}" --engine native --frozen --release --guard
+        build_pair device
+        rm tideglass/device.blood
     fi
-    run_bounded blood build tideglass --release --frozen --emit staticlib \
-        --emit-header "$work/tideglass.h" -o "$work/tideglass.a"
-    # In Wasm only, import the device interface from the embedded WebGL driver.
-    sed -i '/ffi: Ffi/s/\["tide_\*"\]/["tide_*"], common: Link { ld_flags: ["--allow-undefined"] }/' tideglass/package.blood
-    run_bounded blood build tideglass --release --frozen --target wasm32-unknown-unknown \
-        --emit cdylib -o "$work/tideglass.wasm"
+    build_pair tideglass
 )
 run_bounded cc -std=c11 -O2 -Wall -Wextra -Werror -isystem experiments/gantry -I"$work" \
     "$src/route.c" effects3d/gl.c "$work/tideglass.a" -l:libGL.so.1 -l:libSDL2-2.0.so.0 -lm -lpthread -ldl -o "$bin/route"
 run_bounded bash experiments/viewerpack/build.sh tideglass "$work"
 if $verify; then
+    run_bounded cc -std=c11 -O2 -Wall -Wextra -Werror -isystem experiments/gantry -I"$work" \
+        "$src/check/device.c" effects3d/gl.c "$work/device.a" -Wl,--wrap=fwfx_redraw \
+        -l:libGL.so.1 -l:libSDL2-2.0.so.0 -lm -lpthread -ldl -o "$work/device"
     unset DISPLAY
     python=(python3 -IB)
     if ! python3 -IB -c 'import playwright.sync_api' 2>/dev/null; then

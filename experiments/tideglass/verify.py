@@ -280,6 +280,78 @@ def srgb(t):
     return round(255*(12.92*t if t <= 0.0031308 else 1.055*t**(1/2.4)-0.055))
 
 
+def device_checks(browser):
+    # Run the same test-only exports against two real devices. Switch
+    # contexts between lost() and restore(), outside the player.
+    work = ROOT.parent
+    linux = subprocess.run([work/"device"], env=ENV, capture_output=True, timeout=30)
+    assert linux.returncode == 0, linux.stderr.decode()
+    page = browser.new_page(offline=True)
+    driver = Path(__file__).resolve().parents[2]/"effects3d"/"gl.mjs"
+    chrome = page.evaluate("""async ([module,binary]) => {
+        const {webGL} = await import("data:text/javascript;base64,"+module)
+        let api, device, gl, interrupt = false
+        const samples = []
+        function reset() {
+            if (device) {
+                device.lost()
+                gl.getExtension("WEBGL_lose_context").loseContext()
+            }
+            gl = new OffscreenCanvas(32,32).getContext("webgl2",{alpha:false,antialias:false})
+            device = webGL(gl,() => api.memory)
+        }
+        reset()
+        const env = {}
+        for (const name of Object.keys(device.env)) env[name] = (...args) => device.env[name](...args)
+        env.tide_reset = reset
+        env.tide_interrupt = () => { interrupt = true }
+        env.fwfx_redraw = n => {
+            if (!interrupt) return device.env.fwfx_redraw(n)
+            interrupt = false
+            gl.drawArrays(gl.TRIANGLES,0,-1)
+        }
+        env.tide_sample = () => {
+            const pixel = new Uint8Array(4)
+            gl.readPixels(16,16,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
+            samples.push(...pixel)
+        }
+        const {instance} = await WebAssembly.instantiate(Uint8Array.fromBase64(binary),{env})
+        api = instance.exports
+        api.__wasm_call_ctors()
+        const log = api.blood_alloc(4096,16) >>> 0
+        if (!log || !api.tide_check(log,4096) || interrupt || gl.getError()) {
+            const message = new Uint8Array(api.memory.buffer,log,4096)
+            throw Error(new TextDecoder().decode(message.subarray(0,message.indexOf(0))) || "Device check failed")
+        }
+        return samples
+    }""", [base64.b64encode(p.read_bytes()).decode("ascii") for p in (driver, work/"device.wasm")])
+    page.close()
+
+    # The white mirror uses 5% roughness, Reinhard and no lights. Account
+    # for both RGBA8 round trips, including the reserved clear code.
+    expected = [255]*8  # White chart after a full draw and after restoration.
+    for gain in [0, 2]:
+        ambient = linear(128)*gain
+        for mode in ["diffuse", "emission", "sky", "hemisphere", "blend"]:
+            for albedo in [0.5, 0.25, 0.125]:
+                if mode in ("diffuse", "emission", "blend"):
+                    light = albedo*(ambient + (0 if mode == "diffuse" else 3.8))
+                    code = round(1 + 254*light/(1+light))
+                    reflected = (code-1)/(255-code)
+                    if mode == "blend":
+                        reflected = 0.5*(reflected + 1.5*gain)
+                else:
+                    reflected = 1.5*gain if mode == "sky" else ambient
+                radiance = 0.95*reflected + 0.05*ambient
+                expected.append(srgb(round(255*radiance/(1+radiance))/255))
+            expected.append(255)
+    for host, actual in [("Linux", linux.stdout), ("Chrome", chrome)]:
+        assert len(actual) == len(expected)
+        error = max(abs(a-b) for a, b in zip(actual, expected))
+        assert error <= 1, (host, list(actual), expected)
+        print(host, "retained views and 0% / 200% ambient patches passed. Worst channel error", error, flush=True)
+
+
 def fog_and_sky(page, gameplay, originals):
     # Direct avoids postprocessing. Unproject pixels on the open sea at
     # y=-0.8 and on the polished floor at y=0 from the known camera heights.
@@ -380,6 +452,21 @@ def recovery(page, gameplay, originals):
     page.select_option("#quality", "2")
     expect(page.locator("#notice")).to_contain_text("Kept the previous lighting")
     assert page.input_value("#quality") == "3" and web(page).rgba == before.rgba
+    # Reject a source edit only after the candidate writes its final
+    # screen image. The player must redraw the previous graph.
+    page.evaluate("""() => {
+        const draw = gl.drawArrays.bind(gl)
+        gl.drawArrays = (...args) => {
+            draw(...args)
+            if (!gl.getParameter(gl.FRAMEBUFFER_BINDING)) {
+                delete gl.drawArrays
+                draw(gl.TRIANGLES,0,-1)
+            }
+        }
+    }""")
+    page.select_option("#source", "1")
+    expect(page.locator("#notice")).to_contain_text("Display draw failed")
+    assert page.input_value("#source") == "7" and web(page).rgba == before.rgba
     page.evaluate("""() => {
         window.failCapture = () => {
             const draw = gl.drawArrays.bind(gl)
@@ -588,6 +675,7 @@ def main():
     issues, gameplay = [], {}
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        device_checks(browser)
         page = browser.new_page(offline=True, has_touch=True, viewport={"width": 1330, "height": 865})
         page.set_default_timeout(15000)
         page.on("pageerror", lambda e: issues.append(str(e)))
