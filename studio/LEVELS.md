@@ -18,7 +18,7 @@ On first use, Studio opens **Glow garden**. Try **Play** in **Moonlit ruins**. W
 
 **Play** starts the scene on screen. **Scene options → Set as start scene** controls which scene opens when you reload the project. Use **Add scene** to create another empty scene. **Scene options** also lets you rename, import, download or delete a scene. You must keep at least one. Deleting the start scene makes the first remaining scene the start.
 
-The built-in playtest uses a top-down 2D game. A scene needs one player clear of walls and thorns. Walls block movement. Thorns return you to the start with your crystals. Trees are scenery. A gate opens when you collect every crystal and ends the playtest when you reach it. You can test movement without a gate. Each scene plays independently.
+The built-in playtest uses a top-down 2D game. A scene needs one player clear of walls and thorns. Walls block movement. Thorns return you to the start with your crystals. Trees are scenery. An unlocked gate lights when you collect every crystal. Reach it to finish. A gate locked in the Inspector stays closed. You can test movement without a gate. Each scene plays independently.
 
 ## Edit objects
 
@@ -41,6 +41,33 @@ The built-in playtest uses a top-down 2D game. A scene needs one player clear of
 | Discard play, then return to Studio | Esc once for each action |
 
 Use Command in place of Ctrl on macOS. In a text field the browser handles normal typing and text undo. **Reset** cancels the inspector draft. The inspector submits the name, group and transform together. If a value snaps back to its original position or size and nothing else changed, the inspector restores the displayed value without adding an undo step. For example, with 8 px snap, changing Scout's X from 40 to 41 leaves it at 40.
+
+## Change every door except one
+
+1. Start a project called **The tide gates**. Rename the first scene **Workshop**. Add a gate and call it **Sun door**. Set X to 200 and Y to 88.
+2. Select the gate. Open **Templates** below the Inspector. Choose **Use as template**.
+3. Create an empty group called **Gatehouse**. In **Templates**, choose **Sun door** and set **Inside** to **Gatehouse**. Choose **Place linked copy**. You can add trees and walls to the group before you reuse it.
+4. Select **Gatehouse** in Objects. Choose **Use as template**. Add two scenes called **Estuary** and **Old quay**. In each scene, add a player at X 72, Y 96. Place **Gatehouse** at the scene root. Each gate has a different ID.
+5. Play **Old quay**. Hold Right until you win. Choose **Save playtest**, then **Stop**.
+6. Select the gate in **Old quay** and choose **Lock gate**. Its lock now says **Local**. Select the X field under **Templates** and choose **Keep local**. This pins X even though it still equals the source value.
+7. Follow the **Source** button twice to the original door. Rename it **North gate** and move it to X 208. Both placements inherit the name. Only the Estuary door moves. Play **Old quay** again to check that the gate stays closed.
+8. Stop and download the project. Reopen it and check the same IDs. Choose **Open playtest** in Project files and select the earlier recording. The old gate still opens. Close the recording to continue editing.
+
+### Apply and revert fields
+
+Select the **local** fields you want to change. Studio shows the number of object values that each choice would change for each field. **Apply to source** updates the immediate source and all copies that inherit that field. When the source is a nested placement, this can create an override on that placement. Follow **Source** again to edit the next level. **Revert** takes the current source values and updates any inheriting copies below this placement. Both actions restore inheritance for your selection. **Undo** restores the entire batch, including overrides and values in other scenes.
+
+Names, X, Y, adjustable width and height, and gate locks can be inherited. Moving a group edits its children's coordinates. Other changes such as inserting a child into a linked branch, reordering part of it or deleting a source still in use fail together. **Detach placement** keeps the entire branch, its IDs and its values, and removes the link. Deleting a whole placement removes its links. Detach or remove all uses before changing the structure of a source. Undo can restore the links.
+
+![After — locked door and two selected overrides in Old quay](../docs/studio-doors-overrides-after.png)
+
+## Replay the original playtest
+
+Use **Save playtest** while paused or after a win. A `.fwrn` file contains the resolved starting scene, each tick's movement input, position, crystal count, resets and win state. It supports up to 3,600 ticks (60 seconds). Play can continue past the limit. After a live transform or a longer run, start a new playtest to record again. A partial replay could give a different answer.
+
+**Open playtest** validates the complete file before showing a frame. It uses the stored scene, including its original object positions and gate states. Use the slider, **Previous tick**, **Next tick** or **Play**. The read-only viewer leaves the project, pending inspector edits and history alone. The revision label is the scene file's CRC32, with zero reserved. The recording has no gameplay event log. The player rebuilds the evidence under the same rules and checks all bytes.
+
+![After — previous win above the current locked door](../docs/studio-doors-replay-after.png)
 
 ## Keep only the fields you choose
 
@@ -67,7 +94,9 @@ If two tabs open the same save, the second writer must still have the exact vers
 | `*.fwproject.json` | Commit this complete UTF-8 file to source control. Use **Open** in Studio or in Scene builder. The project preserves all scene and object IDs. |
 | `scene-<id>.fwscene.json` | Use **Scene options → Import a scene** to add a copy to a project. The importer gives it fresh IDs and rewrites group references together. |
 
-The current format uses `framewake_project: 2`, a project name, `next_id`, a start scene ID and an ordered `scenes` array. Each scene contains an ID, name and ordered `entities`. Each entity has an ID, parent ID, name, kind and rectangle. Parent `0` means scene root. A group stores a zero rectangle and precedes its contiguous descendants. An individual scene file wraps a scene in `framewake_scene: 2` and `scene`.
+Projects without templates or locked gates keep `framewake_project: 2`, a project name, `next_id`, a start scene ID and an ordered `scenes` array. Each scene contains an ID, name and ordered `entities`. Each entity has an ID, parent ID, name, kind and rectangle. Parent `0` means scene root. A group stores a zero rectangle and precedes its contiguous descendants. An individual scene file wraps a scene in `framewake_scene: 2` and `scene`.
+
+With templates or gate locks the project uses version 3. Its `library` lists template root IDs and instances in creation order. Each instance pairs the source and placement IDs of every member and stores an explicit list of overrides. The resolved objects remain playable without chasing links. A standalone scene exports only those objects and uses version 3 if any gate is sealed. Import a complete project to preserve links. If indenting a dense project would exceed 1 MiB, the editor emits compact JSON.
 
 The older flat format has `framewake_project: 1`, `name` and `entities` without parent fields. Opening it creates one scene above the highest object ID. It preserves object IDs and assigns each object to the root. Saving emits version 2. Unknown versions, missing references, duplicate IDs, cycles, invalid bounds and incomplete files fail before replacement.
 
@@ -75,9 +104,11 @@ A scene is 384 × 216 pixels. The limits are 16 scenes per project, 128 objects 
 
 ## Use the editor without a browser
 
-The [levels package](levels/package.blood) has no platform capabilities. Start with `levels.Editor.new`, `open` or `example`. Give each editor a different positive instance number. Send a [typed command](levels/editor.blood) with the current `stamp()`. Scene builder uses [inspection game ID](../docs/inspection.md#use-the-blood-api) 6 and schema 2. Rejected commands keep the old stamp, selection, live state and history. The [native editing tests](levels/editor_tests.blood) include complete examples.
+The [levels package](levels/package.blood) has no platform capabilities. Start with `levels.Editor.new`, `open` or `example`. Give each editor a different positive instance number. Send a [typed command](levels/editor.blood) with the current `stamp()`. Scene builder uses [inspection game ID](../docs/inspection.md#use-the-blood-api) 6 and the project's format as its schema. Rejected commands keep the old stamp, selection, live state and history. The [native editing tests](levels/editor_tests.blood) include complete examples.
 
-The [tree operations](levels/tree.blood) use stable IDs and contiguous branches. Duplication and scene import share one ID remapping pass. These are independent copies. The [file schema](levels/files.blood) currently has no linked templates, tile layers, portals between scenes or 3D objects.
+The [tree operations](levels/tree.blood) use stable IDs and contiguous branches. Duplication and scene import share one ID remapping pass. These are independent copies. The [file schema](levels/files.blood) stores all template definitions in the same project. There are no external scene dependencies. The [template tests](levels/templates_tests.blood) show how to publish a branch, instantiate it twice, transfer fields and refuse a cycle. Use `inheritance()` for the selected object's source, local values and impacts. A failed edit preserves the whole project.
+
+`save_take()` returns the recording while `can_save_take()` is true. [Take.open](levels/takes.blood) replays and checks every boundary. Use `seek`, `status` and `paint` on that separate handle. The recorded game is 6, build 1, schema 3. The scene snapshot supplies the content revision. Each recording has one root, independent of the editor instance.
 
 Read `project()` for the authored data. Use `scene()`, `status()` and `report()` for the current view. Use `advance(nanos, held, pressed)` during play. Masks use 1 for left, 2 for right, 4 for up and 8 for down. The 60 Hz clock serves up to eight ticks per call and retains debt. `frame()` returns the current stamp, play status and bounds of the player's ancestor groups. When the pickup count changes, read `pickups()` for all collected crystal IDs. `paint` fills a 384 × 216 RGBA8 buffer without advancing time.
 
@@ -95,11 +126,12 @@ node studio/levels_test.mjs
 blood build projects --release --frozen --emit cdylib -o target/projects.so
 python3 -IB studio/levels_compare.py target/projects.so
 python3 studio/levels_test.py
+python3 studio/templates_test.py
 ```
 
-The comparison reads the packaged Wasm and a native library. It checks the example project, the full reports and every RGBA pixel from boundary 0 through 193 of **Moonlit ruins**. It also checks the live view against each full report. The browser test follows a moving group, collects a crystal, drags the player underneath it and checks that snapping an unchanged position preserves redo. It also creates a level from scratch, wins, reopens a save, races two tabs, aborts an issued write, tries a damaged import, migrates a flat project and tests restricted storage.
+The comparison reads the packaged Wasm and a native library. It checks the example project, the full reports, all recording bytes and every live and replay RGBA pixel from boundary 0 through 193 of **Moonlit ruins**. It also checks the live view against each full report. The browser test follows a moving group, collects a crystal, drags the player underneath it and checks that snapping an unchanged position preserves redo. It also creates a level from scratch, wins, reopens a save, races two tabs, aborts an issued write, tries a damaged import, migrates a flat project and tests restricted storage.
 
-To compare an earlier local Studio build, keep its HTML separately and run `node studio/levels_cost.mjs path/to/earlier.html`. The script alternates the two Wasm builds over Mote boundaries 0 through 124, verifies outputs and times seeks, reports and RGBA copies. It also repeats the 193-tick playtest. Timing excludes compilation, file reads, output checks and display.
+To compare an earlier local Studio build, keep its HTML separately and run `node studio/levels_cost.mjs path/to/earlier.html`. The script alternates the two Wasm builds over Mote boundaries 0 through 124, verifies outputs and times seeks, reports and RGBA copies. It also compares the 193-tick playtest if the prior build has Scene builder. Timing excludes compilation, file reads, output checks and display.
 
 The paired captures show the local Harbour demo at boundary 38. **Before** uses Studio at `197a4e69`. Both phone menus include **Field causes**.
 
@@ -108,3 +140,10 @@ The paired captures show the local Harbour demo at boundary 38. **Before** uses 
 | Desktop toolbar, 1440 × 900 | [Before](../docs/studio-levels-editor-before.png) | [After](../docs/studio-levels-editor-after.png) |
 | Long project name, 691 × 600 | [Before](../docs/studio-levels-compact-before.png) | [After](../docs/studio-levels-compact-after.png) |
 | Phone menu, 390 × 844 | [Before](../docs/studio-levels-menu-before.png) | [After](../docs/studio-levels-menu-after.png) |
+
+The gate captures use a synthetic Workshop in the same offline Chrome profile type. **Before** uses the Studio sources at `61379d61`.
+
+| Gate inspector | Before | After |
+| --- | --- | --- |
+| Desktop, 1440 × 960 | [Before](../docs/studio-doors-1440-before.png) | [After](../docs/studio-doors-1440-after.png) |
+| Phone, 390 × 844 | [Before](../docs/studio-doors-390-before.png) | [After](../docs/studio-doors-390-after.png) |
