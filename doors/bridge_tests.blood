@@ -1,0 +1,25 @@
+namespace doors
+
+test "pause keeps earned ticks and a new timeline starts with an empty clock" {
+    let id = open_session(CROSSING, 1, [])
+    assert id != 0 && branch(id, 2)
+    // Part of a tick survives a pause.
+    assert clock(id, 16_666_666) == 0 && clock(id, -1) == 0 && clock(id, 1) == 1
+
+    // One slow frame earns 60 ticks and serves at most eight. Pause and a
+    // refused change keep the other 52. A new timeline owes none of them.
+    for (change, owed) in [(0u64, 52i32), (1, 52), (2, 0), (3, 0), (4, 0)] {
+        assert clock(id, 1_000_000_000) == 8
+        match change {
+            0 => { assert clock(id, -1) == 0 }
+            1 => { assert !branch(id, 4) && !seek(id, 0) }
+            2 => { assert action(id, 20) }
+            3 => { assert seek(id, 0) }
+            _ => { assert branch(id, 3) }
+        }
+        let total = 0i32
+        for _ in 0u64..20 { total += clock(id, 0) }
+        assert total == owed
+    }
+    assert close(id)
+}
