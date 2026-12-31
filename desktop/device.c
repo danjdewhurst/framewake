@@ -234,11 +234,11 @@ int SDL_QueueAudio(U dev, const void *samples, U n) {
 int SDL_UpdateTexture(void *tex, const void *area, const void *pixels, int pitch) {
     assert(tex == &texture && !area && pixels && pitch == 4 * width && stage == IDLE);
     stage = UPDATED;
-    if (!frame && getenv("CAPTURE")) {
-        FILE *first = fopen("device.rgba", "wb");
+    if ((!frame && getenv("CAPTURE")) || getenv("CAPTURE_LAST")) {
+        FILE *capture = fopen("device.rgba", "wb");
         size_t n = (size_t)pitch * (size_t)height;
-        assert(first && fwrite(pixels, 1, n, first) == n);
-        assert(!fclose(first));
+        assert(capture && fwrite(pixels, 1, n, capture) == n);
+        assert(!fclose(capture));
     }
     return 0;
 }

@@ -1,0 +1,299 @@
+"""Exercise the real Studio and exported players with network access disabled."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+
+from playwright.sync_api import expect, sync_playwright
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def download(page, click, button, name):
+    with page.expect_download(timeout=15000) as result:
+        click(button)
+    assert result.value.suggested_filename == name
+    return result.value.path().read_bytes()
+
+
+def attach(page, click, button, name, data):
+    with page.expect_file_chooser() as chooser:
+        click(button)
+    chooser.value.set_files({"name": name, "mimeType": "application/octet-stream", "buffer": data})
+
+
+def studio(page, click, out, capture, small):
+    page.goto((ROOT / "target/framewake.html").as_uri())
+    expect(page.locator("#tick")).to_have_value("38")
+    click("exportMenu")
+    capture("menu")
+    click("profileOpen")
+    expect(page.locator("#profileTitle")).to_have_text("Through the arch")
+    expect(page.locator("#profileExport")).to_be_disabled()
+    original = json.loads((ROOT / "profiles/project.json").read_bytes())
+    assert json.loads(download(page, click, "profileSave", "project.json")) == original
+    attach(page, click, "profileImport", "game.fwkit", (out / "game.fwkit").read_bytes())
+    expect(page.locator("#profileExport")).to_be_enabled()
+    select = page.locator("#profileSelect")
+    for preset in original["presets"]:
+        name = preset["name"]
+        select.select_option(label=name)
+        if name == "pocket":
+            page.locator("#profileDialog").evaluate("d => d.scrollTop = 0")
+            capture("presets")
+        if small and name != "pocket":
+            continue
+        file = name + (".html" if preset["target"] == "html" else ".tar")
+        assert download(page, click, "profileExport", file) == (out / file).read_bytes()
+    status = page.locator("#profileStatus")
+    attach(page, click, "profileImport", "damaged.fwkit", b"FWPK")
+    expect(status).to_contain_text("complete version 1")
+    attach(page, click, "profileLoad", "broken.json", b'{"schema":1}')
+    expect(status).to_contain_text("exact schema")
+    expect(page.locator("#profileName")).to_have_value("pocket")
+    expect(page.locator("#profileExport")).to_be_enabled()
+
+    # Edit the same project. An unavailable host must not silently fall back.
+    click("profileCopy")
+    name = page.locator("#profileName")
+    name.fill("window")
+    click("profileSave")
+    expect(status).to_contain_text("Duplicate preset")
+    name.fill("single")
+    page.locator("#profileBudget").fill("22431")
+    click("profileSave")
+    expect(status).to_contain_text("22,432")
+    page.locator("#profileBudget").fill("22432")
+    target = page.locator("#profileTarget")
+    target.select_option("headless")
+    expect(page.locator("#profileDebug")).to_be_visible()
+    expect(page.locator("input[name=features][value=controls]")).to_be_disabled()
+    click("profileExport")
+    expect(status).to_contain_text("Prepare a kit with headless-symbols")
+    target.select_option("html")
+    expect(page.locator("#profileDebug")).to_be_hidden()
+    for field, value in [("features", "trace"), ("notices", "controls"), ("assets", "crossing")]:
+        page.locator(f"input[name={field}][value={value}]").uncheck()
+    edited = download(page, click, "profileSave", "project.json")
+    expected = dict(name="single", target="html", symbols=True, assets=["mote"],
+                    notices=["routes"], features=[], budget=22432)
+    assert json.loads(edited)["presets"] == original["presets"] + [expected]
+    attach(page, click, "profileLoad", "project.json", edited)
+    expect(name).to_have_value("check")
+    select.select_option(label="single")
+    attach(page, click, "profileImport", "game.fwkit", (out / "game.fwkit").read_bytes())
+    expect(status).to_contain_text("Kept the current project")
+    expect(name).to_have_value("single")
+    page.locator("#profileExport").scroll_into_view_if_needed()
+    expect(page.locator("#profileExport")).to_be_in_viewport()
+    assert page.locator("#profileDialog").evaluate("d => d.scrollWidth <= d.clientWidth")
+    html = download(page, click, "profileExport", "single.html")
+    page.keyboard.press("Escape")
+    expect(page.locator("#profileDialog")).to_be_hidden()
+    expect(page.locator("#tick")).to_have_value("38")
+    return edited, html
+
+
+def compare_edit(page, out, project, html):
+    with TemporaryDirectory(dir=out) as work:
+        source = Path(work) / "project.json"
+        target = Path(work) / "single.html"
+        source.write_bytes(project)
+        env = dict(os.environ, BLOOD_OFFLINE="1", BLOOD_WASM_LD=shutil.which("wasm-ld"))
+        subprocess.run([out / "parcel", "build", source, "single", target],
+                       cwd=ROOT, env=env, check=True, timeout=180, stdout=subprocess.DEVNULL)
+        assert html == target.read_bytes()
+        page.goto(target.as_uri())
+        expect(page.locator("#active")).to_have_text("mote-1.fwlb")
+        expect(page.locator("#games button")).to_have_count(1)
+        for selector in ["#take", "#trace", "#pad"]:
+            expect(page.locator(selector)).to_be_hidden()
+        assert "Play with the arrows" not in page.locator("#notices").text_content()
+        page.locator("#check").click()
+        expect(page.locator("#notice")).to_have_text("Verified boundaries 0–137 of mote.")
+
+
+def original_pixels(out, game, at):
+    data = subprocess.check_output([out / "reference", game, "frame", str(at)],
+                                   input=(out / "check" / (game + ".fwrn")).read_bytes(), timeout=10)
+    return hashlib.sha256(data).hexdigest()
+
+
+def pixels(page):
+    return page.locator("canvas").evaluate("""async canvas => {
+        const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data.data))
+        return Array.from(hash, n => n.toString(16).padStart(2, '0')).join('')
+    }""")
+
+
+def player(page, click, out, capture, touch):
+    page.goto((out / "pocket.html").as_uri())
+    expect(page.locator("main")).to_be_visible()
+    assert page.title() == "Through the arch"
+    assert page.evaluate("""async () => {
+        const b = Uint8Array.from(atob(document.getElementById('engine.wasm').textContent), c => c.charCodeAt(0))
+        const module = await WebAssembly.compile(b)
+        return !WebAssembly.Module.imports(module).length && WebAssembly.Module.customSections(module, 'name').length === 1
+    }""")
+    note = page.locator("#notice")
+    active = page.locator("#active")
+    at = page.locator("#at")
+    click("next")
+    first = original_pixels(out, "mote", 40)
+
+    def unchanged():
+        expect(at).to_have_text("Boundary 40 / 137")
+        expect(active).to_have_text("mote-1.fwlb")
+        expect(page.locator("#amount")).to_have_text("7,120 / 24,576 B")
+        expect(page.locator("#pending")).to_have_text("None")
+        assert pixels(page) == first
+
+    unchanged()
+    # Opening a whole game also stages its first level before releasing
+    # the running game and its canvas.
+    page.evaluate("""() => {
+        window.first = document.getElementById('crossing-1.fwlb')
+        window.first.remove()
+    }""")
+    page.get_by_role("button", name="Crossing", exact=True).click()
+    expect(note).to_contain_text("Missing")
+    unchanged()
+    page.evaluate("() => { document.body.append(window.first) }")
+    # Start and cancel before the worker can post its first result.
+    page.evaluate("() => { document.getElementById('load').click(); document.getElementById('cancel').click() }")
+    expect(note).to_contain_text("cancelled")
+    unchanged()
+    click("load")
+    expect(page.locator("#activate")).to_be_enabled()
+    expect(page.locator("#amount")).to_have_text("22,432 / 24,576 B")
+    expect(page.locator("#pending")).to_have_text("mote-2.fwlb")
+    expect(page.locator("#step")).to_be_disabled()
+    assert pixels(page) == first
+    page.evaluate("scrollTo(0,0)")
+    capture("player", full=True)
+    click("cancel")
+    unchanged()
+    page.evaluate("""() => {
+        window.missing = document.getElementById("mote-2.fwlb")
+        window.missing.remove()
+    }""")
+    click("load")
+    expect(note).to_contain_text("Missing")
+    unchanged()
+    page.evaluate("() => { document.body.append(window.missing) }")
+    correct = (out / "check/mote-2.fwlb").read_bytes()
+    for bad in [bytes(8193), correct[:-1], (out / "check/crossing-2.fwlb").read_bytes()]:
+        attach(page, click, "replace", "candidate.fwlb", bad)
+        expect(note).to_contain_text("active level is unchanged")
+        unchanged()
+    attach(page, click, "replace", "candidate.fwlb", correct)
+    expect(page.locator("#activate")).to_be_enabled()
+    click("activate")
+    expect(at).to_have_text("Boundary 41 / 137")
+    expect(active).to_have_text("mote-2.fwlb")
+    assert pixels(page) == original_pixels(out, "mote", 41)
+    click("step")
+    expect(at).to_have_text("Boundary 42 / 137")
+
+    rows = (out / "trace.jsonl").read_bytes().splitlines()
+    for game, end in [("mote", 137), ("crossing", 177)]:
+        button = page.get_by_role("button", name=game.capitalize(), exact=True)
+        button.tap() if touch else button.click()
+        expect(active).to_have_text(game + "-1.fwlb")
+        click("check")
+        expect(note).to_have_text(f"Verified boundaries 0–{end} of {game}.")
+        assert pixels(page) == original_pixels(out, game, end)
+        log = download(page, click, "trace", game + ".jsonl")
+        assert log.splitlines() == [row for row in rows if json.loads(row)["game"] == game]
+
+    click("reset")
+    expect(at).to_have_text("Boundary 0 / 177")
+    click("next")
+    click("take")
+    expect(page.locator("#mode")).to_have_text("Live")
+    expect(page.locator("#enter")).to_be_enabled()
+    if touch:
+        click("enter")
+    else:
+        page.keyboard.press("e")
+    expect(active).to_have_text("crossing-2.fwlb")
+    assert pixels(page) == original_pixels(out, "crossing", 57)
+    click("restart")
+    expect(at).to_have_text("Boundary 58 / 1200")
+    page.evaluate("scrollTo(0,0)")
+    if touch:
+        expect(page.locator("#pad")).to_be_in_viewport(ratio=1)
+        expect(page.locator("canvas")).to_be_in_viewport(ratio=1)
+        expect(page.locator("#enter")).to_be_disabled()
+        capture("controls", full=True)
+        page.get_by_role("button", name="Left", exact=True).tap()
+    else:
+        page.keyboard.down("ArrowLeft")
+    expect(at).not_to_have_text("Boundary 58 / 1200")
+    page.evaluate("window.dispatchEvent(new Event('blur'))")
+    expect(page.locator("#play")).to_have_text("Play")
+    expect(page.locator("#pad [aria-pressed=true]")).to_have_count(0)
+    if not touch:
+        page.keyboard.up("ArrowLeft")
+    click("reset")
+    expect(at).to_have_text("Boundary 0 / 177")
+    click("play")
+    expect(at).not_to_have_text("Boundary 0 / 177")
+    click("play")
+    expect(page.locator("#play")).to_have_text("Play")
+    page.locator("summary").click()
+    expect(page.locator("#notices")).to_contain_text("Blood 0.0.25")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("proof", type=Path, help="Output of profiles/verify.py")
+    parser.add_argument("--captures", type=Path, help="Existing directory for screenshots")
+    args = parser.parse_args()
+    out = args.proof.resolve()
+    if not __debug__:
+        parser.error("Run without Python optimisation to enable assertions.")
+    assert (out / "trace.jsonl").is_file()
+    errors = []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome", chromium_sandbox=True, headless=True)
+        for size, width, height in [("desktop", 1366, 830), ("phone", 390, 844),
+                                   ("narrow", 320, 568), ("landscape", 568, 320)]:
+            touch = size != "desktop"
+            context = browser.new_context(offline=True, has_touch=touch, is_mobile=touch,
+                                          viewport={"width": width, "height": height})
+            page = context.new_page()
+            page.set_default_timeout(6000)
+            page.on("pageerror", lambda ex: errors.append(str(ex)))
+            page.on("request", lambda req: errors.append(req.url) if req.url.startswith("http") else None)
+
+            def click(identifier):
+                control = page.locator("#" + identifier)
+                control.tap() if touch else control.click()
+
+            def capture(name, full=False):
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (size, name)
+                if args.captures and (size in ("desktop", "phone") or (name == "controls" and size == "landscape")):
+                    path = args.captures / f"profiles-{name}-{size}-after.png"
+                    page.screenshot(path=path, full_page=full, animations="disabled")
+
+            edited, html = studio(page, click, out, capture, touch)
+            if not touch:
+                compare_edit(page, out, edited, html)
+            player(page, click, out, capture, touch)
+            assert not errors, errors
+            context.close()
+            print(f"Passed offline Studio, local replacement, controls and replay at {width} × {height}", flush=True)
+        browser.close()
+
+
+if __name__ == "__main__":
+    main()
