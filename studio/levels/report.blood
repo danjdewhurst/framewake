@@ -16,8 +16,11 @@ priv struct View {
     parents: Vec<u32>, undo: bool, redo: bool, status: Status, changes: Vec<Difference>
 }
 
+@derive(Copy, std.Json)
+priv struct GroupBounds { id: u32, rect: Option<Rect> }
+
 @derive(std.Json)
-priv struct Frame { at: inspection.Stamp, status: Status }
+priv struct Frame { at: inspection.Stamp, status: Status, groups: Vec<GroupBounds> }
 
 @derive(std.Json)
 priv struct Tool { kind: Kind, size: Rect, hint: str }
@@ -56,9 +59,32 @@ pub fn Editor.changes(s: Editor) -> Vec<Difference> {
     s.live.differences(s.draft.project.scenes[s.draft.active])
 }
 
-/// Small frame observation. The hierarchy and authored data stay out of the
-/// simulation loop. Ask for a full report when selecting, editing or pausing.
-pub fn Editor.frame(s: Editor) -> str { std.json.encode(Frame { at: s.stamp(), status: s.status() }) }
+/// Read the collected IDs when the count changes. Several crystals can
+/// overlap the player on one tick, even behind a folded group.
+pub fn Editor.pickups(s: Editor) -> Vec<u32> {
+    let ids: Vec<u32> = []
+    let scene = s.scene()
+    for i in 0u64..scene.entities.len() {
+        if s.taken(i) { ids.push(scene.entities[i].id) }
+    }
+    move ids
+}
+
+/// Only the player and its ancestors can move during play. Include at most
+/// eight group boxes so the frame fits the bridge's 1024-byte buffer.
+pub fn Editor.frame(s: Editor) -> str {
+    let groups: Vec<GroupBounds> = []
+    if !s.editing() {
+        let scene = s.scene()
+        let parent = scene.entities[s.live.actor].parent
+        while parent != 0 {
+            let .Some(i) = scene.index(parent) else { break }
+            groups.push(GroupBounds { id: parent, rect: scene.bounds(i) })
+            parent = scene.entities[i].parent
+        }
+    }
+    std.json.encode(Frame { at: s.stamp(), status: s.status(), groups: move groups })
+}
 
 pub fn Editor.report(s: Editor) -> str {
     let files: Vec<File> = []

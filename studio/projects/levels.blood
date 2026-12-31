@@ -37,6 +37,7 @@ pub fn level_query(handle: u64, kind: u32, scene: u32, mut out: [u8]) -> i32 {
             copy(e.project().scenes[i].encode() ?? return -1,mut out)
         }
         3 => copy(levels.catalogue(),mut out)
+        4 => copy(std.json.encode(e.pickups()),mut out)
         _ => -1
     }
 }

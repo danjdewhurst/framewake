@@ -21,9 +21,10 @@ function levelInput({get, selected, send, edit, flush, render, warn, save, close
     }
     const loop = createFrameLoop(ns => {
         try {
+            const previous = state()
             const next = get().advance(ns, mask(), pending)
             pending = 0
-            if (next.status.mode === "Playing") frameUpdate()
+            if (next.status.mode === "Playing") frameUpdate(previous)
             else render()
         } catch (error) {
             pause()

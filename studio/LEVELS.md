@@ -46,7 +46,7 @@ Use Command in place of Ctrl on macOS. In a text field the browser handles norma
 
 **Play** makes a separate copy. The inspector follows the player. The playtest panel shows the tick, crystals, resets and gate. Choose **Pause** or select an object to inspect it. A pause on focus loss clears held controls. Click **Step** to run one tick without movement, or focus the scene and use an arrow to move for one tick.
 
-Collected crystals disappear from the canvas. You can drag the player where a crystal used to be. Select the crystal in **Objects** to inspect it.
+If you select a group and resume, the inspector tracks its bounds as the player moves. Collected crystals disappear from the canvas and show **Taken** in **Objects**. You can drag the player where a crystal used to be. Select the crystal in **Objects** to inspect it.
 
 While paused, drag a wall or enter a new position and choose **Try transform**. Make all your changes before checking fields. **Live changes** refreshes with unchecked boxes after each edit. Check individual X, Y, width or height changes, even across several objects. Choose **Apply selected & stop**. The inspector selects the first object kept. Undo reverts the entire batch.
 
@@ -79,7 +79,7 @@ The [levels package](levels/package.blood) has no platform capabilities. Start w
 
 The [tree operations](levels/tree.blood) use stable IDs and contiguous branches. Duplication and scene import share one ID remapping pass. These are independent copies. The [file schema](levels/files.blood) currently has no linked templates, tile layers, portals between scenes or 3D objects.
 
-Read `project()` for the authored data. Use `scene()`, `status()` and `report()` for the current view. Use `advance(nanos, held, pressed)` during play. Masks use 1 for left, 2 for right, 4 for up and 8 for down. The 60 Hz clock serves up to eight ticks per call and retains debt. `frame()` returns the small live observation. `paint` fills a 384 × 216 RGBA8 buffer without advancing time.
+Read `project()` for the authored data. Use `scene()`, `status()` and `report()` for the current view. Use `advance(nanos, held, pressed)` during play. Masks use 1 for left, 2 for right, 4 for up and 8 for down. The 60 Hz clock serves up to eight ticks per call and retains debt. `frame()` returns the current stamp, play status and bounds of the player's ancestor groups. When the pickup count changes, read `pickups()` for all collected crystal IDs. `paint` fills a 384 × 216 RGBA8 buffer without advancing time.
 
 For local persistence, pass the bytes observed in a read/write transaction to `prepare`. Use `.None` for an empty slot. Write only the approved bytes. Serialize edits during the transaction and call `acknowledge` with the prepared stamp only after commit. Skip acknowledgement on failure. The browser implements this protocol in [level_store.mjs](level_store.mjs).
 

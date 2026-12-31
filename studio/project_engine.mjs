@@ -130,11 +130,24 @@ export async function createProjects(wasm) {
                     if (!Number.isSafeInteger(ns) || ns < 0 ||
                         ![held, pressed].every(n => Number.isInteger(n) && n >= 0 && n <= 15))
                         throw new RangeError("Invalid time or game input.")
-                    const frame = json(api.project_level_advance(id, BigInt(ns), held, pressed, scratch, LEVEL_FILE_LIMIT))
-                    // Advance only returns the live values. Requery the full
-                    // inspector when pausing, selecting, or reaching a goal.
-                    if (frame.status.mode !== "Playing") return refresh()
-                    state = {...state, ...frame}
+                    const size = api.project_level_advance(id, BigInt(ns), held, pressed, scratch, LEVEL_FILE_LIMIT)
+                    const {at, status, groups} = json(size)
+                    if (status.mode !== "Playing") return refresh()
+                    // Leave the full hierarchy in place. A pickup can affect
+                    // several rows, so ask Blood which crystals were collected.
+                    const taken = status.collected !== state.status.collected ? new Set(json(query(4))) : null
+                    const before = state.status.position
+                    let {nodes} = state
+                    if (taken || status.position.x !== before.x || status.position.y !== before.y) {
+                        nodes = nodes.map(n => {
+                            if (n.id === status.player) return {...n, rect: status.position}
+                            if (taken && n.kind === "Crystal") return {...n, taken: taken.has(n.id)}
+                            if (!groups.length || n.kind !== "Group") return n
+                            const group = groups.find(g => g.id === n.id)
+                            return group ? {...n, rect: group.rect} : n
+                        })
+                    }
+                    state = {...state, at, status, nodes}
                     return state
                 },
                 paint(target, tools = false) {

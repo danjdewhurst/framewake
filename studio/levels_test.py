@@ -110,6 +110,53 @@ def change(page, key, value):
     field.press("Enter")
 
 
+def live_inspector(page, touch):
+    # The wall stops the player exactly under the collected crystal, even
+    # when Chrome delivers several ticks before the next assertion.
+    def item(i, kind, x, width=16, parent=0):
+        return {"id":i, "parent":parent, "name":kind, "kind":kind,
+                "rect":{"x":x, "y":104 if width else 0, "width":width, "height":16 if width else 0}}
+
+    objects = [item(2,"Group",0,0), item(3,"Player",40,parent=2),
+               item(4,"Crystal",96), item(5,"Wall",112,64)]
+    project = {"framewake_project":2, "name":"Glow trail", "next_id":6, "start":1,
+               "scenes":[{"id":1, "name":"Orchard", "entities":objects}]}
+    upload(page,json.dumps(project).encode(),"#open")
+    loc = page.locator
+    expect(loc("#lvName")).to_have_text("Glow trail")
+    for selected in ("Crystal", "Group"):
+        page.click("#lvPlay")
+        page.click("#lvPlay")
+        loc("#lvNodes").get_by_role("button",name=selected,exact=True).click()
+        expect(loc("#lvLive")).to_have_text("Live")
+        page.click("#lvPlay")
+        page.keyboard.down("ArrowRight")
+        expect(loc("#lvScore")).to_have_text("1 / 1 crystal")
+        expect(loc("#lvNodes small")).to_have_text("Taken")
+        if selected == "Crystal":
+            expect(loc("#lvLive")).to_have_text("Collected")
+        else:
+            expect(loc("#lvX")).to_have_value("96")
+        page.keyboard.up("ArrowRight")
+        expect(loc("#lvMode")).to_have_text("Playing")
+        if selected == "Crystal":
+            page.click("#lvStop")
+    page.click("#lvPlay")
+    loc("#lvNodes [data-focus=node4]").click()
+    expect(loc("#lvLive")).to_have_text("Collected")
+    expect(loc("#lvOutline")).to_be_hidden()
+    loc("#levelDesk").evaluate("d => d.scrollTop = 0")
+    drag(page,(104,112),(72,112),touch)
+    expect(loc("#lvKind")).to_have_text("Player")
+    expect(loc("#lvX")).to_have_value("64")
+    expect(loc("#lvChoices label")).to_have_count(1)
+    expect(loc("#lvChoices")).to_contain_text("Player · X")
+    page.keyboard.press("Escape")
+    assert json.loads(download(page)) == project
+    page.reload()
+    expect(loc("#tick")).to_have_value("38")
+
+
 def project_toolbar(page):
     page.click("#projectMenu")
     page.click("#rename")
@@ -557,6 +604,8 @@ def main():
             page = context.new_page()
             try:
                 open_studio(page,errors)
+                if not t or width == 390:
+                    live_inspector(page,t)
                 if t:
                     touch(page,width,height)
                 else:

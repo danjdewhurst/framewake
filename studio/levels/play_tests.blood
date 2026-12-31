@@ -53,6 +53,30 @@ test "a collected crystal stays in the hierarchy but cannot intercept a canvas d
     assert act(mut s,.Pick { x: 48, y: 112 }) && s.selected() == 3
 }
 
+test "small frames include the moving player's group bounds through the deepest branch" {
+    let .Some(s) = Editor.new("Branch", 1) else { assert false; return }
+    for _ in 0..8 {
+        let parent = s.selected()
+        assert add(mut s,.Group,0,0,parent)
+    }
+    assert add(mut s,.Player,40,104,9) && add(mut s,.Tree,8,104,2)
+    assert add(mut s,.Crystal,56,104) && add(mut s,.Crystal,56,104) && s.pickups().is_empty()
+    assert act(mut s,.Play) && act(mut s,.Pause) && act(mut s,.Select { id: 9 })
+    assert act(mut s,.Resume) && s.advance(16666667,2,0)
+    let text = s.frame()
+    assert text.len() <= 1024
+    let frame = std.json.decode<Frame>(text)?
+    assert frame.at == s.stamp() && frame.status.position.x == 42 && frame.groups.len() == 8
+    let ids = s.pickups()
+    assert frame.status.collected == 2 && ids.len() == 2 && ids[0] == 12 && ids[1] == 13
+    for group in frame.groups {
+        let .Some(i) = s.scene().index(group.id) else { assert false; return }
+        assert group.rect == s.scene().bounds(i)
+    }
+    assert frame.groups[0].rect == .Some(s.status().position)
+    assert frame.groups[7].rect == .Some(Rect { x: 8, y: 104, width: 50, height: 32 })
+}
+
 test "select specific live fields across objects and undo the whole batch" {
     let .Some(s) = Editor.new("Play", 1) else { assert false; return }
     assert add(mut s,.Player,0,0) && add(mut s,.Crystal,16,0) && add(mut s,.Wall,80,40)

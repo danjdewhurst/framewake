@@ -43,10 +43,15 @@ def compare(path):
             for tick in range(len(inputs) + 1):
                 if tick:
                     end = (tick * 1_000_000_000 + 59) // 60
-                    assert advance(editor, end - elapsed, inputs[tick-1], 0, out, len(out)) > 0
+                    size = advance(editor, end - elapsed, inputs[tick-1], 0, out, 1024)
+                    assert 0 < size <= 1024
+                    small = json.loads(out[:size])
                     elapsed = end
                 native = read(0)
                 assert native == json.loads(proc.stdout.readline()), f"First report difference at {tick}"
+                if tick:
+                    assert small == {"at":native["at"], "status":native["status"], "groups":[]}, tick
+                assert read(4) == [n["id"] for n in native["nodes"] if n["taken"]], tick
                 assert paint(editor, False, frame, len(frame)) and not lib.blood_last_trap_code()
                 assert bytes(frame) == proc.stdout.read(ct.sizeof(frame)), f"First RGBA difference at {tick}"
             assert native["status"]["mode"] == "Won" and native["status"]["tick"] == 193

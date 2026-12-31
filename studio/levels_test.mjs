@@ -31,7 +31,7 @@ async function route(trace) {
         assert.equal(state.status.tick, i)
         assert.equal(state.status.mode, i === 193 ? "Won" : "Playing")
         assert.equal(state.status.collected, Number(i >= 21) + Number(i >= 93) + Number(i >= 165))
-        assert.deepEqual(state.status, editor.state.status)
+        assert.deepEqual(editor.state, state, "Live report at boundary " + i)
         editor.paint(pixels)
         if (trace) {
             process.stdout.write(JSON.stringify(state) + "\n")
@@ -46,6 +46,32 @@ async function route(trace) {
 await route(process.argv[2] === "--trace")
 if (process.argv[2] === "--trace") process.exitCode = 0
 else {
+    const live = levels.create("Orchard")
+    const place = (kind, x, parent = 0) => live.edit({Add: {kind, x, y: 104, parent}}).selected
+    const branch = place("Group", 0), child = place("Group", 0, branch)
+    const actor = place("Player", 40, child)
+    place("Tree", 8, branch)
+    const pickup = place("Crystal", 56)
+    const source = live.projectFile()
+    live.send("Play")
+    live.send("Pause")
+    live.send({Select: {id: child}})
+    const stationary = live.send("Resume")
+    for (let i = 1; i <= 8; i++) {
+        const frame = live.advance(16666667, 2)
+        assert.deepEqual(frame, live.query(), "Nested group at boundary " + i)
+        assert.equal(frame.nodes.find(n => n.id === pickup).taken, true)
+        assert.equal(frame.nodes.find(n => n.id === child).rect.x, 40 + 2*i)
+        assert.equal(frame.nodes.find(n => n.id === branch).rect.width, 48 + 2*i)
+    }
+    assert.equal(stationary.nodes.find(n => n.id === child).rect.x, 40)
+    live.send("Pause")
+    assert.equal(live.send({Select: {id: pickup}}).selected, pickup)
+    assert.equal(live.send({Pick: {x: 64, y: 112}}).selected, actor)
+    live.send("Stop")
+    assert.deepEqual(live.projectFile(), source)
+    assert(live.close())
+
     const editor = levels.create("A grove")
     const add = (kind, x, y, parent = 0) => editor.edit({Add: {kind, x, y, parent}})
     assert(!editor.state.nodes.length && editor.state.dirty)

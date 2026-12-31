@@ -243,13 +243,23 @@ function setupLevels(player, beginOpen, projectsEngine) {
         const fields = state().changes.filter((_,i) => el("lvChoices").children[i].firstChild.checked).map(c => c.key)
         if (send({Apply: {fields}})) tell("Selected fields applied. Undo restores the project.")
     })
-    function frameUpdate() {
+    function frameUpdate(previous) {
         editor.paint(image.data)
         context.putImageData(image, 0, 0)
         const s = state().status
         if (s.mode === "Editing") return
         el("lvTick").textContent = "Tick " + s.tick
-        if (state().selected === s.player) fields(s.position)
+        const n = selected()
+        if (n?.rect && (n.id === s.player || n.kind === "Group")) fields(n.rect)
+        if (previous && previous.status.collected !== s.collected) {
+            if (n?.taken) el("lvLive").textContent = "Collected"
+            // Play keeps the same rows. Leave focus, folds and scroll alone.
+            // A folded row gets its badge from tree() when opened.
+            state().nodes.forEach((item, i) => {
+                if (item.taken && !previous.nodes[i].taken)
+                    el("lvNodes").querySelector('[data-focus="node' + item.id + '"]')?.append(make("small", "Taken"))
+            })
+        }
         const crystals = s.total === 1 ? " crystal" : " crystals"
         el("lvScore").textContent = s.collected + " / " + s.total + crystals
         el("lvFalls").textContent = "Resets " + s.falls
