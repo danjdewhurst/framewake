@@ -1,0 +1,58 @@
+namespace wake
+
+test "suite exports each result in filename order and reruns the reduced cases offline" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir_mode("/cases", 0o700)?
+        assert suite(["run", "/cases", "/empty"]).status == 2 && !std.sys.Fs.exists("/empty")?
+        assert studio(["record", "mote", "/flight"]).status == 0
+        std.sys.write_text("/patch", r#"{"version":1,"target":{"game":1,"build":1,"schema":2,"content":1},"boundary":71,"change":{"Input":{"mask":1}}}"#)?
+        assert studio(["edit", "/flight", "/patch", "/turn"]).status == 0
+        std.sys.write_text("/plan", r#"{"version":1,"first":70,"through":74,"fields":[],"events":true}"#)?
+        assert suite(["save", "/flight", "/cases/z.fwcase"]).status == 0
+        let baseline = std.sys.Fs.read("/cases/z.fwcase")?
+        assert suite(["run", "/cases", "/ok"]).status == 0
+        assert suite(["save", "/turn", "/cases/z.fwcase"]).status == 2
+        assert std.sys.Fs.read("/cases/z.fwcase")? == baseline
+        std.sys.write_text("/cases/note", "ignored")?
+        std.sys.write_text("/cases/b.fwcase", "{")?
+        let unknown = suite(["run", "/cases", "/unknown"])
+        assert unknown.status == 2 && unknown.json.contains("\"missing\":1")
+        assert suite(["save", "/turn", "/cases/a.fwcase", "/plan"]).status == 0
+        let test_case = std.sys.Fs.read("/cases/a.fwcase")?
+        let result = suite(["run", "/cases", "/report"])
+        assert result.status == 1 && result.json.contains("\"pass\":1,\"failure\":1,\"missing\":1")
+        assert result.json.contains("\"cases\":[{\"name\":\"a.fwcase\",\"status\":\"failure\"")
+        assert result.json.contains("\"tick\":71,\"boundary\":72")
+        assert std.sys.Fs.read_text("/report/report.json")? == "${result.json}\n"
+        assert std.sys.Fs.list("/report")?.len() == 2
+        let reduced = std.sys.Fs.read("/report/failure-1.fwcase")?
+        assert reduced.len() < test_case.len()
+        assert suite(["run", "/cases", "/report"]).status == 2
+        assert std.sys.Fs.read("/report/failure-1.fwcase")? == reduced
+        let again = suite(["run", "/report", "/again"])
+        assert again.status == 1 && again.json.contains("\"tick\":71,\"boundary\":72")
+        assert std.sys.Fs.read("/again/failure-1.fwcase")? == reduced
+        assert std.sys.Fs.read("/cases/a.fwcase")? == test_case && std.sys.Fs.read("/cases/z.fwcase")? == baseline
+    }
+}
+
+test "suite save rejects an unsafe expectation before creating any case" {
+    provide { std.sys.MemFs } {
+        assert suite(["help"]).status == 0
+        assert suite(["run", "/absent", "/out"]).status == 2
+        assert studio(["record", "crossing", "/take"]).status == 0
+        let file = std.sys.Fs.read("/take")?
+        for request in [
+            r#"{"version":1,"first":0,"through":342,"fields":[],"events":true}"#,
+            r#"{"version":1,"first":0,"through":10,"fields":[],"events":false}"#,
+            r#"{"version":1,"first":0,"through":10,"fields":[],"events":true,"events":true}"#,
+            r#"{"version":1,"first":0,"through":10,"fields":[{"entity":{"birth_run":2,"serial":1},"field":2}],"events":true}"#
+        ] {
+            std.sys.write_text("/request", request)?
+            assert suite(["save", "/take", "/new.fwcase", "/request"]).status == 2
+            assert !std.sys.Fs.exists("/new.fwcase")?
+        }
+        assert suite(["save", "/take", "/new.txt"]).status == 2
+        assert !std.sys.Fs.exists("/new.txt")? && std.sys.Fs.read("/take")? == file
+    }
+}

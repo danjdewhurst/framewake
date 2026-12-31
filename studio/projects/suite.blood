@@ -1,0 +1,273 @@
+namespace projects
+
+// Even if every case fails, the report must fit the Studio file budget.
+// Keep one input prefix and one assertion per failure, never the full suite.
+pub const MAX_CASES: u64 = 128
+
+@derive(Eq, std.Json)
+priv enum Difference {
+    Field { expected: inspection.Row, actual: inspection.Value }
+    Events { expected: Vec<recording.Fact>, actual: Vec<recording.Fact> }
+}
+
+@derive(Eq, std.Json)
+priv struct Failure { tick: Option<u64>, boundary: u64, difference: Difference }
+
+@derive(std.Json)
+priv struct Outcome {
+    name: str
+    status: str = "missing"
+    reason: str = "unreadable"
+    target: Option<inspection.Version> = .None
+    observe: Option<Observations> = .None
+    end: Option<u64> = .None
+    fields: recording.Counts = recording.Counts {}
+    events: recording.Counts = recording.Counts {}
+    first_unknown: Option<u64> = .None
+    first: Option<Failure> = .None
+    artifact: Option<str> = .None
+    repro: Option<Case> = .None
+}
+
+@derive(std.Json)
+pub struct Suite {
+    priv kind: str = "framewake-suite"
+    priv version: u32 = 1
+    priv pass: u64 = 0
+    priv failure: u64 = 0
+    priv missing: u64 = 0
+    priv cases: Vec<Outcome> = []
+}
+
+priv struct Missing { reason: str }
+
+// Start from the recorded settings and masks with this build's production
+// game. Never replace the saved expectations with reconstructed observations.
+priv fn replay(c: Case, instance: u64) -> Project fails { Missing } {
+    let game = c.target.game
+    if c.version != 1 { fail Missing { reason: "incompatible_case" } }
+    let scene = match game {
+        1 => pond_scene()
+        2 => harbour_scene()
+        _ => fail Missing { reason: "incompatible_game" }
+    }
+    if c.target.schema != scene.version.schema { fail Missing { reason: "incompatible_schema" } }
+    if c.target.build != scene.version.build { fail Missing { reason: "incompatible_build" } }
+    if c.target.content != scene.version.content || assets(game, c.recording) != .Some(c.assets) {
+        fail Missing { reason: "changed_assets" }
+    }
+    if c.recording.inputs.len() < c.inputs { fail Missing { reason: "truncated_input" } }
+    if c.recording.inputs.len() != c.inputs || std.hash.crc32(c.recording.inputs) != c.input_crc {
+        fail Missing { reason: "changed_input" }
+    }
+    if !c.valid(scene) { fail Missing { reason: "invalid_expectations" } }
+    let at = workbench.Selection { entity: id(1), boundary: 0 }
+    let bad = Missing { reason: "invalid_recording" }
+    if game == 1 {
+        return .Mote(workbench.Session.new<Pond>(move scene, c.recording.clone(), at, instance) ?? fail bad)
+    }
+    .Crossing(workbench.Session.new<Harbour>(move scene, c.recording.clone(), at, instance) ?? fail bad)
+}
+
+priv fn count(mut domain: recording.Counts, at: u64, changed: bool) {
+    if changed {
+        if domain.first is .None { domain.first = .Some(at) }
+        domain.last = .Some(at)
+        domain.changed += 1
+    } else { domain.same += 1 }
+}
+
+priv fn remember(mut result: Outcome, at: u64, move difference: Difference) {
+    let tick: Option<u64> = if at == 0 { .None } else { .Some(at-1) }
+    result.first = .Some(Failure { tick, boundary: at, difference: move difference })
+}
+
+priv fn scan(c: Case, run: recording.Run, mut result: Outcome) {
+    let o = c.observe
+    result.end = .Some(run.end())
+    for at in o.first..=o.through {
+        let .Some(b) = run.at(at) else {
+            if result.first_unknown is .None { result.first_unknown = .Some(at) }
+            if !o.fields.is_empty() { result.fields.unknown += 1 }
+            if o.events { result.events.unknown += 1 }
+            continue
+        }
+        let sample = c.expected[at-o.first]
+        if !o.fields.is_empty() {
+            let changed = false
+            let known = b.observed.coverage.fields
+            for i in 0u64..o.fields.len() {
+                let key = o.fields[i]
+                let .Some(actual) = workbench.lookup(b.observed.fields, key.entity, key.field)
+                    else { known = false; continue }
+                if actual == sample.values[i] { continue }
+                changed = true
+                if result.first is .None {
+                    let expected = inspection.Row { entity: key.entity, field: key.field, value: sample.values[i] }
+                    remember(mut result, at, .Field { expected, actual })
+                }
+            }
+            if known || changed { count(mut result.fields, at, changed) }
+            else { result.fields.unknown += 1 }
+            if !known && result.first_unknown is .None { result.first_unknown = .Some(at) }
+        }
+        if o.events {
+            if !b.observed.coverage.events {
+                result.events.unknown += 1
+                if result.first_unknown is .None { result.first_unknown = .Some(at) }
+                continue
+            }
+            let actual = events_at(b.observed, at)
+            let changed = actual != sample.events.view_of()
+            count(mut result.events, at, changed)
+            if changed && result.first is .None {
+                remember(mut result, at, .Events { expected: sample.events.clone(), actual: actual.to_vec() })
+            }
+        }
+    }
+}
+
+priv fn Project.check(p: Project, c: Case, mut result: Outcome) {
+    match p {
+        .Mote(s) => scan(c, s.active(), mut result)
+        .Crossing(s) => scan(c, s.active(), mut result)
+    }
+}
+
+// A reproducer is itself an executable case. Preserve the whole initial
+// scene, masks through the failing step and only the first failed assertion.
+priv fn reduce(c: Case, first: Failure) -> Case {
+    let n = first.boundary
+    let source = workbench.Source { settings: c.recording.settings.clone(), inputs: c.recording.inputs[..n].to_vec() }
+    let observe = Observations { version: 1, first: n, through: n, fields: [], events: false }
+    let sample = Sample { values: [], events: [] }
+    match first.difference {
+        .Field { expected, .. } => {
+            observe.fields.push(FieldKey { entity: expected.entity, field: expected.field })
+            sample.values.push(expected.value)
+        }
+        .Events { expected, .. } => {
+            observe.events = true
+            sample.events = expected.clone()
+        }
+    }
+    Case {
+        version: 1, target: c.target, assets: c.assets, inputs: n, input_crc: std.hash.crc32(source.inputs)
+        recording: move source, observe: move observe, expected: [move sample]
+    }
+}
+
+priv fn check_case(bytes: [u8], index: u64, mut result: Outcome) {
+    let .Some(c) = Case.decode(bytes) else { result.reason = "invalid_case"; return }
+    result.target = .Some(c.target)
+    let project = try { replay(c, index+1)? } catch {
+        Missing { reason } => { result.reason = move reason; return }
+    }
+    result.observe = .Some(c.observe.clone())
+    project.check(c, mut result)
+    if result.first is .Some(f) {
+        result.status = "failure"
+        result.reason = "difference"
+        result.artifact = .Some("failure-${index+1}.fwcase")
+        result.repro = .Some(reduce(c, f))
+    } else if result.first_unknown is .Some {
+        result.reason = "unobserved"
+    } else {
+        result.status = "pass"
+        result.reason = "matched"
+    }
+}
+
+pub fn Suite.new() -> Suite { Suite {} }
+
+/// Supply cases in bytewise filename order. Absent bytes mean a failed
+/// file read. They still occupy a case in the report.
+pub fn Suite.add(mut suite: Suite, name: str, data: Option<[u8]>) -> bool {
+    let i = suite.cases.len()
+    if i >= MAX_CASES || !name.ends_with(".fwcase") || name.len() > 255 ||
+        (i != 0 && suite.cases[i-1].name >= name) { return false }
+    let result = Outcome { name: name.clone() }
+    if data is .Some(bytes) { check_case(bytes, i, mut result) }
+    if result.status == "failure" { suite.failure += 1 }
+    else if result.status == "pass" { suite.pass += 1 }
+    else { suite.missing += 1 }
+    suite.cases.push(move result)
+    true
+}
+
+pub fn Suite.artifact(suite: Suite, index: u64) -> Option<(str, str)> {
+    if index >= suite.cases.len() { return .None }
+    let item = suite.cases[index]
+    let .Some(repro) = item.repro else { return .None }
+    .Some((item.artifact.clone()?, std.json.encode(repro)))
+}
+
+pub fn Suite.status(suite: Suite) -> u8 {
+    if suite.failure != 0 { return 1 }
+    if suite.missing != 0 || suite.cases.is_empty() { return 2 }
+    0
+}
+
+pub fn Suite.report(suite: Suite) -> Option<str> {
+    if suite.cases.is_empty() { return .None }
+    let text = std.json.encode(suite)
+    if text.len()+1 > workbench.MAX_FILE { return .None }
+    .Some(move text)
+}
+
+// The prefix can prove the failed assertion, but it cannot reconstruct
+// the rest of the scan. Check the reported interval and the unknown tail
+// against each other before showing them alongside the reproduced step.
+priv fn consistent(item: Outcome, first: Failure) -> bool {
+    let .Some(o) = item.observe else { return false }
+    let .Some(end) = item.end else { return false }
+    let at = first.boundary
+    if item.reason != "difference" || o.version != 1 || at < o.first || at > o.through ||
+        at > end || end > workbench.MAX_TICKS || o.through > workbench.MAX_TICKS { return false }
+    let missing: Option<u64> = if end < o.through { .Some(end+1) } else { .None }
+    if item.first_unknown != missing { return false }
+    match first.difference {
+        .Field { expected, .. } => {
+            if item.fields.first != .Some(at) || (item.events.first is .Some(e) && e < at) { return false }
+            for key in o.fields {
+                if key.entity == expected.entity && key.field == expected.field { return true }
+            }
+            false
+        }
+        .Events { .. } => o.events && item.events.first == .Some(at) &&
+            (item.fields.first is .None || (item.fields.first is .Some(f) && f > at))
+    }
+}
+
+// Do not trust a bookmark or verdict in an imported build report. Recheck
+// the prefix with this build before handing a new session to Studio.
+fn open_failure(bytes: [u8], instance: u64) -> Option<Project> {
+    if bytes.len() > inspection.MAX_BYTES { return .None }
+    let text = std.text.from_utf8_slice(bytes) ?? return .None
+    let .Ok(item) = try std.json.decode<Outcome>(text) else { return .None }
+    if std.json.encode(item) != text || item.status != "failure" { return .None }
+    let .Some(c) = item.repro else { return .None }
+    let .Some(first) = item.first else { return .None }
+    if !consistent(item, first) || item.target != .Some(c.target) || c.observe.first != first.boundary ||
+        c.observe.through != first.boundary || c.inputs != first.boundary { return .None }
+    let .Ok(project) = try replay(c, instance) else { return .None }
+    let result = Outcome { name: "" }
+    project.check(c, mut result)
+    if result.first != item.first { return .None }
+    let subject = id(1)
+    match first.difference {
+        .Field { expected, .. } => subject = expected.entity
+        .Events { expected, actual } => {
+            // Simultaneous events can agree on the first subject. Select
+            // the subject of the first missing, added or changed event.
+            let i = 0u64
+            while i < expected.len() && i < actual.len() && expected[i] == actual[i] { i += 1 }
+            let events = if i < expected.len() { expected.view_of() } else { actual.view_of() }
+            if i < events.len() && events[i] is .Event { entity: .Some(e), .. } { subject = e }
+        }
+    }
+    let tick = first.tick ?? 0
+    if project.apply(workbench.Command { at: project.stamp(), action: .Select { entity: subject } }) is .Some ||
+       project.apply(workbench.Command { at: project.stamp(), action: .Seek { boundary: tick } }) is .Some { return .None }
+    .Some(move project)
+}
