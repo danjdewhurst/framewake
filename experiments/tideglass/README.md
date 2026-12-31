@@ -59,13 +59,17 @@ the sky, 2 for the pier and 4 for the hall. Add flag bits 1 for fog and
 2 for local reflections. Yaw accepts integer degrees from −180 to 180.
 Each tick in 0–351 writes one 800 × 450 RGBA8 frame, bottom row first.
 The steps `q1`, `q2`, `q3`, `capture` and `restore` write no image.
-`restore` destroys and recreates the GL context.
+`restore` destroys and recreates the GL context. Installation and
+restoration render a validation frame at the selected tick, initially
+zero. Only explicit tick arguments send pixels to stdout.
 
 Stderr reports the device and each install, capture and frame. A frame
 row gives tick, tier, actor minimum XYZ and lift top in 1/36,000 m,
 stationary tick count, docked flag, pier and hall weights per thousand,
 vertex count, nominal texture bytes, uploaded vertex bytes and elapsed
 milliseconds. A capture row gives uploaded vertex bytes and milliseconds.
+An install row gives tier, mask and milliseconds through the first
+presentation and `glFinish`.
 
 ## How the route works
 
@@ -92,11 +96,15 @@ The six 192-pixel sky faces and fog tint `#ff946d` use sRGB. Vertex
 colours and normal components are linear. The sky gain is 196%. Fog
 ramps from 7 to 67 metres of radial distance. The [lighting package](../../lighting3d/README.md#add-an-environment)
 defines face orientation, filtering, clipping, fallback, colour transfer
-and recovery. At startup the browser tries High, then Standard, then
-Direct. Linux requires the requested tier. A manual quality or source
-edit replaces the old graph only after all requested faces succeed.
-A failed in-place refresh pauses the controls. **Retry graphics**
-rebuilds the view at the same tick.
+and recovery. The browser tries High, then Standard, then Direct at
+startup. Linux requires the requested tier. A manual quality or source
+edit keeps the old renderer until every probe face and the first screen
+frame succeed. If either fails, the player redraws the previous view.
+
+An interrupted in-place refresh pauses the controls. **Retry graphics**
+tries the selected tier and then each lower tier. The same fallback
+applies when a restored context cannot present the saved graph. The
+tick, sky rotation and lighting switches stay selected.
 
 ## Verify both hosts
 
@@ -122,10 +130,22 @@ than 24. Repeated views on one host must be byte-identical.
 The check independently projects the sun at −15°, 0° and +15° and
 reconstructs fog on the sea and hall floor from camera rays. It checks
 unchanged matte surfaces, reflected regions, empty slots, both isolated
-probes and the overlap. It forces unavailable attachments at startup,
-a failed edit, an interrupted capture and WebGL context loss.
-It also tests keyboard, simulated touch, focus loss, scrolling and
-widths from 320 to 1330 CSS pixels.
+probes and the overlap. It forces unavailable attachments, interrupted
+captures, a rejected screen draw and WebGL context loss. A persistent
+error in the 200 × 112 High bloom pass tests startup, a manual upgrade,
+retry and restoration. It checks that the old display program survives
+a failed upgrade and retires on success. The check also covers keyboard,
+simulated touch, focus loss, scrolling and widths from 320 to 1330 CSS
+pixels.
+
+A separate [device check](check/device.blood) runs outside the player
+on both hosts. It verifies that `draw_after` rejects stale views after
+an interrupted capture, resize, replacement, full draw or context
+restoration. A polished white plane reflects diffuse and emissive
+patches, empty sky, the hemisphere and a 50/50 probe and sky blend.
+The comparison computes the expected RGB channels at 0% and 200%
+ambient gain, including both RGBA8 rounding steps. The test allows
+one code value of error. The test controls stay out of both players.
 
 The [native replay test](scene_tests.blood) compares every actor state,
 lift box, incoming trace, dwell count and status with live Skyhook and
@@ -151,16 +171,29 @@ image comparison and transport to the test runner.
 
 | Configuration | Linux ms median / max | Chrome ms median / max | Texture bytes | Vertex bytes per presentation |
 | --- | ---: | ---: | ---: | ---: |
-| High, sky only | 51.57 / 74.63 | 126.80 / 141.70 | 6,147,076 | 2,856,480 |
-| Direct | 29.57 / 33.18 | 99.90 / 112.40 | 950,276 | 1,428,120 |
-| Standard, both probes | 43.42 / 53.09 | 201.20 / 233.50 | 4,637,876 | 2,856,360 |
-| High, both probes | 52.29 / 63.23 | 207.90 / 233.40 | 7,523,332 | 2,856,480 |
+| High, sky only | 52.44 / 60.48 | 134.60 / 312.70 | 6,147,076 | 2,856,480 |
+| Direct | 29.20 / 55.05 | 118.80 / 159.30 | 950,276 | 1,428,120 |
+| Standard, both probes | 59.80 / 77.79 | 217.30 / 245.90 | 4,637,876 | 2,856,360 |
+| High, both probes | 54.58 / 67.27 | 247.60 / 268.60 | 7,523,332 | 2,856,480 |
 
-Across the four routes the worst mean RGB difference was 0.31226 levels.
-At most 0.331% of channels differed by more than 24.
-The largest fog reconstruction error was one level.
-Two further High runs produced the same error bounds. Their frame medians
-reached 64.06 ms on Linux and 341.40 ms in Chrome.
+The table shows one run. Across three runs with both probes, High
+medians ranged from 52.96 to 54.58 ms on Linux and from 190.60 to
+247.60 ms in Chrome. All three runs gave the same error bounds. Across
+the four routes the worst mean RGB difference was 0.310754 levels.
+At most 0.329% of channels differed by more than 24. The largest fog
+reconstruction error was one level. The ten reflection patches matched
+the independent calculation exactly on both devices.
+
+We also compared the player before the ambient and recovery fixes
+with the revised player over two runs each of the same route. The actor
+and frame reports matched. The revised reflections changed the doorway
+and hall images. At the coast only Chrome High changed, by one red level
+in one pixel. Over 38 frames per version Linux Standard rose from 42.39
+to 45.45 ms median, while High fell from 56.84 to 54.28 ms. Chrome
+Standard fell from 193.40 to 186.85 ms and High from 199.35 to 196.50 ms.
+With Chrome closed, a 76-frame repeat per version put Linux Standard at
+42.42 versus 42.39 ms and High at 54.40 versus 55.19 ms. The timing
+changes varied between runs.
 
 Each refresh draws 28,464 static vertices in 12 views with one
 1,138,560-byte upload. Capture timings include submission and completion
@@ -170,27 +203,57 @@ one warmup refresh and measures nine more.
 
 | Both probes | Linux ms median / max | Chrome ms median / max | Additional RGBA8 and depth24 bytes |
 | --- | ---: | ---: | ---: |
-| Standard, 80 × 80 | 10.15 / 10.39 | 11.50 / 15.40 | 537,600 |
-| High, 128 × 128 | 11.45 / 12.62 | 13.90 / 16.60 | 1,376,256 |
+| Standard, 80 × 80 | 14.12 / 15.75 | 15.90 / 25.10 | 537,600 |
+| High, 128 × 128 | 11.61 / 12.75 | 13.30 / 16.60 | 1,376,256 |
 
 At tick 192 in High the test alternated retained and recaptured draws.
 All pixels matched on each device. After one warmup of each path, nine
-retained presentations took a median 62.57 ms on Linux and 217.80 ms
-in Chrome. Nine fresh captures plus presentation took 73.23 and 234.30 ms.
-Load varied on this shared machine. On a repeat, Linux medians were
-77.08 and 98.19 ms. Chrome medians were 314.50 and 307.50 ms. The two
-Chrome runs disagree about which path was faster. Retention consistently
-removed all 12 capture draws and their upload from each presentation.
+retained presentations took a median 64.12 ms on Linux and 244.60 ms in
+Chrome. Nine fresh captures plus presentation took 78.45 and 268.20 ms.
+Two other runs gave Linux medians of 66.19 versus 79.13 ms and 60.14
+versus 72.44 ms. Chrome measured 270.60 versus 281.10 ms and 217.30
+versus 214.60 ms. The faster path varied in Chrome on this shared host.
+Retention always removed all 12 capture draws and their upload.
 
-The first implementation uploaded the same stream separately to all
-12 passes. For comparison we ran that version, the shared upload twice,
-then the original again. In each tier both versions produced identical
-frames on each host at all 17 distinct positions. Over 18 warmed High
-captures per version, median times fell from 17.11 to 13.11 ms on Linux
-and from 22.20 to 17.25 ms in Chrome. Standard medians fell from 13.09
-to 10.93 ms on Linux and from 18.40 to 12.95 ms in Chrome. The slowest
-Standard capture in Chrome increased from 25.20 to 45.90 ms. Submitted
-bytes fell from 13,662,720 to 1,138,560.
+### Linking the probe program
+
+All 12 probe views in a graph share one linked program, vertex array
+and stream buffer. Each view still has its own framebuffer. We compared
+separate and shared programs at tick 192 with both probes, fog and zero
+yaw. Both builds used one upload and validated the first screen frame.
+We ran separate, shared, shared and separate builds in that order.
+After one warmup per run, we measured nine replacements of the current
+tier, for 18 samples per version. All 17 distinct route images matched
+byte for byte between builds on each host in both tiers.
+
+Setup sums wall time in the device calls for compilation, linking,
+input reflection and vertex attributes. Replacement includes setup,
+textures, capture, first presentation and retirement of the old graph.
+Linux waited for `glFinish`. Chrome included the controls and a one-pixel
+readback. Each column gives the median with separate then shared programs.
+
+| Tier | Programs | Linux setup ms | Chrome setup ms | Linux replacement ms | Chrome replacement ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Standard | 15 → 4 | 11.36 → 7.91 | 8.70 → 2.90 | 78.70 → 74.68 | 537.30 → 517.40 |
+| High | 16 → 5 | 12.65 → 9.71 | 9.90 → 3.20 | 88.59 → 88.79 | 573.10 → 545.45 |
+
+Setup time fell on both hosts. High replacement on Linux was slightly
+slower, with its maximum rising from 93.50 to 97.42 ms. Linking happens
+only when building a graph. These results measure no per-frame saving.
+
+### Sharing the probe stream
+
+An earlier comparison, before the ambient correction, tested uploading
+the same stream separately to all 12 passes. We ran that version, the
+shared upload twice, then the original again. In each tier both versions
+produced identical frames on each host at all 17 distinct positions.
+Over 18 warmed High captures per version, median times fell from 17.11
+to 13.11 ms on Linux and from 22.20 to 17.25 ms in Chrome. Standard
+medians fell from 13.09 to 10.93 ms on Linux and from 18.40 to 12.95 ms
+in Chrome. The slowest Standard capture in Chrome increased from 25.20
+to 45.90 ms. Submitted bytes fell from 13,662,720 to 1,138,560.
+
+### Storage
 
 Texture counts include the sky atlas, normals and offscreen attachments.
 The test also observes WebGL image and buffer allocations, repeated draws
