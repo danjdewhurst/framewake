@@ -14,7 +14,8 @@ scene settings and failed assertion for each first difference.
 Choose **Failed case** to switch between failures. Use **Boundary** to see
 the result and **Tick** to return to the input. Choose **Explain tick** to
 see the decision in the replay. At boundary zero there is no previous tick.
-Studio checks the report totals, selected fields and events, and coverage
+Studio requires one observed build, schema and content revision per game.
+It checks the report totals, selected fields and events, and coverage
 counts before displaying a result. It replays each selected difference
 with its embedded game before opening a new session. The report alone
 cannot replay passing cases. An incompatible or fixed build can refuse
@@ -160,11 +161,11 @@ whose JSON keys were reordered by a build tool. Cases use the fixed Mote and Cro
 The [runner](../studio/projects/suite.blood) checks the content version
 and a CRC32 of built-in simulation level data and recorded settings.
 A separate length and CRC32 check the input. In both saved and reduced
-cases, `expected_crc` covers the compact JSON for `observe` followed
-immediately by the compact JSON for `expected`. A damaged assertion counts
+cases, `expected_crc` covers the compact JSON for `target`, `observe` and
+`expected` in that order without separators. A damaged assertion counts
 as missing evidence. These checks detect accidental changes. They do not
 authenticate files or cover artwork and audio.
-If a case has no `expected_crc`, save it again from the verified recording
+For an earlier case with a missing or obsolete `expected_crc`, save it again from the verified recording
 or trial. Rerun the suite to regenerate the report.
 
 Use one directory with 1–128 regular `.fwcase` files, each up to 512 KiB.

@@ -59,6 +59,9 @@ function checkReports(game, report, good, gaps) {
     for (const edit of [
         r => r.pass++,
         r => r.version++,
+        r => r.cases[1].target.build++,
+        r => r.cases[1].target.schema++,
+        r => r.cases[1].target.content++,
         (r, c) => r.cases[0] = {name: c.name, status: "pass"},
         (r, c) => c.reason = "unobserved",
         (r, c) => c.target = null,
@@ -131,7 +134,7 @@ try {
     assert(read("report/report.json").equals(readFileSync(new URL("../docs/suite-report.json", import.meta.url))))
     for (const data of [...before.values(), ...report.cases.filter(c => c.repro).map(c => read("report/"+c.artifact))]) {
         const c = JSON.parse(data)
-        assert.equal(c.expected_crc, crc32(JSON.stringify(c.observe) + JSON.stringify(c.expected)))
+        assert.equal(c.expected_crc, crc32(JSON.stringify(c.target) + JSON.stringify(c.observe) + JSON.stringify(c.expected)))
     }
     assert.deepEqual([report.pass, report.failure, report.missing], [1, 3, 1])
     const [turn, jump, pier, pond, tail] = report.cases

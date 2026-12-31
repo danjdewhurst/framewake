@@ -37,10 +37,11 @@ struct Case {
     expected: Vec<Sample>
 }
 
-// The same values can assert different things under a different selection.
-// Bind both canonical JSON values, including field order and empty event lists.
-fn expectations_crc(observe: Observations, expected: Vec<Sample>) -> u32 {
-    let data = std.json.encode(observe)
+// Bind the selection and samples to the game version that captured them.
+// A damaged build number must not turn an incompatible case into a pass.
+fn expectations_crc(target: inspection.Version, observe: Observations, expected: Vec<Sample>) -> u32 {
+    let data = std.json.encode(target)
+    data.push(std.json.encode(observe))
     data.push(std.json.encode(expected))
     std.hash.crc32(data)
 }
@@ -49,7 +50,7 @@ fn Case.new(target: inspection.Version, assets: u32, move recording: workbench.S
             move observe: Observations, move expected: Vec<Sample>) -> Case {
     Case {
         version: 1, target, assets, inputs: recording.inputs.len(), input_crc: std.hash.crc32(recording.inputs)
-        expected_crc: expectations_crc(observe, expected)
+        expected_crc: expectations_crc(target, observe, expected)
         recording: move recording, observe: move observe, expected: move expected
     }
 }
@@ -123,7 +124,7 @@ fn Case.valid(c: Case, scene: workbench.Scene) -> bool {
         }
         if (!o.events && !sample.events.is_empty()) || !valid_events(sample.events, scene) { return false }
     }
-    c.expected_crc == expectations_crc(o, c.expected)
+    c.expected_crc == expectations_crc(c.target, o, c.expected)
 }
 
 // Take.play creates the fixed roster at zero. Every subsequent fact is an

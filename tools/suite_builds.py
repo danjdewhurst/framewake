@@ -52,9 +52,9 @@ def main():
         assert invoke(baseline, "suite", "run", "cases", "initial")["pass"] == 2
 
         # Agree again one tick later. Leave all IDs and the final state unchanged.
-        change(work/"minimal/game/game.blood", "let next = origin.plus(requested)",
-               "let next = origin.plus(requested)\n    if s.tick == 11 { next.x += 1 }\n"
-               "    if s.tick == 12 { next.x -= 1 }")
+        move = "let next = origin.plus(requested)"
+        altered = move + "\n    if s.tick == 11 { next.x += 1 }\n    if s.tick == 12 { next.x -= 1 }"
+        change(work/"minimal/game/game.blood", move, altered)
         change(work/"crossing/course.blood", "pier(0, 200, 132)", "pier(0, 200, 133)")
         build("wake.main", "-o", "changed")
         # The regular Studio reader must still reject non-reproducible history.
@@ -75,15 +75,29 @@ def main():
 
         assert wasm_result("changed", 1) == result
 
-        # Restore the level so only the installed game ID differs for Crossing.
+        # Restore both games. Change only the installed game and build IDs.
+        change(work/"minimal/game/game.blood", altered, move)
         change(work/"crossing/course.blood", "pier(0, 200, 133)", "pier(0, 200, 132)")
         change(work/"studio/projects/harbour.blood", "game: 2, build: 1", "game: 3, build: 1")
-        change(work/"studio/projects/pond.blood", "game: 1, build: 1", "game: 1, build: 2")
+        change(work/"studio/projects/pond.blood", "game: 1, build: 1", "game: 1, build: 3")
         build("wake.main", "-o", "incompatible")
         missing = invoke("./incompatible", "suite", "run", "cases", "missing", status=2)
         assert [c["reason"] for c in missing["cases"]] == ["incompatible_game", "incompatible_build"], missing
         assert missing["missing"] == 2 and wasm_result("incompatible", 2) == missing
         assert saved == {p: p.read_bytes() for p in cases.iterdir()}
+
+        # Flipping the low ASCII bit 0x02 in the producer ID cannot turn
+        # the incompatible Mote case into evidence for this build.
+        damaged = work/"damaged"
+        damaged.mkdir()
+        source = saved[cases/"mote.fwcase"]
+        copy = source.replace(b'"build":1', b'"build":3', 1)
+        assert json.loads(copy)["target"]["build"] == 3
+        (damaged/"mote.fwcase").write_bytes(copy)
+        result = invoke("./incompatible", "suite", "run", "damaged", "native-id", status=2)
+        assert result["cases"][0]["reason"] == "invalid_expectations"
+        assert result == invoke(shutil.which("node"), ROOT/"tools/suite.mjs",
+                                "damaged", "wasm-id", "module.html", status=2)
         print("Native and Wasm caught only boundary 12 of 0–124. Changed pier, game ID and build stayed unknown.")
 
 

@@ -304,9 +304,17 @@ fn valid_report(bytes: [u8]) -> bool {
         !inspection.exact_json(text, s) { return false }
     let passed = 0u64
     let failed = 0u64
+    let targets = Map.new<u32,inspection.Version>()
     for i in 0u64..s.cases.len() {
         let item = s.cases[i]
         if !s.accepts(i, item.name) || !consistent(item) { return false }
+        // One installed version produces all observations of a game.
+        // Unavailable cases may refer to other, incompatible builds.
+        if item.observe.is_some() {
+            let target = item.target ?? return false
+            if targets.lookup(target.game) is .Some(previous) && previous != target { return false }
+            targets.insert(target.game, target)
+        }
         if item.status == "pass" { passed += 1 }
         if item.status == "failure" {
             if item.artifact != .Some("failure-${i+1}.fwcase") { return false }
