@@ -90,7 +90,8 @@ billboards and its original procedural deck shader are omitted here.
   with a metallic and roughness BRDF. The key and fill use distance
   attenuation. Shadow tests average nine comparisons against the key depth.
   Each comparison evaluates the surface depth at that texel’s centre.
-  Environment lighting here uses two colours. There are no reflection probes.
+  Studio uses a two-colour hemisphere. For a skybox, distance fog and
+  local reflections, use the optional environment below.
 - [The display pass](finish.blood) smooths high-contrast diagonal edges,
   combines the optional blurred quarter-resolution bright regions, applies
   exposure and either exponential or Reinhard tone mapping, then encodes
@@ -110,6 +111,90 @@ After context loss the browser forgets old object names and pauses. It
 restores the recipe at the same tick. If that fails, use **Retry graphics**
 or save the lighting. Disabling shadows or bloom skips drawing that pass.
 The targets stay ready for the next edit. Change tier to release them.
+
+## Add an environment
+
+[Tideglass](../experiments/tideglass/README.md) takes a recorded Skyhook
+jump from a pier into a reflective hall. The [Blood host adapter](../experiments/tideglass/bridge.blood)
+uses the same [environment](environment.blood) on both devices.
+
+1. Call `lighting3d.Environment.open(q,size,move first,move second,move atlas,move probes)?`.
+   Supply the two normal images, an optional sky atlas and a
+   `lighting3d.Probes` with zero, one or two optional slots.
+2. Call `e.capture(rig,static_words)?` once. Supply complete opaque
+   triangles with `geometry3d.Coverage.AllFaces`. The header eye is the
+   origin of the stream. Keep geometry near this origin for f32 precision.
+   A header alone captures empty space. The caller chooses which moving
+   objects to omit.
+3. Call `e.draw(rig,words,anchor,tick,weather)?` for each view. Use a
+   centred perspective camera and include a clip-space sky triangle with
+   tag 1. The selected quality comes from `open`. Both methods return
+   submitted vertex bytes. `e.texture_bytes()?` counts nominal image
+   and render target payloads.
+4. Capture again when the static geometry, hemisphere colours or ambient
+   gain change. For new bounds, images, quality or drawable size, prepare
+   and capture a replacement before closing the old environment. On
+   context loss call `e.lost()?` and forget the old device names. With
+   the new context current, call `e.restore(size)?` and capture again.
+   A missing capture or a driver failure partway through one blocks
+   presentation until a complete capture succeeds. Call `e.close()`
+   once when finished. Keep this handle outside recorded game state.
+
+### Sky and fog
+
+Supply a tightly packed, bottom-row-first RGBA8 atlas with three columns
+and two rows of square faces, each 1–1024 pixels across. Alpha is ignored.
+The bottom row is +X, −X, +Y. The top row is −Y, +Z, −Z. Face indices
+run from 0 to 5 in that order. Use `lighting3d.sky_direction(face,x,y)`
+at texel centres, with x and y in −1…1 and y increasing upwards. The
+[sampler](sky.blood) chooses the largest absolute direction component.
+X wins ties, then Y. It decodes sRGB before bilinear interpolation and
+clamps taps within each face. There is no filtering across face seams.
+
+`lighting3d.Weather` defaults to 100% sky brightness, zero yaw, local
+reflections on and fog off. Brightness accepts 0–800%. Positive yaw
+rotates +X towards −Z and accepts −180…180 degrees. The visible sky and
+reflected sky turn together. Captured scenery stays fixed. With no atlas,
+sky rays sample the rig's ground and sky colours. A supplied malformed
+atlas fails validation.
+
+Set `fog` to `.Some(lighting3d.Fog { start: 7.0, end: 67.0, colour: 0xff946d })`
+to mix each solid surface towards that sRGB colour. The weight is
+`smoothstep(start,end,length(world-eye))` in metres, including off-axis
+pixels. Use 0 ≤ start < end ≤ 100,000 with at least 0.01 m between them.
+The mix occurs in linear light before bloom, tone mapping and sRGB output.
+The sky is exempt. Weather changes take effect on the next draw.
+
+### Capture and selection
+
+Each `lighting3d.Probe` uses six 90° views from its world-space `origin`.
+The near and far planes measure distance along each face axis. Use
+0.01 ≤ near, 2 × near ≤ far ≤ 1000 metres. The independent axis-aligned
+box `lo`…`hi` controls camera influence. Keep the box within ±50 km and
+the origin strictly inside it. The fade width must be at least 0.01 m
+and no more than half the shortest side.
+
+`probes.weights(eye)` gives each slot zero outside its box. Inside, its
+weight is a smoothstep from zero on the nearest face to one at `fade`
+metres. If the sum exceeds one, divide both weights by that sum. Missing
+slots contribute zero. The sky takes the remainder, including all weight
+outside both boxes or when `weather.local` is false. All reflective
+surfaces share the camera's weights. There is no per-object parallax
+correction or history to reset on a seek.
+
+The capture shades linear vertex colours with the rig's hemisphere and
+tag 2 emission. It omits lamps, shadows, fog, tag 1 and the reflective
+tags 3 and 4. A clear texel uses the current sky. Opaque black starts at
+code 1 so it can occlude the sky. The remaining range stores compressed
+linear radiance with `x/(1+x)`. Only tags 3 and 4 use the result in their
+specular term. Roughness blends towards the hemisphere. This approximation
+does not prefilter the captures for different roughness values.
+
+Direct uses only the sky or hemisphere. Standard uses 80 × 80 faces
+and High uses 128 × 128. Each face has RGBA8 colour and depth24.
+Two probes take 12 samplers. The sky, two normal maps and key shadow
+use the other four of the portable 16. See the
+[measured costs](../experiments/tideglass/README.md#measured-costs).
 
 ## Verify both projects
 

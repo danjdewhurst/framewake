@@ -159,8 +159,12 @@ void main() {
     vec3 v = unitOrUp(-ray);
     vec3 result;
     if (surface == 1) {
+#ifdef ENVIRONMENT
+        result = skyLight(-v);
+#else
         result = mix(ground.rgb,sky.rgb,smoothstep(-0.35,0.4,-v.y));
         result += 0.15 * exp(-abs(v.y)*12.0);
+#endif
     } else {
         vec4 tint = surface == 3 ? deck : paint;
         vec4 map = surface == 3 ? deckMap : paintMap;
@@ -176,11 +180,18 @@ void main() {
         float metal = map.x;
         float rough = map.y;
         vec3 diffuse = base*(1.0-metal)*environment(n);
-        vec3 reflection = environment(reflect(-v,n));
+        vec3 bounce = reflect(-v,n);
+        vec3 reflection = environment(bounce);
+#ifdef ENVIRONMENT
+        if (surface == 3 || surface == 4) reflection = reflected(bounce);
+#endif
         vec3 specular = mix(vec3(0.04),base,metal)*mix(reflection,environment(n),rough);
         result = base*tint.w + (diffuse+specular)*sky.w;
         result += illuminate(base,n,v,spot,keyLight,metal,rough) * visibility(plane);
         result += illuminate(base,n,v,fill,fillLight,metal,rough);
+#ifdef ENVIRONMENT
+        if (fogTint.w > 0.0) result = mix(result,fogTint.rgb,smoothstep(zones.x,fogTint.w,length(ray)));
+#endif
     }
 #ifdef SHADOW
     pixel = vec4(result/(1.0+result),1.0);

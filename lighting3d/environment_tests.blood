@@ -1,0 +1,116 @@
+namespace lighting3d
+
+priv fn test_probe(x: f64) -> Probe {
+    Probe {
+        origin: camera3d.vec(x,0.0,0.0)
+        lo: camera3d.vec(x-3.0,-4.0,-3.0)
+        hi: camera3d.vec(x+3.0,4.0,3.0)
+        fade: 2.0
+    }
+}
+
+test "each face maps its centre and off-axis rays back to the authored UV" {
+    let p = test_probe(0.0)
+    for face in 0u32..6 {
+        let .Some(m) = p.matrix(face) else { assert false }
+        for x in [-1.0f64,-0.37,0.0,0.92,1.0] {
+            for y in [-0.8f64,0.0,0.74] {
+                let .Some(d) = sky_direction(face,x,y) else { assert false }
+                let v = [d.x.to_f32(),d.y.to_f32(),d.z.to_f32()]
+                let w = m[3]*v[0]+m[7]*v[1]+m[11]*v[2]
+                assert w > 0.0
+                assert ((m[0]*v[0]+m[4]*v[1]+m[8]*v[2])/w-x.to_f32()).abs() < 0.00001
+                assert ((m[1]*v[0]+m[5]*v[1]+m[9]*v[2])/w-y.to_f32()).abs() < 0.00001
+            }
+        }
+    }
+    assert sky_direction(6,0.0,0.0) is .None
+    assert sky_direction(0,0.0,std.f64.NAN) is .None
+    assert sky_direction(1,1.01,0.0) is .None
+}
+
+test "probe transitions are stateless and missing weights go to sky" {
+    let p = Probes { first: .Some(test_probe(-2.0)), second: .Some(test_probe(2.0)) }
+    let eye = camera3d.vec(0.0,0.0,0.0)
+    assert p.weights(eye) == .Some([0.5f32,0.5])
+    eye.x = 1.0
+    assert p.weights(eye) == .Some([0.0f32,1.0])
+    eye.x = -1.0
+    assert p.weights(eye) == .Some([1.0f32,0.0])
+    eye.x = -5.0
+    assert p.weights(eye) == .Some([0.0f32,0.0])
+    eye.x = 0.0
+    assert p.weights(eye) == .Some([0.5f32,0.5])
+    p.first = .None
+    assert p.weights(eye) == .Some([0.0f32,0.5])
+    p.first = .Some(test_probe(0.0))
+    p.second = .Some(test_probe(0.0))
+    assert p.weights(eye) == .Some([0.5f32,0.5])
+    eye.y = std.f64.INFINITY
+    assert p.weights(eye) is .None
+}
+
+test "refuse invalid volumes, atlas layouts and fog before device work" {
+    let a = test_probe(0.0)
+    assert a.valid()
+    a.near = a.far
+    assert !a.valid()
+    a.near = 0.01
+    a.far = 1000.0
+    assert a.valid() && a.matrix(0) is .Some(_)
+    a.origin = a.lo
+    assert !a.valid()
+    a = test_probe(0.0)
+    a.fade = 3.01
+    assert !a.valid()
+    a.fade = std.f64.NAN
+    assert !a.valid()
+    a = test_probe(0.0)
+    a.hi.x = 50000.1
+    assert !a.valid()
+    a.hi.x = std.f64.NAN
+    assert !a.valid()
+    let p = Probes { second: .Some(a) }
+    assert !p.valid() && p.weights(camera3d.vec(0.0,0.0,0.0)) is .None
+    let f = Fog { start: 0.0, end: 2.0, colour: 0xffffff }
+    assert f.valid()
+    f.start = 2.0
+    assert !f.valid()
+    f.start = std.f32.NAN
+    assert !f.valid()
+    f.start = 0.0
+    f.colour = 0x1000000
+    assert !f.valid()
+    let image = atlas()
+    assert valid_atlas(image)
+    image.size.width = 5
+    assert !valid_atlas(image)
+    image.size.width = 6
+    image.pixels.push(0)
+    assert !valid_atlas(image)
+    image.size.width = std.u32.MAX
+    assert !valid_atlas(image)
+}
+
+priv fn atlas() -> effects3d.Image {
+    effects3d.Image { size: effects3d.Size { width: 6, height: 4 }, pixels: Vec.filled(96,255u8) }
+}
+
+test "two, one and no captures keep the shadow and post passes correctly indexed" {
+    let p = Probes { first: .Some(test_probe(-2.0)), second: .Some(test_probe(2.0)) }
+    let middle = graph(.Standard,atlas(),atlas(),.Some(atlas()),p)
+    middle.validate()?
+    assert middle.passes.len() == 15
+    assert middle.passes[11].output == .Fixed(effects3d.Size { width: 80, height: 80 })
+    for count in [12u64,6,0] {
+        let e = graph(.High,atlas(),atlas(),.Some(atlas()),p)
+        e.validate()?
+        assert e.passes.len() == count+4
+        for i in 0u64..count {
+            assert e.passes[i].output == .Fixed(effects3d.Size { width: 128, height: 128 })
+        }
+        assert e.passes[count].output == .Offscreen(1)
+        assert e.passes[count+2].draws[0].uniforms[0].binding == .Sample(.Colour(count.to_u32()+1))
+        if count == 12 { p.first = .None } else { p.second = .None }
+    }
+}

@@ -1,0 +1,214 @@
+namespace lighting3d
+
+/// World metres. The six 90° views clip at near and far along each face
+/// axis. The camera's influence box is independent of this capture volume.
+pub struct Probe {
+    origin: camera3d.Vec3
+    lo: camera3d.Vec3
+    hi: camera3d.Vec3
+    fade: f64
+    near: f64 = 0.05
+    far: f64 = 60.0
+}
+
+priv fn minimum(v: camera3d.Vec3) -> f64 { std.num.min(v.x,std.num.min(v.y,v.z)) }
+priv fn maximum(v: camera3d.Vec3) -> f64 { std.num.max(v.x,std.num.max(v.y,v.z)) }
+
+pub fn Probe.valid(p: Probe) -> bool {
+    p.lo.finite() && p.hi.finite() && p.origin.finite() &&
+        minimum(p.lo) >= -50000.0 && maximum(p.hi) <= 50000.0 &&
+        minimum(p.origin.sub(p.lo)) > 0.0 && minimum(p.hi.sub(p.origin)) > 0.0 &&
+        p.fade >= 0.01 && 2.0*p.fade <= minimum(p.hi.sub(p.lo)) &&
+        p.near >= 0.01 && p.far >= p.near*2.0 && p.far <= 1000.0
+}
+
+priv fn Probe.weight(p: Probe, eye: camera3d.Vec3) -> f64 {
+    let distance = std.num.min(minimum(eye.sub(p.lo)),minimum(p.hi.sub(eye)))
+    let t = std.num.max(0.0,std.num.min(1.0,distance/p.fade))
+    t*t*(3.0-2.0*t)
+}
+
+/// Each present probe uses six samplers. With two normal maps, a shadow
+/// map and a sky atlas, two probes use all 16 portable texture units.
+pub struct Probes {
+    first: Option<Probe> = .None
+    second: Option<Probe> = .None
+}
+
+fn Probes.slot(p: Probes, index: u64) -> view Option<Probe> {
+    if index == 0 { p.first } else { p.second }
+}
+
+pub fn Probes.valid(p: Probes) -> bool {
+    for i in 0u64..2 {
+        if p.slot(i) is .Some(probe) && !probe.valid() { return false }
+    }
+    true
+}
+
+/// Smooth the inside edge of each box. Normalise overlaps above one.
+/// The remaining weight belongs to the sky, including outside both boxes.
+pub fn Probes.weights(p: Probes, eye: camera3d.Vec3) -> Option<[f32;2]> {
+    if !eye.finite() || !p.valid() { return .None }
+    let w = [0.0f64;2]
+    for i in 0u64..2 {
+        if p.slot(i) is .Some(probe) { w[i] = probe.weight(eye) }
+    }
+    let scale = std.num.max(1.0,w[0]+w[1])
+    .Some([(w[0]/scale).to_f32(),(w[1]/scale).to_f32()])
+}
+
+fn Probes.faces(p: Probes) -> u32 {
+    let count = 0u32
+    if p.first is .Some(_) { count += 6 }
+    if p.second is .Some(_) { count += 6 }
+    count
+}
+
+/// Radial distance from the eye in metres. Mix in linear light before
+/// tone mapping. Use an absent Fog to leave all distances clear.
+@derive(Copy)
+pub struct Fog { start: f32, end: f32, colour: u32 }
+
+pub fn Fog.valid(f: Fog) -> bool {
+    f.start >= 0.0 && f.end <= 100000.0 && f.end-f.start >= 0.01 && f.colour <= 0xffffff
+}
+
+@derive(Copy)
+pub struct Weather {
+    fog: Option<Fog> = .None
+    yaw: i32 = 0
+    brightness: u32 = 100
+    local: bool = true
+}
+
+/// Unit ray for a point in a sky face. Supply x,y in -1..1, +Y up.
+/// Bottom row of the atlas: +X, -X, +Y. Top row: -Y, +Z, -Z.
+pub fn sky_direction(face: u32, x: f64, y: f64) -> Option<camera3d.Vec3> {
+    if !(x.abs() <= 1.0 && y.abs() <= 1.0) { return .None }
+    let d = match face {
+        0 => camera3d.vec(1.0,y,x), 1 => camera3d.vec(-1.0,y,-x),
+        2 => camera3d.vec(-y,1.0,x), 3 => camera3d.vec(y,-1.0,x),
+        4 => camera3d.vec(-x,y,1.0), 5 => camera3d.vec(x,y,-1.0),
+        _ => return .None
+    }
+    .Some(d.unit())
+}
+
+fn Probe.matrix(p: Probe, face: u32) -> Option<[f32;16]> {
+    let quarter = 1.5707963267948966
+    let yaw = match face { 1 => quarter*2.0, 4 => -quarter, 5 => quarter, _ => 0.0 }
+    let pitch = match face { 2 => -quarter, 3 => quarter, _ => 0.0 }
+    let pose = camera3d.Orbit { yaw, pitch, distance: 1.0 }
+    let lens = camera3d.Perspective { scale: 1.0, aspect: 1.0, near: p.near, far: p.far }
+    // Translation comes separately from the capture stream's actual eye.
+    let view = camera3d.orbit(sky_direction(face,0.0,0.0)?,pose,lens)?
+    view.matrix_f32()
+}
+
+@derive(Copy)
+struct Atmosphere {
+    faces: u64 = 0
+    fog: [f32;4] = [0.0f32;4]
+    weights: [f32;4] = [0.0f32;4]
+    sky: [f32;4] = [0.0f32;4]
+}
+
+/// Keep the installed graph, probe order and quality together.
+/// A capture never touches the game.
+pub struct Environment {
+    priv device: effects3d.Renderer
+    priv quality: Quality
+    priv probes: Probes
+    priv sky: bool
+}
+
+fn valid_atlas(image: effects3d.Image) -> bool {
+    let side = image.size.width/3
+    side > 0 && side <= 1024 && image.size.width == side*3 && image.size.height == side*2 &&
+        image.pixels.len() == 24*side.to_u64()*side.to_u64()
+}
+
+pub fn Environment.open(q: Quality, size: effects3d.Size, move first: effects3d.Image,
+                        move second: effects3d.Image, move atlas: Option<effects3d.Image>, move probes: Probes)
+        -> Environment needs { effects3d.GL } fails { effects3d.Error } {
+    if !probes.valid() {
+        fail effects3d.Error { message: "Invalid probe origin, influence box, fade or clipping distances" }
+    }
+    let present = atlas is .Some(_)
+    let image = move atlas ?? effects3d.Image {
+        size: effects3d.Size { width: 3, height: 2 }, pixels: Vec.filled(24,0u8)
+    }
+    if !valid_atlas(image) {
+        fail effects3d.Error { message: "Expected a 3 by 2 RGBA8 sky atlas with square faces of 1 to 1024 pixels" }
+    }
+    let installed = if q == .Direct { Probes {} } else { move probes }
+    let effect = graph(q,move first,move second,.Some(move image),installed)
+    let device = effects3d.Renderer.open(move effect,size)?
+    Environment { device, quality: q, probes: move installed, sky: present }
+}
+
+/// Capture all static opaque triangles from one complete, unculled stream.
+/// Its header eye is the common origin. Tags 1, 3 and 4 are excluded so
+/// changing the sky cannot leave it baked in and mirrors never reflect themselves.
+pub fn Environment.capture(e: Environment, rig: Rig, words: [f32]) -> u64
+        needs { effects3d.GL } fails { effects3d.Error } {
+    if !rig.valid() || words.len() < geometry3d.HEADER {
+        fail effects3d.Error { message: "Invalid capture rig or stream header" }
+    }
+    let faces = e.probes.faces().to_u64()
+    if faces == 0 { return 0 }
+    let eye = camera3d.vec(words[16].to_f64(),words[17].to_f64(),words[18].to_f64())
+    let args: Vec<effects3d.Argument> = Vec.with_capacity(faces*4)
+    for i in 0u64..2 {
+        let .Some(p) = e.probes.slot(i) else { continue }
+        for f in 0u32..6 {
+            let .Some(matrix) = p.matrix(f) else { fail effects3d.Error { message: "Invalid probe matrix" } }
+            args.push(effects3d.Argument { name: "vp", value: .Matrix(matrix) })
+            args.push(effects3d.Argument { name: "delta", value: .Vector(offset(eye,p.origin,false)) })
+            args.push(effects3d.Argument { name: "upper", value: .Vector(colour(rig.sky,rig.ambient.to_f32()/100.0)) })
+            args.push(effects3d.Argument { name: "lower", value: .Vector(colour(rig.ground,1.0)) })
+        }
+    }
+    let batches = [effects3d.Batch { geometry: .Stream(words) };12]
+    for i in 0u64..faces { batches[i].arguments = args[i*4..i*4+4] }
+    e.device.capture(faces,batches[..faces])?
+}
+
+pub fn Environment.weights(e: Environment, eye: camera3d.Vec3) -> Option<[f32;2]> {
+    e.probes.weights(eye)
+}
+
+/// Sky rotation, brightness, fog and switching local reflections off
+/// require no capture or shader replacement. Positive yaw turns +X to -Z.
+pub fn Environment.draw(e: Environment, rig: Rig, words: [f32], anchor: camera3d.Vec3,
+                        tick: u64, weather: Weather) -> u64 needs { effects3d.GL } fails { effects3d.Error } {
+    if words.len() < geometry3d.HEADER || weather.yaw < -180 || weather.yaw > 180 || weather.brightness > 800 {
+        fail effects3d.Error { message: "Invalid environment camera, sky angle or brightness" }
+    }
+    let eye = camera3d.vec(words[16].to_f64(),words[17].to_f64(),words[18].to_f64())
+    let .Some(w) = e.weights(eye) else { fail effects3d.Error { message: "Invalid probe selection" } }
+    let turn = weather.yaw.to_f64()*RAD
+    let gain = if e.sky { weather.brightness.to_f32()/100.0 } else { -1.0f32 }
+    let a = Atmosphere {
+        faces: e.probes.faces().to_u64()
+        sky: [turn.cos().to_f32(),turn.sin().to_f32(),gain,0.0]
+    }
+    if weather.fog is .Some(fog) {
+        if !fog.valid() { fail effects3d.Error { message: "Invalid fog colour or range" } }
+        a.fog = colour(fog.colour,fog.end)
+        a.weights[0] = fog.start
+    }
+    if weather.local {
+        a.weights[1] = w[0]
+        a.weights[2] = w[1]
+    }
+    render(e.device,e.quality,rig,words,anchor,tick,.Some(a))?
+}
+
+pub fn Environment.texture_bytes(e: Environment) -> u64 fails { effects3d.Error } { e.device.texture_bytes()? }
+pub fn Environment.lost(e: Environment) fails { effects3d.Error } { e.device.lost()? }
+pub fn Environment.restore(e: Environment, size: effects3d.Size) needs { effects3d.GL } fails { effects3d.Error } {
+    e.device.restore(size)?
+}
+pub fn Environment.close(e: Environment) -> bool needs { effects3d.GL } { e.device.close() }
