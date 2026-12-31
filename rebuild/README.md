@@ -210,8 +210,9 @@ offline host. There is no browser or SDL code swap.
 Commands run one at a time. A reply follows the last synchronous game call.
 Neither game hands out function pointers or launches background jobs.
 On retirement the supervisor closes the command pipe and waits for worker
-cleanup and exit before acknowledging rollback or acceptance. A worker
-that fails to drain gets a bounded shutdown and process-group cleanup.
+cleanup and exit before acknowledging rollback or acceptance. It discards
+late replies through EOF and waits for exit within a single two-second
+budget. It reports unsuccessful exits and stops a hung process group.
 There is no shared module to unload. A host with asynchronous work must
 stop submissions, join workers and unregister callbacks before returning.
 Never put those callbacks or native resources in a recording.
@@ -237,5 +238,6 @@ bytes after rollback and the accepted file against a fresh restart.
 It also checks a broken build, incompatible schema, rejected queued jump,
 shorter and longer futures, a lost candidate and another preview after
 acceptance. A test-only exit callback joins a delayed job and writes a
-marker before the supervisor acknowledges retirement. Compiler and
+marker before the supervisor acknowledges retirement. Another worker
+sends a late reply after timeout and joins a job before exit. Compiler and
 migration errors during the rejection cases are expected.

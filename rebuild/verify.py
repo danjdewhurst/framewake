@@ -29,6 +29,35 @@ RETIRE = """
 """
 
 
+# Start work before the timeout. Waiting for EOF makes the reply late
+# regardless of host load. The supervisor must discard several reads and
+# still let the worker join its job before serving the original again.
+LATE_REPLY = r"""
+    if args[0] == "--resume-pair" {
+        provide { std.tasks.PoolTasks } {
+            let sent = std.sync.WaitFlag.new()
+            defer std.sync.WaitFlag.close(move sent)
+            scope {
+                let job = fork {
+                    let finished = sent.wait_timeout(15_000_000_000)
+                    std.tasks.sleep(std.time.millis(25)) ?? ()
+                    finished
+                }
+                let input = std.bytes.Bytes.with_capacity(1)
+                let eof = (std.sys.Stdio.read_in_max(mut input, 1) ?? 1) == 0
+                if eof {
+                    let padding = std.text.repeat(" ", 32_768)
+                    std.sys.Stdio.write_out("$padding{\"ok\":false}\n") ?? ()
+                }
+                sent.notify_all()
+                if std.tasks.Task.join_ok(move job) && eof { std.sys.write_text("late-exit", "joined") ?? () }
+            }
+        }
+        return 0
+    }
+"""
+
+
 @contextmanager
 def session(binary, root, env, args):
     with subprocess.Popen([binary, *args], cwd=root, env=env,
@@ -237,6 +266,11 @@ def paired(binary, root, env, args, at, y):
             ask("accept", "candidate_lost")
             commands.write_text(normal)
             assert ask("inspect") == before
+            entry = "let args = std.os.args()"
+            worker.write_text(edited(clean, entry, entry + LATE_REPLY))
+            ask("rebuild", "migration_failed")
+            assert ask("inspect") == before and (root / "late-exit").read_text() == "joined"
+            worker.write_text(clean)
 
         # Any attempt to simulate tick zero in this build would also fail.
         guard = "if c.motion.grounded && c.motion.velocity.x == 0 && buttons.right { return .None }"

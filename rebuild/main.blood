@@ -79,17 +79,34 @@ priv fn next_line() -> Option<str> needs { std.sys.Stdio } fails { std.sys.IoErr
     .Some((line.to_str() ?? "").trim().clone())
 }
 
-// A request completes synchronously, including its game calls. EOF now
-// closes admission and lets the worker finish its own cleanup. Wait for
-// stdout to close before waiting for exit so a noisy child cannot make
-// wait_within accumulate unbounded output. Reap a failed process group too.
+// A timed-out request can still finish after we close stdin. Discard late
+// replies through EOF before wait_within can buffer them. All reads and the
+// exit wait share one deadline, even if the child keeps writing.
+priv const DRAIN_NS: u64 = 2_000_000_000
+
+priv fn drain(mut child: std.sys.IoChild) -> Option<std.sys.Exit> {
+    let start = std.perf.now_ns()
+    let output = std.bytes.Bytes.with_capacity(std.sys.READ_SPARE)
+    loop {
+        let elapsed = std.perf.now_ns()-start
+        if elapsed >= DRAIN_NS { return .None }
+        output.clear()
+        let n = child.read_stdout_within(mut output, DRAIN_NS-elapsed) ?? return .None
+        if n == 0 { break }
+    }
+    let elapsed = std.perf.now_ns()-start
+    if elapsed >= DRAIN_NS { return .None }
+    child.wait_within(DRAIN_NS-elapsed) ?? .None
+}
+
 priv fn retire(move child: std.sys.IoChild) needs { std.sys.Process, std.sys.Stdio } {
     child.close_stdin()
-    let output = std.bytes.Bytes.with_capacity(1)
-    let eof = (child.read_stdout_within(mut output, 2_000_000_000) ?? 1) == 0
-    if !eof || (child.wait_within(2_000_000_000) ?? .None) is .None {
-        std.sys.Stdio.eprintln("Worker did not drain cleanly. Stopping its process group.")
+    match drain(mut child) {
+        .Some(.Code { code: 0 }) => {}
+        .Some(_) => std.sys.Stdio.eprintln("Worker exited unsuccessfully.")
+        .None => std.sys.Stdio.eprintln("Worker did not drain cleanly. Stopping its process group.")
     }
+    // Consume the handle and stop any descendants left by a reaped leader.
     child.abort()
 }
 
