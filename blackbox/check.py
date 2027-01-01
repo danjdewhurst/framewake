@@ -87,9 +87,10 @@ def has(text, *parts):
 def failure(clean, tools, out):
     """Play, look, export, and find the source on another computer."""
     said = clean.run("chimes", "play", "/home/reports", code=1)
-    has(said, "bounds_check in chimes.pitch at blackbox/chimes/chimes.blood:", "Tick 123 started and did not finish.", "It held Right.", "It led to boundary 123.", "x 270, y 48, lanterns 3, pitch 659")
+    has(said, "bounds_check in chimes.pitch at blackbox/chimes/chimes.blood:", "Tick 123 started, and nothing says that it finished.", "It held Right.", "It led to boundary 123.", "x 270, y 48, lanterns 3, pitch 659")
     shown = clean.run("chimes", "show", "/home/reports/report-0001.json")
     has(shown, "Left out: log.", "An export would hold these")
+    clean.run("chimes", "show", "/home/reports/report-0001.json", "--with", "log", "--without", "values", code=2)
     clean.run("chimes", "export", "/home/reports/report-0001.json", "/home/report.json")
     # An export is what the preview showed, and never replaces a file.
     exported = (clean.root / "home/report.json").read_text()
@@ -99,6 +100,9 @@ def failure(clean, tools, out):
     clean.run("chimes", "export", "/home/reports/report-0001.json", "/home/bare.json", "--without", "inputs,values,stack,detail")
     bare = json.loads((clean.root / "home/bare.json").read_text())
     assert not (bare["inputs"] or bare["digests"] or bare["rows"] or bare["stack"] or bare["save"] or bare["log"]), bare
+    clean.run("chimes", "export", "/home/reports/report-0001.json", "/home/blind.json", "--without", "values")
+    blind = json.loads((clean.root / "home/blind.json").read_text())
+    assert blind["inputs"] and not (blind["rows"] or blind["save"] or any(blind["digests"])), blind
     report = json.loads(exported)
     # The player's program has no symbols, so its stack has only places.
     assert report["open"] == 123 and report["complete"] == 122 and len(report["inputs"]) == 124 and not any(f["name"] for f in report["stack"]), report
@@ -112,7 +116,7 @@ def failure(clean, tools, out):
     shutil.copy(tools / "chimes.symbols", home)
     shutil.copytree(tools / "same", home / "same")
     told = clean.run("blackbox", "explain", "/home/report.json", "/home/chimes.symbols", "/home/same")
-    has(told, "The symbols are of the same build.", "#0 chimes.pitch at blackbox/chimes/chimes.blood:", "{ PITCHES[lantern] }", "Tick 123: Lantern 3 lit, decided by chimes.Chimes.step at blackbox/chimes/chimes.blood:")
+    has(told, "The symbols are of the same build.", "#0 chimes.pitch at blackbox/chimes/chimes.blood:", "{ PITCHES[lantern] }", "     in chimes.Chimes.ring at blackbox/chimes/chimes.blood:", "{ c.pitch = pitch(i) }", "#1 chimes.play at blackbox/chimes/main.blood:", "c.ring(lit)", "break blackbox/chimes/chimes.blood:", "Tick 123: Lantern 3 lit, decided by chimes.Chimes.step at blackbox/chimes/chimes.blood:")
     # Without the sources, the place is known and the text is not.
     (home / "nothing").mkdir()
     gone = clean.run("blackbox", "explain", "/home/report.json", "/home/chimes.symbols", "/home/nothing")
@@ -121,7 +125,7 @@ def failure(clean, tools, out):
     # With newer sources, their text would mislead.
     shutil.copytree(tools / "fixed", home / "fixed")
     moved = clean.run("blackbox", "explain", "/home/report.json", "/home/chimes.symbols", "/home/fixed")
-    has(moved, "differs from the one in this build, so its lines are not shown.")
+    has(moved, "differs from the one that was kept with this build, so its lines are not shown.")
     assert "PITCHES[" not in moved
     if out:
         for name in ["report.json", "chimes.symbols"]:
@@ -144,10 +148,26 @@ def mismatch(clean, tools):
     unnamed = clean.run("blackbox", "explain", "/home/unnamed.json", "/home/chimes.symbols", "/home/same", code=1)
     has(unnamed, "The report names no build, so nobody can say which symbols fit.")
     assert "#0" not in unnamed
+    # A report can come from anybody. None of its words end up in a command.
+    hostile = json.loads(text)
+    hostile["failure"]["file"] = "a.blood:1' -ex 'shell touch /home/harm' '"
+    (clean.root / "home/hostile.json").write_text(json.dumps(hostile))
+    told = clean.run("blackbox", "explain", "/home/hostile.json", "/home/chimes.symbols", "/home/same")
+    assert "gdb" not in told and "#0 chimes.pitch" in told, told
+    # A report without some of its inputs plays well up to there, and that
+    # proves nothing.
+    partial = json.loads(text)
+    partial["inputs"][50] = None
+    (clean.root / "home/partial.json").write_text(json.dumps(partial))
+    has(clean.run("chimes", "replay", "/home/partial.json", code=1), "50 ticks had the same state.", "that says nothing about bounds_check", "lost the input of tick 50, so the replay did not reach tick 123.")
     (clean.root / "home/cut.json").write_text(text[:-20])
     clean.run("blackbox", "explain", "/home/cut.json", "/home/chimes.symbols", code=2)
     (clean.root / "home/cut.symbols").write_text((clean.root / "home/chimes.symbols").read_text()[:-20])
     clean.run("blackbox", "explain", "/home/report.json", "/home/cut.symbols", code=2)
+
+
+def journals(where):
+    return [p for p in where.glob("run-*/journal") if p.exists()]
 
 
 def start(chimes, where):
@@ -155,11 +175,19 @@ def start(chimes, where):
     recorder = subprocess.Popen([chimes, "play", where], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     for _ in range(500):
         children = Path(f"/proc/{recorder.pid}/task/{recorder.pid}/children").read_text().split()
-        if children and (where / "run.fwbox").exists() and (where / "run.fwbox").stat().st_size > 100000:
+        if children and journals(where):
             time.sleep(0.5)
             return recorder, int(children[0])
         time.sleep(0.01)
     raise AssertionError("The game did not start")
+
+
+def gone(process):
+    for _ in range(500):
+        if not Path(f"/proc/{process}").exists() or Path(f"/proc/{process}/stat").read_text().split()[2] == "Z":
+            return
+        time.sleep(0.01)
+    raise AssertionError("The game did not end")
 
 
 def interruption(chimes, where):
@@ -174,7 +202,7 @@ def interruption(chimes, where):
     os.kill(game, signal.SIGKILL)
     assert recorder.wait(20) == 1
     said = command("show", where / "report-0001.json")
-    has(said, "Signal 9 ended the program, without a message from Blood.", "is the last complete one.")
+    has(said, "Signal 9 ended the program, without a message from Blood.", "is the last one with a whole record.")
     assert json.loads((where / "report-0001.json").read_text())["failure"] is None
 
     # The recorder dies first, and the game still runs.
@@ -184,28 +212,36 @@ def interruption(chimes, where):
     has(command("recover", where, code=2), "The game still runs")
     has(command("play", where, code=2), "The game still runs")
     os.kill(game, signal.SIGKILL)
-    for _ in range(500):
-        if not Path(f"/proc/{game}").exists() or Path(f"/proc/{game}/stat").read_text().split()[2] == "Z":
-            break
-        time.sleep(0.01)
+    gone(game)
     said = command("recover", where)
-    has(said, "Nobody saw how this run ended. The recorder stopped first.", "is the last complete one.")
+    has(said, "Nobody saw how this run ended. The recorder stopped first.", "is the last one with a whole record.")
     assert "The program stopped with" not in said
     has(command("recover", where), "No run was cut off")
     # Its inputs still play, and nobody claims to have found the failure.
     has(command("replay", where / "report-0002.json", code=1), "The report holds no failure to compare with.")
+
+    # The same, but its log ends like a trap. It says so and claims nothing.
+    recorder, game = start(chimes, where)
+    os.killpg(recorder.pid, signal.SIGKILL)
+    recorder.wait(20)
+    gone(game)
+    with (journals(where)[0].parent / "log").open("a") as log:
+        log.write("blood trap: bounds_check in chimes:chimes.pitch at blackbox/chimes/chimes.blood:15: index 2 out of bounds for len 2\n")
+    said = command("recover", where)
+    has(said, "Nothing confirms it, but its log ends with bounds_check")
+    has(command("replay", where / "report-0003.json", code=1), "Nobody saw the run of the report fail")
 
     # The computer stops in the middle of a write. What is left is shorter.
     recorder, game = start(chimes, where)
     os.killpg(recorder.pid, signal.SIGKILL)
     recorder.wait(20)
     time.sleep(0.2)
-    journal = where / "run.fwbox"
+    journal = journals(where)[0]
     whole = journal.read_bytes()
     journal.write_bytes(whole[:len(whole) // 2])
     said = command("play", where, code=1)
     has(said, "An earlier run was cut off.")
-    cut = json.loads((where / "report-0003.json").read_text())
+    cut = json.loads((where / "report-0004.json").read_text())
     assert cut["complete"] is None and cut["inputs"] == [] and cut["ending"]["kind"] == "unseen", cut
 
     # The directory keeps eight reports.
@@ -214,9 +250,118 @@ def interruption(chimes, where):
         os.kill(game, signal.SIGKILL)
         recorder.wait(20)
     names = sorted(p.name for p in where.glob("report-*.json"))
-    assert names == [f"report-{n:04}.json" for n in range(3, 11)], names
+    assert names == [f"report-{n:04}.json" for n in range(4, 12)], names
     assert sorted(p.name for p in where.iterdir() if p.name not in names) == ["run.lock"]
     assert all(p.stat().st_mode & 0o77 == 0 for p in [where, *where.iterdir()])
+
+
+def strangers(chimes, where):
+    """Files of somebody else in the player's directory stay as they are."""
+    where.mkdir()
+    (where / "run.log").write_text("mine")
+    (where / "run.fwbox").mkdir()
+    (where / "run.fwbox/photo").write_text("mine")
+    (where / "journal").write_text("mine")
+    os.mkfifo(where / "log")
+    (where / "run-1-2").mkdir()
+    (where / "run-1-2/log").write_text("mine")
+    (where / "run-3-4").symlink_to(where / "run.fwbox")
+    (where / "report-0001.json").write_text("mine")
+
+    def held():
+        return {str(p.relative_to(where)): "fifo" if p.is_fifo() else "" if p.is_dir() else p.read_text() for p in sorted(where.rglob("*")) if p.name != "run.lock" and not p.name.startswith("report-0")}
+
+    def run(*args, code):
+        done = subprocess.run([chimes, *args], capture_output=True, text=True, timeout=60)
+        assert done.returncode == code, (args, done.returncode, done.stdout, done.stderr)
+        return done.stdout + done.stderr
+
+    before = held()
+    has(run("recover", where, code=0), "No run was cut off")
+    for _ in range(9):
+        run("play", where, code=1)
+    assert held() == before, held()
+    # Eight reports of ours are left, and the one that is not ours.
+    assert (where / "report-0001.json").read_text() == "mine" and len(list(where.glob("report-*.json"))) == 9
+    # A run with a file that no run writes is not cleared away.
+    odd = where / "run-5-6"
+    odd.mkdir()
+    for name, text in [("made-by", "framewake blackbox 1\n"), ("log", ""), ("photo", "mine")]:
+        (odd / name).write_text(text)
+    has(run("recover", where, code=2), "has photo, which no run wrote")
+    assert (where / "old-5-6/photo").read_text() == "mine" and len(list(where.glob("report-*.json"))) == 9
+    # A lock that is a link would touch another file.
+    (where / "run.lock").unlink()
+    (where / "run.lock").symlink_to(where / "elsewhere")
+    has(run("play", where, code=2), "is not the file of a recorder")
+    assert not (where / "elsewhere").exists()
+
+
+def delayed(chimes, where):
+    """The recorder dies while its game is only starting."""
+    def run(*args):
+        return subprocess.run([chimes, *args], capture_output=True, text=True, timeout=60)
+
+    # Before the game made its journal, and before it gave it its name.
+    for early in [False, True]:
+        where.mkdir(exist_ok=True)
+        mine = where / "run-7-8"
+        mine.mkdir()
+        (mine / "made-by").write_text("framewake blackbox 1\n")
+        (mine / "log").write_text("")
+        if early:
+            (mine / "journal.new").write_bytes(b"\0" * 1000)
+        assert run("recover", where).returncode == 0 and not list(where.glob("*-7-8"))
+        # The late game finds its place gone and makes no other.
+        late = run("game", mine / "journal")
+        assert late.returncode == 2 and not mine.exists(), late
+    # At any moment of the start. What is found is of one run, from its start.
+    flight = None
+    for n in range(40):
+        recorder = subprocess.Popen([chimes, "play", where], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        time.sleep(n * 0.0005)
+        recorder.kill()
+        recorder.wait(20)
+        again = run("recover", where)
+        assert again.returncode in (0, 2), again
+        if again.returncode == 2:
+            has(again.stderr, "The game still runs")
+            os.killpg(recorder.pid, signal.SIGKILL)
+            time.sleep(0.05)
+            assert run("recover", where).returncode == 0
+        else:
+            # A game that started late ends by itself.
+            time.sleep(0.05)
+            try:
+                os.killpg(recorder.pid, signal.SIGKILL)
+                raise AssertionError("A game runs without its place")
+            except ProcessLookupError:
+                pass
+        assert not list(where.glob("run-*")) and not list(where.glob("old-*")), list(where.iterdir())
+        for path in where.glob("report-*.json"):
+            found = json.loads(path.read_text())
+            assert found["from"] == 0 and found["lost"] == 0 and found["failure"] is None, found
+            flight = flight or found["inputs"]
+            length = min(len(flight), len(found["inputs"]))
+            assert found["inputs"][:length] == flight[:length], found
+
+
+def outside(tools, same, chimes):
+    """A link that leads out of the sources gives no checksum."""
+    linked = tools / "linked"
+    shutil.copytree(same, linked, ignore=shutil.ignore_patterns("target"))
+    secret = tools / "secret.blood"
+    (linked / "blackbox/chimes/chimes.blood").rename(secret)
+    (linked / "blackbox/chimes/chimes.blood").symlink_to(secret)
+    # One that stays inside is fine.
+    (linked / "blackbox/chimes/main.blood").rename(linked / "main.blood")
+    (linked / "blackbox/chimes/main.blood").symlink_to(linked / "main.blood")
+    old = os.umask(0)
+    subprocess.run([tools / "blackbox", "keep", chimes, linked, tools / "linked.symbols"], check=True, stdout=subprocess.DEVNULL)
+    os.umask(old)
+    assert (tools / "linked.symbols").stat().st_mode & 0o777 == 0o600
+    sums = {f["path"]: f["sum"] for f in json.loads((tools / "linked.symbols").read_text())["files"]}
+    assert sums["blackbox/chimes/chimes.blood"] is None and sums["blackbox/chimes/main.blood"]
 
 
 def main():
@@ -235,8 +380,10 @@ def main():
         blood(same, "build", "boxtool.main", "--release", "-o", str(tools / "blackbox"))
         for name, where in [("chimes", same), ("fixed", fixed)]:
             subprocess.run([tools / "blackbox", "keep", chimes if name == "chimes" else other, where, tools / f"{name}.symbols"], check=True, stdout=subprocess.DEVNULL)
-        # The symbols name no directory of this computer.
+        # The symbols name no directory of this computer, and are its owner's.
         assert str(tools) not in (tools / "chimes.symbols").read_text()
+        assert (tools / "chimes.symbols").stat().st_mode & 0o77 == 0
+        outside(tools, same, chimes)
         for name in PACKAGES:
             shutil.rmtree(same / name / "target", ignore_errors=True)
         clean = Clean(Path(temporary) / "clean", [chimes, other, tools / "blackbox"])
@@ -246,6 +393,8 @@ def main():
         clean.run("chimes-fixed", "play", "/home/well")
         assert [p.name for p in (clean.root / "home/well").iterdir()] == ["run.lock"]
         interruption(clean.root / "home/chimes", Path(temporary) / "cut")
+        strangers(clean.root / "home/chimes", Path(temporary) / "strangers")
+        delayed(clean.root / "home/chimes", Path(temporary) / "delayed")
         place = "a place with only the programs and the system's libraries" if clean.alone else "an empty directory, because this system allows no separate place"
         print(f"The report led to its source in {place}.")
 

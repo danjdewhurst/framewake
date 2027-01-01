@@ -11,6 +11,7 @@ play keeps a report in DIR if the game fails. recover makes one of a run that
 nobody saw end. show prints what export would write. Both leave out the log and
 every path from the root. CHOICES can add the log or leave out more:
   --with log    --without inputs,values,stack,detail
+The log can hold what you leave out, so only one of the two goes.
 replay repeats the inputs of a report in this program. inputs writes them for
 wake studio record. No command replaces a file, and nothing is ever sent."
 }
@@ -53,6 +54,7 @@ priv fn choices(args: [str], name: str) -> blackbox.Share fails { Problem } {
         }
         i += 2
     }
+    if !out.agrees() { fail refuse("The log can hold what you leave out. Choose --with log or --without, not both.") }
     out
 }
 
@@ -61,11 +63,12 @@ priv fn choices(args: [str], name: str) -> blackbox.Share fails { Problem } {
 /// starts the program again with those words.
 pub fn command(name: str, args: [str], about: blackbox.About) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
     if args.len() < 2 { fail refuse(usage(name)) }
+    if blackbox.head(about) is .None { fail refuse("The names of ${about.game} do not fit in a journal.") }
     let (what, path, rest) = (args[0].clone(), args[1].clone(), args[2..].to_vec())
     match (what, rest.len()) {
         ("play", 0) => {
             let p = play(path, about)?
-            if p.before is .Some(old) { say("An earlier run was cut off. Its report is $old.")? }
+            for old in p.before { say("An earlier run was cut off. Its report is $old.")? }
             if !p.log.is_empty() { std.sys.Stdio.eprintln(p.log.trim_end()) }
             let .Some(made) = p.path else { return 0 }
             for line in p.report.summary() { say(line)? }
@@ -73,9 +76,12 @@ pub fn command(name: str, args: [str], about: blackbox.About) -> u8 needs { std.
             1
         }
         ("recover", 0) => {
-            let .Some(made) = recover(path, about)? else { say("No run was cut off in $path.")?; return 0 }
-            for line in read(made)?.summary() { say(line)? }
-            say("The report is $made.")?
+            let all = recover(path, about)?
+            if all.is_empty() { say("No run was cut off in $path.")? }
+            for made in all {
+                for line in read(made)?.summary() { say(line)? }
+                say("The report is $made.")?
+            }
             0
         }
         ("show", _) => {

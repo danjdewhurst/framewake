@@ -2,7 +2,8 @@ namespace blackbox
 
 // What a developer keeps of each build that players get: its ID, where its
 // code came from and a checksum of every source file. The player's program can
-// then go without symbols, and a later source tree cannot pass for the old one.
+// then go without symbols. The sums are of the sources that were there when the
+// symbols were kept, so keep them in the same step as the build.
 
 pub const MAX_SYMBOLS: u64 = 67_108_864
 
@@ -21,19 +22,23 @@ pub struct Symbols {
     pub files: Vec<Source>
     pub functions: Vec<Function>
     pub declared: Vec<Declared>
+    pub spans: Vec<Span>
     pub lines: Vec<Line>
 }
 
-/// A place in the source. Each part is empty if the symbols do not say it.
+/// One call at an address. `function` is its name in the source, and the place
+/// is the line that runs in it, or the line where it calls the one before.
+@derive(Eq)
+pub struct Call { pub function: str, pub file: Option<u32> = .None, pub line: u32 = 0 }
+
+/// What an address belongs to, as the build recorded it.
 @derive(Eq)
 pub struct Spot {
-    /// The function that the line belongs to, also if the build put its code
-    /// into another one.
-    pub function: Option<str> = .None
-    /// The function in the program that holds the address.
+    /// Innermost first. All but the last are copies that the build put into
+    /// their caller. Empty if the build names no function of the source here.
+    pub calls: Vec<Call> = []
+    /// The linker's function that holds the address.
     pub within: Option<str> = .None
-    pub file: Option<u32> = .None
-    pub line: u32 = 0
 }
 
 /// The symbols of a program, without the checksums. `program` is the whole
@@ -44,7 +49,7 @@ pub fn Symbols.of(program: [u8]) -> Option<Symbols> {
     let files: Vec<Source> = []
     // A path from the root belongs to the computer that made the build.
     for path in d.files { files.push(Source { path: if path.starts_with("/") { "" } else { path.clone() } }) }
-    .Some(Symbols { version: VERSION, build: move build, files: move files, functions: d.functions.clone(), declared: d.declared.clone(), lines: d.lines.clone() })
+    .Some(Symbols { version: VERSION, build: move build, files: move files, functions: d.functions.clone(), declared: d.declared.clone(), spans: d.spans.clone(), lines: d.lines.clone() })
 }
 
 pub fn Symbols.encode(s: Symbols) -> str { std.json.encode(s) }
@@ -58,34 +63,51 @@ pub fn Symbols.decode(text: str) -> Option<Symbols> {
     before = 0
     for f in s.functions { if f.at < before { return .None }; before = f.at }
     for d in s.declared { if d.file.to_u64() >= n { return .None } }
+    before = 0
+    for p in s.spans {
+        if p.at < before || p.size > std.u64.MAX-p.at || p.of.to_u64() >= s.declared.len() || p.file.to_u64() >= n { return .None }
+        before = p.at
+    }
     .Some(move s)
 }
 
-/// Where an address of a report's stack is in the source. Blood prints an
-/// address inside the call, so this needs no step back from a return address.
+// A file that the symbols name, if it is one of the developer's.
+priv fn Symbols.own(s: Symbols, file: u32) -> Option<u32> { if s.files[file.to_u64()].path.is_empty() { .None } else { .Some(file) } }
+
+/// What an address of a report's stack belongs to. Blood prints an address
+/// inside the call, so this needs no step back from a return address.
 pub fn Symbols.spot(s: Symbols, at: u64) -> Spot {
     let out = Spot {}
     for f in s.functions { if f.at > at { break }; if at-f.at < f.size { out.within = .Some(f.name.clone()) } }
     if out.within is .None { return out }
+    let held: Vec<Span> = []
+    for p in s.spans { if p.at > at { break }; if at-p.at < p.size { held.push(p) } }
+    // The smallest piece of code is the innermost call. Equal ones keep their
+    // order, in which the caller comes first.
+    held.reverse()
+    held.sort_by_key({ p => p.size })
     let (low, high) = (0u64, s.lines.len())
     while low < high { let mid = low+(high-low)/2; if s.lines[mid].at <= at { low = mid+1 } else { high = mid } }
-    if low == 0 || s.lines[low-1].line == 0 || s.files[s.lines[low-1].file.to_u64()].path.is_empty() { return out }
-    let l = s.lines[low-1]
-    out.file = .Some(l.file)
-    out.line = l.line
-    for d in s.declared { if d.file == l.file && d.line <= l.line { out.function = .Some(d.name.clone()) } }
+    let (file, line) = if low == 0 { (0u32, 0u32) } else { (s.lines[low-1].file, s.lines[low-1].line) }
+    for p in held {
+        let place = if line == 0 { Option<u32>.None } else { s.own(file) }
+        out.calls.push(Call { function: s.declared[p.of.to_u64()].name.clone(), file: place, line: if place is .Some(_) { line } else { 0 } })
+        file = p.file
+        line = p.line
+    }
     out
 }
 
 /// Where the source declares a function, or nothing if the symbols have no
 /// place or more than one for this name.
-pub fn Symbols.declared(s: Symbols, name: str) -> Option<Spot> {
-    let found: Option<Spot> = .None
+pub fn Symbols.declared(s: Symbols, name: str) -> Option<Call> {
+    let found: Option<Call> = .None
     for d in s.declared {
-        if d.name != name || s.files[d.file.to_u64()].path.is_empty() { continue }
-        let spot = Spot { function: .Some(d.name.clone()), file: .Some(d.file), line: d.line }
-        if found is .Some(old) && old != spot { return .None }
-        found = .Some(move spot)
+        if d.name != name { continue }
+        let .Some(file) = s.own(d.file) else { continue }
+        let place = Call { function: d.name.clone(), file: .Some(file), line: d.line }
+        if found is .Some(old) && old != place { return .None }
+        found = .Some(move place)
     }
     found
 }

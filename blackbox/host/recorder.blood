@@ -3,6 +3,9 @@ namespace boxhost
 pub struct Problem { pub message: str }
 fn refuse(message: str) -> Problem { Problem { message: message.clone() } }
 
+/// What a journal's name ends with until the game may use it.
+const EARLY: str = ".new"
+
 priv const WHOLE: u64 = blackbox.MAX_PROGRAM
 
 /// Add what this process knows about itself: the ID of its build, the system
@@ -47,15 +50,20 @@ pub linear struct Recorder {
 }
 
 /// Start a new journal at `path`. The lock on it tells others that the game
-/// still runs.
+/// still runs. The journal gets its name only once it is locked and whole, so
+/// nobody can find one and take it for the rest of a run that ended.
 pub fn Recorder.open(path: str, about: blackbox.About) -> Recorder needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     let head = blackbox.head(about) ?? fail refuse("The journal has no room for the game's names.")
-    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNew, 0o600)?
+    if std.sys.Fs.exists(path)? { fail refuse("$path exists. Choose a new name.") }
+    let early = "$path$EARLY"
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(early), .ReadWriteCreateNew, 0o600)?
     errdefer std.sys.Fs.close_quiet(move file)
     std.sys.Fs.lock(file, .ExclusiveNonBlocking)?
     // Write each byte, so a full disk fails here and not in a tick.
     std.sys.Fs.write_all(file, Vec.filled(blackbox.SIZE, 0u8))?
     let _ = std.sys.Fs.write_at(file, 0, head)?
+    // This fails if somebody already cleared this run away.
+    std.sys.Fs.rename(early, path)?
     let map = std.sys.mmap_shm_rw_fd(file)?
     errdefer { let _ = try map.close() }
     let pin = map.handle().try_pin() ?? fail refuse("Cannot map the journal.")

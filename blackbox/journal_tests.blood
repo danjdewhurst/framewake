@@ -79,7 +79,33 @@ test "a cut or damaged journal loses only the damaged part" {
     let report = Report.of(sample(), .Some(k), "", Ending { kind: "unseen" })
     assert report.lost == 1 && report.inputs[50] is .None && report.open == .Some(299) && report.complete == .Some(298)
     let .Some(tape) = report.tape() else { assert false; return }
-    assert tape.inputs.len() == 50
+    assert tape.inputs.len() == 50 && tape.lost == .Some(50)
+    // The same journal without its tick 0 has nothing to replay.
+    whole[RING] ^= 1
+    let .Some(none) = read(whole) else { assert false; return }
+    let .Some(empty) = Report.of(sample(), .Some(none), "", Ending { kind: "unseen" }).tape() else { assert false; return }
+    assert empty.inputs.is_empty() && empty.lost == .Some(0)
+}
+
+test "a game that said it was over has no open tick, only damaged ones" {
+    let image = played(0, 9)
+    // The last tick ends too, and then the game.
+    let e = end(8, [8, -5], 24)
+    put(mut image, e.at, e.words)
+    put(mut image, STATE, [DONE])
+    let whole = Report.of(sample(), read(image), "", Ending { kind: "exit", number: .Some(0) })
+    assert whole.open is .None && whole.complete == .Some(8) && whole.lost == 0
+    // Its end is damaged now.
+    image[e.at] ^= 1
+    let cut = Report.of(sample(), read(image), "", Ending { kind: "exit", number: .Some(0) })
+    assert cut.open is .None && cut.complete == .Some(7) && cut.lost == 1
+    image[e.at] ^= 1
+    // And the events of tick 7.
+    let h = happen(7, 1)
+    image[h.at] ^= 2
+    let dim = Report.of(sample(), read(image), "", Ending { kind: "exit", number: .Some(0) })
+    assert dim.lost == 1 && dim.events.is_empty() && dim.complete == .Some(8)
+    assert std.text.join(dim.summary(), "\n").contains("1 ticks have a damaged or missing part.")
 }
 
 test "names and saves that do not fit are refused" {

@@ -23,14 +23,17 @@ strip target/chimes
 target/chimes play target/reports
 ```
 
+Run `keep` in the same step as the build, before anybody edits a file. It sums
+the sources that it finds then, and cannot know of an edit in between.
+
 `strip` takes the symbols out of the program that players get. It keeps the ID
 of the build. The game flies for two seconds and stops:
 
 ```text
 The program stopped with bounds_check in chimes.pitch at blackbox/chimes/chimes.blood:15: index 2 out of bounds for len 2
-Tick 123 started and did not finish.
+Tick 123 started, and nothing says that it finished.
 It held Right.
-Tick 122 is the last complete one. It led to boundary 123.
+Tick 122 is the last one with a whole record. It led to boundary 123.
 Values there: x 270, y 48, lanterns 3, pitch 659.
 ```
 
@@ -50,8 +53,12 @@ target/chimes replay report.json
 
 ```text
 Stack, innermost first:
-  #0 chimes.pitch at blackbox/chimes/chimes.blood:15, built into chimes.play
+  #0 chimes.pitch at blackbox/chimes/chimes.blood:15
      > 15 | fn pitch(lantern: u64) -> u32 { PITCHES[lantern] }
+     in chimes.Chimes.ring at blackbox/chimes/chimes.blood:26
+     > 26 |     for i in 0u64..mote.LAMPS { if lit >> i.to_u32() & 1 != 0 { c.pitch = pitch(i) } }
+  #1 chimes.play at blackbox/chimes/main.blood:21
+     > 21 |         c.ring(lit)
 Events:
   Tick 123: Lantern 3 lit, decided by chimes.Chimes.step at blackbox/chimes/chimes.blood:18
 
@@ -59,9 +66,13 @@ Events:
 The same failure: bounds_check in chimes.pitch at blackbox/chimes/chimes.blood:15, in tick 123.
 ```
 
+The release build put `pitch` into `ring` and `ring` into `play`. The symbols
+say which code came from where, so each call still has its own line.
+
 Give `PITCHES` a third number, build again and replay the same report. It now
 says that this is another build, that 123 ticks were the same, and that nothing
-failed.
+failed. It says so only if the replay went through tick 123 from the same state.
+A report that lost an input or a state on the way gets no such answer.
 
 To see the flight in [Studio](../studio/PROJECTS.md), turn its inputs into a
 recording. This works for a report that starts at tick 0.
@@ -151,38 +162,45 @@ runs. Both ended in the same state. Only the save allocates, twice each.
 | --- | --- |
 | Build | The linker's ID in the program. Only a build with `--symbols` has one. |
 | Ending | The exit code or signal that the second process saw |
-| Failure and stack | The message that Blood wrote when the program stopped. The stack has places in the program, not addresses of that computer. |
-| Ticks | The last complete one, the one that never finished and the number of damaged records |
+| Failure and stack | The message that Blood wrote when the program stopped. It counts only as the last words of the log, and as confirmed only if the program ended in the way that belongs to it. The stack has places in the program, not addresses of that computer. |
+| Ticks | The last one with a whole record, one that started after it and the number of ticks with a damaged or missing part |
 | Inputs | Every one since the older of two saves, at most 1,024, with a checksum of the state after each |
 | Values and events | The last 64 ticks and the last 64 events |
 | Log | The last 4 KiB of standard error. The game's own file for it grows with what the game writes, until the game ends. |
 
 A report has at most 256 KiB. `play` keeps the last eight in its directory. The
 directory that it makes, its reports and its journal are open to their owner
-alone.
+alone. Each run has a marked directory of its own in there. The recorder reads
+and deletes only files that it wrote itself.
 
 - **Nothing is sent.** No package here has access to a network. `export` writes
   a file, and you decide what happens to it.
 - **An export leaves out the log** and turns paths such as `/home/name/file`
-  into `<path>`. `show` prints the exact bytes first. Read them. A game's own
-  words in a failure's detail can still name somebody.
-- **Choose more or less** with `--with log` and
-  `--without inputs,values,stack,detail`. Without inputs, nobody can replay it.
+  into `<path>`. A path without quotes takes the rest of its line with it, up
+  to a colon, because it can hold spaces. `show` prints the exact bytes first.
+  Read them. A game's own words in a failure's detail can still name somebody.
+- **Choose less** with `--without inputs,values,stack,detail`. The game's save
+  and the checksums of its state hold its values too, so they go with `inputs`
+  and with `values`. Then nobody can replay the report. The failure keeps its
+  function and line, and the events stay.
+- **Add the log** with `--with log`. It can repeat all of the above, so it does
+  not go together with `--without`.
 
 ## What it does not claim
 
 - **Another build.** `explain` compares the IDs and stops before it looks up an
   address. `replay` runs and says that its result belongs to another build.
 - **Changed or missing sources.** The symbols hold a SHA-256 checksum of each
-  source file. `explain` still names the place, and shows the text only if the
+  source file as it was when you ran `keep`. `explain` still names the place, and shows the text only if the
   file is the same. It shows none for Blood's own library.
 - **A run that was cut off.** If the second process stops first, `recover` and
   the next `play` make a report from the journal. It says that nobody saw the
-  end. A record that was only half written is counted as damaged.
+  end. A failure in its log then stays unconfirmed, and no replay calls it the
+  same.
 - **A signal or an exit code** without a message from Blood is all that the
   report has then. It gives no reason. The log may hold the game's own words.
-- **Small functions.** The stack names the innermost function of each address
-  and the one that it was built into. It skips those between them. GDB shows all.
+- **A report from somebody else** is only words. `explain` and `show` take out
+  what a terminal would obey, and no command line holds a text from a report.
 
 `chimes` and `explain` run on Linux. They read `/proc` and 64-bit ELF with the
 DWARF 4 that Blood 0.0.25 writes. macOS, Windows and the browser have no
@@ -196,9 +214,9 @@ blood test blackbox boxhost chimes --engine native --release
 python3 -IB blackbox/check.py
 ```
 
-The tests cut journals short, flip 3,000 bits and damage a program file 20,000
-times. The check plays Chimes where only the programs and the system's libraries
+The tests cut journals short, flip 3,000 bits, damage a program file 20,000
+times and give the reader files that would grow without end. The check plays Chimes where only the programs and the system's libraries
 exist, without a source, a compiler or a network. It follows the report to its
 source, tries another build, changed sources and missing ones, and kills the
-game, the second process and both. Where a system allows no such place, it uses
+game, the second process and both, also in 40 moments while the game starts. Where a system allows no such place, it uses
 an empty directory and says so.

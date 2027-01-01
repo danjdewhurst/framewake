@@ -7,9 +7,10 @@ pub enum Verdict {
     Same
     /// Another state, failure or tick.
     Other
-    /// The replay finished without a failure.
+    /// The replay went through the tick that failed, from the same state, and
+    /// ended well.
     Passed
-    /// The report has too little to compare with.
+    /// The report or the replay has too little to say any of these.
     Unknown
 }
 
@@ -53,24 +54,46 @@ pub fn compare(old: Report, new: Report) -> Again {
         return Again { verdict, matched, lines: move lines }
     }
     lines.push("$matched ticks had the same state.")
-    if old.failure is .Some(a) {
-        if new.failure is .Some(b) {
-            let line = build != .Some(true) || (a.file == b.file && a.line == b.line)
-            if a.kind == b.kind && a.code == b.code && a.function == b.function && line && old.open == new.open {
-                verdict = .Same
-                lines.push("The same failure: ${told(b)}${if new.open is .Some(t) { ", in tick $t" } else { "" }}.")
-            } else {
-                lines.push("Another failure: ${told(b)}${if new.open is .Some(t) { ", in tick $t" } else { "" }}.")
-                lines.push("The report has ${told(a)}${if old.open is .Some(t) { ", in tick $t" } else { "" }}.")
-            }
-        } else if new.ending == (Ending { kind: "exit", number: .Some(0) }) {
-            verdict = .Passed
-            lines.push("No failure. The report has ${told(a)}.")
-        } else { lines.push("The replay ended in another way: ${new.ending.kind} ${new.ending.number ?? 0}.") }
-    } else {
-        verdict = .Unknown
+    let .Some(a) = old.failure else {
         lines.push("The report holds no failure to compare with.")
         if new.failure is .Some(f) { lines.push("The replay stopped with ${told(f)}.") }
+        return Again { verdict: .Unknown, matched, lines: move lines }
     }
+    if !a.confirmed {
+        lines.push("Nobody saw the run of the report fail, so there is no failure to compare with.")
+        return Again { verdict: .Unknown, matched, lines: move lines }
+    }
+    if new.failure is .Some(b) {
+        let line = build != .Some(true) || (a.file == b.file && a.line == b.line)
+        if b.confirmed && a.kind == b.kind && a.code == b.code && a.function == b.function && line && old.open == new.open {
+            verdict = .Same
+            lines.push("The same failure: ${told(b)}${within(new)}.")
+        } else {
+            lines.push("Another failure: ${told(b)}${within(new)}.")
+            lines.push("The report has ${told(a)}${within(old)}.")
+        }
+    } else if new.ending == (Ending { kind: "exit", number: .Some(0) }) {
+        // Only a whole replay of the tick that failed can show that it is well.
+        let gap = missing(old, new, matched)
+        if gap.is_empty() {
+            verdict = .Passed
+            lines.push("No failure. The report has ${told(a)}${within(old)}.")
+        } else {
+            verdict = .Unknown
+            lines.push("The replay ended without a failure, and that says nothing about ${told(a)}. $gap")
+        }
+    } else { lines.push("The replay ended in another way: ${new.ending.kind} ${new.ending.number ?? 0}.") }
     Again { verdict, matched, lines: move lines }
+}
+
+priv fn within(r: Report) -> str { if r.open is .Some(t) { ", in tick $t" } else { "" } }
+
+// Why a replay that ended well does not reach as far as the report, or nothing.
+priv fn missing(old: Report, new: Report, matched: u64) -> str {
+    let .Some(failed) = old.open else { return "The run did not stop inside a recorded tick." }
+    if old.tape() is .Some(t) && t.lost is .Some(tick) { return "The report lost the input of tick $tick, so the replay did not reach tick $failed." }
+    if new.from != old.from || (new.complete ?? 0) < failed || new.complete is .None { return "It did not finish tick $failed." }
+    let known = failed-old.from
+    if matched < known { return "Of ${known-matched} ticks before tick $failed, nobody knows if their state was the same." }
+    ""
 }

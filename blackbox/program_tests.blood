@@ -34,15 +34,29 @@ priv fn made() -> Vec<u8> {
     words(mut strings, "game.step"); words(mut strings, "game.pick")
     let symbols: Vec<u8> = Vec.filled(24, 0u8)
     for (name, at, size) in [(1u32, 0x1000u64, 0x40u64), (25, 0x1040, 0x20)] { symbols.push_u32_le(name); symbols.push(2); symbols.push(0); symbols.push_u16_le(1); symbols.push_u64_le(at); symbols.push_u64_le(size) }
-    let shape: Vec<u8> = [1, 0x11, 1, 0x10, 0x17, 0, 0, 2, 0x2e, 0, 0x03, 0x0e, 0x3a, 0x0b, 0x3b, 0x05, 0, 0, 0]
+    // A unit, a function with its code, a copy of one in two pieces, and a
+    // function that is only built into others.
+    let shape: Vec<u8> = [1, 0x11, 1, 0x10, 0x17, 0x11, 0x01, 0, 0]
+    for b in [2u8, 0x2e, 1, 0x03, 0x0e, 0x3a, 0x0b, 0x3b, 0x05, 0x11, 0x01, 0x12, 0x06, 0, 0] { shape.push(b) }
+    for b in [3u8, 0x1d, 0, 0x31, 0x13, 0x55, 0x17, 0x58, 0x0b, 0x59, 0x05, 0, 0] { shape.push(b) }
+    for b in [4u8, 0x2e, 0, 0x03, 0x0e, 0x3a, 0x0b, 0x3b, 0x05, 0, 0] { shape.push(b) }
+    for b in [5u8, 0x2e, 0, 0x31, 0x13, 0x11, 0x01, 0x12, 0x06, 0, 0, 0] { shape.push(b) }
     let info: Vec<u8> = []
     info.push_u16_le(4); info.push_u32_le(0); info.push(8)
-    info.push(1); info.push_u32_le(0)
-    for (name, line) in [(1u32, 9u16), (11, 12)] { info.push(2); info.push_u32_le(name); info.push(1); info.push_u16_le(line) }
+    info.push(1); info.push_u32_le(0); info.push_u64_le(0x1000)
+    // Places count from the start of the unit, and its length takes 4 bytes.
+    let pick = (info.len()+4).to_u32()
+    info.push(4); info.push_u32_le(11); info.push(1); info.push_u16_le(12)
+    info.push(2); info.push_u32_le(1); info.push(1); info.push_u16_le(9); info.push_u64_le(0x1000); info.push_u32_le(0x40)
+    info.push(3); info.push_u32_le(pick); info.push_u32_le(0); info.push(1); info.push_u16_le(10)
     info.push(0)
+    info.push(5); info.push_u32_le(pick); info.push_u64_le(0x1040); info.push_u32_le(0x20)
+    info.push(0)
+    let ranges: Vec<u8> = []
+    for n in [0x10u64, 0x20, 0x30, 0x40, 0, 0] { ranges.push_u64_le(n) }
     let note: Vec<u8> = [4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 'G', 'N', 'U', 0, 0xde, 0xad, 0xbe, 0xef]
     let sections: Vec<u8> = [0]
-    let parts: Vec<(str, u32, u32, Vec<u8>)> = [(".symtab", 2, 2, move symbols), (".strtab", 3, 0, move names), (".note.gnu.build-id", 7, 0, move note), (".debug_abbrev", 1, 0, move shape), (".debug_info", 1, 0, sized(move info)), (".debug_line", 1, 0, line_table()), (".debug_str", 1, 0, move strings)]
+    let parts: Vec<(str, u32, u32, Vec<u8>)> = [(".symtab", 2, 2, move symbols), (".strtab", 3, 0, move names), (".note.gnu.build-id", 7, 0, move note), (".debug_abbrev", 1, 0, move shape), (".debug_info", 1, 0, sized(move info)), (".debug_line", 1, 0, line_table()), (".debug_str", 1, 0, move strings), (".debug_ranges", 1, 0, move ranges)]
     let d: Vec<u8> = Vec.filled(64, 0u8)
     let heads: Vec<u8> = Vec.filled(64, 0u8)
     for (name, kind, link, body) in parts {
@@ -54,7 +68,7 @@ priv fn made() -> Vec<u8> {
     for b in sections { d.push(b) }
     let table = d.len()
     for b in heads { d.push(b) }
-    for (at, n, size) in [(0u64, 0x464c457fu64, 4u64), (4, 2, 1), (5, 1, 1), (40, table, 8), (58, 64, 2), (60, 9, 2), (62, 8, 2)] { for k in 0u64..size { d[at+k] = (n >> (8*k)).to_u8() } }
+    for (at, n, size) in [(0u64, 0x464c457fu64, 4u64), (4, 2, 1), (5, 1, 1), (40, table, 8), (58, 64, 2), (60, 10, 2), (62, 9, 2)] { for k in 0u64..size { d[at+k] = (n >> (8*k)).to_u8() } }
     d
 }
 
@@ -64,18 +78,23 @@ test "the symbols of a program lead from an address to a line" {
     let names: Vec<str> = []
     for f in s.functions { names.push(f.name.clone()) }
     assert names == ["game.step", "game.pick"]
-    let call = s.spot(0x1000)
-    assert call.function == .Some("game.step") && call.within == .Some("game.step") && call.line == 10
-    let .Some(file) = call.file else { assert false; return }
+    let first = s.spot(0x1000)
+    assert first.within == .Some("game.step") && first.calls.len() == 1
+    let .Some(file) = first.calls[0].file else { assert false; return }
     assert s.files[file.to_u64()].path == "src/game.blood"
-    // Line 12 belongs to game.pick, and the build put it into game.step.
-    let inlined = s.spot(0x1010)
-    assert inlined.function == .Some("game.pick") && inlined.within == .Some("game.step") && inlined.line == 12
+    let own: Option<u32> = .Some(file)
+    assert first.calls[0] == (Call { function: "game.step", file: own, line: 10 })
+    // The build put game.pick into game.step, in two pieces. The call counts
+    // for the place in game.step.
+    for at in [0x1010u64, 0x101f, 0x1030, 0x103f] {
+        assert s.spot(at).calls == [Call { function: "game.pick", file: own, line: 12 }, Call { function: "game.step", file: own, line: 10 }]
+    }
+    // A line below game.pick's is still a line of game.step where its code is.
+    assert s.spot(0x1020).calls == [Call { function: "game.step", file: own, line: 12 }]
     // The end of one run of code does not hide the start of the next.
-    assert s.spot(0x1040).line == 20
-    // No source that belongs here, and no code at all.
-    let outside = s.spot(0x1054)
-    assert outside.within == .Some("game.pick") && outside.file is .None && outside.function is .None
+    assert s.spot(0x1040).calls == [Call { function: "game.pick", file: own, line: 20 }]
+    // A function without a place that belongs here, and no code at all.
+    assert s.spot(0x1054) == (Spot { calls: [Call { function: "game.pick" }], within: .Some("game.pick") })
     for none in [0u64, 0xfff, 0x1060, std.u64.MAX] { assert s.spot(none) == (Spot {}) }
     assert s.declared("game.pick") is .Some(d) && d.line == 12 && s.declared("game.none") is .None
     let text = s.encode()
@@ -104,4 +123,41 @@ test "a damaged program never stops the reader" {
         d[i] = a
     }
     assert debug(d) is .Some(_)
+}
+
+// A program file with these parts and nothing else.
+priv fn file(count: u64, name: u32, move names: Vec<u8>) -> Vec<u8> {
+    let d: Vec<u8> = Vec.filled(64, 0u8)
+    for b in names { d.push(b) }
+    let table = d.len()
+    for i in 0u64..count {
+        d.push_u32_le(name); d.push_u32_le(1); d.push_u64_le(0); d.push_u64_le(0)
+        d.push_u64_le(if i == 0 { 64 } else { 0 }); d.push_u64_le(if i == 0 { table-64 } else { 0 })
+        d.push_u32_le(0); d.push_u32_le(0); d.push_u64_le(1); d.push_u64_le(0)
+    }
+    for (at, n, size) in [(0u64, 0x464c457fu64, 4u64), (4, 2, 1), (5, 1, 1), (40, table, 8), (58, 64, 2), (60, count, 2), (62, 0, 2)] { for k in 0u64..size { d[at+k] = (n >> (8*k)).to_u8() } }
+    d
+}
+
+test "a file that names the same thing again and again does not run away" {
+    // 60,000 headers share one name of a megabyte. Copies would take 60 GB.
+    let d = file(60_000, 0, Vec.filled(1_048_576, 'a'))
+    d.push(0)
+    assert build_id(d) is .None && debug(d) is .None
+    // One table of 4,000 rows, in the units of a program that all point to it.
+    let lines: Vec<u8> = []
+    lines.push_u16_le(4); lines.push_u32_le(20)
+    for b in [1u8, 1, 1, 0xfb, 14, 13, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0] { lines.push(b) }
+    for _ in 0u32..4000 { lines.push(0x20) }
+    let body = sized(move lines)
+    let p = Part { at: 0, len: body.len(), kind: 1, link: 0 }
+    let b = Book { out: Debug { functions: [], declared: [], spans: [], files: [""], lines: [] }, numbers: std.Map.new(), tables: std.Map.new(), names: std.Map.new(), copies: std.Map.new(), spans: [] }
+    for _ in 0u32..50_000 { assert table(body, p, 0, mut b) is .Some(_) }
+    assert b.out.lines.len() == 4000
+    // The allowance ends, and every later text is empty.
+    let w = Work { left: 20 }
+    assert string([65, 0], 0, 2, mut w) == "A" && string([65, 0], 0, 2, mut w).is_empty() && w.left == 0
+    b.work.left = 100
+    b.tables = std.Map.new()
+    assert table(body, p, 0, mut b) is .None
 }
