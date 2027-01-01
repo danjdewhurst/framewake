@@ -1,0 +1,139 @@
+namespace scrapyard
+
+test "the demo fires, drops the barrel and rings the bell, and replays to the same end" {
+    let .Some(r) = demo_run() else { assert false; return }
+    let seen: Vec<u32> = []
+    for i in 0u64..=r.end() {
+        let .Some(b) = r.at(i) else { assert false; return }
+        for f in b.observed.facts { if f is .Event { kind, .. } && !seen.contains(kind) { seen.push(kind) } }
+    }
+    seen.sort()
+    assert seen == [HIT, FIRED, RELEASED, RUNG]
+    let bytes = r.encode()
+    let .Some(again) = demo_run() else { assert false; return }
+    assert again.encode() == bytes && bytes.len() < MAX_BYTES
+    let .Some(copy) = recording.Run.decode(bytes, limits(DEMO_TICKS)) else { assert false; return }
+    assert verify(move copy) is .Some(_)
+}
+
+test "every boundary of the demo opens to the same yard and plays on to the same end" {
+    let .Some((live, r)) = begin(1, DEMO_TICKS) else { assert false; return }
+    let worlds: Vec<Vec<u8>> = [live.world().encode()]
+    for t in 0u64..240 { assert live.play(mut r, demo(t)); worlds.push(live.world().encode()) }
+    let .Some(film) = verify(move r) else { assert false; return }
+    for at in 0u64..=240 {
+        let .Some(p) = film.seek(at) else { assert false; return }
+        assert p.game().world().encode() == worlds[at]
+        if at%40 != 7 { continue }
+        let .Some((y, next)) = branch(film, at, DEMO_TICKS) else { assert false; return }
+        for t in at..240 { assert y.play(mut next, demo(t)) }
+        assert y.world().encode() == worlds[240] && next.compare(film.run()) is .Some(c) && c.fields.changed == 0 && c.inputs.changed == 0
+    }
+}
+
+test "a branch keeps the past, changes the future and leaves its source whole" {
+    let .Some(r) = demo_run() else { assert false; return }
+    let before = r.encode()
+    let .Some(film) = verify(move r) else { assert false; return }
+    let .Some((y, next)) = branch(film, 40, 200) else { assert false; return }
+    while next.end() < 200 { assert y.play(mut next, Input {}) }
+    let .Some(c) = film.run().compare(next) else { assert false; return }
+    // The source fires at tick 45. Nothing differs before that.
+    assert c.inputs.first == .Some(45) && c.fields.first == .Some(46) && film.run().encode() == before
+    let .Some(copy) = recording.Run.decode(next.encode(), limits(200)) else { assert false; return }
+    assert verify(move copy) is .Some(_)
+}
+
+test "damaged checkpoints and recordings are refused" {
+    let .Some(r) = demo_run() else { assert false; return }
+    let .Some(b) = r.at(30) else { assert false; return }
+    let good = b.observed.snapshot.to_vec()
+    assert restore(b.at, [], good) is .Some(_) && restore(b.at, [], good[..good.len()-1]) is .None
+    let refused = 0u32
+    let random = framewake.Random.new(9)
+    for _ in 0u64..400 {
+        let bytes = good.clone()
+        let at = (random.below(bytes.len().to_u32()) ?? 0).to_u64()
+        bytes[at] ^= 1u8 << ((random.below(8) ?? 0).to_u8())
+        // A flipped bit can still be a legal world. It must then step safely.
+        if restore(b.at, [], bytes) is .Some(y) { let next = y.fork(); let _ = next.step(1, Input { fire: true }) } else { refused += 1 }
+    }
+    assert refused > 50
+    let whole = r.encode()
+    for _ in 0u64..40 {
+        let bytes = whole.clone()
+        let at = (random.below(bytes.len().to_u32()) ?? 0).to_u64()
+        bytes[at] ^= 64
+        if recording.Run.decode(bytes, limits(DEMO_TICKS)) is .Some(copy) { assert verify(copy.clone()) is .None }
+    }
+}
+
+test "splinters never change the yard or its recording" {
+    let .Some(plain) = Session.new() else { assert false; return }
+    let .Some(busy) = Session.new() else { assert false; return }
+    plain.show_splinters(false)
+    let most = 0u64
+    for t in 0u64..400 {
+        let i = demo(t)
+        for s in [0u32, 1] {
+            let set = [(Control.Up, i.up), (Control.Down, i.down), (Control.Fire, i.fire), (Control.Release, i.release)]
+            for (c, on) in set { if s == 0 { plain.hold(c, on) } else { busy.hold(c, on) } }
+        }
+        assert plain.tick() && busy.tick()
+        if t == 100 { busy.show_splinters(false); busy.show_splinters(true) }
+        most = std.num.max(most, busy.flying())
+    }
+    assert most > 10 && plain.flying() == 0 && plain.run().encode() == busy.run().encode()
+    // They show in the picture only.
+    let (a, b) = (Vec.filled((WIDTH*HEIGHT).to_u64(), 0u32), Vec.filled((WIDTH*HEIGHT).to_u64(), 0u32))
+    assert busy.yard().paint(mut a) && plain.paint(mut b) && a == b
+}
+
+test "a session watches, seeks, takes over, compares and goes back without losing a tick" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for t in 0u64..120 {
+        s.hold(.Down, demo(t).down)
+        s.hold(.Fire, demo(t).fire)
+        assert s.tick()
+    }
+    let first = s.run().encode()
+    let there = s.yard().world().encode()
+    assert s.watch() && s.watching() && s.yard().world().encode() == there
+    // A film takes no controls and waits until it rolls.
+    s.hold(.Fire, true)
+    assert !s.advance(100) && !s.tick() && s.seek(30) && s.yard().tick() == 30 && !s.seek(121) && s.yard().tick() == 30
+    s.roll(true)
+    let ticks = 0u32
+    while s.tick() { ticks += 1 }
+    assert ticks == 90 && !s.rolling() && s.yard().world().encode() == there
+    assert s.leave() && !s.leave() && s.run().encode() == first && s.yard().world().encode() == there && s.tick()
+    // Take over before the second shot, and do not fire.
+    assert s.watch() && s.seek(70) && s.take_over() && !s.watching() && s.split() is .None
+    for _ in 0u64..60 { assert s.tick() }
+    assert s.split() == .Some(76) && s.kept() == .Some(121) && s.run().end() == 130
+    let branch = s.yard().world().encode()
+    assert s.trade() && s.run().end() == 121 && s.kept() == .Some(130) && s.split() == .Some(76)
+    assert s.trade() && s.yard().world().encode() == branch && s.tick()
+    let saved = s.run().encode()
+    let .Some(other) = Session.new() else { assert false; return }
+    assert other.open(saved) && other.yard().tick() == 131 && other.tick()
+    let end = other.run().encode()
+    assert !other.open(saved[..100]) && other.run().encode() == end && other.kept() is .None
+    // A new start keeps the run that it leaves, and an empty one is not worth it.
+    assert other.restart() && other.run().end() == 0 && other.kept() == .Some(132) && other.restart() && other.kept() == .Some(132)
+    assert other.trade() && other.run().end() == 132
+    // A press between two ticks counts once, and not after a seek.
+    s.hold(.Release, true)
+    s.hold(.Release, false)
+    let held = s.yard().held()
+    assert held && s.tick() && !s.yard().held()
+}
+
+test "a full run stops and can still be watched" {
+    let .Some(s) = Session.new() else { assert false; return }
+    s.most = 90
+    s.hold(.Fire, true)
+    while s.tick() {}
+    assert s.full() && s.run().end() == 90 && !s.advance(1000) && s.yard().shots() == 4
+    assert s.watch() && s.seek(90) && !s.take_over() && s.seek(89) && s.take_over() && s.tick() && !s.tick()
+}

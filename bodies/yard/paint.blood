@@ -1,0 +1,171 @@
+namespace scrapyard
+
+fn rgb(n: u32) -> u32 { draw.rgba((n >> 16).to_u8(), ((n >> 8) & 255).to_u8(), (n & 255).to_u8(), 255) }
+const VIEW: draw.View = draw.View { width: 480, height: 270 }
+
+priv fn fill(mut pixels: [u32], x: i32, y: i32, width: i32, height: i32, color: u32) {
+    let _ = VIEW.fill(mut pixels, draw.Rect { x, y, width, height }, color)
+}
+
+// Fill a convex outline. A pixel belongs to it if its centre is inside.
+fn polygon(mut pixels: [u32], corners: [bodies.Point], color: u32) {
+    if corners.len < 3 { return }
+    let low = corners[0].y
+    let high = low
+    for c in corners { low = std.num.min(low, c.y); high = std.num.max(high, c.y) }
+    let half = bodies.UNIT/2
+    let first = std.num.max((low-half+bodies.UNIT-1) >> 20, 0)
+    let last = std.num.min((high-half) >> 20, HEIGHT.to_i64()-1)
+    for row in first..last+1 {
+        let y = row*bodies.UNIT+half
+        let left = std.i64.MAX
+        let right = std.i64.MIN
+        for i in 0u64..corners.len {
+            let a = corners[i]
+            let b = corners[(i+1)%corners.len]
+            if (a.y <= y) == (b.y <= y) { continue }
+            let x = a.x+(b.x-a.x)*(y-a.y)/(b.y-a.y)
+            left = std.num.min(left, x)
+            right = std.num.max(right, x)
+        }
+        if left > right { continue }
+        let from = std.num.max((left-half+bodies.UNIT-1) >> 20, 0)
+        let to = std.num.min((right-half) >> 20, WIDTH.to_i64()-1)
+        if to >= from { fill(mut pixels, from.to_i32(), row.to_i32(), (to-from+1).to_i32(), 1, color) }
+    }
+}
+
+fn disc(mut pixels: [u32], at: bodies.Point, radius: i32, color: u32) {
+    let c = at.whole()
+    for dy in -radius..radius+1 {
+        let x = 0i32
+        while (x+1)*(x+1)+dy*dy <= radius*radius+radius { x += 1 }
+        if x != 0 || dy.abs() <= radius { fill(mut pixels, c.x-x, c.y+dy, 2*x+1, 1, color) }
+    }
+}
+
+// A box that is fixed to a body, in the body's own directions. The bounds
+// are in half units, so that a plank can start between two pixels.
+priv fn patch(mut pixels: [u32], w: bodies.World, b: bodies.Body, x0: i32, y0: i32, x1: i32, y1: i32, color: u32) {
+    let corners: [bodies.Point; 4] = [bodies.Point {}; 4]
+    let i = 0u64
+    for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] {
+        let at = w.locate(b, bodies.Point { x: x.to_i64()*bodies.UNIT/2, y: y.to_i64()*bodies.UNIT/2 })
+        corners[i] = at ?? return
+        i += 1
+    }
+    polygon(mut pixels, corners, color)
+}
+
+// The evening sky, far cranes and the ground. Nothing here moves.
+priv fn backdrop(mut pixels: [u32]) {
+    let sky = [0x2b2a4cu32, 0x3c3260, 0x56396f, 0x7a4474, 0xa35470, 0xc96a66, 0xe58a62, 0xf3ad6b]
+    for i in 0u64..8 { fill(mut pixels, 0, i.to_i32()*30, WIDTH, 32, rgb(sky[i])) }
+    for i in 1u64..8 {
+        // Mix each step of the sky with the one above it.
+        for x in 0i32..WIDTH/4 { fill(mut pixels, x*4+(i.to_i32()%2)*2, i.to_i32()*30, 2, 2, rgb(sky[i-1])) }
+    }
+    disc(mut pixels, bodies.point(118, 196), 30, rgb(0xffd58a))
+    for (x, tall) in [(20i32, 46i32), (52, 62), (78, 38), (150, 54), (176, 70), (236, 44), (262, 58), (300, 36), (410, 52), (446, 66)] {
+        fill(mut pixels, x, FLOOR-tall, 30, tall, rgb(0x5a3a63))
+        fill(mut pixels, x+4, FLOOR-tall-3, 10, 3, rgb(0x5a3a63))
+        for k in 0i32..tall/14 { fill(mut pixels, x+6+(k*7)%16, FLOOR-tall+8+k*12, 3, 4, rgb(0xf3ad6b)) }
+    }
+    fill(mut pixels, 282, 70, 4, FLOOR-70, rgb(0x4b3158))
+    fill(mut pixels, 236, 70, 120, 4, rgb(0x4b3158))
+    for k in 0i32..12 { fill(mut pixels, 240+k*9, 74+k%2*3, 5, 2, rgb(0x4b3158)) }
+    fill(mut pixels, 250, 74, 1, 40, rgb(0x4b3158))
+    fill(mut pixels, 247, 114, 7, 5, rgb(0x4b3158))
+    fill(mut pixels, 0, FLOOR, WIDTH, HEIGHT-FLOOR, rgb(0x3a2a44))
+    fill(mut pixels, 0, FLOOR, WIDTH, 2, rgb(0x8a5a63))
+    for k in 0i32..40 { fill(mut pixels, (k*97)%WIDTH, FLOOR+5+(k*31)%20, 3+k%4, 1, rgb(0x55395a)) }
+}
+
+priv fn crate(mut pixels: [u32], w: bodies.World, b: bodies.Body, width: i32, height: i32) {
+    patch(mut pixels, w, b, -width, -height, width, height, rgb(0x6b3f2a))
+    patch(mut pixels, w, b, -width+2, -height+2, width-2, height-2, rgb(0xd0924e))
+    patch(mut pixels, w, b, -width+2, -2, width-2, 0, rgb(0x9c6236))
+    patch(mut pixels, w, b, -width+2, -height+2, -width+7, height-2, rgb(0xb57a41))
+    patch(mut pixels, w, b, width-7, -height+2, width-2, height-2, rgb(0xb57a41))
+}
+
+/// Draw the yard at 480 x 270 into straight RGBA8 pixels.
+pub fn Yard.paint(y: Yard, mut pixels: [u32]) -> bool {
+    if pixels.len() != (WIDTH*HEIGHT).to_u64() { return false }
+    backdrop(mut pixels)
+    let w = y.world
+    // The rope hangs behind everything that can fly past it.
+    let from = bodies.point(430, 28)
+    for i in y.items {
+        if i.kind != .Link { continue }
+        let to = w.locate(i.body, bodies.point(0, 6)) ?? continue
+        rope(mut pixels, from, to)
+        from = to
+    }
+    for i in y.items {
+        let b = i.body
+        let at = w.position(b) ?? continue
+        match i.kind {
+            .Fixed => {
+                if at.y > bodies.point(0, FLOOR).y { continue }
+                polygon(mut pixels, w.corners(b), rgb(0x4d5b78))
+                if w.shape(b) is .Some(.Box { width, height }) { patch(mut pixels, w, b, -width, -height, width, -height+3, rgb(0x93a4bf)) }
+            }
+            .Gate => { polygon(mut pixels, w.corners(b), rgb(0xe8563f)) }
+            .Plate => { polygon(mut pixels, w.corners(b), rgb(0xe3ebf2)) }
+            .Plank => {
+                patch(mut pixels, w, b, -130, -6, 130, 6, rgb(0x6b3f2a))
+                patch(mut pixels, w, b, -128, -5, 128, 1, rgb(0xe0a65c))
+                for end in [-122i32, 114] { patch(mut pixels, w, b, end, -5, end+8, 5, rgb(0x93a4bf)) }
+            }
+            .Crate => { if w.shape(b) is .Some(.Box { width, height }) { crate(mut pixels, w, b, width, height) } }
+            .Barrel => {
+                disc(mut pixels, at, 10, rgb(0x2d3a5a))
+                disc(mut pixels, at, 8, rgb(0x4f86b8))
+                patch(mut pixels, w, b, -16, -3, 16, 3, rgb(0xf4d35e))
+                patch(mut pixels, w, b, -3, -16, 3, 16, rgb(0xf4d35e))
+                disc(mut pixels, at, 2, rgb(0x2d3a5a))
+            }
+            .Link => {}
+            .Bell => {
+                polygon(mut pixels, w.corners(b), rgb(if y.rung { 0xffe27a } else { 0xd9a441 }))
+                patch(mut pixels, w, b, -7, -16, -3, 14, rgb(0xfff3c4))
+                patch(mut pixels, w, b, -24, 11, 24, 15, rgb(0x8f5f2a))
+                disc(mut pixels, w.locate(b, bodies.point(0, 10)) ?? at, 3, rgb(0x8f5f2a))
+            }
+            .Ball => { disc(mut pixels, at, 4, rgb(0x1d2033)); disc(mut pixels, bodies.Point { x: at.x-bodies.UNIT, y: at.y-bodies.UNIT }, 1, rgb(0x8d9ab8)) }
+        }
+    }
+    y.cannon(mut pixels)
+    true
+}
+
+priv fn rope(mut pixels: [u32], a: bodies.Point, b: bodies.Point) {
+    for k in 0i64..13 {
+        let p = bodies.Point { x: a.x+(b.x-a.x)*k/12, y: a.y+(b.y-a.y)*k/12 }.whole()
+        fill(mut pixels, p.x-1, p.y, 2, 1, rgb(0xe9d3a6))
+    }
+}
+
+priv fn Yard.cannon(y: Yard, mut pixels: [u32]) {
+    let way = bodies.degrees(-y.aim)
+    let at = bodies.point(MUZZLE.x, MUZZLE.y)
+    for (length, half, color) in [(24i64, 7i64, 0x1d2033u32), (22, 5, 0x5d6b8c)] {
+        let corners: [bodies.Point; 4] = [bodies.Point {}; 4]
+        let i = 0u64
+        for (along, over) in [(-8i64, -half), (length, -half), (length, half), (-8, half)] {
+            corners[i] = bodies.Point { x: at.x+((way.x*along-way.y*over) >> 10), y: at.y+((way.y*along+way.x*over) >> 10) }
+            i += 1
+        }
+        polygon(mut pixels, corners, rgb(color))
+    }
+    // A recoil flash for a few ticks after each shot.
+    if y.wait+4 > RELOAD && y.shots > 0 {
+        disc(mut pixels, bodies.Point { x: at.x+((way.x*28) >> 10), y: at.y+((way.y*28) >> 10) }, 6, rgb(0xffe27a))
+    }
+    fill(mut pixels, MUZZLE.x-13, MUZZLE.y+8, 26, 10, rgb(0x6b3f2a))
+    for x in [MUZZLE.x-9, MUZZLE.x+9] {
+        disc(mut pixels, bodies.point(x, FLOOR-8), 7, rgb(0x1d2033))
+        disc(mut pixels, bodies.point(x, FLOOR-8), 4, rgb(0xb57a41))
+    }
+}

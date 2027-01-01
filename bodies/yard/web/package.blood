@@ -1,0 +1,6 @@
+Package {
+    name: "yardweb"
+    deps: [Dep { name: "scrapyard" }]
+    caps: []
+    ffi: Ffi { symbols: ["yard_*"] }
+}

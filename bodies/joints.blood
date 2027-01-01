@@ -1,0 +1,166 @@
+namespace bodies
+
+/// A handle to one joint. Handles are never reused.
+@derive(Copy, Eq, Show)
+pub struct Joint { pub serial: u32 }
+
+/// Anchors are world positions when the joint is made. They then move with
+/// their bodies.
+@derive(Copy, Eq)
+pub enum Link {
+    /// Turn about one shared point.
+    Hinge { at: framewake.Vec2 }
+    /// Keep two points between `least` and `most` units apart. A rope has a
+    /// `least` of 0. A rod has equal limits.
+    Tie { a: framewake.Vec2, b: framewake.Vec2, least: i32, most: i32 }
+}
+
+@derive(Eq)
+struct Bond {
+    serial: u32
+    a: u32
+    b: u32
+    tie: bool
+    solid: bool
+    from: Point
+    to: Point
+    least: i64 = 0
+    most: i64 = 0
+    // A motor's spin and the largest impulse it adds each tick.
+    speed: i64 = 0
+    torque: i64 = 0
+    // Impulses that the next step starts from. A tie keeps its two limits.
+    pull: Point = Point {}
+    twist: i64 = 0
+}
+
+/// Join two bodies. They stop touching each other unless `solid`. Returns
+/// none for stale handles, two bodies that cannot be pushed, an anchor more
+/// than 128 units from its free body, or a full list.
+pub fn World.join(mut w: World, a: Body, b: Body, link: Link, solid: bool = false) -> Option<Joint> {
+    let i = w.index(a)?
+    let k = w.index(b)?
+    if i == k || (w.state.slots[i].light == 0 && w.state.slots[k].light == 0) || w.state.bonds.len() >= w.most ||
+        w.state.serial == std.u32.MAX { return .None }
+    let (pa, pb) = match link { .Hinge { at } => (at, at), .Tie { a: first, b: second, .. } => (first, second) }
+    let from = w.state.slots[i].anchor(pa)?
+    let to = w.state.slots[k].anchor(pb)?
+    let bond = Bond { serial: w.state.serial+1, a: a.slot, b: b.slot, tie: false, solid, from, to }
+    if link is .Tie { least, most, .. } {
+        if least < 0 || most < least || most < 1 || most > 1024 { return .None }
+        bond.tie = true
+        bond.least = least.to_i64()*UNIT
+        bond.most = most.to_i64()*UNIT
+    }
+    w.state.serial += 1
+    w.state.bonds.push(move bond)
+    .Some(Joint { serial: w.state.serial })
+}
+
+priv fn Slot.anchor(s: Slot, p: framewake.Vec2) -> Option<Point> {
+    let most = if s.light == 0 { 1024 } else { 128 }
+    let r = point(p.x, p.y).minus(s.at)
+    if r.x.abs() > most*UNIT || r.y.abs() > most*UNIT { return .None }
+    .Some(unrotate(s.facing, r))
+}
+
+pub fn World.cut(mut w: World, j: Joint) -> bool {
+    let n = w.state.bonds.len()
+    w.state.bonds.retain { b => b.serial != j.serial }
+    w.state.bonds.len() != n
+}
+
+/// Turn a hinge. `spin` is that of the second body minus that of the first,
+/// in radians per tick where `ONE` is one. `torque` is the largest impulse it
+/// adds each tick, as mass times square units per tick. 0 lets it turn freely.
+pub fn World.drive(mut w: World, j: Joint, spin: i64, torque: i64) -> bool {
+    if torque < 0 || torque > 1i64 << 32 { return false }
+    for b in mut w.state.bonds {
+        if b.serial != j.serial { continue }
+        if b.tie { return false }
+        b.speed = limit(spin, SPIN)
+        b.torque = torque << 16
+        return true
+    }
+    false
+}
+
+/// The two anchors of a joint where they are now.
+pub fn World.anchors(w: World, j: Joint) -> Option<(Point, Point)> {
+    for b in w.state.bonds {
+        if b.serial != j.serial { continue }
+        let s = w.state.slots[b.a.to_u64()]
+        let t = w.state.slots[b.b.to_u64()]
+        return .Some((s.at.plus(rotate(s.facing, b.from)), t.at.plus(rotate(t.facing, b.to))))
+    }
+    .None
+}
+
+pub fn World.joints(w: World) -> Vec<Joint> { [Joint { serial: b.serial } for b in w.state.bonds] }
+
+// One step's fixed values for a bond.
+struct Brace {
+    ra: Point = Point {}
+    rb: Point = Point {}
+    // A hinge's offset and the inverse of its 2 x 2 mass. A tie's direction,
+    // length and effective mass.
+    gap: Point = Point {}
+    axis: Point = Point {}
+    size: i64 = 0
+    hold: i64 = 0
+    both: Inverse = Inverse {}
+    turn: i64 = 0
+}
+
+// Inverse mass along a direction, with 32 places.
+fn give(s: Slot, r: Point, n: Point) -> i64 {
+    if s.light == 0 { return 0 }
+    let arm = cross(r, n) >> 4
+    s.light+scale(s.loose, (arm*arm) >> 16, 26)
+}
+
+fn effective(give: i64) -> i64 { if give == 0 { 0 } else { std.num.min((1i64 << 60)/give, (1i64 << 46)-1) } }
+
+fn brace(b: Bond, s: Slot, t: Slot) -> Brace {
+    let ra = rotate(s.facing, b.from)
+    let rb = rotate(t.facing, b.to)
+    let gap = t.at.minus(s.at).plus(rb).minus(ra)
+    let out = Brace { ra, rb, gap }
+    if b.tie {
+        out.size = length(gap)
+        out.axis = direction(gap)
+        out.hold = effective(give(s, ra, out.axis)+give(t, rb, out.axis))
+        return out
+    }
+    let east = Point { x: ONE }
+    let south = Point { y: ONE }
+    let (xx, yy) = (give(s, ra, east)+give(t, rb, east), give(s, ra, south)+give(t, rb, south))
+    let mixed = -scale(s.loose, ((ra.x >> 4)*(ra.y >> 4)) >> 16, 26)-scale(t.loose, ((rb.x >> 4)*(rb.y >> 4)) >> 16, 26)
+    out.both = invert(xx, mixed, yy)
+    let turn = s.loose+t.loose
+    out.turn = if turn == 0 { 0 } else { std.num.min((1i64 << 60)/turn, (1i64 << 46)-1) }
+    out
+}
+
+// The inverse of a symmetric 2 x 2 inverse mass.
+@derive(Copy)
+struct Inverse { xx: i64 = 0, xy: i64 = 0, yy: i64 = 0, shift: i64 = 0 }
+
+fn invert(xx: i64, xy: i64, yy: i64) -> Inverse {
+    // Keep each entry under 2^30, so that the products fit.
+    let shift = 0i64
+    while (std.num.max(xx, yy) >> shift) >= ONE { shift += 1 }
+    let (a, c, d) = (xx >> shift, xy >> shift, yy >> shift)
+    let det = (a*d-c*c) >> 30
+    // Two points too close together to tell apart.
+    if det <= std.num.max(a, d)/4096 { return Inverse {} }
+    Inverse { xx: (d << 32)/det, yy: (a << 32)/det, xy: (-c << 32)/det, shift }
+}
+
+// The impulse that removes a velocity.
+fn Inverse.solve(k: Inverse, v: Point) -> Point {
+    Point {
+        x: -scale(v.x, k.xx, 34+k.shift)-scale(v.y, k.xy, 34+k.shift)
+        y: -scale(v.x, k.xy, 34+k.shift)-scale(v.y, k.yy, 34+k.shift)
+    }
+}

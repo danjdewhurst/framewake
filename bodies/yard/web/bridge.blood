@@ -1,0 +1,107 @@
+namespace yardweb
+
+// Only the host carries the opaque session ID. The page owns one session for
+// its whole life.
+@export("yard_new")
+pub fn new() -> u64 {
+    let .Some(s) = scrapyard.Session.new() else { return 0 }
+    std.hot.box_new(move s)
+}
+
+/// 0 up, 1 down, 2 fire, 3 release the barrel.
+@export("yard_hold")
+pub fn hold(id: u64, control: u32, down: bool) {
+    let c: scrapyard.Control = match control { 0 => .Up, 1 => .Down, 2 => .Fire, 3 => .Release, _ => return }
+    std.hot.with_box_mut<scrapyard.Session, ()>(id) { s => s.hold(c, down) }
+}
+
+@export("yard_let_go")
+pub fn let_go(id: u64) { std.hot.with_box_mut<scrapyard.Session, ()>(id) { s => s.let_go() } }
+
+@export("yard_advance")
+pub fn advance(id: u64, ms: u32) -> bool { std.hot.with_box_mut<scrapyard.Session, bool>(id) { s => s.advance(ms) } }
+
+@export("yard_watch")
+pub fn watch(id: u64) -> bool { std.hot.with_box_mut<scrapyard.Session, bool>(id) { s => s.watch() } }
+
+@export("yard_leave")
+pub fn leave(id: u64) -> bool { std.hot.with_box_mut<scrapyard.Session, bool>(id) { s => s.leave() } }
+
+@export("yard_seek")
+pub fn seek(id: u64, tick: u32) -> bool { std.hot.with_box_mut<scrapyard.Session, bool>(id) { s => s.seek(tick.to_u64()) } }
+
+@export("yard_roll")
+pub fn roll(id: u64, on: bool) { std.hot.with_box_mut<scrapyard.Session, ()>(id) { s => s.roll(on) } }
+
+@export("yard_take_over")
+pub fn take_over(id: u64) -> bool { std.hot.with_box_mut<scrapyard.Session, bool>(id) { s => s.take_over() } }
+
+@export("yard_trade")
+pub fn trade(id: u64) -> bool { std.hot.with_box_mut<scrapyard.Session, bool>(id) { s => s.trade() } }
+
+@export("yard_splinters")
+pub fn splinters(id: u64, on: bool) { std.hot.with_box_mut<scrapyard.Session, ()>(id) { s => s.show_splinters(on) } }
+
+@export("yard_restart")
+pub fn restart(id: u64) -> bool { std.hot.with_box_mut<scrapyard.Session, bool>(id) { s => s.restart() } }
+
+/// Go on from the recorded demo.
+@export("yard_demo")
+pub fn demo(id: u64) -> bool {
+    let .Some(run) = scrapyard.demo_run() else { return false }
+    let bytes = run.encode()
+    std.hot.with_box_mut<scrapyard.Session, bool>(id) { s => s.open(bytes) }
+}
+
+@export("yard_open")
+pub fn open(id: u64, bytes: [u8]) -> bool { std.hot.with_box_mut<scrapyard.Session, bool>(id) { s => s.open(bytes) } }
+
+/// Copy the live run. Returns its size, or -1 when `out` is too small.
+@export("yard_save")
+pub fn save(id: u64, mut out: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<scrapyard.Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    let bytes = s.run().encode()
+    if bytes.len() > out.len { return -1 }
+    for i in 0u64..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_i32()
+}
+
+@export("yard_paint")
+pub fn paint(id: u64, mut pixels: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<scrapyard.Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    s.paint(mut pixels)
+}
+
+/// What the page shows beside the picture. Optional ticks are one more than
+/// their value, and 0 for none.
+@export("yard_info")
+pub fn info(id: u64, mut out: [u32]) -> bool { describe(id, mut out) }
+
+fn describe(id: u64, mut out: [u32]) -> bool {
+    if out.len != 15 { return false }
+    let .Some(s) = std.hot.try_box_take<scrapyard.Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    let split = s.split()
+    let y = s.yard()
+    out[0] = scrapyard.WIDTH.to_u32()
+    out[1] = scrapyard.HEIGHT.to_u32()
+    out[2] = scrapyard.MAX_BYTES.to_u32()
+    out[3] = y.tick().to_u32()
+    out[4] = s.run().end().to_u32()
+    out[5] = flag(s.watching())
+    out[6] = flag(s.rolling())
+    out[7] = flag(s.full())
+    out[8] = more(s.kept())
+    out[9] = more(split)
+    out[10] = y.aim().to_u32()
+    out[11] = y.shots()
+    out[12] = flag(y.rung())
+    out[13] = flag(y.held())
+    out[14] = y.world().touches().len.to_u32()
+    true
+}
+
+priv fn flag(on: bool) -> u32 { if on { 1 } else { 0 } }
+priv fn more(tick: Option<u64>) -> u32 { if tick is .Some(t) { t.to_u32()+1 } else { 0 } }

@@ -1,0 +1,10 @@
+Package {
+    name: "yardcli"
+    version: "0.1.0"
+    entry: "yardcli.main"
+    deps: [
+        Dep { name: "bodies" }, Dep { name: "framewake" }, Dep { name: "draw" }
+        Dep { name: "recording" }, Dep { name: "scrapyard" }
+    ]
+    caps: [.Env, .Fs, .Stdio]
+}

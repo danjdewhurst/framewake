@@ -1,0 +1,204 @@
+namespace scrapyard
+
+/// A scrapyard with a cannon, a crate tower, a barrel on a ramp, a seesaw and
+/// a bell on a rope. Everything here is game state. `step` is its only change.
+pub const WIDTH: i32 = 480
+pub const HEIGHT: i32 = 270
+const FLOOR: i32 = 242
+const MUZZLE: framewake.Vec2 = framewake.Vec2 { x: 44, y: 216 }
+pub const MAX_AIM: i32 = 75
+// The newest balls that stay in the yard, and the ticks between two shots.
+const BALLS: u32 = 6
+const RELOAD: u32 = 24
+const BODIES: u64 = 64
+const PAIRS: u64 = 512
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Fixed, Gate, Plate, Plank, Crate, Barrel, Link, Bell, Ball }
+
+@derive(Copy, Eq)
+pub struct Item { pub kind: Kind, pub body: bodies.Body, pub id: inspection.Entity }
+
+/// One tick of input. A held direction turns the cannon by one degree.
+@derive(Copy, Eq)
+pub struct Input { pub up: bool = false, pub down: bool = false, pub fire: bool = false, pub release: bool = false }
+
+pub struct Yard {
+    world: bodies.World
+    items: Vec<Item>
+    origin: u64
+    serial: u64 = 0
+    aim: i32 = 35
+    wait: u32 = 0
+    shots: u32 = 0
+    rung: bool = false
+    // What the recorder sees of the last tick.
+    facts: Vec<recording.Fact>
+    rows: Vec<inspection.Row>
+    saved: Vec<u8>
+    observed: bool = false
+}
+
+const HIT: u32 = 1
+const FIRED: u32 = 2
+const RELEASED: u32 = 3
+const RUNG: u32 = 4
+// At most this many hits are worth a fact in one tick.
+const HITS: u64 = 8
+
+fn empty(world: bodies.World, origin: u64) -> Yard {
+    Yard {
+        world: world.fork(), items: Vec.with_capacity(BODIES), origin
+        facts: Vec.with_capacity(128), rows: Vec.with_capacity(16), saved: Vec.with_capacity(32768)
+    }
+}
+
+priv fn Yard.put(mut y: Yard, kind: Kind, run: u64, s: bodies.Spec) -> Option<bodies.Body> {
+    let body = y.world.add(s)?
+    y.serial += 1
+    let id = inspection.Entity { birth_run: run, serial: y.serial }
+    y.items.push(Item { kind, body, id })
+    y.facts.push(.Created(id))
+    .Some(body)
+}
+
+fn v(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+fn box(width: i32, height: i32) -> bodies.Shape { .Box { width, height } }
+
+// Ropes pass through the scenery and each other. The bell rings for balls
+// and crates only.
+const SOLID: u32 = 1
+priv const LOOSE: u32 = 2
+priv const ROPE: u32 = 4
+
+fn Yard.new(run: u64) -> Option<Yard> {
+    let y = empty(bodies.World.new(BODIES, PAIRS, v(0, 250))?, run)
+    let fixed = bodies.Spec { shape: box(1000, 40), at: v(240, FLOOR+20), motion: .Fixed }
+    let ground = y.put(.Fixed, run, fixed)?
+    let _ = y.put(.Fixed, run, bodies.Spec { shape: box(90, 6), at: v(100, 104), motion: .Fixed, angle: 10 })?
+    let _ = y.put(.Gate, run, bodies.Spec { shape: box(4, 16), at: v(88, 91), motion: .Fixed, angle: 10 })?
+    let _ = y.put(.Plate, run, bodies.Spec { shape: box(2, 100), at: v(386, FLOOR-50), motion: .Fixed })?
+    let beam = y.put(.Fixed, run, bodies.Spec { shape: box(60, 8), at: v(430, 24), motion: .Fixed })?
+    let _ = y.put(.Fixed, run, bodies.Spec {
+        shape: .Polygon { corners: [v(0, 0), v(12, 22), v(-12, 22)] }, at: v(216, FLOOR-7), motion: .Fixed
+    })?
+    let plank = y.put(.Plank, run, bodies.Spec { shape: box(130, 6), at: v(216, FLOOR-24), angle: 15 })?
+    let _ = y.world.join(ground, plank, .Hinge { at: v(216, FLOOR-24) }, true)?
+    let _ = y.put(.Crate, run, bodies.Spec { shape: box(14, 14), at: v(268, FLOOR-22), angle: 15, material: bodies.Material { density: 400 } })?
+    let _ = y.put(.Barrel, run, bodies.Spec { shape: .Circle { radius: 10 }, at: v(74, 86), material: bodies.Material { friction: 800, density: 2500 } })?
+    for row in 0i32..5 { for side in 0i32..2 { let _ = y.put(.Crate, run, bodies.Spec { shape: box(20, 20), at: v(330+21*side, FLOOR-10-20*row) })? } }
+    let _ = y.put(.Crate, run, bodies.Spec { shape: box(26, 16), at: v(340, FLOOR-108) })?
+    let last = beam
+    for i in 0i32..6 {
+        let link = y.put(.Link, run, bodies.Spec {
+            shape: box(3, 12), at: v(430, 34+12*i), drag: 10
+            material: bodies.Material { density: 3000 }, filter: bodies.Filter { layer: ROPE, mask: 0 }
+        })?
+        let _ = y.world.join(last, link, .Hinge { at: v(430, 28+12*i) })?
+        last = link
+    }
+    let bell = y.put(.Bell, run, bodies.Spec {
+        shape: .Polygon { corners: [v(-5, 0), v(5, 0), v(9, 6), v(12, 20), v(-12, 20), v(-9, 6)] }, at: v(430, 112), drag: 5
+        material: bodies.Material { bounce: 300 }, filter: bodies.Filter { layer: LOOSE, mask: SOLID }
+    })?
+    let _ = y.world.join(last, bell, .Hinge { at: v(430, 100) })?
+    y.observed = true
+    .Some(move y)
+}
+
+pub fn Yard.tick(y: Yard) -> u64 { y.world.tick() }
+pub fn Yard.world(y: Yard) -> view bodies.World { y.world }
+pub fn Yard.items(y: Yard) -> [Item] from { y } { y.items }
+pub fn Yard.aim(y: Yard) -> i32 { y.aim }
+pub fn Yard.shots(y: Yard) -> u32 { y.shots }
+pub fn Yard.rung(y: Yard) -> bool { y.rung }
+pub fn Yard.held(y: Yard) -> bool { y.items.any { i => i.kind == .Gate } }
+
+priv fn Yard.drop(mut y: Yard, at: u64) -> bool {
+    let item = y.items[at]
+    if !y.world.remove(item.body) { return false }
+    y.facts.push(.Removed(item.id))
+    let _ = y.items.remove(at) ?? return false
+    true
+}
+
+fn Yard.find(y: Yard, b: bodies.Body) -> Option<Item> {
+    for i in y.items { if i.body == b { return .Some(i) } }
+    .None
+}
+
+// Take out what rolled or flew away, long before it reaches the limits.
+priv fn Yard.clear(mut y: Yard) -> bool {
+    let i = 0u64
+    while i < y.items.len() {
+        let item = y.items[i]
+        let p = y.world.position(item.body) ?? return false
+        let loose = item.kind == .Ball || item.kind == .Crate || item.kind == .Barrel
+        if loose && (p.x < -200*bodies.UNIT || p.x > 680*bodies.UNIT || p.y > 400*bodies.UNIT) {
+            if !y.drop(i) { return false }
+        } else { i += 1 }
+    }
+    true
+}
+
+priv fn Yard.shoot(mut y: Yard, run: u64) -> bool {
+    let balls = 0u32
+    for i in y.items { if i.kind == .Ball { balls += 1 } }
+    if balls == BALLS {
+        for i in 0u64..y.items.len() { if y.items[i].kind == .Ball { if !y.drop(i) { return false }; break } }
+    }
+    let way = bodies.degrees(-y.aim)
+    let at = v(MUZZLE.x+((way.x*16) >> 30).to_i32(), MUZZLE.y+((way.y*16) >> 30).to_i32())
+    let ball = y.put(.Ball, run, bodies.Spec { shape: .Circle { radius: 4 }, at, material: bodies.Material { bounce: 250, density: 6000 } }) ?? return false
+    // 26 units in each tick. That is many times the width of the plate.
+    if !y.world.set_motion(ball, bodies.Point { x: (way.x*26) >> 10, y: (way.y*26) >> 10 }, 0) { return false }
+    y.shots += 1
+    y.wait = RELOAD
+    let id = y.items[y.items.len()-1].id
+    y.facts.push(.Event { kind: FIRED, entity: .Some(id), value: y.aim.to_i64() })
+    true
+}
+
+/// Advance one tick. On failure the yard is not usable any more, so step a
+/// copy or stop. Only a world past its limits fails.
+fn Yard.step(mut y: Yard, run: u64, input: Input) -> bool {
+    y.facts.clear()
+    y.observed = true
+    if !y.clear() { return false }
+    if input.up != input.down { y.aim = std.num.clamp(y.aim+(if input.up { 1 } else { -1 }), 0, MAX_AIM) }
+    if input.release {
+        for i in 0u64..y.items.len() {
+            if y.items[i].kind != .Gate { continue }
+            y.facts.push(.Event { kind: RELEASED, entity: .Some(y.items[i].id), value: 1 })
+            if !y.drop(i) { return false }
+            break
+        }
+    }
+    if y.wait > 0 { y.wait -= 1 }
+    if input.fire && y.wait == 0 && !y.shoot(run) { return false }
+    if !y.world.step() { return false }
+    let hits = 0u64
+    let rang = false
+    for i in 0u64..y.world.touches().len {
+        let t = y.world.touches()[i]
+        let a = y.find(t.a) ?? return false
+        let b = y.find(t.b) ?? return false
+        if t.phase != .Start || t.impulse < 40 { continue }
+        let bell: Option<Item> = if a.kind == .Bell { .Some(a) } else if b.kind == .Bell { .Some(b) } else { .None }
+        if bell is .Some(k) && !y.rung && !rang {
+            rang = true
+            y.facts.push(.Event { kind: RUNG, entity: .Some(k.id), value: t.impulse })
+        }
+        if hits < HITS {
+            hits += 1
+            y.facts.push(.Event { kind: HIT, entity: .Some(if b.kind == .Fixed { a.id } else { b.id }), value: t.impulse })
+        }
+    }
+    y.rung = y.rung || rang
+    true
+}
+
+/// An independent copy.
+pub fn Yard.fork(y: Yard) -> Yard {
+    Yard { world: y.world.fork(), items: y.items.clone(), facts: y.facts.clone(), rows: y.rows.clone(), saved: y.saved.clone(), ..y }
+}

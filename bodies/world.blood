@@ -1,0 +1,330 @@
+namespace bodies
+
+/// A handle to one body. A reused slot gets a new generation, so an old
+/// handle never finds the body that replaced it.
+@derive(Copy, Eq, Show)
+pub struct Body { pub slot: u32, pub generation: u32 }
+
+/// `Fixed` never moves. `Moving` follows the velocity that the game sets and
+/// nothing pushes it. `Free` answers to gravity, contacts and joints.
+@derive(Copy, Eq, Show)
+pub enum Motion { Fixed, Moving, Free }
+
+/// Friction, bounce and density in thousandths. Density 1000 gives each square
+/// unit a mass of one. A contact takes the geometric mean of both frictions
+/// and the larger bounce.
+@derive(Copy, Eq, Show)
+pub struct Material { pub friction: i32 = 600, pub bounce: i32 = 0, pub density: i32 = 1000 }
+
+/// Two bodies touch if each one's mask has a bit of the other's layer.
+@derive(Copy, Eq, Show)
+pub struct Filter { pub layer: u32 = 1, pub mask: u32 = 0xffffffff }
+
+/// A body to add. `angle` is in degrees, from x towards y. `drag` removes
+/// that many thousandths of the velocity and spin each tick.
+@derive(Eq)
+pub struct Spec {
+    pub shape: Shape
+    pub at: framewake.Vec2
+    pub motion: Motion = .Free
+    pub angle: i32 = 0
+    pub material: Material = Material {}
+    pub filter: Filter = Filter {}
+    pub drag: i32 = 0
+}
+
+/// Two bodies that touched during a tick, with `a` in the lower slot. `normal`
+/// points from `a` to `b`. `at` is the point that took the larger push when they
+/// last touched. `impulse` adds up the whole tick's push along the normal, as
+/// mass times units per tick.
+@derive(Copy, Eq)
+pub struct Touch {
+    pub a: Body
+    pub b: Body
+    pub phase: framewake.ContactPhase
+    pub at: Point
+    pub normal: Point
+    pub impulse: i64
+}
+
+struct Slot {
+    live: bool = false
+    generation: u32 = 1
+    motion: Motion = .Fixed
+    shape: Shape = .Circle { radius: 1 }
+    outline: Outline
+    material: Material = Material {}
+    filter: Filter = Filter {}
+    drag: i64 = 0
+    at: Point = Point {}
+    facing: Point = Point { x: ONE }
+    velocity: Point = Point {}
+    spin: i64 = 0
+    // Inverse mass and inverse inertia. Zero cannot be pushed.
+    light: i64 = 0
+    loose: i64 = 0
+}
+
+// One or two points where a pair touches, with the impulses that the next
+// step starts from.
+@derive(Copy, Eq)
+struct Spot { id: u32 = 0, push: i64 = 0, drag: i64 = 0 }
+
+@derive(Eq)
+struct Pair {
+    a: u32
+    b: u32
+    count: u32 = 0
+    one: Spot = Spot {}
+    two: Spot = Spot {}
+    touched: bool = false
+    before: bool = false
+    impulse: i64 = 0
+    at: Point = Point {}
+    normal: Point = Point {}
+}
+
+// Everything that the next tick depends on.
+struct State {
+    tick: u64 = 0
+    gravity: Point = Point {}
+    slots: Vec<Slot> = []
+    // Every joint ever made, so that no handle returns.
+    serial: u32 = 0
+    bonds: Vec<Bond> = []
+    pairs: Vec<Pair> = []
+}
+
+/// A bounded set of bodies, joints and contacts. All of it is state. Scratch
+/// memory holds nothing that a later tick reads.
+pub struct World {
+    priv state: State
+    priv spare: State
+    priv most: u64
+    priv most_pairs: u64
+    priv touches: Vec<Touch>
+    priv scratch: Scratch
+}
+
+/// The largest number of bodies, joints and touching pairs.
+pub const MAX_BODIES: u64 = 1024
+pub const MAX_PAIRS: u64 = 8192
+/// The fastest speed in world units per tick. A faster body slows to this.
+pub const MAX_SPEED: i32 = 64
+/// Bodies stay within this distance of zero. One that leaves stops a tick.
+pub const MAX_PLACE: i32 = 16384
+/// The heaviest free body.
+pub const MAX_MASS: i64 = 131072
+
+const SPEED: i64 = 64*UNIT
+const SPIN: i64 = ONE
+
+/// Reserve room for bodies and for pairs that are near each other. Gravity is
+/// in thousandths of a unit per tick squared.
+pub fn World.new(most: u64, pairs: u64, gravity: framewake.Vec2) -> Option<World> {
+    if most == 0 || most > MAX_BODIES || pairs == 0 || pairs > MAX_PAIRS ||
+        gravity.x.abs() > 4000 || gravity.y.abs() > 4000 { return .None }
+    let pull = Point { x: gravity.x.to_i64()*UNIT/1000, y: gravity.y.to_i64()*UNIT/1000 }
+    .Some(World {
+        state: room(pull, most, pairs), spare: room(pull, most, pairs), most, most_pairs: pairs, touches: Vec.with_capacity(2*pairs), scratch: Scratch.new(most, pairs)
+    })
+}
+
+priv fn room(gravity: Point, most: u64, pairs: u64) -> State {
+    State { gravity, slots: Vec.with_capacity(most), bonds: Vec.with_capacity(most), pairs: Vec.with_capacity(pairs) }
+}
+
+/// An independent copy for a branch. It starts small and asks for memory as
+/// its lists grow. `World.new` reserves everything at once.
+pub fn World.fork(w: World) -> World {
+    let out = World {
+        state: State { gravity: w.state.gravity }, spare: State {}, most: w.most, most_pairs: w.most_pairs
+        touches: w.touches.clone(), scratch: Scratch.new(w.most, w.most_pairs)
+    }
+    copy(w.state, mut out.state)
+    move out
+}
+
+fn copy(from: State, mut to: State) {
+    to.tick = from.tick
+    to.gravity = from.gravity
+    to.slots.truncate(from.slots.len())
+    for i in 0u64..from.slots.len() {
+        if i < to.slots.len() { refresh(from.slots[i], mut to.slots[i]) } else { to.slots.push(from.slots[i].clone()) }
+    }
+    to.serial = from.serial
+    to.bonds.clear()
+    for b in from.bonds { to.bonds.push(b.clone()) }
+    to.pairs.clear()
+    for p in from.pairs { to.pairs.push(p.clone()) }
+}
+
+// A tick changes only these fields, so a warm copy allocates nothing.
+priv fn refresh(from: Slot, mut to: Slot) {
+    if to.generation != from.generation || to.live != from.live { to = from.clone(); return }
+    to.at = from.at
+    to.facing = from.facing
+    to.velocity = from.velocity
+    to.spin = from.spin
+}
+
+pub fn World.tick(w: World) -> u64 { w.state.tick }
+pub fn World.capacity(w: World) -> u64 { w.most }
+/// The live bodies, in slot order.
+pub fn World.len(w: World) -> u64 {
+    let n = 0u64
+    for s in w.state.slots { if s.live { n += 1 } }
+    n
+}
+
+pub fn World.bodies(w: World) -> Vec<Body> {
+    let out: Vec<Body> = Vec.with_capacity(w.state.slots.len())
+    for i in 0u64..w.state.slots.len() { if w.state.slots[i].live { out.push(w.handle(i)) } }
+    move out
+}
+
+fn World.handle(w: World, i: u64) -> Body { Body { slot: i.to_u32(), generation: w.state.slots[i].generation } }
+
+fn World.index(w: World, b: Body) -> Option<u64> {
+    let i = b.slot.to_u64()
+    if i < w.state.slots.len() && w.state.slots[i].live && w.state.slots[i].generation == b.generation { .Some(i) } else { .None }
+}
+
+fn inside(p: Point) -> bool {
+    let most = MAX_PLACE.to_i64()*UNIT
+    p.x >= -most && p.x <= most && p.y >= -most && p.y <= most
+}
+
+// Check a spec and work out its mass. Loading a file uses the same rules.
+fn prepare(s: Spec) -> Option<Slot> {
+    let m = s.material
+    if m.friction < 0 || m.friction > 1000 || m.bounce < 0 || m.bounce > 1000 || m.density < 1 || m.density > 100000 ||
+        s.drag < 0 || s.drag > 1000 { return .None }
+    let outline = s.shape.outline()?
+    let at = point(s.at.x, s.at.y)
+    if !inside(at) { return .None }
+    let (light, loose) = if s.motion == .Free { weigh(outline, m.density)? } else { (0i64, 0i64) }
+    .Some(Slot {
+        live: true, motion: s.motion, shape: s.shape.clone(), outline: move outline, material: m, filter: s.filter
+        drag: s.drag.to_i64(), at, facing: degrees(s.angle), light, loose
+    })
+}
+
+priv fn weigh(o: Outline, density: i32) -> Option<(i64, i64)> {
+    // A free body needs a unit of thickness on each side of its centre.
+    if o.reach > 192*UNIT || o.core < UNIT-16 { return .None }
+    let mass = o.area/1000*density.to_i64()+o.area%1000*density.to_i64()/1000
+    let inertia = o.moment/1000*density.to_i64()+o.moment%1000*density.to_i64()/1000
+    if mass < 16384 || mass > MAX_MASS*65536 || inertia < 8192 { return .None }
+    .Some(((1i64 << 48)/mass, (1i64 << 58)/inertia))
+}
+
+/// Add a body. Returns none for a full world or a spec outside the limits,
+/// and changes nothing then.
+pub fn World.add(mut w: World, s: Spec) -> Option<Body> {
+    let fresh = prepare(s)?
+    for i in 0u64..w.state.slots.len() {
+        if w.state.slots[i].live || w.state.slots[i].generation == std.u32.MAX { continue }
+        fresh.generation = w.state.slots[i].generation+1
+        w.state.slots[i] = move fresh
+        return .Some(w.handle(i))
+    }
+    if w.state.slots.len() >= w.most { return .None }
+    w.state.slots.push(move fresh)
+    .Some(w.handle(w.state.slots.len()-1))
+}
+
+/// Remove a body with its joints and contacts. They send no `End`.
+pub fn World.remove(mut w: World, b: Body) -> bool {
+    let .Some(i) = w.index(b) else { return false }
+    w.state.slots[i].live = false
+    w.state.bonds.retain { j => j.a != b.slot && j.b != b.slot }
+    w.state.pairs.retain { p => p.a != b.slot && p.b != b.slot }
+    w.touches.retain { t => t.a != b && t.b != b }
+    true
+}
+
+pub fn World.position(w: World, b: Body) -> Option<Point> { .Some(w.state.slots[w.index(b)?].at) }
+/// The cosine and sine of a body's angle, where `ONE` is one.
+pub fn World.facing(w: World, b: Body) -> Option<Point> { .Some(w.state.slots[w.index(b)?].facing) }
+/// Units per tick.
+pub fn World.velocity(w: World, b: Body) -> Option<Point> { .Some(w.state.slots[w.index(b)?].velocity) }
+/// Radians per tick, where `ONE` is one.
+pub fn World.spin(w: World, b: Body) -> Option<i64> { .Some(w.state.slots[w.index(b)?].spin) }
+pub fn World.shape(w: World, b: Body) -> Option<Shape> { .Some(w.state.slots[w.index(b)?].shape.clone()) }
+
+/// Where a point fixed to a body is now. The offset is from its centre, before
+/// any turn.
+pub fn World.locate(w: World, b: Body, offset: Point) -> Option<Point> {
+    let s = w.state.slots[w.index(b)?]
+    let most = 1024*UNIT
+    if offset.x.abs() > most || offset.y.abs() > most { return .None }
+    .Some(s.at.plus(rotate(s.facing, offset)))
+}
+
+/// The corners of a body where it is now, for drawing. A circle has none.
+pub fn World.corners(w: World, b: Body) -> Vec<Point> {
+    let .Some(i) = w.index(b) else { return [] }
+    let s = w.state.slots[i]
+    let out: Vec<Point> = Vec.with_capacity(s.outline.count)
+    for k in 0u64..s.outline.count { out.push(s.at.plus(rotate(s.facing, s.outline.corners[k]))) }
+    move out
+}
+
+/// Set the velocity of a moving or free body. Speeds stop at the limits.
+pub fn World.set_motion(mut w: World, b: Body, velocity: Point, spin: i64) -> bool {
+    let .Some(i) = w.index(b) else { return false }
+    if w.state.slots[i].motion == .Fixed { return false }
+    w.state.slots[i].velocity = Point { x: limit(velocity.x, SPEED), y: limit(velocity.y, SPEED) }
+    w.state.slots[i].spin = limit(spin, SPIN)
+    true
+}
+
+/// Push a free body at a world point. The impulse is mass times units per
+/// tick, in whole numbers.
+pub fn World.push(mut w: World, b: Body, impulse: framewake.Vec2, at: Point) -> bool {
+    let .Some(i) = w.index(b) else { return false }
+    if w.state.slots[i].motion != .Free { return false }
+    let r = at.minus(w.state.slots[i].at)
+    if r.x.abs() > 256*UNIT || r.y.abs() > 256*UNIT { return false }
+    let p = Point { x: impulse.x.to_i64() << 16, y: impulse.y.to_i64() << 16 }
+    w.state.slots[i].shove(r, p)
+    w.state.slots[i].calm()
+    true
+}
+
+// Add an impulse at offset `r` from the centre.
+@inline
+fn Slot.shove(mut s: Slot, r: Point, p: Point) {
+    if s.light == 0 { return }
+    s.velocity.x = limit(s.velocity.x+scale(p.x, s.light, 28), 512*UNIT)
+    s.velocity.y = limit(s.velocity.y+scale(p.y, s.light, 28), 512*UNIT)
+    s.spin = limit(s.spin+scale(scale(p.y, r.x, 20)-scale(p.x, r.y, 20), s.loose, 28), 2*ONE)
+}
+
+fn Slot.calm(mut s: Slot) {
+    s.velocity.x = limit(s.velocity.x, SPEED)
+    s.velocity.y = limit(s.velocity.y, SPEED)
+    s.spin = limit(s.spin, SPIN)
+}
+
+/// The pairs that touched during the last tick, in slot order. A pair that
+/// parted sends one `End`.
+pub fn World.touches(w: World) -> [Touch] from { w } { w.touches }
+
+/// The first body whose state differs between two worlds, or the number of
+/// slots for a difference elsewhere, such as a joint or a contact.
+pub fn World.difference(a: World, b: World) -> Option<u64> {
+    let n = std.num.min(a.state.slots.len(), b.state.slots.len())
+    for i in 0u64..n {
+        let p = a.state.slots[i]
+        let q = b.state.slots[i]
+        if p.live != q.live || p.generation != q.generation { return .Some(i) }
+        if p.live && (p.at != q.at || p.facing != q.facing || p.velocity != q.velocity || p.spin != q.spin ||
+            p.motion != q.motion || p.shape != q.shape || p.material != q.material || p.filter != q.filter || p.drag != q.drag) { return .Some(i) }
+    }
+    if a.state.slots.len() != b.state.slots.len() { return .Some(n) }
+    let same = a.most == b.most && a.most_pairs == b.most_pairs && a.state.tick == b.state.tick && a.state.gravity == b.state.gravity &&
+        a.state.serial == b.state.serial && a.state.bonds == b.state.bonds && a.state.pairs == b.state.pairs
+    if same { .None } else { .Some(n) }
+}

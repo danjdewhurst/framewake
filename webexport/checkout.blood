@@ -26,6 +26,12 @@ priv fn render(work: str, game: str, paths: [str])
             let html = fill(fill(page, "WASM", wasm)?, "SCRIPT", scripts(dir, ["bay"])?)?
             publish(prepare(work, game, html, paths)?)?
         }
+        "yard" => {
+            let wasm = module(work, game, "yardweb")?
+            let dir = "bodies/yard/web"
+            let page = shell(dir, ("index", "yard"), notices(".")?)?
+            publish(prepare(work, game, fill(fill(page, "WASM", wasm)?, "SCRIPT", scripts(dir, ["yard"])?)?, paths)?)?
+        }
         "terrain" => {
             let wasm = module(work, game, game)?
             let dir = "studio/terrain"

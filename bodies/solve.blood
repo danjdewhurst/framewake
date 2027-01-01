@@ -1,0 +1,522 @@
+namespace bodies
+
+// Memory that each tick reuses. Nothing here outlives a tick.
+struct Scratch {
+    turned: Vec<Turned>
+    low: Vec<Point>
+    high: Vec<Point>
+    order: Vec<u32>
+    keys: Vec<u64>
+    pairs: Vec<Pair>
+    contacts: Vec<Contact>
+    braces: Vec<Brace>
+}
+
+fn Scratch.new(most: u64, pairs: u64) -> Scratch {
+    Scratch {
+        turned: Vec.with_capacity(most), low: Vec.with_capacity(most), high: Vec.with_capacity(most), order: Vec.with_capacity(most)
+        keys: Vec.with_capacity(pairs+1), pairs: Vec.with_capacity(pairs), contacts: Vec.with_capacity(pairs), braces: Vec.with_capacity(most)
+    }
+}
+
+struct Part {
+    id: u32 = 0
+    ra: Point = Point {}
+    rb: Point = Point {}
+    gap: i64 = 0
+    hold: i64 = 0
+    grip: i64 = 0
+    closing: i64 = 0
+    push: i64 = 0
+    drag: i64 = 0
+}
+
+struct Contact {
+    pair: u64
+    a: u64
+    b: u64
+    count: u32
+    firm: bool
+    friction: i64
+    bounce: i64
+    normal: Point
+    both: Inverse = Inverse {}
+    one: Part = Part {}
+    two: Part = Part {}
+}
+
+// A stiff, damped spring for one step length. It removes an overlap without
+// adding energy.
+@derive(Copy)
+struct Spring { rate: i64, mass: i64, keep: i64 }
+
+// `pace` is radians per tick and `damping` twice the damping ratio, both with
+// 20 places.
+priv fn spring(pace: i64, damping: i64, steps: i64) -> Spring {
+    let h = pace/steps
+    let a1 = damping+h
+    let a2 = (h*a1) >> 20
+    let keep = (1i64 << 50)/(UNIT+a2)
+    Spring { rate: (pace << 30)/a1, mass: (a2*keep) >> 20, keep }
+}
+
+priv const PI: i64 = 3294199
+// Overlap that a resting contact keeps.
+priv const REST: i64 = UNIT/8
+// The fastest speed that only removes overlap.
+priv const PARTING: i64 = 2*UNIT
+// Slower impacts do not bounce.
+priv const BOUNCE: i64 = UNIT/2
+const MOST_PUSH: i64 = 1i64 << 44
+
+/// Advance one tick. Returns false when more pairs come near each other than
+/// the world has room for, or a body leaves the limits. The world then stays
+/// at the previous tick.
+pub fn World.step(mut w: World) -> bool {
+    copy(w.state, mut w.spare)
+    if w.advance() { return true }
+    copy(w.spare, mut w.state)
+    false
+}
+
+// How many steps keep every body to one unit of movement in each.
+priv fn World.steps(w: World) -> i64 {
+    let fastest = 0i64
+    for s in w.state.slots {
+        if !s.live || s.motion == .Fixed { continue }
+        fastest = std.num.max(fastest, length(s.velocity)+((s.spin.abs()*(s.outline.reach >> 4)) >> 26))
+    }
+    fastest += w.state.gravity.x.abs()+w.state.gravity.y.abs()
+    std.num.clamp((fastest+UNIT-1) >> 20, 4, MAX_SPEED.to_i64())
+}
+
+priv fn World.advance(mut w: World) -> bool {
+    let steps = w.steps()
+    let soft = spring(PI, 20*UNIT, steps)
+    let firm = spring(2*PI, 20*UNIT, steps)
+    let stiff = spring(2*PI, 4*UNIT, steps)
+    for p in mut w.state.pairs { p.before = p.touched; p.touched = false; p.impulse = 0 }
+    for i in 0u64..w.state.slots.len() {
+        if i >= w.scratch.turned.len() {
+            w.scratch.turned.push(Turned { corners: [Point {}; 8], normals: [Point {}; 8] })
+            w.scratch.low.push(Point {})
+            w.scratch.high.push(Point {})
+        }
+        if w.state.slots[i].live { turn(w.state.slots[i].outline, w.state.slots[i].facing, mut w.scratch.turned[i]) }
+    }
+    for step in 0i64..steps {
+        for i in 0u64..w.state.slots.len() {
+            if w.state.slots[i].live && w.state.slots[i].motion == .Free { w.state.slots[i].fall(w.state.gravity, steps) }
+        }
+        if (step == 0 || w.escaped()) && !w.neighbours() { return false }
+        w.contact()
+        w.scratch.braces.clear()
+        for b in w.state.bonds { w.scratch.braces.push(brace(b, w.state.slots[b.a.to_u64()], w.state.slots[b.b.to_u64()])) }
+        w.warm()
+        w.tighten(steps, .Some(stiff))
+        w.press(steps, .Some((soft, firm)))
+        if !w.shift(step, steps) { return false }
+        w.tighten(steps, .None)
+        w.press(steps, .None)
+        w.rebound()
+        w.keep()
+    }
+    for s in mut w.state.slots { if s.live && s.motion == .Free { s.calm() } }
+    w.state.tick += 1
+    w.report()
+    true
+}
+
+priv fn Slot.fall(mut s: Slot, gravity: Point, steps: i64) {
+    s.velocity.x += gravity.x/steps
+    s.velocity.y += gravity.y/steps
+    if s.drag != 0 {
+        s.velocity.x -= s.velocity.x*s.drag/(1000*steps)
+        s.velocity.y -= s.velocity.y*s.drag/(1000*steps)
+        s.spin -= s.spin*s.drag/(1000*steps)
+    }
+    s.calm()
+}
+
+priv fn World.bounds(w: World, i: u64) -> (Point, Point) {
+    let s = w.state.slots[i]
+    if s.outline.round != 0 {
+        let r = Point { x: s.outline.round, y: s.outline.round }
+        return (s.at.minus(r), s.at.plus(r))
+    }
+    let low = w.scratch.turned[i].corners[0]
+    let high = low
+    for k in 1u64..s.outline.count {
+        let c = w.scratch.turned[i].corners[k]
+        low.x = std.num.min(low.x, c.x)
+        low.y = std.num.min(low.y, c.y)
+        high.x = std.num.max(high.x, c.x)
+        high.y = std.num.max(high.y, c.y)
+    }
+    (low.plus(s.at), high.plus(s.at))
+}
+
+// Whether a body left the room that the last search gave it.
+priv fn World.escaped(w: World) -> bool {
+    for i in 0u64..w.state.slots.len() {
+        if !w.state.slots[i].live || w.state.slots[i].motion == .Fixed { continue }
+        let (low, high) = w.bounds(i)
+        let (least, most) = (w.scratch.low[i], w.scratch.high[i])
+        if low.x-UNIT < least.x || low.y-UNIT < least.y || high.x+UNIT > most.x || high.y+UNIT > most.y { return true }
+    }
+    false
+}
+
+// List every pair that could meet, in slot order. Keep what a pair remembers.
+priv fn World.neighbours(mut w: World) -> bool {
+    w.scratch.order.clear()
+    for i in 0u64..w.state.slots.len() {
+        if !w.state.slots[i].live { continue }
+        let (low, high) = w.bounds(i)
+        // Room to turn and to drift, and the path ahead at the present speed.
+        let v = w.state.slots[i].velocity
+        let room = if w.state.slots[i].motion == .Fixed { UNIT } else { 4*UNIT }
+        w.scratch.low[i] = Point { x: low.x-room+limit(std.num.min(v.x, 0), SPEED), y: low.y-room+limit(std.num.min(v.y, 0), SPEED) }
+        w.scratch.high[i] = Point { x: high.x+room+limit(std.num.max(v.x, 0), SPEED), y: high.y+room+limit(std.num.max(v.y, 0), SPEED) }
+        // Insert by left edge.
+        w.scratch.order.push(i.to_u32())
+        let k = w.scratch.order.len()-1
+        while k > 0 && w.scratch.low[w.scratch.order[k-1].to_u64()].x > w.scratch.low[i].x {
+            w.scratch.order[k] = w.scratch.order[k-1]
+            k -= 1
+        }
+        w.scratch.order[k] = i.to_u32()
+    }
+    w.scratch.keys.clear()
+    let n = w.scratch.order.len()
+    for p in 0u64..n {
+        let i = w.scratch.order[p].to_u64()
+        for q in p+1..n {
+            let k = w.scratch.order[q].to_u64()
+            if w.scratch.low[k].x > w.scratch.high[i].x { break }
+            if w.scratch.low[k].y > w.scratch.high[i].y || w.scratch.low[i].y > w.scratch.high[k].y || !w.meets(i, k) { continue }
+            if w.scratch.keys.len() >= w.most_pairs { return false }
+            w.scratch.keys.push((std.num.min(i, k) << 32) | std.num.max(i, k))
+        }
+    }
+    arrange(mut w.scratch.keys)
+    w.scratch.pairs.clear()
+    let old = 0u64
+    for key in w.scratch.keys {
+        while old < w.state.pairs.len() && w.state.pairs[old].key() < key { if !w.carry(old) { return false }; old += 1 }
+        if w.scratch.pairs.len() >= w.most_pairs { return false }
+        if old < w.state.pairs.len() && w.state.pairs[old].key() == key { w.scratch.pairs.push(w.state.pairs[old].clone()); old += 1 }
+        else { w.scratch.pairs.push(Pair { a: (key >> 32).to_u32(), b: (key & 0xffffffff).to_u32() }) }
+    }
+    while old < w.state.pairs.len() { if !w.carry(old) { return false }; old += 1 }
+    std.mem.swap(mut w.state.pairs, mut w.scratch.pairs)
+    true
+}
+
+// Sort in place. The library's sort asks for memory when a list is long.
+fn arrange(mut keys: [u64]) {
+    let n = keys.len
+    for i in 0u64..n/2 { sink(mut keys, n/2-1-i, n) }
+    for i in 1u64..n {
+        trade(mut keys, 0, n-i)
+        sink(mut keys, 0, n-i)
+    }
+}
+
+priv fn trade(mut keys: [u64], a: u64, b: u64) {
+    let key = keys[a]
+    keys[a] = keys[b]
+    keys[b] = key
+}
+
+priv fn sink(mut keys: [u64], from: u64, n: u64) {
+    let i = from
+    while 2*i+1 < n {
+        let k = 2*i+1
+        if k+1 < n && keys[k+1] > keys[k] { k += 1 }
+        if keys[i] >= keys[k] { return }
+        trade(mut keys, i, k)
+        i = k
+    }
+}
+
+fn Pair.key(p: Pair) -> u64 { (p.a.to_u64() << 32) | p.b.to_u64() }
+
+// A pair that parted still has news for this tick's report.
+priv fn World.carry(mut w: World, i: u64) -> bool {
+    let p = w.state.pairs[i]
+    if !p.touched && !p.before { return true }
+    if w.scratch.pairs.len() >= w.most_pairs { return false }
+    w.scratch.pairs.push(Pair { count: 0, one: Spot {}, two: Spot {}, ..p })
+    true
+}
+
+priv fn World.meets(w: World, i: u64, k: u64) -> bool {
+    let s = w.state.slots[i]
+    let t = w.state.slots[k]
+    if s.motion != .Free && t.motion != .Free { return false }
+    if s.filter.layer & t.filter.mask == 0 || t.filter.layer & s.filter.mask == 0 { return false }
+    for b in w.state.bonds {
+        let (a, c) = (b.a.to_u64(), b.b.to_u64())
+        if !b.solid && ((a == i && c == k) || (a == k && c == i)) { return false }
+    }
+    true
+}
+
+priv fn speed(s: Slot, r: Point) -> Point { s.velocity.plus(swing(s.spin, r)) }
+
+priv fn part(s: Slot, t: Slot, h: Hit, d: Point, n: Point, p: Pair) -> Part {
+    let rb = h.at.minus(d)
+    let old = if p.count > 0 && p.one.id == h.id { p.one } else if p.count > 1 && p.two.id == h.id { p.two } else { Spot {} }
+    Part {
+        id: h.id, ra: h.at, rb, gap: h.gap
+        hold: effective(give(s, h.at, n)+give(t, rb, n)), grip: effective(give(s, h.at, n.across())+give(t, rb, n.across()))
+        closing: dot(n, speed(t, rb).minus(speed(s, h.at))), push: old.push, drag: old.drag
+    }
+}
+
+// How a push at one of two points moves the other.
+priv fn lever(s: Slot, n: Point, p: Point, q: Point) -> i64 {
+    if s.light == 0 { 0 } else { s.light+scale(s.loose, ((cross(p, n) >> 4)*(cross(q, n) >> 4)) >> 16, 26) }
+}
+
+priv fn shared(s: Slot, t: Slot, n: Point, one: Part, two: Part) -> Inverse {
+    let xx = give(s, one.ra, n)+give(t, one.rb, n)
+    let yy = give(s, two.ra, n)+give(t, two.rb, n)
+    invert(xx, lever(s, n, one.ra, two.ra)+lever(t, n, one.rb, two.rb), yy)
+}
+
+// Find where each pair touches now.
+priv fn World.contact(mut w: World) {
+    w.scratch.contacts.clear()
+    for i in 0u64..w.state.pairs.len() {
+        let p = w.state.pairs[i]
+        let (a, b) = (p.a.to_u64(), p.b.to_u64())
+        let s = w.state.slots[a]
+        let t = w.state.slots[b]
+        let d = t.at.minus(s.at)
+        let m = meet(s.outline, w.scratch.turned[a], t.outline, w.scratch.turned[b], d)
+        if m.count != 0 {
+            let one = part(s, t, m.one, d, m.normal, p)
+            let two = if m.count > 1 { part(s, t, m.two, d, m.normal, p) } else { Part {} }
+            w.scratch.contacts.push(Contact {
+                pair: i, a, b, count: m.count, firm: s.light == 0 || t.light == 0, normal: m.normal
+                friction: root(s.material.friction.to_i64()*t.material.friction.to_i64()*1000000)*65536/1000000
+                bounce: std.num.max(s.material.bounce, t.material.bounce).to_i64()*65536/1000
+                both: if m.count > 1 { shared(s, t, m.normal, one, two) } else { Inverse {} }, one, two
+            })
+        }
+        w.state.pairs[i].count = m.count
+    }
+}
+
+@inline
+priv fn World.exchange(mut w: World, a: u64, b: u64, ra: Point, rb: Point, p: Point) {
+    w.state.slots[a].shove(ra, p.negative())
+    w.state.slots[b].shove(rb, p)
+}
+
+@inline
+priv fn along(n: Point, size: i64) -> Point { Point { x: scale(size, n.x, 30), y: scale(size, n.y, 30) } }
+
+// Start from the last step's impulses. A stack then needs few corrections.
+priv fn World.warm(mut w: World) {
+    for i in 0u64..w.state.bonds.len() {
+        let b = w.state.bonds[i]
+        let j = w.scratch.braces[i]
+        let pull = if b.tie { along(j.axis, b.pull.x-b.pull.y) } else { b.pull }
+        w.exchange(b.a.to_u64(), b.b.to_u64(), j.ra, j.rb, pull)
+        if b.twist != 0 { w.twist(b, b.twist) }
+    }
+    for i in 0u64..w.scratch.contacts.len() {
+        let c = w.scratch.contacts.get_view(i) ?? continue
+        let (a, b, n, one, two, count) = (c.a, c.b, c.normal, c.one.clone(), c.two.clone(), c.count)
+        w.exchange(a, b, one.ra, one.rb, along(n, one.push).plus(along(n.across(), one.drag)))
+        if count > 1 { w.exchange(a, b, two.ra, two.rb, along(n, two.push).plus(along(n.across(), two.drag))) }
+    }
+}
+
+priv fn World.twist(mut w: World, b: Bond, size: i64) {
+    for (i, by) in [(b.a.to_u64(), -size), (b.b.to_u64(), size)] {
+        w.state.slots[i].spin = limit(w.state.slots[i].spin+scale(by, w.state.slots[i].loose, 28), 2*ONE)
+    }
+}
+
+// Solve each joint in the order of its handle.
+priv fn World.tighten(mut w: World, steps: i64, bias: Option<Spring>) {
+    for i in 0u64..w.state.bonds.len() {
+        let b = w.state.bonds[i]
+        let j = w.scratch.braces[i]
+        let (x, y) = (b.a.to_u64(), b.b.to_u64())
+        if b.torque != 0 {
+            let most = b.torque/steps
+            let off = w.state.slots[y].spin-w.state.slots[x].spin-b.speed
+            let next = limit(b.twist-scale(off, j.turn, 32), most)
+            w.twist(b, next-b.twist)
+            b.twist = next
+        } else { b.twist = 0 }
+        let v = speed(w.state.slots[y], j.rb).minus(speed(w.state.slots[x], j.ra))
+        if b.tie {
+            // Two one-sided limits. `pull.x` pushes apart and `pull.y` pulls in.
+            for (way, gap) in [(1i64, j.size-b.least), (-1, b.most-j.size)] {
+                let now = if way == 1 { b.pull.x } else { b.pull.y }
+                let closing = way*dot(j.axis, speed(w.state.slots[y], j.rb).minus(speed(w.state.slots[x], j.ra)))
+                let next = one_sided(closing, gap, j.hold, now, steps, bias, 0)
+                w.exchange(x, y, j.ra, j.rb, along(j.axis, way*(next-now)))
+                if way == 1 { b.pull.x = next } else { b.pull.y = next }
+            }
+        } else {
+            let off = v
+            if bias is .Some(s) { off = v.plus(Point { x: scale(j.gap.x, s.rate, 30), y: scale(j.gap.y, s.rate, 30) }) }
+            let p = j.both.solve(off)
+            if bias is .Some(s) {
+                p = Point { x: scale(p.x, s.mass, 30)-scale(b.pull.x, s.keep, 30), y: scale(p.y, s.mass, 30)-scale(b.pull.y, s.keep, 30) }
+            }
+            let next = Point { x: limit(b.pull.x+p.x, MOST_PUSH), y: limit(b.pull.y+p.y, MOST_PUSH) }
+            w.exchange(x, y, j.ra, j.rb, next.minus(b.pull))
+            b.pull = next
+        }
+        w.state.bonds[i] = b
+    }
+}
+
+// The next total of an impulse that can only push apart.
+@inline
+priv fn one_sided(closing: i64, gap: i64, hold: i64, now: i64, steps: i64, bias: Option<Spring>, rest: i64) -> i64 {
+    let (off, mass, keep) = demand(closing, gap, steps, bias, rest)
+    std.num.clamp(now-scale(scale(off, hold, 32), mass, 30)-scale(now, keep, 30), 0, MOST_PUSH)
+}
+
+// Solve each contact in slot order, friction before the push.
+priv fn World.press(mut w: World, steps: i64, bias: Option<(Spring, Spring)>) {
+    for i in 0u64..w.scratch.contacts.len() {
+        let c = w.scratch.contacts.get_view(i) ?? continue
+        let (a, b, n, friction, count, pair) = (c.a, c.b, c.normal, c.friction, c.count, c.both)
+        let (one, two) = (c.one.clone(), c.two.clone())
+        let way: Option<Spring> = if bias is .Some(s) { .Some(if c.firm { s.1 } else { s.0 }) } else { .None }
+        w.slide(a, b, n, friction, mut one)
+        if count > 1 { w.slide(a, b, n, friction, mut two) }
+        if count < 2 || !w.both(a, b, n, mut one, mut two, pair, steps, way) {
+            w.stop(a, b, n, mut one, steps, way)
+            if count > 1 { w.stop(a, b, n, mut two, steps, way) }
+        }
+        w.scratch.contacts[i].one = one
+        w.scratch.contacts[i].two = two
+    }
+}
+
+priv fn World.closing(w: World, a: u64, b: u64, n: Point, p: Part) -> i64 {
+    dot(n, speed(w.state.slots[b], p.rb).minus(speed(w.state.slots[a], p.ra)))
+}
+
+priv fn World.slide(mut w: World, a: u64, b: u64, n: Point, friction: i64, mut p: Part) {
+    let t = n.across()
+    let drag = limit(p.drag-scale(w.closing(a, b, t, p), p.grip, 32), (friction*p.push) >> 16)
+    w.exchange(a, b, p.ra, p.rb, along(t, drag-p.drag))
+    p.drag = drag
+}
+
+priv fn World.stop(mut w: World, a: u64, b: u64, n: Point, mut p: Part, steps: i64, bias: Option<Spring>) {
+    let push = one_sided(w.closing(a, b, n, p), p.gap, p.hold, p.push, steps, bias, REST)
+    w.exchange(a, b, p.ra, p.rb, along(n, push-p.push))
+    p.push = push
+}
+
+// The speed that a contact should lose now, and how much of it to apply.
+priv fn demand(closing: i64, gap: i64, steps: i64, bias: Option<Spring>, rest: i64) -> (i64, i64, i64) {
+    if gap > 0 { return (closing+gap*steps, ONE, 0) }
+    if bias is .Some(s) && gap+rest < 0 { return (closing+std.num.max(scale(gap+rest, s.rate, 30), -PARTING), s.mass, s.keep) }
+    (closing, ONE, 0)
+}
+
+// Push both points at once, so that neither side of a flat landing comes
+// first. Returns false, and changes nothing, if either point would pull.
+priv fn World.both(mut w: World, a: u64, b: u64, n: Point, mut one: Part, mut two: Part, k: Inverse, steps: i64, bias: Option<Spring>) -> bool {
+    if k.xx == 0 { return false }
+    let (x, mx, kx) = demand(w.closing(a, b, n, one), one.gap, steps, bias, REST)
+    let (y, my, ky) = demand(w.closing(a, b, n, two), two.gap, steps, bias, REST)
+    let p = k.solve(Point { x, y })
+    let first = one.push+scale(p.x, mx, 30)-scale(one.push, kx, 30)
+    let second = two.push+scale(p.y, my, 30)-scale(two.push, ky, 30)
+    if first < 0 || second < 0 || first > MOST_PUSH || second > MOST_PUSH { return false }
+    w.exchange(a, b, one.ra, one.rb, along(n, first-one.push))
+    w.exchange(a, b, two.ra, two.rb, along(n, second-two.push))
+    one.push = first
+    two.push = second
+    true
+}
+
+// Give back the bounce of a fast impact after the step has stopped it.
+priv fn World.rebound(mut w: World) {
+    for i in 0u64..w.scratch.contacts.len() {
+        for second in [false, true] {
+            let c = w.scratch.contacts.get_view(i) ?? continue
+            let p = if second { c.two } else { c.one }
+            if c.bounce == 0 || (second && c.count < 2) || p.push == 0 || p.closing > -BOUNCE { continue }
+            let (a, b, n) = (c.a, c.b, c.normal)
+            let wanted = -((p.closing*c.bounce) >> 16)
+            let closing = dot(n, speed(w.state.slots[b], p.rb).minus(speed(w.state.slots[a], p.ra)))
+            let push = std.num.clamp(p.push-scale(closing-wanted, p.hold, 32), 0, MOST_PUSH)
+            w.exchange(a, b, p.ra, p.rb, along(n, push-p.push))
+            p.push = push
+            if second { w.scratch.contacts[i].two = p } else { w.scratch.contacts[i].one = p }
+        }
+    }
+}
+
+// One step's share of a tick's movement. The shares add up to all of it.
+@inline
+priv fn share(v: i64, step: i64, steps: i64) -> i64 { v*(step+1)/steps-v*step/steps }
+
+// Move every body by one step.
+priv fn World.shift(mut w: World, step: i64, steps: i64) -> bool {
+    for i in 0u64..w.state.slots.len() {
+        if !w.state.slots[i].live || w.state.slots[i].motion == .Fixed { continue }
+        let v = w.state.slots[i].velocity
+        let fast = std.num.max(v.x.abs(), v.y.abs())
+        // A push can outrun the steps of this tick. The speed stays, and the
+        // next tick takes more steps.
+        if fast > steps*UNIT { v = Point { x: v.x*steps/(fast >> 20), y: v.y*steps/(fast >> 20) } }
+        let at = w.state.slots[i].at.plus(Point { x: share(v.x, step, steps), y: share(v.y, step, steps) })
+        if !inside(at) { return false }
+        w.state.slots[i].at = at
+        let most = std.num.min(((steps*UNIT) << 20)/(w.state.slots[i].outline.reach >> 10), steps*ONE/4)
+        let angle = share(limit(w.state.slots[i].spin, most), step, steps)
+        if angle != 0 {
+            w.state.slots[i].facing = turned(w.state.slots[i].facing, angle)
+            turn(w.state.slots[i].outline, w.state.slots[i].facing, mut w.scratch.turned[i])
+        }
+    }
+    true
+}
+
+// Remember the impulses, and sum up the tick for its report.
+priv fn World.keep(mut w: World) {
+    for i in 0u64..w.scratch.contacts.len() {
+        let c = w.scratch.contacts.get_view(i) ?? continue
+        let k = c.pair
+        let p = w.state.pairs[k]
+        p.one = Spot { id: c.one.id, push: c.one.push, drag: c.one.drag }
+        p.two = Spot { id: c.two.id, push: c.two.push, drag: c.two.drag }
+        let total = c.one.push+c.two.push
+        if total > 0 {
+            p.touched = true
+            p.impulse += total
+            let strong = if c.two.push > c.one.push { c.two } else { c.one }
+            p.at = w.state.slots[c.a].at.plus(strong.ra)
+            p.normal = c.normal
+        }
+        w.state.pairs[k] = p
+    }
+}
+
+fn World.report(mut w: World) {
+    w.touches.clear()
+    for p in w.state.pairs {
+        if !p.touched && !p.before { continue }
+        w.touches.push(Touch {
+            a: w.handle(p.a.to_u64()), b: w.handle(p.b.to_u64()), at: p.at, normal: p.normal, impulse: p.impulse >> 16
+            phase: if !p.touched { .End } else if p.before { .Stay } else { .Start }
+        })
+    }
+}

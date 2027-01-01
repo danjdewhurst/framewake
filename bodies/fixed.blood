@@ -1,0 +1,118 @@
+namespace bodies
+
+// Every value is a scaled integer, so each host computes the same bits. The
+// suffix gives the binary places: lengths and speeds have 20, directions and
+// spin 30, impulses 16, inverse masses 32, inverse inertias 42 and effective
+// masses 28.
+
+/// One world unit.
+pub const UNIT: i64 = 1048576
+/// A unit direction, and a spin of one radian per tick.
+pub const ONE: i64 = 1073741824
+
+/// A position, velocity or offset in 1/1048576 of a world unit.
+@derive(Copy, Eq, Show)
+pub struct Point { pub x: i64 = 0, pub y: i64 = 0 }
+
+pub fn point(x: i32, y: i32) -> Point { Point { x: x.to_i64()*UNIT, y: y.to_i64()*UNIT } }
+
+/// The nearest whole world position.
+pub fn Point.whole(p: Point) -> framewake.Vec2 {
+    framewake.Vec2 { x: ((p.x+UNIT/2) >> 20).to_i32(), y: ((p.y+UNIT/2) >> 20).to_i32() }
+}
+
+@inline
+fn Point.plus(a: Point, b: Point) -> Point { Point { x: a.x+b.x, y: a.y+b.y } }
+@inline
+fn Point.minus(a: Point, b: Point) -> Point { Point { x: a.x-b.x, y: a.y-b.y } }
+@inline
+fn Point.negative(a: Point) -> Point { Point { x: -a.x, y: -a.y } }
+/// A quarter turn from x towards y.
+@inline
+fn Point.across(a: Point) -> Point { Point { x: -a.y, y: a.x } }
+
+// Along a direction. Keep the offset under 2^31, or 2,048 units.
+@inline
+fn dot(n: Point, v: Point) -> i64 { (n.x*v.x+n.y*v.y+ONE/2) >> 30 }
+
+// The component of a turn by offset `r` along a direction.
+@inline
+fn cross(r: Point, n: Point) -> i64 { (r.x*n.y-r.y*n.x+ONE/2) >> 30 }
+
+// The velocity of a point at offset `r` from a spinning centre.
+@inline
+fn swing(spin: i64, r: Point) -> Point { Point { x: (-spin*r.y+ONE/2) >> 30, y: (spin*r.x+ONE/2) >> 30 } }
+
+// a*b / 2^s to the nearest integer, with up to 79 bits in the product. `b`
+// stays under 2^46. A larger product stops at the largest value.
+@inline
+fn scale(a: i64, b: i64, s: i64) -> i64 {
+    let high = (a >> 16).saturating_mul(b)
+    let low = ((a & 0xffff)*b) >> 16
+    (high.saturating_add(low).saturating_add(1i64 << (s-17))) >> (s-16)
+}
+
+@inline
+fn limit(x: i64, most: i64) -> i64 { if x > most { most } else if x < -most { -most } else { x } }
+
+// The integer square root, rounded down.
+fn root(x: i64) -> i64 {
+    if x <= 0 { return 0 }
+    let left = x
+    let out = 0i64
+    let bit = 1i64 << 62
+    while bit > left { bit = bit >> 2 }
+    while bit != 0 {
+        if left >= out+bit { left -= out+bit; out = (out >> 1)+bit } else { out = out >> 1 }
+        bit = bit >> 2
+    }
+    out
+}
+
+fn length(p: Point) -> i64 {
+    // Two bodies can be 2^35 apart. Drop low bits that such a length can spare.
+    let drop = if p.x.abs() >> 31 == 0 && p.y.abs() >> 31 == 0 { 0i64 } else { 8 }
+    let (x, y) = (p.x >> drop, p.y >> drop)
+    root(x*x+y*y) << drop
+}
+
+// A direction, or straight along x for a zero offset.
+fn direction(p: Point) -> Point {
+    let n = length(p)
+    if n == 0 { return Point { x: ONE } }
+    if n >> 32 != 0 { return Point { x: (p.x << 20)/(n >> 10), y: (p.y << 20)/(n >> 10) } }
+    Point { x: (p.x << 30)/n, y: (p.y << 30)/n }
+}
+
+// A rotation is its cosine and sine. Turning it scales it slightly, so pull it
+// back to length one.
+fn turned(q: Point, angle: i64) -> Point {
+    let c = q.x-((q.y*angle+ONE/2) >> 30)
+    let s = q.y+((q.x*angle+ONE/2) >> 30)
+    for _ in 0u32..4 {
+        let size = (c*c+s*s+ONE/2) >> 30
+        if (size-ONE).abs() <= 2 { break }
+        let f = (3*ONE-size) >> 1
+        c = (c*f+ONE/2) >> 30
+        s = (s*f+ONE/2) >> 30
+    }
+    Point { x: c, y: s }
+}
+
+fn rotate(q: Point, p: Point) -> Point {
+    Point { x: (q.x*p.x-q.y*p.y+ONE/2) >> 30, y: (q.y*p.x+q.x*p.y+ONE/2) >> 30 }
+}
+
+fn unrotate(q: Point, p: Point) -> Point {
+    Point { x: (q.x*p.x+q.y*p.y+ONE/2) >> 30, y: (q.x*p.y-q.y*p.x+ONE/2) >> 30 }
+}
+
+// The sine and cosine of a whole number of degrees, for an authored angle.
+pub fn degrees(d: i32) -> Point {
+    let q = Point { x: ONE }
+    let left = std.i64.rem_floor(d.to_i64(), 360)
+    for (by, turn) in [(90i64, Point { y: ONE }), (30, Point { x: 929887697, y: 536870912 }), (5, Point { x: 1069655912, y: 93582766 }), (1, Point { x: 1073578288, y: 18739382 })] {
+        while left >= by { left -= by; q = rotate(turn, q) }
+    }
+    q
+}

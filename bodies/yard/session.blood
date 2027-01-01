@@ -1,0 +1,217 @@
+namespace scrapyard
+
+/// A person's view of the yard: live play, a film of it that can stop at any
+/// tick and the earlier run that the live one left. Hosts share these rules.
+pub struct Session {
+    // The yard on show.
+    yard: Yard
+    run: recording.Run
+    kept: Option<recording.Run> = .None
+    // A difference between the two runs stays where it is as one grows.
+    apart: Option<u64> = .None
+    film: Option<recording.Verified<Yard>> = .None
+    // Live play waits here while a film is open.
+    parked: Option<Yard> = .None
+    rolling: bool = false
+    debris: Debris
+    splinters: bool = true
+    input: Input = Input {}
+    // Presses since the last tick. A short one still counts once.
+    taps: Input = Input {}
+    clock: framewake.Clock = framewake.Clock {}
+    // A test makes this shorter.
+    most: u64 = MAX_TICKS
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Control { Up, Down, Fire, Release }
+
+pub fn Session.new() -> Option<Session> {
+    let (yard, run) = begin(1, MAX_TICKS)?
+    .Some(Session { yard: move yard, run: move run, debris: Debris.new()? })
+}
+
+pub fn Session.yard(s: Session) -> view Yard { s.yard }
+/// The live run. A film shows a checked copy of it.
+pub fn Session.run(s: Session) -> view recording.Run { s.run }
+pub fn Session.watching(s: Session) -> bool { s.film is .Some(_) }
+pub fn Session.rolling(s: Session) -> bool { s.rolling }
+/// Cosmetic splinters in the air.
+pub fn Session.flying(s: Session) -> u64 { s.debris.bits.len() }
+
+/// Hold or let go of a control. It works in live play only.
+pub fn Session.hold(mut s: Session, control: Control, down: bool) {
+    let on = down && !s.watching()
+    s.input = s.input.set(control, on)
+    if on { s.taps = s.taps.set(control, true) }
+}
+
+priv fn Input.set(i: Input, control: Control, on: bool) -> Input {
+    match control { .Up => Input { up: on, ..i }, .Down => Input { down: on, ..i }, .Fire => Input { fire: on, ..i }, .Release => Input { release: on, ..i } }
+}
+
+/// Let go of everything and forget presses that no tick has used.
+pub fn Session.let_go(mut s: Session) {
+    s.input = Input {}
+    s.taps = Input {}
+}
+
+/// Pass real time on. Returns whether the picture changed.
+pub fn Session.advance(mut s: Session, ms: u32) -> bool {
+    if if s.watching() { !s.rolling } else { s.full() } { return false }
+    let due = s.clock.advance(ms.to_u64()*1000000, 8)
+    for _ in 0u64..due { if !s.tick() { break } }
+    due != 0
+}
+
+/// One tick of live play, or of a rolling film.
+pub fn Session.tick(mut s: Session) -> bool {
+    if s.watching() {
+        if !s.rolling || !s.project() { s.rolling = false; return false }
+    } else {
+        let (held, taps) = (s.input, s.taps)
+        let input = Input { up: held.up || taps.up, down: held.down || taps.down, fire: held.fire || taps.fire, release: held.release || taps.release }
+        if s.full() || !s.yard.play(mut s.run, input) { return false }
+        s.taps = Input {}
+    }
+    if s.splinters { s.debris.step(s.yard) }
+    true
+}
+
+// Run the next recorded input.
+priv fn Session.project(mut s: Session) -> bool {
+    let .Some(f) = s.film else { return false }
+    if s.yard.tick() == f.run().end() { return false }
+    let b = f.run().at(s.yard.tick()+1) ?? return false
+    let input = controls(b.inputs) ?? return false
+    s.yard.step(b.at.run, input)
+}
+
+pub fn Session.full(s: Session) -> bool { s.run.end() >= s.most }
+
+/// Stop live play, check its whole recording and show its last tick.
+pub fn Session.watch(mut s: Session) -> bool {
+    if s.watching() { return true }
+    let copy = recording.Run.decode(s.run.encode(), limits(MAX_TICKS)) ?? return false
+    let film = verify(move copy) ?? return false
+    let shown = (film.seek(s.yard.tick()) ?? return false).into_game()
+    s.parked = .Some(std.mem.replace(mut s.yard, move shown))
+    s.film = .Some(move film)
+    s.still()
+    true
+}
+
+priv fn Session.still(mut s: Session) {
+    s.rolling = false
+    s.apart = .None
+    s.let_go()
+    s.clock = framewake.Clock {}
+    s.debris.clear()
+}
+
+/// Show one boundary of the film. Splinters do not come back with it.
+pub fn Session.seek(mut s: Session, at: u64) -> bool {
+    let .Some(f) = s.film else { return false }
+    let shown = (f.seek(at) ?? return false).into_game()
+    s.yard = move shown
+    s.still()
+    true
+}
+
+pub fn Session.roll(mut s: Session, on: bool) {
+    s.rolling = on && s.film is .Some(f) && s.yard.tick() < f.run().end()
+}
+
+/// Close the film and go on where live play stopped.
+pub fn Session.leave(mut s: Session) -> bool {
+    let .Some(live) = std.mem.replace(mut s.parked, .None) else { return false }
+    s.yard = move live
+    s.film = .None
+    s.still()
+    true
+}
+
+/// Play on from the tick on show in a new run. The run that it leaves stays
+/// whole, for a comparison or a way back.
+pub fn Session.take_over(mut s: Session) -> bool {
+    let .Some(f) = s.film else { return false }
+    if s.yard.tick() >= s.most { return false }
+    let (yard, run) = branch(f, s.yard.tick(), MAX_TICKS) ?? return false
+    s.yard = move yard
+    s.kept = .Some(std.mem.replace(mut s.run, move run))
+    s.parked = .None
+    s.film = .None
+    s.still()
+    true
+}
+
+/// Trade the live run for the one that it left. Each keeps every tick.
+pub fn Session.trade(mut s: Session) -> bool {
+    let .Some(other) = s.kept else { return false }
+    let copy = recording.Run.decode(other.encode(), limits(MAX_TICKS)) ?? return false
+    let (yard, run) = resume(move copy) ?? return false
+    s.kept = .Some(std.mem.replace(mut s.run, move run))
+    s.yard = move yard
+    s.parked = .None
+    s.film = .None
+    s.still()
+    true
+}
+
+// A checked recording, ready for its next tick.
+priv fn resume(move r: recording.Run) -> Option<(Yard, recording.Run)> {
+    let film = verify(move r)?
+    let end = film.run().end()
+    let yard = film.seek(end)?.into_game()
+    .Some((move yard, film.run().copy_prefix(end, film.run().header().run+1, 1, limits(MAX_TICKS))?))
+}
+
+/// Go on from a saved recording. Refuses a damaged one, or one that does not
+/// replay, and changes nothing then. The run that it replaces stays whole.
+pub fn Session.open(mut s: Session, bytes: [u8]) -> bool {
+    let copy = recording.Run.decode(bytes, limits(MAX_TICKS)) ?? return false
+    let (yard, run) = resume(move copy) ?? return false
+    s.replace(move yard, move run)
+    true
+}
+
+/// Start the yard again. The run that it leaves stays whole.
+pub fn Session.restart(mut s: Session) -> bool {
+    let (yard, run) = begin(s.run.header().run+1, MAX_TICKS) ?? return false
+    s.replace(move yard, move run)
+    true
+}
+
+priv fn Session.replace(mut s: Session, move yard: Yard, move run: recording.Run) {
+    s.yard = move yard
+    let old = std.mem.replace(mut s.run, move run)
+    if old.end() != 0 { s.kept = .Some(move old) }
+    s.parked = .None
+    s.film = .None
+    s.still()
+}
+
+/// The first boundary where the live run and the kept one differ. None
+/// without a kept run or a difference over the ticks that both have.
+pub fn Session.split(mut s: Session) -> Option<u64> {
+    if s.apart is .Some(t) { return .Some(t) }
+    let .Some(other) = s.kept else { return .None }
+    let c = s.run.compare(other) ?? return .None
+    s.apart = c.fields.first
+    c.fields.first
+}
+
+pub fn Session.kept(s: Session) -> Option<u64> { if s.kept is .Some(r) { .Some(r.end()) } else { .None } }
+
+/// Show or hide the splinters. The yard and its recording cannot tell.
+pub fn Session.show_splinters(mut s: Session, on: bool) {
+    s.splinters = on
+    s.debris.clear()
+}
+
+/// Draw the yard with its splinters at 480 x 270 into straight RGBA8 pixels.
+pub fn Session.paint(s: Session, mut pixels: [u32]) -> bool {
+    if !s.yard.paint(mut pixels) { return false }
+    s.debris.paint(mut pixels)
+    true
+}

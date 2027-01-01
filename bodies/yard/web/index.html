@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1d1a33">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Scrapyard · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<header>
+  <strong>
+    <svg viewBox="-63 -72 126 144" aria-hidden="true">
+      <path d="M0-72 63-36 0 0-63-36Z" fill="#ffa58a"/>
+      <path d="M-63-36 0 0V72L-63 36Z" fill="#ff665c"/>
+      <path d="M63-36 0 0V72L63 36Z" fill="#bd3244"/>
+    </svg>
+    Framewake
+  </strong>
+  <h1>Scrapyard</h1>
+  <span id="mode">Live</span>
+</header>
+<main>
+  <div class="stage">
+    <canvas tabindex="0" role="application" aria-label="Scrapyard" aria-describedby="goal keys" width="480" height="270"></canvas>
+    <p id="boot" role="alert">Opening the scrapyard…</p>
+  </div>
+  <div id="film" role="group" aria-label="Recording">
+    <button id="watch" type="button">Watch run</button>
+    <button id="roll" type="button" disabled>Roll</button>
+    <input id="tick" type="range" min="0" max="0" value="0" aria-label="Tick" disabled>
+    <output id="position" for="tick">0 / 0</output>
+    <button id="take" type="button" disabled>Play on from here</button>
+  </div>
+  <div id="controls" role="group" aria-label="Cannon and barrel">
+    <button type="button" data-control="0">Raise</button>
+    <button type="button" data-control="1">Lower</button>
+    <button type="button" data-control="2" class="primary">Fire</button>
+    <button type="button" data-control="3">Release barrel</button>
+  </div>
+  <p id="notice" role="status"></p>
+  <div class="columns">
+    <section aria-labelledby="play">
+      <h2 id="play">Ring the bell</h2>
+      <p id="goal">Knock the top crate off the tower and into the bell. The barrel rolls down to the seesaw.</p>
+      <p id="keys"><kbd>↑</kbd> <kbd>↓</kbd> aim, <kbd>Space</kbd> fire, <kbd>R</kbd> release the barrel. In a recording, <kbd>←</kbd> <kbd>→</kbd> step one tick and <kbd>Space</kbd> rolls it.</p>
+      <dl>
+        <div><dt>Aim</dt><dd id="aim">35°</dd></div>
+        <div><dt>Shots</dt><dd id="shots">0</dd></div>
+        <div><dt>Touching</dt><dd id="pairs">0 pairs</dd></div>
+        <div><dt>Bell</dt><dd id="bell">Quiet</dd></div>
+      </dl>
+    </section>
+    <section aria-labelledby="runs">
+      <h2 id="runs">Runs</h2>
+      <p id="kept">Watch a run, stop at any tick and play on from there. The first run stays whole.</p>
+      <div class="buttons">
+        <button id="trade" type="button" disabled>Switch runs</button>
+        <button id="restart" type="button">New run</button>
+        <button id="demo" type="button">Load the demo</button>
+        <button id="save" type="button" disabled>Save run</button>
+        <button id="open" type="button">Open run</button>
+        <input type="file" id="file" accept=".fwrn" aria-label="Recording file" hidden>
+      </div>
+      <label><input type="checkbox" id="splinters" checked> Show splinters. They are for looks only and no recording has them.</label>
+    </section>
+  </div>
+</main>
+<footer>
+  <details>
+    <summary>Licences and notices</summary>
+    <pre id="credits" tabindex="0"></pre>
+  </details>
+</footer>
+<script id="module" type="application/octet-stream">@@WASM@@</script>
+<script id="notices" type="text/plain">@@NOTICES@@</script>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>

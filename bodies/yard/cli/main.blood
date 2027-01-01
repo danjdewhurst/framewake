@@ -1,0 +1,76 @@
+namespace yardcli
+
+priv struct Problem { message: str }
+
+priv const USAGE: str = "usage: yard demo OUT
+       yard verify RECORDING
+       yard compare LEFT RIGHT
+       yard branch RECORDING TICK OUT
+       yard frame RECORDING TICK OUT.png
+       yard cost
+branch keeps the ticks before TICK and fires once more from there."
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+fn refuse(message: str) -> Problem { Problem { message: message.clone() } }
+
+priv fn read(path: str) -> recording.Run needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, scrapyard.MAX_BYTES)?
+    recording.Run.decode(bytes, scrapyard.limits(scrapyard.MAX_TICKS)) ?? fail refuse("$path is not a recording of this game.")
+}
+
+priv fn checked(path: str) -> recording.Verified<scrapyard.Yard> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    scrapyard.verify(read(path)?) ?? fail refuse("$path does not replay to the same result.")
+}
+
+priv fn tick(text: str) -> u64 fails { Problem } { std.num.parse_u64(text) ?? fail refuse(USAGE) }
+
+priv fn frame(path: str, at: u64, out: str) needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let film = checked(path)?
+    let p = film.seek(at) ?? fail refuse("The recording has no tick $at.")
+    let pixels = Vec.filled((scrapyard.WIDTH*scrapyard.HEIGHT).to_u64(), 0u32)
+    if !p.game().paint(mut pixels) { fail refuse("Cannot draw this tick.") }
+    std.sys.Fs.write_atomic(out, draw.encode_png(scrapyard.WIDTH, scrapyard.HEIGHT, pixels) ?? fail refuse("Cannot encode the picture."))?
+    say("Tick $at, ${p.game().world().len()} bodies, bell rung: ${p.game().rung()}")?
+}
+
+priv fn compare(left: str, right: str) needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let c = read(left)?.compare(read(right)?) ?? fail refuse("These recordings come from different versions of the game.")
+    say("Compared boundaries 0 to ${c.common_through}. ${c.unmatched_left} and ${c.unmatched_right} ticks have no partner.")?
+    if c.inputs.first is .Some(t) { say("The inputs differ first at tick $t.")? } else { say("The inputs are the same.")? }
+    if c.fields.first is .Some(t) { say("The worlds differ first at boundary $t.")? } else { say("The worlds are the same.")? }
+}
+
+priv fn split(path: str, at: u64, out: str) needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let film = checked(path)?
+    let left = film.run().end()
+    if at >= left { fail refuse("Choose a tick before $left.") }
+    let (yard, run) = scrapyard.branch(film, at, left) ?? fail refuse("Cannot branch here.")
+    while run.end() < left {
+        if !yard.play(mut run, scrapyard.Input { fire: run.end() == at }) { fail refuse("The branch stopped.") }
+    }
+    std.sys.Fs.write_atomic(out, run.encode())?
+    say("Branched at boundary $at and played to ${run.end()}.")?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    try {
+        let n = args.len()
+        if n == 2 && args[0] == "demo" {
+            let run = scrapyard.demo_run() ?? fail refuse("The demo stopped.")
+            std.sys.Fs.write_atomic(args[1], run.encode())?
+            say("Recorded ${run.end()} ticks.")?
+        } else if n == 2 && args[0] == "verify" {
+            let film = checked(args[1])?
+            say("Every contact, joint and transform matches over ${film.run().end()} ticks.")?
+        } else if n == 3 && args[0] == "compare" { compare(args[1], args[2])? }
+        else if n == 4 && args[0] == "branch" { split(args[1], tick(args[2])?, args[3])? }
+        else if n == 4 && args[0] == "frame" { frame(args[1], tick(args[2])?, args[3])? }
+        else if n == 1 && args[0] == "cost" { cost()? }
+        else { fail refuse(USAGE) }
+        0
+    } catch {
+        Problem { message } => { std.sys.Stdio.eprintln("$message"); 1 }
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Cannot read or write a file."); 1 }
+    }
+}
