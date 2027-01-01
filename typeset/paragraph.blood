@@ -20,6 +20,8 @@ pub const MAX_SIZE: u32 = 128
 // Coverage bytes and glyphs before the cache starts again.
 priv const MAX_COVERAGE: u64 = 2097152
 priv const MAX_CACHED: u64 = 8192
+// A damaged font can make a line too long for 32-bit positions.
+priv const FURTHEST: i64 = 1i64 << 30
 
 pub fn Fonts.new(move list: Vec<Font>) -> Option<Fonts> {
     if list.is_empty() || list.len() > MAX_FONTS { return .None }
@@ -150,32 +152,57 @@ priv fn Fonts.paragraph(f: Fonts, text: str, chars: [u32], offsets: [u64], wraps
     let limit = style.width.to_i64()*64
     let from = 0u64
     while from < n {
-        let to = n
-        let hyphen = false
+        // The first character past the limit, if any.
+        let over = n
         if limit > 0 {
             let used = 0i64
-            let chance: Option<u64> = .None
             for i in from..n {
-                // A break after a soft hyphen needs room for the hyphen.
-                if i > from && wraps[i] != .No && (chars[i-1] != 0xad || used+f.hyphen(items[i-1], style.size) <= limit) { chance = .Some(i) }
                 let space = lookup(LINES, chars[i])&127 == 5 || separator(chars[i])
-                if !space && used+widths[i] > limit && i > from {
-                    if chance is .None { out.split += 1 }
-                    to = chance ?? cluster(text, offsets, from, i)
-                    hyphen = chance is .Some(_) && chars[to-1] == 0xad
-                    break
-                }
+                if !space && used+widths[i] > limit && i > from { over = i; break }
                 used += widths[i]
             }
         }
-        f.line(chars, offsets, level, forms, items, base, from, to, hyphen, style, mut out)
+        let to = n
+        let before = over
+        let whole = true
+        let cut = n
+        for tries in 0u32..16 {
+            if over == n { let _ = f.line(chars, offsets, level, forms, items, base, from, n, false, style, mut out); break }
+            // Prefer a place between words. After eight of them, cut a word.
+            let chance: Option<u64> = if whole && tries < 8 { last_chance(wraps, from, before) } else { .None }
+            if whole && chance is .None { whole = false; before = over }
+            let next = chance ?? cluster(text, offsets, from, before)
+            let stuck = !whole && next == cut
+            if !whole { cut = next }
+            to = next
+            let (marks, cells, lines) = (out.marks.len(), out.cells.len(), out.lines.len())
+            let ink = f.line(chars, offsets, level, forms, items, base, from, to, whole && chars[to-1] == 0xad, style, mut out)
+            // A hyphen takes room, and the letter before a break loses its
+            // kerning. Such a line can be too long. Then end it earlier.
+            if ink <= limit || stuck || tries == 15 { break }
+            out.marks.truncate(marks)
+            out.cells.truncate(cells)
+            out.lines.truncate(lines)
+            before = std.num.max(to-1, from+1)
+        }
+        if !whole { out.split += 1 }
         from = to
     }
 }
 
-priv fn Fonts.hyphen(f: Fonts, item: Item, size: u32) -> i64 {
-    let face = f.list[item.font.to_u64()]
-    scaled(face.advance(face.glyph(0x2d)), size, face.units)
+// The last place from `from` up to `before` where a line can end.
+priv fn last_chance(wraps: [Wrap], from: u64, before: u64) -> Option<u64> {
+    for back in 0u64..before-from { if wraps[before-back] != .No { return .Some(before-back) } }
+    .None
+}
+
+// The item of a character on a line. A visible hyphen at its end can need
+// another font than the letters before it.
+priv fn Fonts.dash(f: Fonts, items: [Item], at: u64, to: u64, hyphen: bool) -> Item {
+    let item = items[at]
+    if !hyphen || at+1 != to || f.list[item.font.to_u64()].glyph(0x2d) != 0 { return item }
+    for k in 0u64..f.list.len() { if f.list[k].glyph(0x2d) != 0 { return Item { font: k.to_u32(), ..item } } }
+    item
 }
 
 // Break a word that is wider than the line between two clusters. Keep at
@@ -236,13 +263,13 @@ priv fn Fonts.has(f: Fonts, font: u32, chars: [u32], from: u64, to: u64) -> bool
 priv struct Piece { from: u64, to: u64, item: Item }
 
 priv fn Fonts.line(f: Fonts, chars: [u32], offsets: [u64], level: [u8], forms: [Form], items: [Item], base: u8,
-                   from: u64, to: u64, hyphen: bool, style: Style, mut out: Paragraph) {
+                   from: u64, to: u64, hyphen: bool, style: Style, mut out: Paragraph) -> i64 {
     let end = to
     while end > from && (lookup(LINES, chars[end-1])&127 == 5 || separator(chars[end-1])) { end -= 1 }
     let index = out.lines.len().to_u32()
     let pieces: Vec<Piece> = []
     for i in from..end {
-        let item = items[i]
+        let item = f.dash(items, i, to, hyphen)
         if pieces.len() > 0 && pieces[pieces.len()-1].item == item && pieces[pieces.len()-1].to == i {
             pieces[pieces.len()-1].to = i+1
         } else { pieces.push(Piece { from: i, to: i+1, item }) }
@@ -278,19 +305,20 @@ priv fn Fonts.line(f: Fonts, chars: [u32], offsets: [u64], level: [u8], forms: [
                 })
             }
             if g.class != MARK && advance > 0 {
-                out.cells.push(Cell { start: offsets[g.char], end: 0, x: pen.to_i32(), width: advance.to_i32(), line: index, right })
+                out.cells.push(Cell { start: offsets[g.char], end: g.char, x: pen.to_i32(), width: advance.to_i32(), line: index, right })
             }
-            pen += advance
+            pen = std.num.clamp(pen+advance, -FURTHEST, FURTHEST)
         }
         // A cluster ends where the next one in reading order starts.
-        for k in cell_start..out.cells.len() {
-            let stop = offsets[p.to]
-            for other in cell_start..out.cells.len() {
-                let start = out.cells[other].start
-                if start > out.cells[k].start && start < stop { stop = start }
-            }
-            out.cells[k].end = stop
+        let starts = Vec.filled(p.to-p.from, false)
+        for k in cell_start..out.cells.len() { starts[out.cells[k].end-p.from] = true }
+        let ends = Vec.filled(p.to-p.from, 0u64)
+        let stop = offsets[p.to]
+        for back in 1u64..=p.to-p.from {
+            ends[p.to-p.from-back] = stop
+            if starts[p.to-p.from-back] { stop = offsets[p.to-back] }
         }
+        for k in cell_start..out.cells.len() { out.cells[k].end = ends[out.cells[k].end-p.from] }
     }
     let ink = pen
     // L1. Trailing spaces hang past the end in the paragraph direction.
@@ -304,4 +332,5 @@ priv fn Fonts.line(f: Fonts, chars: [u32], offsets: [u64], level: [u8], forms: [
         if base == 0 { pen += width }
     }
     out.lines.push(Line { start: offsets[from], end: offsets[end], width: ((ink+63)/64).to_i32(), right: base == 1 })
+    ink
 }

@@ -120,7 +120,7 @@ pub fn Menu.paint(m: Menu, mut fonts: typeset.Fonts, mut pixels: [u32]) -> bool 
             }
             .Choice => {
                 b.framed(mut pixels, part, look.px(6), line, ink.edge, ink.back)
-                let y = part.y+part.height/2
+                let y = part.y+(if look.low_arrows(part.width) { part.height-look.px(TARGET)/2 } else { part.height/2 })
                 let size = look.px(8)
                 b.arrow(mut pixels, part.x+look.px(20), y, size, false, ink.accent)
                 b.arrow(mut pixels, part.x+part.width-look.px(20), y, size, true, ink.accent)

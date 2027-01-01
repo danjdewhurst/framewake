@@ -102,6 +102,13 @@ test "every page fits, scrolls and keeps its focus order in each language, size 
             assert s.configure(lampmenu.Settings { text: 200, still: true }, []) && s.resize(width, height, 100)
             for page in pages() { assert s.preview(page); usable(mut s) }
         }
+        // The smallest view that opens a menu.
+        for language in lampmenu.languages() {
+            for text in [100u32, 200] {
+                let s = open(language, .Paused, 160, 300, text)?
+                for page in pages() { assert s.preview(page); usable(mut s) }
+            }
+        }
     }
 }
 
@@ -165,6 +172,39 @@ test "a pause keeps the part of a tick that has passed" {
     }
 }
 
+test "time moves the game and its menus the same in one step or many" {
+    provide { std.sys.Host } {
+        // Stop just before the tick that lights the first lamp.
+        let route: Vec<mote.Input> = []
+        let scout = open("en", .Play, 960, 540)?
+        while scout.page() == .Play {
+            let input = if route.len() < 28 { mote.Input { right: true, up: true } } else { mote.Input { right: true } }
+            assert scout.tick(input)
+            route.push(input)
+        }
+        let runs: Vec<lampmenu.Session> = []
+        for parts in [[50u32, 0, 0], [17, 33, 0], [1, 16, 33], [25, 24, 1]] {
+            let s = open("en", .Play, 960, 540)?
+            assert s.configure(lampmenu.Settings {}, [])
+            for i in 0u64..route.len()-1 { assert s.tick(route[i]) }
+            s.hold(.Right, true)
+            for ms in parts { let _ = s.advance(ms) }
+            assert s.page() == .Lamp { lit: 1 } && s.tape().end() == route.len()
+            press(mut s, .Back)
+            runs.push(move s)
+        }
+        // Afterwards each run is at the same part of a tick.
+        for ms in [16u32, 1, 15, 2, 9, 40] {
+            for s in mut runs { let _ = s.advance(ms) }
+            for s in runs { assert s.tape().end() == runs[0].tape().end() }
+        }
+        // A stall gives its ticks back over the next calls.
+        let s = open("en", .Play, 960, 540)?
+        for _ in 0u64..40 { let _ = s.advance(if s.tape().end() == 0 { 5000 } else { 0 }) }
+        assert s.tape().end() == 300
+    }
+}
+
 test "a finished or full run answers the next move with a new run" {
     provide { std.sys.Host } {
         let s = open("en", .Play, 960, 540)?
@@ -193,6 +233,18 @@ test "a moving panel takes a tap where it is drawn" {
         assert !s.advance(50) && item(s, 1).y == low.y
         let _ = s.input(.Up { x: low.x+5, y: low.y+low.height-1 })
         assert s.page() == .Play
+        // Nor does a scroll that is still moving.
+        assert s.resize(390, 400, 100) && s.preview(.Settings)
+        while s.advance(16) {}
+        press(mut s, .Previous)
+        let _ = s.advance(16)
+        let under = item(s, 5)
+        let _ = s.input(.Down { x: 195, y: 200, touch: true })
+        assert !s.advance(50) && item(s, 5).y == under.y
+        let _ = s.input(.Cancel)
+        assert s.advance(50) && item(s, 5).y != under.y
+        while s.advance(16) {}
+        assert s.resize(960, 540, 100) && s.preview(.Play)
         s.pause()
         let last = item(s, 1).y
         while s.advance(10) { assert item(s, 1).y <= last; last = item(s, 1).y }
@@ -222,11 +274,30 @@ test "the widest slider, the longest page and the narrowest list stay in range" 
         assert m.show(set, move long, menus.Look { text: 200, density: 200, still: true }, 3840, 2160)
         let _ = m.input(.Focus { id: 1 })
         assert m.report().items[1].visible && m.paint(mut set, mut pixels)
+        // The same distance with motion, over many small steps.
+        let _ = m.input(.Focus { id: 0 })
+        let far = menus.Screen.new(4, "Far")
+        far.button(2, "Start")
+        far.label(std.text.repeat("\n", 16383))
+        far.button(1, "End")
+        assert m.show(set, move far, menus.Look { text: 200, density: 200 }, 3840, 2160)
+        while m.advance(16) {}
+        let _ = m.input(.Key { key: .End })
+        let last = m.report().items[2].y
+        let frames = 0u32
+        while m.advance(59) { let now = m.report().items[2].y; assert now <= last && frames < 200; last = now; frames += 1 }
+        assert m.report().items[2].visible && frames > 3
+        // A short button needs no more room than its name.
+        let short = menus.Screen.new(5, "Short")
+        short.flow()
+        for id in 1u32..9 { short.button(id, "+") }
+        short.close()
+        assert short.valid() && m.show(set, move short, menus.Look {}, 160, 400) && m.report().items.len() == 8
         let deep = menus.Screen.new(3, "Deep")
         for id in 10u32..13 { deep.list(id, "List") }
         deep.slider(1, "Value", 5, 0, 10, 1, "5")
         for _ in 0u32..3 { deep.close() }
-        assert deep.valid() && !m.show(set, move deep, menus.Look {}, 176, 300) && m.report().screen == 2
+        assert deep.valid() && !m.show(set, move deep, menus.Look {}, 176, 300) && m.report().screen == 5
     }
 }
 

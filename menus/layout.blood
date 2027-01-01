@@ -45,6 +45,10 @@ priv const TITLE: u32 = 26
 // The smallest target for a finger, in layout pixels.
 pub const TARGET: i32 = 44
 const KNOB: i32 = 20
+// The narrowest text beside another part.
+priv const LEAST: i32 = 48
+// Whether the arrows of a choice this wide go below its value.
+fn Look.low_arrows(l: Look, width: i32) -> bool { width-2*l.px(TARGET) < l.px(LEAST) }
 
 // The width that keeps a control on its preferred number of lines.
 priv fn Builder.natural(b: Builder, fonts: typeset.Fonts, s: Screen, i: u64) -> Option<i32> {
@@ -72,8 +76,6 @@ priv fn Builder.place(mut b: Builder, fonts: typeset.Fonts, s: Screen, i: u64, x
     let gap = look.px(12)
     let pad = look.px(14)
     let inner = width-2*pad
-    // Deep lists in a narrow view can leave a control no room.
-    if n.kind.control() && n.kind != .Key && inner < look.px(KNOB) { return .None }
     let at = b.plan.spots.len()
     b.plan.spots.push(Spot { rect: draw.Rect { x, y, width, height: 0 }, home, part: no_rect() })
     let spot = b.plan.spots[at]
@@ -166,14 +168,20 @@ priv fn Builder.place(mut b: Builder, fonts: typeset.Fonts, s: Screen, i: u64, x
         }
         .Toggle => {
             let knob = look.px(52)
-            let t = b.text(fonts, n.text, inner-knob-gap, BODY, .Start, false)?
-            let tall = std.num.max(b.tall(t)+look.px(14), look.px(TARGET))
+            // In a narrow view the switch goes below its name.
+            let beside = inner-knob-gap >= look.px(LEAST)
+            let t = b.text(fonts, n.text, if beside { inner-knob-gap } else { inner }, BODY, .Start, false)?
+            let under = if beside { 0 } else { look.px(28+8) }
+            let tall = std.num.max(b.tall(t)+look.px(14)+under, look.px(TARGET))
             spot.label = .Some(t)
-            spot.label_at = framewake.Vec2 { x: x+pad, y: y+(tall-b.tall(t))/2 }
-            spot.part = draw.Rect { x: x+width-pad-knob, y: y+(tall-look.px(28))/2, width: knob, height: look.px(28) }
+            spot.label_at = framewake.Vec2 { x: x+pad, y: y+(tall-under-b.tall(t))/2 }
+            let down = if beside { (tall-look.px(28))/2 } else { tall-look.px(28+8) }
+            spot.part = draw.Rect { x: x+width-pad-knob, y: y+down, width: knob, height: look.px(28) }
             tall
         }
         .Slider => {
+            // Deep lists in a narrow view can leave the track no room.
+            if inner < look.px(KNOB) { return .None }
             // The value goes below the name when they do not fit side by side.
             let style = typeset.Style { size: look.size(BODY) }
             let own = fonts.layout(n.value, style)?.width+1
@@ -192,7 +200,8 @@ priv fn Builder.place(mut b: Builder, fonts: typeset.Fonts, s: Screen, i: u64, x
         }
         .Choice | .Field => {
             let t = b.text(fonts, n.text, inner, BODY, .Start, false)?
-            let arrow = if n.kind == .Choice { look.px(TARGET) } else { look.px(12) }
+            let low = n.kind == .Choice && look.low_arrows(inner)
+            let arrow = if n.kind == .Choice && !low { look.px(TARGET) } else { look.px(12) }
             let own = n.kind == .Field && !n.value.is_empty()
             let v = b.text(fonts, n.value, inner-2*arrow, BODY, if n.kind == .Choice { .Centre } else { .Start }, own)?
             let top = look.px(6)+b.tall(t)+look.px(4)
@@ -201,6 +210,7 @@ priv fn Builder.place(mut b: Builder, fonts: typeset.Fonts, s: Screen, i: u64, x
             spot.label_at = framewake.Vec2 { x: x+pad, y: y+look.px(6) }
             spot.value = .Some(v)
             spot.value_at = framewake.Vec2 { x: x+pad+arrow, y: y+top+(tall-b.tall(v))/2 }
+            if low { tall += look.px(TARGET) }
             spot.part = draw.Rect { x: x+pad, y: y+top, width: inner, height: tall }
             top+tall+look.px(12)
         }
@@ -213,7 +223,7 @@ priv fn Builder.place(mut b: Builder, fonts: typeset.Fonts, s: Screen, i: u64, x
 priv fn mirror(mut r: draw.Rect, panel: draw.Rect) { if r.width != 0 { r.x = 2*panel.x+panel.width-r.x-r.width } }
 
 /// Lay a screen out in a view of this size. Return none if its text cannot be
-/// laid out, a control has no room or the view is smaller than 160 layout
+/// laid out, a slider has no room or the view is smaller than 160 layout
 /// pixels.
 fn arrange(fonts: typeset.Fonts, s: Screen, look: Look, view: framewake.Vec2) -> Option<Plan> {
     if !s.valid() || !look.valid() || view.x < look.px(160) || view.y < look.px(160) || view.x > 16384 || view.y > 16384 { return .None }

@@ -115,8 +115,13 @@ priv fn count(lit: u64) -> u32 {
 pub fn Session.advance(mut s: Session, ms: u32) -> bool {
     // The clock keeps its part of a tick while a menu is open.
     if s.page != .Play { return s.menu.advance(ms) }
-    let due = s.clock.advance(std.num.min(ms, 1000).to_u64()*1000000, 8)
-    for _ in 0u64..due { if !s.tick(s.steer()) { break } }
+    // A long stall leaves its ticks in the clock for the next calls.
+    let due = s.clock.advance(ms.to_u64()*1000000, 8)
+    for _ in 0u64..due {
+        let _ = s.tick(s.steer())
+        // The rest of this time belongs to the menu that the tick opened.
+        if s.page != .Play { s.clock = framewake.Clock {}; break }
+    }
     due != 0
 }
 

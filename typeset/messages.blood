@@ -136,17 +136,17 @@ priv fn fill(text: str, values: [(str, str)]) -> str {
     move out
 }
 
-// Whether each form has the source's placeholders. A form for a single number,
-// such as "one" in English, may spell that number out.
+// Whether each form shows its number and has the source's other placeholders.
+// A form for a single number, such as "one" in English, may spell it out.
 priv fn fills(forms: Map<str, str>, wanted: [str], locale: str) -> bool {
     for (form, text) in forms.entries() {
         let own = names(text) ?? []
-        if own == wanted { continue }
+        let others = own.filter { name => name != "n" }
+        if others != wanted { return false }
+        if own.len() != others.len() { continue }
         let numbers = 0u32
         for n in 0u64..=200 { if plural(locale, n) is .Some(p) && p.name() == form { numbers += 1 } }
-        own.push("n")
-        own.sort()
-        if numbers != 1 || own != wanted { return false }
+        if numbers != 1 { return false }
     }
     true
 }
@@ -168,7 +168,7 @@ pub fn Catalogue.gaps(c: Catalogue) -> Vec<Gap> {
             if !source.text.contains_str(key) { out.push(Gap { locale: locale.clone(), key: key.clone(), kind: .Unknown }) }
         }
         for (key, own) in source.counts.entries() {
-            let wanted = names(own.get("other") ?? "") ?? []
+            let wanted = (names(own.get("other") ?? "") ?? []).filter { name => name != "n" }
             let .Ok(forms) = try file.counts.get(key) else {
                 out.push(Gap { locale: locale.clone(), key: key.clone(), kind: .Missing })
                 continue

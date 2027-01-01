@@ -96,7 +96,7 @@ show every control.
 
 `Screen.valid` refuses controls without a name, repeated IDs and values out of
 range. `Menu.show` then returns false and keeps the old screen. It also refuses
-a view under 160 layout pixels or lists too deep for the width.
+a view under 160 layout pixels or a slider in lists too deep for the width.
 
 ## Keep menus out of the replay
 
@@ -138,9 +138,9 @@ at 100%. A disabled control also loses its box, so colour is not its only sign.
 
 One release run of `lampcli cost` took 2,000 samples at 960 × 540 on one
 thread of a shared virtual machine. Drawing the open settings menu took a median
-of 97 to 120 µs and 202 µs at p99, without a heap allocation. That excludes the
+of 98 to 113 µs and 174 µs at p99, without a heap allocation. That excludes the
 game's own picture. Changing one setting lays the screen out again. It took a
-median of 99 to 252 µs and 378 µs at p99, with about 600 to 2,000 allocations.
+median of 66 to 238 µs and 361 µs at p99, with about 700 to 2,000 allocations.
 
 ## Check it
 

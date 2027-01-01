@@ -7,15 +7,18 @@ priv fn open(path: str) -> typeset.Font needs { std.sys.Fs } fails { Problem, st
         fail Problem { message: "Choose a TrueType font with glyf outlines: $path" }
 }
 
-pub fn main() fails { Problem, std.sys.IoError, std.Malformed } {
+pub fn main() fails { Problem, std.sys.IoError } {
     provide { std.sys.Host } {
         let args = std.os.args()
         let n = args.len()
         if n == 4 && args[0] == "shape" {
             // One JSON array of glyphs for each line, in font units.
             let font = open(args[1])?
-            for line in std.sys.Fs.read_text(args[3])?.split("\n") {
+            let text = std.text.from_utf8_slice(std.sys.Fs.read_regular_bounded(args[3], typeset.MAX_MESSAGES)?) ??
+                fail Problem { message: "The text is not UTF-8" }
+            for line in text.split("\n") {
                 if line.is_empty() { continue }
+                if line.len() > typeset.MAX_TEXT { fail Problem { message: "A line is over 16 KiB" } }
                 std.sys.Stdio.write_out("${std.json.encode(font.shape_run(line, args[2] == "rtl"))}\n")?
             }
             return

@@ -37,7 +37,7 @@ priv fn tag(s: Script) -> [u8] {
 /// Glyphs stay in reading order and in font units. `ending` replaces
 /// a soft hyphen at `to`, where a line breaks. Others stay hidden.
 fn Font.shape(f: Font, chars: [u32], forms: [Form], from: u64, to: u64, s: Script, right: bool, ending: Option<u32>) -> Run {
-    let run = Run { glyphs: Vec.with_capacity(to-from) }
+    let run = Run { glyphs: Vec.with_capacity(to-from), most: 4*(to-from)+32 }
     let last: Option<u32> = .None
     for i in from..to {
         let c = chars[i]

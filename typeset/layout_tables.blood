@@ -23,13 +23,13 @@ struct Glyph {
 
 // A character without a glyph. It blocks ligatures and has no width.
 const NO_GLYPH: u32 = 0xffffffff
-priv const MAX_GLYPHS: u64 = 65536
 priv const MAX_LOOKUPS: u32 = 1024
 const BASE: u32 = 1
 const LIGATURE: u32 = 2
 const MARK: u32 = 3
 
-struct Run { glyphs: Vec<Glyph>, ligatures: u32 = 0 }
+// `most` bounds the glyphs that substitutions can make from this text.
+struct Run { glyphs: Vec<Glyph>, most: u64, ligatures: u32 = 0 }
 
 /// The index of a glyph in a coverage table.
 fn Font.covers(f: Font, at: u64, glyph: u32) -> Option<u64> {

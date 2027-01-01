@@ -112,9 +112,10 @@ function start(api) {
         return node
     }
     const set = (node, name, value) => { if (node.getAttribute(name) !== String(value)) node.setAttribute(name, value) }
-    // Follow the menu's caret. A selection that starts there stays.
-    function place(node, caret) {
-        if (caretOf(node) === caret) return
+    // Follow the menu's caret. A selection that starts there stays, unless a
+    // click put the caret there.
+    function place(node, caret, clicked = false) {
+        if (caretOf(node) === caret && !clicked) return
         const at = decoder.decode(encoder.encode(node.value).slice(0, caret)).length
         node.setSelectionRange(at, at)
     }
@@ -273,6 +274,8 @@ function start(api) {
         if (event.pointerId !== pointer) return
         pointer = null
         send({Up: spot(event)})
+        const node = document.activeElement
+        if (!state.playing && node?.dataset?.kind === "Field" && node !== composing) place(node, state.menu.caret, true)
     })
     for (const name of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(name, event => {
         if (event.pointerId !== pointer) return
@@ -319,11 +322,15 @@ function start(api) {
             held.delete(code)
             if (code >= 12) api.lamp_hold(id, [2, 3, 0, 1][code - 12], false)
         }
+        const fresh = new Set([...now].filter(code => !held.has(code))), before = shown
+        for (const code of fresh) held.set(code, time + 400)
         for (const code of now) {
-            const next = held.get(code)
-            if (next === undefined) held.set(code, time + 400)
-            else if (state.playing || code < 12 || time < next) continue
-            else held.set(code, time + 120)
+            // One button can open a screen. The others belong to the old one.
+            if (shown !== before) return
+            if (!fresh.has(code)) {
+                if (state.playing || code < 12 || time < held.get(code)) continue
+                held.set(code, time + 120)
+            }
             if (state.playing) {
                 if (code === 9) pause()
                 else if (code >= 12) api.lamp_hold(id, [2, 3, 0, 1][code - 12], true)

@@ -175,14 +175,14 @@ fn Menu.lift(m: Menu) -> i32 { m.look.px(20)*m.opening*m.opening/(OPENING*OPENIN
 pub fn Menu.advance(mut m: Menu, ms: u32) -> bool {
     let step = std.num.min(ms, 100).to_i32()
     let before = m.opening
-    // The panel waits under a finger, so that a tap ends where it began.
-    if m.look.still { m.opening = 0 } else if m.held is .None { m.opening = std.num.max(m.opening-step, 0) }
+    // Everything waits under a finger, so that a tap ends where it began.
+    if m.look.still { m.opening = 0 } else if m.held is .Some(_) { return false } else { m.opening = std.num.max(m.opening-step, 0) }
     let changed = m.opening != before
     for r in mut m.plan.regions {
         let left = r.scroll-r.shown
         if left == 0 { continue }
         // Cover the distance in about a tenth of a second.
-        let part = left*std.num.min(step, 60)/60
+        let part = (left.to_i64()*std.num.min(step, 60).to_i64()/60).to_i32()
         r.shown = if part == 0 || left.abs() <= 2 { r.scroll } else { r.shown+part }
         changed = true
     }

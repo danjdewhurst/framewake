@@ -6,7 +6,7 @@ namespace typeset
 fn Font.substitute(f: Font, mut run: Run, index: u64, form: Option<Form>) {
     let .Some(l) = f.lookup(f.gsub, index) else { return }
     let i = 0u64
-    while i < run.glyphs.len() && run.glyphs.len() < MAX_GLYPHS {
+    while i < run.glyphs.len() {
         if form is .Some(only) && run.glyphs[i].form != only { i += 1; continue }
         i = f.replace_with(mut run, l, i, 0) ?? i+1
     }
@@ -47,13 +47,16 @@ priv fn Font.multiple(f: Font, mut run: Run, sub: u64, at: u64) -> Option<u64> {
     let index = f.covers(sub+f.u16(sub+2).to_u64(), run.glyphs[at].id)?
     let set = sub+f.u16(sub+6+index*2).to_u64()
     let count = f.u16(set).to_u64()
-    if count > 32 { return .None }
+    if count > 32 || run.glyphs.len()+count > run.most+1 { return .None }
     let first = run.glyphs[at]
     if count == 0 { run.glyphs.remove(at) ?? return .None; return .Some(at) }
+    // Move the rest once. One insertion for each glyph is slow in a long text.
+    let end = run.glyphs.len()
+    for _ in 1u64..count { run.glyphs.push(first) }
+    for back in 1u64..end-at { run.glyphs[end+count-1-back] = run.glyphs[end-back] }
     for i in 0u64..count {
         let id = f.u16(set+2+i*2)
-        let g = Glyph { id, class: f.kind(id), ..first }
-        if i == 0 { run.glyphs[at] = g } else { run.glyphs.insert(at+i, g) ?? return .None }
+        run.glyphs[at+i] = Glyph { id, class: f.kind(id), ..first }
     }
     .Some(at+count)
 }

@@ -75,6 +75,18 @@ test "a soft hyphen shows only where a line breaks at it and never leaves the li
             let .Some(p) = set.layout("a wonder\u{ad}ful lamp\u{ad}light", typeset.Style { width }) else { assert false; return }
             for line in p.lines { assert line.width <= width.to_i32() || line.end-line.start <= 2 }
         }
+        // The hyphen has its own kerning and can need another font.
+        for (names, text) in [(["latin"].to_vec(), "A\u{ad}T"), (["hebrew", "latin"].to_vec(), "שלום\u{ad}עולם"), (["arabic", "latin"].to_vec(), "مفتاح\u{ad}مفتاح"), (["japanese", "latin"].to_vec(), "はじ\u{ad}める")] {
+            let near = fonts(names)?
+            let split = false
+            for width in 20u32..400 {
+                let .Some(p) = near.layout(text, typeset.Style { size: 100, width }) else { assert false; return }
+                assert p.missing == 0
+                for line in p.lines { assert line.width <= width.to_i32() || line.end-line.start <= 4 }
+                if p.lines.len() == 2 && p.split == 0 { split = true }
+            }
+            assert split
+        }
     }
 }
 
@@ -153,11 +165,12 @@ priv fn table(bytes: [u8], tag: [u8]) -> u64 {
 priv fn put(mut bytes: Vec<u8>, at: u64, n: u32) { bytes[at] = (n >> 8).to_u8(); bytes[at+1] = (n & 255).to_u8() }
 
 @timeout(ms: 60000)
-test "a font with endless lists, empty contours, nested parts or huge advances stays small" {
+test "a font with endless lists, empty contours, nested parts, huge advances or growing text stays small" {
     provide { std.sys.Host } {
         let whole = std.sys.Fs.read("typeset/fonts/latin.ttf")?
         let view = draw.View { width: 200, height: 40 }
-        for kind in 0u32..4 {
+        let wide = open("typeset/fonts/latin.ttf")?.shape_run("W", false)[0].glyph
+        for kind in 0u32..5 {
             let bytes = whole.clone()
             if kind == 0 {
                 // Every feature of every script claims 65,535 lookups.
@@ -168,6 +181,13 @@ test "a font with endless lists, empty contours, nested parts or huge advances s
                         put(mut bytes, at+2, 65535)
                     }
                 }
+            } else if kind == 4 {
+                // Each of four lookups turns one W into 32.
+                let at = table(whole, b"GSUB")
+                let words: Vec<u32> = [1, 0, 10, 30, 50, 1, 0x4446, 0x4c54, 8, 4, 0, 0, 0xffff, 1, 0, 1, 0x6363, 0x6d70, 8, 0, 4, 0, 1, 2, 3
+                                       4, 10, 10, 10, 10, 2, 0, 1, 8, 1, 8, 1, 14, 1, 1, wide, 32]
+                for _ in 0u64..32 { words.push(wide) }
+                for i in 0u64..words.len() { put(mut bytes, at+i*2, words[i]) }
             } else if kind == 3 {
                 let (from, to) = (table(whole, b"hmtx"), table(whole, b"hmtx")+4*std.bytes.load_u16_be(whole, table(whole, b"hhea")+34).to_u64())
                 for i in 0u64..(to-from)/4 { put(mut bytes, from+i*4, 65535) }
@@ -200,13 +220,16 @@ test "a font with endless lists, empty contours, nested parts or huge advances s
             }
             let .Some(font) = typeset.Font.open(bytes) else { assert false; return }
             let .Some(set) = typeset.Fonts.new([move font]) else { assert false; return }
-            let size = if kind == 3 { 128u32 } else { 24 }
-            let text = if kind == 3 { std.text.repeat("W", typeset.MAX_TEXT) } else { "Wave office" }
+            let size = if kind >= 3 { 128u32 } else { 24 }
+            let text = if kind >= 3 { std.text.repeat("W", typeset.MAX_TEXT) } else { "Wave office" }
+            let (start, heap) = (std.perf.now_ns(), std.perf.heap_bytes())
             let .Some(p) = set.layout(text, typeset.Style { size }) else { assert false; return }
             // No letter takes more than eight times the text size.
             if kind == 3 { assert p.lines[0].width == 8*128*16384 }
+            if kind == 4 { assert p.lines[0].width > 0 }
+            assert std.perf.heap_bytes()-heap < 64000000
             let pixels = Vec.filled(8000, 0u32)
-            let (start, heap) = (std.perf.now_ns(), std.perf.heap_bytes())
+            heap = std.perf.heap_bytes()
             assert set.paint(view, mut pixels, framewake.Vec2 { x: 0, y: 0 }, p, 0xffffffff)
             assert std.perf.now_ns()-start < 2000000000 && std.perf.heap_bytes()-heap < 4000000
         }

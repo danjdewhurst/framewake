@@ -115,6 +115,13 @@ def keyboard(browser, shots):
     page.keyboard.press("Control+a")
     game.pixels()
     assert name.evaluate(caret) == [0, 5]
+    # A click takes the selection away, even where the selection starts.
+    page.keyboard.press("Home")
+    page.keyboard.press("Control+a")
+    game.click(name, .02, .7)
+    page.keyboard.type("x")
+    expect(name).to_have_value("xJ An日")
+    page.keyboard.press("Backspace")
     page.keyboard.press("End")
     size = role("slider", "Text size")
     size.focus()
@@ -202,6 +209,11 @@ def controller(browser):
     game.focused("Settings")
     game.press(1)
     game.focused("Lamp pond")
+    # Two buttons in one frame. The second must not act in the new menu.
+    page.evaluate("async () => { pad.buttons[9].pressed = pad.buttons[13].pressed = true; "
+                  "await new Promise(r => setTimeout(r, 100)); "
+                  "pad.buttons[9].pressed = pad.buttons[13].pressed = false }")
+    game.focused("Continue")
     game.close()
 
 
@@ -271,15 +283,22 @@ def finger(browser, shots, width, height):
 
 
 def tiny(browser):
-    """A stage below the menu's smallest layout still opens one."""
-    game = Game(browser, 150, 400, locale="en-GB")
-    game.page.keyboard.press("Escape")
-    expect(game.role("dialog", "Paused")).to_be_visible()
-    game.page.set_viewport_size(dict(width=120, height=300))
-    game.pixels()
-    game.page.keyboard.press("ArrowDown")
-    game.focused("Satchel")
-    game.close()
+    """A stage below the menu's smallest layout still opens every page."""
+    for scale in (1, 2):
+        context = dict(locale="en-GB", touch=scale == 2)
+        game = Game(browser, 150, 400, **context)
+        game.page.keyboard.press("Escape")
+        expect(game.role("dialog", "Paused")).to_be_visible()
+        game.page.set_viewport_size(dict(width=120, height=300))
+        game.pixels()
+        game.page.keyboard.press("ArrowDown")
+        game.focused("Satchel")
+        game.page.keyboard.press("ArrowDown")
+        game.page.keyboard.press("Enter")
+        game.focused("Language")
+        game.page.keyboard.press("ArrowRight")
+        expect(game.role("dialog", "Einstellungen")).to_be_visible()
+        game.close()
 
 
 if __name__ == "__main__":

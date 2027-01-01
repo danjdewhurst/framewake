@@ -52,7 +52,7 @@ test "lines break after spaces and hyphens and between kana but not before closi
 
 test "plural forms follow each language" {
     let cases: [(str, u64, Plural)] = [
-        ("en", 1, .One), ("en", 0, .Other), ("fr", 0, .One), ("pt-BR", 0, .One), ("pt-PT", 0, .Other)
+        ("en", 1, .One), ("en", 0, .Other), ("fr", 0, .One), ("pt-BR", 0, .One), ("pt-BR-u-nu-latn", 0, .One), ("pt-PT", 0, .Other)
         ("pt-AO", 0, .Other), ("pt", 0, .One), ("vi", 0, .One), ("gl", 1000000, .Many), ("lv", 0, .Zero), ("lt", 21, .One)
         ("ro", 0, .Few), ("sl", 103, .Few), ("cs", 3, .Few), ("ga", 7, .Many), ("cy", 6, .Many), ("is", 21, .One), ("sr", 2, .Few)
         ("pl", 1, .One), ("pl", 22, .Few), ("pl", 12, .Many), ("pl", 21, .Many), ("ru", 21, .One)
@@ -86,6 +86,10 @@ test "messages fall back to the source, isolate values and report every gap" {
         let .Some(both) = Catalogue.new([move source, move other]) else { assert false; return }
         assert [g.kind for g in both.gaps()] == (if found { [GapKind.Placeholders].to_vec() } else { [] })
     }
+    // The source's own forms show their number too.
+    let .Some(bare) = messages("en", "", r#""lamp":{"one":"A lamp","other":"Lamps"}"#) else { assert false; return }
+    let .Some(only) = Catalogue.new([move bare]) else { assert false; return }
+    assert [(g.key.clone(), g.kind) for g in only.gaps()] == [("lamp", GapKind.Placeholders)]
     assert c.choose(["xx", "pl-PL"]) == 1 && c.choose(["ja"]) == 0 && c.choose([]) == 0
     assert c.characters().contains("ś") && !c.characters().contains("z ")
 }
