@@ -1,0 +1,50 @@
+namespace wake
+
+priv fn text_of(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+test "check finds the blocked playtest and accept writes a revision that leaves the saved one alone" {
+    provide { std.sys.MemFs } {
+        assert level(["help"]).status == 0 && level(["check", "/a"]).status == 2
+        assert level(["example", "/saved.fwproject.json"]).status == 0
+        let saved = text_of("/saved.fwproject.json")
+        // Sunken steps starts at 24, 176. Walk right under the low shelf, or
+        // climb toward it.
+        let along = std.text.join(["2" for _ in 0u64..20], ",")
+        let up = std.text.join(["4" for _ in 0u64..20], ",")
+        std.sys.write_text("/along.json", "{\"version\":1,\"scene\":34,\"inputs\":[$along]}")?
+        std.sys.write_text("/up.json", "{\"version\":1,\"scene\":34,\"inputs\":[$up]}")?
+        std.sys.Fs.create_dir_mode("/plays", 0o700)?
+        assert level(["record", "/saved.fwproject.json", "/along.json", "/plays/along.fwrn"]).status == 0
+        assert level(["record", "/saved.fwproject.json", "/up.json", "/plays/up.fwrn"]).status == 0
+        assert level(["record", "/saved.fwproject.json", "/up.json", "/plays/up.fwrn"]).status == 2
+        let same = level(["check", "/saved.fwproject.json", "/saved.fwproject.json", "/plays"])
+        assert same.status == 0 && same.json.contains("\"unaffected\":2")
+        let all = level(["check", "/saved.fwproject.json", "/saved.fwproject.json", "/plays", "--all"])
+        assert all.status == 0 && all.json.contains("\"same\":2")
+        // Widen the low shelf to the left, above the start.
+        let from = "\"x\": 48,\n            \"y\": 152,\n            \"width\": 88"
+        assert saved.contains(from)
+        std.sys.write_text("/edited.fwproject.json", saved.replace(from, "\"x\": 16,\n            \"y\": 152,\n            \"width\": 120"))?
+        let result = level(["check", "/saved.fwproject.json", "/edited.fwproject.json", "/plays"])
+        assert result.status == 1 && result.json.contains("\"same\":1") && result.json.contains("\"failed\":1")
+        // Y stops at 168 after four moves of two pixels. Shelf #36 blocks the fifth.
+        assert result.json.contains("\"contact\":{\"boundary\":5,")
+        assert result.json.contains("\"after\":{\"x\":0,\"y\":36,")
+        assert level(["accept", "/saved.fwproject.json", "/edited.fwproject.json", "/plays", "/next"]).status == 1 && !std.sys.Fs.exists("/next")?
+        assert level(["accept", "/saved.fwproject.json", "/edited.fwproject.json", "/plays", "/next", "--keep-failures"]).status == 0
+        assert level(["accept", "/saved.fwproject.json", "/edited.fwproject.json", "/plays", "/next", "--keep-failures"]).status == 2
+        assert text_of("/next/before/project.fwproject.json") == saved && text_of("/saved.fwproject.json") == saved
+        let original = std.sys.Fs.read("/plays/along.fwrn")?
+        assert std.sys.Fs.read("/next/before/playtests/along.fwrn")? == original
+        assert std.sys.Fs.read("/next/playtests/along.fwrn")? != original
+        assert std.sys.Fs.read("/next/playtests/up.fwrn")? == std.sys.Fs.read("/plays/up.fwrn")?
+        let later = level(["check", "/next/project.fwproject.json", "/next/project.fwproject.json", "/next/playtests"])
+        assert later.status == 1 && later.json.contains("\"unaffected\":1") && later.json.contains("\"outdated\":true")
+        let undone = level(["check", "/next/before/project.fwproject.json", "/next/before/project.fwproject.json", "/next/before/playtests"])
+        assert undone.status == 0 && undone.json.contains("\"unaffected\":2")
+        std.sys.write_text("/plays/torn.fwrn", "FWRN")?
+        let torn = level(["check", "/saved.fwproject.json", "/saved.fwproject.json", "/plays"])
+        assert torn.status == 2 && torn.json.contains("\"reason\":\"File\"")
+        assert level(["accept", "/saved.fwproject.json", "/saved.fwproject.json", "/plays", "/torn"]).status == 2 && !std.sys.Fs.exists("/torn")?
+    }
+}

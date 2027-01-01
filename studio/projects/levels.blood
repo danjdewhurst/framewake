@@ -132,3 +132,49 @@ pub fn take_frame(handle: u64, tick: u32, mut pixels: [u32], mut out: [u8]) -> i
 
 @export("project_take_close")
 pub fn take_close(handle: u64) -> bool { std.hot.try_box_drop<levels.Take>(handle) }
+
+// A review copies the saved and edited projects. Later edits cannot change
+// the answer while the page shows it.
+@export("project_review_open")
+pub fn review_open(editor: u64) -> u64 {
+    let .Some(e) = std.hot.try_box_take<levels.Editor>(editor) else { return 0 }
+    defer std.hot.box_put(editor,move e)
+    let .Some(r) = e.review() else { return 0 }
+    std.hot.box_new(move r)
+}
+
+@export("project_review_add")
+pub fn review_add(handle: u64, take: u64, all: bool, data: [u8]) -> bool {
+    if data.len() > 255 { return false }
+    let name = std.text.from_utf8_slice(data) ?? return false
+    let .Some(r) = std.hot.try_box_take<levels.Review>(handle) else { return false }
+    defer std.hot.box_put(handle,move r)
+    let .Some(t) = std.hot.try_box_take<levels.Take>(take) else { return false }
+    defer std.hot.box_put(take,move t)
+    r.add(name,t,all)
+}
+
+@export("project_review_report")
+pub fn review_report(handle: u64, mut out: [u8]) -> i32 {
+    let .Some(r) = std.hot.try_box_take<levels.Review>(handle) else { return -1 }
+    defer std.hot.box_put(handle,move r)
+    copy(std.json.encode(r.report()),mut out)
+}
+
+/// Without a name, return the replay even if it failed. With one, return
+/// only the recording that an accepted edit keeps.
+@export("project_review_replay")
+pub fn review_replay(handle: u64, take: u64, data: [u8], mut out: [u8]) -> i32 {
+    if data.len() > 255 { return -1 }
+    let name = std.text.from_utf8_slice(data) ?? return -1
+    let .Some(r) = std.hot.try_box_take<levels.Review>(handle) else { return -1 }
+    defer std.hot.box_put(handle,move r)
+    let .Some(t) = std.hot.try_box_take<levels.Take>(take) else { return -1 }
+    defer std.hot.box_put(take,move t)
+    let bytes = if name.is_empty() { r.replay(t) } else { r.accepted(name,t) }
+    let .Some(file) = move bytes else { return 0 }
+    copy(file.view_of(),mut out)
+}
+
+@export("project_review_close")
+pub fn review_close(handle: u64) -> bool { std.hot.try_box_drop<levels.Review>(handle) }

@@ -77,6 +77,7 @@ priv fn required_exports(game: str) -> str fails { Problem } {
             names.push(" project_abi project_file_game project_list project_open project_close project_query project_command project_paint project_clock")
             names.push(" project_level_open project_level_close project_level_query project_level_command project_level_advance")
             names.push(" project_take_open project_take_frame project_take_close")
+            names.push(" project_review_open project_review_add project_review_report project_review_replay project_review_close")
             names.push(" project_level_paint project_level_preview project_level_effects project_level_prepare project_level_ack")
             names.push(" project_suite_new project_suite_add project_suite_report project_suite_close project_suite_valid project_failure")
         }

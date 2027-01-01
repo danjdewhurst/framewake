@@ -1,0 +1,147 @@
+namespace levels
+
+// Stall #2 holds deck #3 and bush #4. Quay #5 and Wharf #11 place a linked
+// copy between a player and a gate. Deck copies are #8 and #14.
+priv fn stalls() -> Option<Editor> {
+    let s = Editor.new("Market",91)?
+    assert add(mut s,.Group,0,0)
+    assert add(mut s,.Wall,96,64,2)
+    assert add(mut s,.Tree,120,32,2)
+    assert edit(mut s,.Publish { id: 2, enabled: true })
+    for name in ["Quay","Wharf"] {
+        assert edit(mut s,.AddScene { name: name.clone() })
+        assert add(mut s,.Player,16,40)
+        assert edit(mut s,.Instantiate { source: 2, parent: 0 })
+        assert add(mut s,.Gate,200,32)
+    }
+    let .Some(text) = s.project().encode() else { return .None }
+    assert s.acknowledge(s.stamp()) && s.project().encode() == .Some(text)
+    .Some(move s)
+}
+
+// Hold right until the gate, or for a fixed number of ticks.
+priv fn walk(mut s: Editor, scene: u32, ticks: u64) -> Option<Vec<u8>> {
+    assert act(mut s,.Scene { id: scene }) && act(mut s,.Play) && act(mut s,.Pause)
+    for _ in 0u64..ticks {
+        if s.status().mode == .Won { break }
+        assert act(mut s,.Step { input: 2 })
+    }
+    let bytes = s.save_take()
+    assert act(mut s,.Stop)
+    bytes
+}
+
+priv fn lower(mut s: Editor, y: i32) -> bool {
+    act(mut s,.Scene { id: 1 }) &&
+        edit(mut s,.Transform { id: 3, rect: Rect { x: 96, y, width: 64, height: 16 } })
+}
+
+test "a cosmetic edit keeps every boundary and a collider edit names the wall that stops the run" {
+    let .Some(s) = stalls() else { assert false; return }
+    let .Some(quay) = walk(mut s,5,200) else { assert false; return }
+    let .Some(wharf) = walk(mut s,11,20) else { assert false; return }
+    let .Some(win) = Take.open(quay.view_of()) else { assert false; return }
+    let .Some(short) = Take.open(wharf.view_of()) else { assert false; return }
+    assert win.status().mode == .Won && short.status().mode == .Playing
+    let .Some(first) = s.review() else { assert false; return }
+    assert first.add("quay",win,false) && first.add("wharf",short,false)
+    let clean = first.report()
+    assert clean.changes.is_empty() && clean.totals.unaffected == 2 && clean.status() == 0
+    assert clean.checks[0].compared == 0
+    // Move and rename the bush in the template. Both copies follow.
+    assert act(mut s,.Scene { id: 1 })
+    assert edit(mut s,.Inspect { id: 4, name: "Lantern", parent: 2, rect: .Some(Rect { x: 96, y: 24, width: 24, height: 32 }) })
+    let .Some(art) = s.review() else { assert false; return }
+    assert art.add("quay",win,false) && art.add("wharf",short,false)
+    let report = art.report()
+    assert report.changes.len() == 3 && !(report.changes.any { c => c.collision })
+    assert report.changes[1].id == 9 && report.changes[1].source == 4 && report.changes[1].scene == 5
+    assert report.totals.same == 2 && report.status() == 0 && report.uncovered.is_empty()
+    assert report.checks[0].objects == [9u32] && !report.checks[0].collision && report.checks[0].first is .None
+    assert report.checks[0].compared == win.end()+1
+    // Raise the deck into the walker's path.
+    assert lower(mut s,48)
+    let .Some(trial) = s.review() else { assert false; return }
+    assert trial.add("quay",win,false) && trial.add("wharf",short,false)
+    let result = trial.report()
+    let hit = result.checks[0]
+    assert hit.verdict == .Failed && hit.reason == .Result && hit.collision
+    // The player is 16 wide and starts at 16. Tick 33 would enter X 96.
+    let .Some(change) = hit.contact else { assert false; return }
+    assert change.boundary == 33 && change.before == Contact {} && change.after == Contact { x: 8 }
+    assert hit.first == .Some(33) && hit.before is .Some(was) && was.won
+    let .Some(after) = hit.after else { assert false; return }
+    assert !after.won && after.x == 80
+    // The short run stops before the deck. It passes without covering it.
+    assert result.checks[1].verdict == .Same && result.untouched.contains(14) && !result.untouched.contains(8)
+    assert result.status() == 1 && result.totals.failed == 1
+    assert trial.accepted("quay",win) is .None && trial.accepted("wharf",short).is_some()
+    // The stored scene and run survive the edit.
+    let .Some(again) = Take.open(quay.view_of()) else { assert false; return }
+    assert again.status() == win.status() && again.scene() == win.scene()
+}
+
+test "accept moves passing playtests to the new scene and revert restores the saved project once" {
+    let .Some(s) = stalls() else { assert false; return }
+    let .Some(quay) = walk(mut s,5,200) else { assert false; return }
+    let .Some(win) = Take.open(quay.view_of()) else { assert false; return }
+    let .Some(start) = s.project().encode() else { assert false; return }
+    let .Some(copy) = Project.decode(start) else { assert false; return }
+    let saved = copy.scenes
+    // A closer gate wins sooner. The remaining inputs have no counterpart.
+    assert act(mut s,.Scene { id: 5 })
+    let id = s.scene().entities[s.scene().entities.len()-1].id
+    assert edit(mut s,.Transform { id, rect: Kind.Gate.place(168,32,1) })
+    let .Some(review) = s.review() else { assert false; return }
+    assert review.add("quay",win,false)
+    let report = review.report()
+    let c = report.checks[0]
+    assert c.verdict == .Changed && c.unpaired == 16 && c.compared+c.unpaired == win.end()+1
+    let .Some(next) = review.accepted("quay",win) else { assert false; return }
+    let .Some(moved) = Take.open(next.view_of()) else { assert false; return }
+    assert moved.end() == win.end()-16 && moved.status().mode == .Won
+    let .Some(later) = s.review() else { assert false; return }
+    assert later.add("quay",moved,false) && later.add("old",win,true) && !later.add("old",win,true)
+    let second = later.report()
+    assert second.checks[0].verdict == .Unaffected && second.checks[0].outdated && !second.checks[1].outdated
+    assert act(mut s,.Revert) && s.project().scenes == saved && !act(mut s,.Revert)
+    assert act(mut s,.Undo) && s.project().scenes != saved
+    assert act(mut s,.Redo) && s.project().scenes == saved
+}
+
+test "missing scenes, other players, blocked starts and uncovered scenes are never reported as a pass" {
+    let .Some(s) = stalls() else { assert false; return }
+    let .Some(quay) = walk(mut s,5,200) else { assert false; return }
+    let .Some(win) = Take.open(quay.view_of()) else { assert false; return }
+    assert lower(mut s,40)
+    let .Some(review) = s.review() else { assert false; return }
+    assert review.add("quay",win,false)
+    let report = review.report()
+    // Nothing played Wharf. The template scene has no player to test.
+    assert report.uncovered.view_of() == [11u32]
+    assert act(mut s,.Scene { id: 5 })
+    let player = win.status().player
+    assert edit(mut s,.Transform { id: player, rect: Kind.Player.place(100,80,1) })
+    assert act(mut s,.Scene { id: 1 })
+    assert edit(mut s,.Transform { id: 3, rect: Rect { x: 96, y: 80, width: 64, height: 16 } })
+    let .Some(blocked) = s.review() else { assert false; return }
+    assert blocked.add("quay",win,false)
+    let start = blocked.report()
+    assert start.checks[0].verdict == .Failed && start.checks[0].reason == .Start && start.checks[0].after is .None
+    assert act(mut s,.Scene { id: 5 }) && edit(mut s,.Delete { id: player }) && add(mut s,.Player,16,40)
+    let .Some(other) = s.review() else { assert false; return }
+    assert other.add("quay",win,true)
+    let changed = other.report()
+    assert changed.checks[0].verdict == .Unknown && changed.checks[0].reason == .Player && changed.status() == 2
+    assert edit(mut s,.DeleteScene)
+    let .Some(gone) = s.review() else { assert false; return }
+    assert gone.add("quay",win,false)
+    let missing = gone.report()
+    assert missing.checks[0].verdict == .Unknown && missing.checks[0].reason == .Scene && missing.status() == 2
+    assert missing.changes.any { c => c.scene == 5 && c.presence == .Removed }
+    let .Some(empty) = s.review() else { assert false; return }
+    assert empty.report().status() == 2
+    assert empty.missing("torn.fwrn") && !empty.missing("torn.fwrn") && !empty.add("torn.fwrn",win,false)
+    let torn = empty.report()
+    assert torn.checks[0].reason == .File && torn.totals.unknown == 1 && torn.status() == 2
+}

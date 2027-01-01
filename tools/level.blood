@@ -1,0 +1,158 @@
+namespace wake
+
+priv fn level_usage() -> StudioProblem {
+    StudioProblem { code: "usage", message: "Run wake level help for arguments.", status: 2 }
+}
+
+priv fn read_level(path: str) -> levels.Project needs { std.sys.Fs } fails { StudioProblem } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, levels.MAX_FILE) ?? fail StudioProblem {
+        code: "read", message: "Choose a readable scene project file up to 1 MiB.", status: 2
+    }
+    let text = std.text.from_utf8_slice(bytes) ?? fail StudioProblem {
+        code: "project", message: "The scene project is not valid UTF-8.", status: 2
+    }
+    levels.Project.decode(text) ?? fail StudioProblem {
+        code: "project", message: "Invalid scene project. Check its format, IDs, groups, links and bounds.", status: 2
+    }
+}
+
+priv fn encode_level(p: levels.Project) -> str fails { StudioProblem } {
+    p.encode() ?? fail StudioProblem { code: "project", message: "Cannot write this scene project.", status: 2 }
+}
+
+priv struct SceneTest { name: str, bytes: Option<std.bytes.Bytes>, take: Option<levels.Take> }
+
+// Read every file before the comparison starts. Do not follow links.
+priv fn read_playtests(dir: str) -> Vec<SceneTest> needs { std.sys.Fs } fails { StudioProblem } {
+    let entries = std.sys.Fs.list(dir) ?? fail StudioProblem {
+        code: "read", message: "Cannot list the playtest directory.", status: 2
+    }
+    entries.sort_by(|a, b| a.name.cmp(b.name))
+    let list: Vec<SceneTest> = []
+    for entry in entries {
+        if !entry.name.ends_with(".fwrn") { continue }
+        let item = SceneTest { name: entry.name.clone(), bytes: .None, take: .None }
+        if (try std.sys.Fs.read_regular_bounded_nofollow("$dir/${entry.name}", levels.MAX_FILE)) is .Ok(bytes) {
+            item.take = levels.Take.open(bytes.view_of())
+            item.bytes = .Some(move bytes)
+        }
+        list.push(move item)
+    }
+    if list.is_empty() || list.len() > levels.MAX_CHECKS {
+        fail StudioProblem { code: "playtests", message: "Supply 1 to ${levels.MAX_CHECKS} .fwrn playtests.", status: 2 }
+    }
+    move list
+}
+
+priv fn compare_levels(before: levels.Project, after: levels.Project, list: [SceneTest], all: bool)
+    -> levels.Review fails { StudioProblem } {
+    let review = levels.Review.new(.Some(before.clone()), after.clone())
+    for item in list {
+        let added = if item.take is .Some(take) { review.add(item.name, take, all) } else { review.missing(item.name) }
+        if !added { fail StudioProblem { code: "playtests", message: "Use distinct playtest names.", status: 2 } }
+    }
+    move review
+}
+
+priv fn create_level_dir(path: str) needs { std.sys.Fs } fails { StudioProblem } {
+    if (try std.sys.Fs.create_dir_mode(path, 0o700)) is .Err(_) {
+        fail StudioProblem { code: "create", message: "Choose a new directory with a writable parent.", status: 2 }
+    }
+}
+
+// Write a complete revision beside the old one. The sources stay as they
+// are, so an interrupted or unwanted revision is a directory to delete.
+priv fn accept_level(args: [str], keep: bool) -> StudioReply needs { std.sys.Fs } fails { StudioProblem } {
+    let before = read_level(args[1])?
+    let after = read_level(args[2])?
+    let list = read_playtests(args[3])?
+    let review = compare_levels(before, after, list.view_of(), false)?
+    let impact = review.report()
+    let json = std.json.encode(impact)
+    for item in list {
+        if item.take is .None {
+            fail StudioProblem { code: "playtests", message: "Remove or repair ${item.name} first.", status: 2 }
+        }
+    }
+    if (impact.totals.failed != 0 || impact.totals.unknown != 0) && !keep {
+        return StudioReply { status: impact.status(), json: move json }
+    }
+    let out = args[4]
+    create_level_dir(out)?
+    create_level_dir("$out/playtests")?
+    create_level_dir("$out/before")?
+    create_level_dir("$out/before/playtests")?
+    write_studio_file("$out/before/project.fwproject.json", encode_level(before)?)?
+    write_studio_file("$out/project.fwproject.json", encode_level(after)?)?
+    for item in list {
+        let .Some(bytes) = item.bytes else { continue }
+        let .Some(take) = item.take else { continue }
+        write_studio_file("$out/before/playtests/${item.name}", bytes)?
+        if review.accepted(item.name, take) is .Some(next) {
+            write_studio_file("$out/playtests/${item.name}", next)?
+        } else { write_studio_file("$out/playtests/${item.name}", bytes)? }
+    }
+    // Only a complete revision has a report.
+    write_studio_file("$out/report.json", "$json\n")?
+    StudioReply { status: 0, json: move json }
+}
+
+@derive(std.Json)
+priv struct Walk { version: u32, scene: u32, inputs: Vec<u8> }
+
+priv fn level_command(at: inspection.Stamp, move action: levels.Action) -> levels.Command {
+    levels.Command { at, action: move action }
+}
+
+priv fn unplayable() -> StudioProblem {
+    StudioProblem {
+        code: "inputs", status: 2
+        message: "Choose a playable scene and up to ${levels.TAKE_TICKS} inputs from 0 to 15 that stop at the gate."
+    }
+}
+
+priv fn record_level(args: [str]) -> StudioReply needs { std.sys.Fs } fails { StudioProblem } {
+    let text = encode_level(read_level(args[1])?)?
+    let walk = read_request<Walk>(args[2])?
+    if walk.version != 1 || walk.inputs.len() > levels.TAKE_TICKS { fail unplayable() }
+    let editor = levels.Editor.open(text, 1, false) ?? fail unplayable()
+    for action in [levels.Action.Scene { id: walk.scene }, .Play, .Pause] {
+        if editor.apply(level_command(editor.stamp(), action.clone())) is .Some(_) { fail unplayable() }
+    }
+    for input in walk.inputs {
+        if editor.apply(level_command(editor.stamp(), .Step { input })) is .Some(_) { fail unplayable() }
+    }
+    let bytes = editor.save_take() ?? fail unplayable()
+    write_studio_file(args[3], bytes)?
+    success("{\"scene\":${walk.scene},\"status\":${std.json.encode(editor.status())}}")
+}
+
+priv fn level_request(args: [str]) -> StudioReply needs { std.sys.Fs } fails { StudioProblem } {
+    let n = args.len()
+    if n == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
+        return success(r#"{"example":"wake level example NEW.fwproject.json","record":"wake level record PROJECT WALK_JSON NEW.fwrn","check":"wake level check SAVED_PROJECT EDITED_PROJECT PLAYTEST_DIR [--all]","accept":"wake level accept SAVED_PROJECT EDITED_PROJECT PLAYTEST_DIR NEW_DIR [--keep-failures]","exit":{"pass":0,"failure":1,"missing_or_error":2}}"#)
+    }
+    if n == 2 && args[0] == "example" {
+        write_studio_file(args[1], encode_level(levels.garden())?)?
+        return success("{\"project\":\"Glow garden\"}")
+    }
+    if n == 4 && args[0] == "record" { return record_level(args)? }
+    if (n == 4 || (n == 5 && args[4] == "--all")) && args[0] == "check" {
+        let before = read_level(args[1])?
+        let after = read_level(args[2])?
+        let list = read_playtests(args[3])?
+        let impact = compare_levels(before, after, list.view_of(), n == 5)?.report()
+        return StudioReply { status: impact.status(), json: std.json.encode(impact) }
+    }
+    if (n == 5 || (n == 6 && args[5] == "--keep-failures")) && args[0] == "accept" { return accept_level(args, n == 6)? }
+    fail level_usage()
+}
+
+/// Scene builder checks for a script or an agent. Studio calls the same rules.
+pub fn level(args: [str]) -> StudioReply needs { std.sys.Fs } {
+    try { level_request(args)? } catch {
+        StudioProblem { code, message, .. } => StudioReply {
+            status: 2, json: "{\"version\":1,\"ok\":false,\"code\":${std.json.encode(code)},\"message\":${std.json.encode(message)},\"data\":null}"
+        }
+    }
+}

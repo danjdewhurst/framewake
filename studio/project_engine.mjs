@@ -130,6 +130,38 @@ export async function createProjects(wasm) {
         return data.length
     }
     const encode = request => writeLevel(JSON.stringify(request, exact))
+    function withTake(data, use) {
+        const id = api.project_take_open(input, writeLevel(data))
+        if (!id) return null
+        try { return use(id) } finally { api.project_take_close(id) }
+    }
+    // Compare kept playtests with the draft. The handle holds its own copy of
+    // the saved and edited projects. Close it after the next edit.
+    function review(editor, items, all) {
+        const id = api.project_review_open(editor)
+        if (!id) throw new Error("Stop the playtest before checking edits.")
+        const bytesOf = (data, name) => withTake(data, take => {
+            const size = api.project_review_replay(id, take, input, writeLevel(name), scratch, LEVEL_FILE_LIMIT)
+            return size > 0 ? read(size).slice() : null
+        })
+        try {
+            for (const {name, data} of items) {
+                if (!withTake(data, take => api.project_review_add(id, take, all, input, writeLevel(name))))
+                    throw new Error("Cannot check “" + name + "”. Remove it and add the playtest again.")
+            }
+            return {
+                report: json(api.project_review_report(id, scratch, PROJECT_FILE_LIMIT)),
+                // The recorded inputs on the edited scene, even if they fail.
+                trial: data => bytesOf(data, ""),
+                // The recording to keep with an accepted edit, or null.
+                accepted: ({name, data}) => bytesOf(data, name),
+                close: () => Boolean(api.project_review_close(id))
+            }
+        } catch (error) {
+            api.project_review_close(id)
+            throw error
+        }
+    }
     function level(mode, data, source = 0n) {
         const id = api.project_level_open(mode, BigInt(nextProjectRun++), source, input, writeLevel(data))
         if (!id) throw new Error(mode === 2 || mode === 4 ? "Use a project name of 1 to 40 characters." :
@@ -156,6 +188,7 @@ export async function createProjects(wasm) {
                 get state() { return state },
                 edit: (op, at) => send({Edit: {0: op}}, at),
                 fork: name => level(4, name, id),
+                review: (items, all = false) => review(id, items, all),
                 inheritance: () => json(query(5)),
                 effects: fields => json(api.project_level_effects(id, input, encode(fields), scratch, LEVEL_FILE_LIMIT)),
                 recording() {

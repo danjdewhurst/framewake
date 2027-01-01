@@ -3,6 +3,10 @@
 // in one transaction, so two tabs cannot race between validation and commit.
 export function levelStore() {
     let opening
+    // Kept playtests share the project's transaction and sit beside it under
+    // a separate key. An earlier Studio build lists that entry but cannot
+    // open or change it.
+    const checks = name => ["playtests", name]
     function connect() {
         if (opening) return opening
         opening = new Promise((resolve, reject) => {
@@ -32,15 +36,16 @@ export function levelStore() {
             request.onsuccess = () => resolve(request.result)
         })
     }
-    async function save(editor) {
+    async function save(editor, kept, fresh = false) {
         const db = await connect()
         const name = editor.state.name
+        const record = {version: kept.version + 1, items: kept.items}
         const ticket = await new Promise((resolve, reject) => {
             const tx = db.transaction("projects", "readwrite", {durability: "strict"})
             const store = tx.objectStore("projects")
-            let prepared, problem
+            let prepared, problem, number = 0
             tx.onabort = () => reject(problem || new Error("Save interrupted. The previous file is unchanged."))
-            tx.oncomplete = () => resolve(prepared)
+            tx.oncomplete = () => resolve({at: prepared.at, number})
             const prior = store.get(name)
             prior.onsuccess = () => {
                 try {
@@ -53,8 +58,24 @@ export function levelStore() {
                     tx.abort()
                 }
             }
+            // A new name replaces a leftover record from a removed project.
+            const stored = store.get(checks(name))
+            stored.onsuccess = () => {
+                if (problem) return
+                if (!fresh && (stored.result?.version ?? 0) !== kept.version) {
+                    problem = new Error("Another tab changed the kept playtests. Open the project again or save a copy.")
+                    return tx.abort()
+                }
+                if (!record.items.length && !stored.result) return
+                store.put(record, checks(name))
+                number = record.version
+            }
         })
         editor.acknowledge(ticket.at)
+        return ticket.number
     }
-    return {list: () => read(), read, save}
+    return {
+        list: async () => (await read()).filter(key => typeof key === "string"),
+        read, save, playtests: name => read(checks(name))
+    }
 }

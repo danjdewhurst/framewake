@@ -13,7 +13,7 @@ priv struct Node {
 priv struct View {
     at: inspection.Stamp, name: str, start: u32, active: u32, files: Vec<File>, linked: bool
     nodes: Vec<Node>, selected: u32, grid: i32, dirty: bool, stored: bool
-    parents: Vec<u32>, undo: bool, redo: bool, status: Status, changes: Vec<Difference>, can_save_take: bool
+    parents: Vec<u32>, undo: bool, redo: bool, status: Status, changes: Vec<Difference>, can_save_take: bool, can_revert: bool
 }
 
 @derive(Copy, std.Json)
@@ -124,5 +124,6 @@ pub fn Editor.report(s: Editor) -> str {
         linked: !s.project().library.instances.is_empty()
         dirty: s.dirty(), stored: s.stored(), undo: s.editing() && !s.past.is_empty()
         redo: s.editing() && !s.future.is_empty(), status: s.status(), changes: s.changes(), can_save_take: s.can_save_take()
+        can_revert: s.editing() && s.clean is .Some(p) && p.scenes != s.draft.project.scenes
     })
 }
