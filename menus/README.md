@@ -86,19 +86,24 @@ show every control.
 - **Text entry.** A field holds one line with a character limit. Send `Text`
   for typed letters, or `Write` when the platform has its own field. Show
   `Screen.keys` while `Menu.typing` names a field.
+- **Hosts.** Call `input` with positions in view pixels. Ignore the repeats of
+  a direction that was already down when a menu opened. `Menu.report` follows
+  the panel while it moves.
 - **Look.** `text` scales from 100% to 200%. `density` is the display's pixel
   ratio. `contrast` uses black, white and yellow. `still` turns off sliding.
   `right` mirrors the layout. Follow the player's system settings on the
   first visit, as [the page](web/lamps.mjs) does.
 
 `Screen.valid` refuses controls without a name, repeated IDs and values out of
-range. `Menu.show` then returns false and keeps the old screen.
+range. `Menu.show` then returns false and keeps the old screen. It also refuses
+a view under 160 layout pixels or lists too deep for the width.
 
 ## Keep menus out of the replay
 
 `Menu`, `Look`, the language and the player's name are presentation. Do not
 put them in game state or a recording. [The demo session](demo/session.blood)
-stops ticks while a menu is open and passes it no game input.
+stops ticks while a menu is open and passes it no game input. It keeps the
+clock, so a pause does not lose part of a tick.
 [A test](cli/main_tests.blood) plays one route twice. One run opens menus and
 changes the language, text size and name throughout. Both recordings are the
 same bytes.
@@ -133,9 +138,9 @@ at 100%. A disabled control also loses its box, so colour is not its only sign.
 
 One release run of `lampcli cost` took 2,000 samples at 960 × 540 on one
 thread of a shared virtual machine. Drawing the open settings menu took a median
-of 105 to 121 µs and 187 µs at p99, without a heap allocation. That excludes the
+of 97 to 120 µs and 202 µs at p99, without a heap allocation. That excludes the
 game's own picture. Changing one setting lays the screen out again. It took a
-median of 65 to 233 µs and 356 µs at p99, with about 600 to 2,000 allocations.
+median of 99 to 252 µs and 378 µs at p99, with about 600 to 2,000 allocations.
 
 ## Check it
 

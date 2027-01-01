@@ -13,18 +13,21 @@ fn cost() needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError }
     for language in ["en", "ar", "ja"] {
         let s = load()?
         if !s.configure(lampmenu.Settings { language: language.clone(), still: true }, []) || !s.preview(.Settings) { fail Problem { message: "Cannot open the page." } }
-        let pixels = Vec.filled(960*540, 0u32)
-        let reference = pixels.clone()
-        if !s.paint(mut reference) { fail Problem { message: "Cannot draw the page." } }
+        let scene = Vec.filled(960*540, 0u32)
+        let reference = scene.clone()
+        let play = load()?
+        if !play.paint(mut scene) || !s.paint(mut reference) { fail Problem { message: "Cannot draw the page." } }
         let times: Vec<u64> = Vec.with_capacity(2000)
         let heap = 0u64
         for _ in 0u64..2000 {
+            // Start from the scene without a menu. A draw that skips work fails.
+            let pixels = scene.clone()
             let before = std.perf.heap_allocs()
             let start = std.perf.now_ns()
             let ok = s.paint_menu(mut pixels)
             times.push(std.perf.now_ns()-start)
             heap += std.perf.heap_allocs()-before
-            if !ok || !s.paint(mut pixels) || pixels != reference { fail Problem { message: "A timed picture is wrong." } }
+            if !ok || pixels != reference { fail Problem { message: "A timed picture is wrong." } }
         }
         line("$language draw the open menu", mut times, heap)?
         let layouts: Vec<u64> = Vec.with_capacity(2000)

@@ -53,11 +53,11 @@ pub fn Menu.report(m: Menu) -> Report {
         let w = m.plan.window(spot.home, m.view.y)
         items.push(Item {
             id: n.id, kind: n.kind, text: n.text.clone(), value: n.value.clone(), now: n.now, lo: n.lo, hi: n.hi, step: n.step
-            disabled: n.disabled, group: m.plan.regions[spot.home].id, x: spot.rect.x, y: spot.rect.y-w.scroll
+            disabled: n.disabled, group: m.plan.regions[spot.home].id, x: spot.rect.x, y: spot.rect.y-w.scroll+m.lift()
             width: spot.rect.width, height: spot.rect.height, visible: m.visible(i)
         })
     }
     let p = m.plan.regions[0].rect
     Report { screen: m.screen.id, title: m.screen.title.clone(), focus: m.focus, caret: m.caret, typing: m.keys
-             right: m.look.right, x: p.x, y: p.y, width: p.width, height: p.height, items: move items }
+             right: m.look.right, x: p.x, y: p.y+m.lift(), width: p.width, height: p.height, items: move items }
 }

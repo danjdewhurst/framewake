@@ -75,6 +75,7 @@ fn Session.screen(s: Session) -> Option<menus.Screen> {
             out.button(BACK, s.say("back"))
         }
         .Again => {
+            if s.full() { out.label(s.say("full")) }
             out.label(s.say("again_note"))
             out.row()
             out.button(BACK, s.say("back"))

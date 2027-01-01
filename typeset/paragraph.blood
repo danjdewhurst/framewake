@@ -143,7 +143,7 @@ priv fn Fonts.paragraph(f: Fonts, text: str, chars: [u32], offsets: [u64], wraps
         let end = at+1
         while end < n && items[end] == items[at] { end += 1 }
         let face = f.list[items[at].font.to_u64()]
-        let run = face.shape(chars, forms, at, end, items[at].script, items[at].level%2 == 1)
+        let run = face.shape(chars, forms, at, end, items[at].script, items[at].level%2 == 1, .None)
         for g in run.glyphs { widths[g.char] += scaled(g.advance, style.size, face.units) }
         at = end
     }
@@ -151,23 +151,31 @@ priv fn Fonts.paragraph(f: Fonts, text: str, chars: [u32], offsets: [u64], wraps
     let from = 0u64
     while from < n {
         let to = n
+        let hyphen = false
         if limit > 0 {
             let used = 0i64
             let chance: Option<u64> = .None
             for i in from..n {
-                if i > from && wraps[i] != .No { chance = .Some(i) }
+                // A break after a soft hyphen needs room for the hyphen.
+                if i > from && wraps[i] != .No && (chars[i-1] != 0xad || used+f.hyphen(items[i-1], style.size) <= limit) { chance = .Some(i) }
                 let space = lookup(LINES, chars[i])&127 == 5 || separator(chars[i])
                 if !space && used+widths[i] > limit && i > from {
                     if chance is .None { out.split += 1 }
                     to = chance ?? cluster(text, offsets, from, i)
+                    hyphen = chance is .Some(_) && chars[to-1] == 0xad
                     break
                 }
                 used += widths[i]
             }
         }
-        f.line(chars, offsets, level, forms, items, base, from, to, style, mut out)
+        f.line(chars, offsets, level, forms, items, base, from, to, hyphen, style, mut out)
         from = to
     }
+}
+
+priv fn Fonts.hyphen(f: Fonts, item: Item, size: u32) -> i64 {
+    let face = f.list[item.font.to_u64()]
+    scaled(face.advance(face.glyph(0x2d)), size, face.units)
 }
 
 // Break a word that is wider than the line between two clusters. Keep at
@@ -228,7 +236,7 @@ priv fn Fonts.has(f: Fonts, font: u32, chars: [u32], from: u64, to: u64) -> bool
 priv struct Piece { from: u64, to: u64, item: Item }
 
 priv fn Fonts.line(f: Fonts, chars: [u32], offsets: [u64], level: [u8], forms: [Form], items: [Item], base: u8,
-                   from: u64, to: u64, style: Style, mut out: Paragraph) {
+                   from: u64, to: u64, hyphen: bool, style: Style, mut out: Paragraph) {
     let end = to
     while end > from && (lookup(LINES, chars[end-1])&127 == 5 || separator(chars[end-1])) { end -= 1 }
     let index = out.lines.len().to_u32()
@@ -257,7 +265,7 @@ priv fn Fonts.line(f: Fonts, chars: [u32], offsets: [u64], level: [u8], forms: [
     for p in pieces {
         let right = p.item.level%2 == 1
         let face = f.list[p.item.font.to_u64()]
-        let run = face.shape(chars, forms, p.from, p.to, p.item.script, right)
+        let run = face.shape(chars, forms, p.from, p.to, p.item.script, right, if hyphen && p.to == to { .Some(0x2d) } else { .None })
         let count = run.glyphs.len()
         let cell_start = out.cells.len()
         for k in 0u64..count {

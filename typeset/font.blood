@@ -25,6 +25,7 @@ pub struct Font {
 /// The largest font file, in bytes.
 pub const MAX_FONT: u64 = 16777216
 priv const MAX_POINTS: u64 = 8192
+priv const MAX_PARTS: u32 = 256
 
 fn Font.u8(f: Font, at: u64) -> u32 { if at < f.data.len() { f.data[at].to_u32() } else { 0 } }
 fn Font.u16(f: Font, at: u64) -> u32 {
@@ -138,9 +139,13 @@ pub fn Font.glyph(f: Font, c: u32) -> u32 {
     if found < f.glyphs { found } else { 0 }
 }
 
+/// A damaged font can claim huge distances. Within this one, the longest text
+/// at the largest size still fits 32-bit positions.
+fn Font.furthest(f: Font) -> i64 { 8*f.units }
+
 /// The unscaled advance of a glyph.
 fn Font.advance(f: Font, glyph: u32) -> i64 {
-    f.u16(f.hmtx.at+std.num.min(glyph, f.metrics-1).to_u64()*4).to_i64()
+    std.num.min(f.u16(f.hmtx.at+std.num.min(glyph, f.metrics-1).to_u64()*4).to_i64(), f.furthest())
 }
 
 priv fn Font.outline(f: Font, glyph: u32) -> Option<Span> {
@@ -160,6 +165,7 @@ struct Shape {
     points: Vec<Point>
     ends: Vec<u64>
     flags: Vec<u8>
+    parts: u32 = 0
 }
 
 fn Shape.new() -> Shape {
@@ -177,10 +183,13 @@ priv fn Matrix.point(m: Matrix, x: i64, y: i64) -> (i64, i64) {
 fn Font.trace(f: Font, glyph: u32, mut s: Shape) -> bool {
     s.points.clear()
     s.ends.clear()
+    s.parts = 0
     f.collect(glyph, Matrix { a: 16384, b: 0, c: 0, d: 16384, x: 0, y: 0 }, 0, mut s)
 }
 
 priv fn Font.collect(f: Font, glyph: u32, m: Matrix, depth: u32, mut s: Shape) -> bool {
+    s.parts += 1
+    if s.parts > MAX_PARTS { return false }
     let .Some(span) = f.outline(glyph) else { return true }
     let contours = f.i16(span.at)
     if contours < 0 { return f.compose(span.at+10, m, depth, mut s) }
@@ -189,11 +198,12 @@ priv fn Font.collect(f: Font, glyph: u32, m: Matrix, depth: u32, mut s: Shape) -
     let count = 0u64
     for i in 0u64..contours.to_u64() {
         let end = f.u16(at+i*2).to_u64()+1
-        if end < count { return false }
+        // Each contour holds a point, so the point limit covers this list too.
+        if end <= count { return false }
         count = end
+        if first+count > MAX_POINTS { return false }
         s.ends.push(first+end)
     }
-    if first+count > MAX_POINTS { return false }
     at += contours.to_u64()*2
     at += 2+f.u16(at).to_u64()
     s.flags.clear()

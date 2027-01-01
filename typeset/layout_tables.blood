@@ -24,6 +24,7 @@ struct Glyph {
 // A character without a glyph. It blocks ligatures and has no width.
 const NO_GLYPH: u32 = 0xffffffff
 priv const MAX_GLYPHS: u64 = 65536
+priv const MAX_LOOKUPS: u32 = 1024
 const BASE: u32 = 1
 const LIGATURE: u32 = 2
 const MARK: u32 = 3
@@ -97,8 +98,10 @@ fn Font.feature(f: Font, table: u64, script: [u8], tag: [u8]) -> Vec<u64> {
     for i in 0u64..f.u16(language+4).to_u64() {
         let at = features+2+f.u16(language+6+i*2).to_u64()*6
         if at+6 > f.data.len() || f.data[at..at+4] != tag { continue }
+        // A language has each feature once. A damaged list cannot grow past it.
         let feature = features+f.u16(at+4).to_u64()
-        for k in 0u64..f.u16(feature+2).to_u64() { out.push(f.u16(feature+4+k*2).to_u64()) }
+        for k in 0u64..std.num.min(f.u16(feature+2), MAX_LOOKUPS).to_u64() { out.push(f.u16(feature+4+k*2).to_u64()) }
+        break
     }
     move out
 }

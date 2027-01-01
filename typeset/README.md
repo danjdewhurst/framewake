@@ -26,6 +26,9 @@ fn greeting(latin: [u8], arabic: [u8], view: draw.View, mut pixels: [u32]) -> bo
 }
 ```
 
+Use fonts that you ship with your game. A damaged file gives wrong shapes
+within fixed memory limits, but it can be slow to lay out.
+
 Keep `Fonts` and the `Paragraph` between frames. Lay out again only when the
 text or its style changes. A repeated paint then allocates nothing.
 `Paragraph.caret` and `Paragraph.offset_at` place a caret and turn a click
@@ -61,6 +64,7 @@ placeholders. Put the source language first in `Catalogue.new`.
 - `count` picks the plural form for a whole number. There are no rules for
   fractions or ordinals.
 - `gaps` lists every missing, extra or mismatched message. Call it in a test.
+  A plural form must use `{n}` unless it stands for a single number.
   A missing message falls back to the source language, then to its key.
 - `characters` lists everything that the messages show. Check it against your
   fonts before a release.

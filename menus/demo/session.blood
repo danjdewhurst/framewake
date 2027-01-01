@@ -36,7 +36,10 @@ pub fn Session.locale(s: Session) -> str { s.words.languages()[s.language].local
 
 /// The view in device pixels. `density` is device pixels for 100 layout pixels.
 pub fn Session.resize(mut s: Session, width: i32, height: i32, density: u32) -> bool {
-    if width < 160 || height < 160 || width > 8192 || height > 8192 || density < 100 || density > 400 { return false }
+    // The same limits hold during play, so that a menu always has room to open.
+    if density < 100 || density > 400 || width > 8192 || height > 8192 { return false }
+    let least = (160*density.to_i32()+50)/100
+    if width < least || height < least { return false }
     let (w, h, d) = (s.width, s.height, s.density)
     s.width = width
     s.height = height
@@ -84,6 +87,11 @@ pub fn Session.release(mut s: Session) {
 /// Advance the game once. A menu stops the game, so this then does nothing.
 pub fn Session.tick(mut s: Session, input: mote.Input) -> bool {
     if s.page != .Play { return false }
+    if s.over() {
+        // Nothing moves any more. Say so as soon as the player tries.
+        if input != (mote.Input {}) { s.from = .Play; s.open(.Again) }
+        return false
+    }
     let state = s.tape.current()
     let before = state.lit
     if !state.step(input) || !s.tape.record(input, state) { return false }
@@ -93,6 +101,10 @@ pub fn Session.tick(mut s: Session, input: mote.Input) -> bool {
     true
 }
 
+// A recording ends with the last lamp or when it is full.
+priv fn Session.over(s: Session) -> bool { s.tape.current().won() || s.full() }
+fn Session.full(s: Session) -> bool { s.tape.end() == motetape.LIMIT }
+
 priv fn count(lit: u64) -> u32 {
     let n = 0u32
     for i in 0u64..mote.LAMPS { if lit & (1u64 << i) != 0 { n += 1 } }
@@ -101,7 +113,8 @@ priv fn count(lit: u64) -> u32 {
 
 /// Pass real time on. Returns whether the picture changed.
 pub fn Session.advance(mut s: Session, ms: u32) -> bool {
-    if s.page != .Play { s.clock = framewake.Clock {}; return s.menu.advance(ms) }
+    // The clock keeps its part of a tick while a menu is open.
+    if s.page != .Play { return s.menu.advance(ms) }
     let due = s.clock.advance(std.num.min(ms, 1000).to_u64()*1000000, 8)
     for _ in 0u64..due { if !s.tick(s.steer()) { break } }
     due != 0
@@ -144,6 +157,7 @@ pub fn Session.input(mut s: Session, input: menus.Input) -> bool {
         }
         return true
     }
+    let (settings, language) = (s.settings.clone(), s.language)
     let event = s.menu.input(input)
     match event {
         .Ignored => return false
@@ -157,8 +171,11 @@ pub fn Session.input(mut s: Session, input: menus.Input) -> bool {
         }
         .Edit { id, text } => if id == NAME { s.settings.name = text.clone() }
     }
-    let _ = s.refresh()
-    true
+    if s.refresh() { return true }
+    // The menu still shows the old settings. Keep them.
+    s.settings = move settings
+    s.language = language
+    false
 }
 
 priv fn Session.back(mut s: Session) {
@@ -179,7 +196,7 @@ priv fn Session.press(mut s: Session, id: u32) {
         AGAIN => { s.from = s.page; s.open(.Again) }
         BACK => s.back()
         MORE => s.open(.Story)
-        YES => { s.tape.reset(); s.open(.Play) }
+        YES => { s.tape.reset(); s.clock = framewake.Clock {}; s.open(.Play) }
         _ => if id >= ITEMS && id < ITEMS+items().len.to_u32() { s.held_up = id }
     }
 }

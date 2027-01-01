@@ -62,6 +62,22 @@ test "a paragraph wraps long words and text, counts missing characters and never
     }
 }
 
+test "a soft hyphen shows only where a line breaks at it and never leaves the line" {
+    provide { std.sys.Host } {
+        let set = fonts(every())?
+        let wide = [if set.layout(text, typeset.Style {}) is .Some(p) { p.lines[0].width } else { 0 }
+                    for text in ["lamp\u{ad}שלום", "lampשלום", "lamp\u{ad}", "lamp", "lamp-"]]
+        assert wide[3] > 0 && wide[0] == wide[1] && wide[2] == wide[3]
+        let whole = wide[4]
+        let .Some(p) = set.layout("lamp\u{ad}light", typeset.Style { width: whole.to_u32() }) else { assert false; return }
+        assert p.lines.len() == 2 && p.lines[0].width == whole
+        for width in 8u32..120 {
+            let .Some(p) = set.layout("a wonder\u{ad}ful lamp\u{ad}light", typeset.Style { width }) else { assert false; return }
+            for line in p.lines { assert line.width <= width.to_i32() || line.end-line.start <= 2 }
+        }
+    }
+}
+
 test "fallback keeps each run in one font and the first font's box marks a gap" {
     provide { std.sys.Host } {
         let alone = fonts(["latin"])?
@@ -123,6 +139,76 @@ test "cut and damaged fonts are refused or drawn without a trap" {
                 assert set.paint(view, mut pixels, framewake.Vec2 { x: 0, y: 0 }, p, 0xffffffff)
             }
             assert opened > 20
+        }
+    }
+}
+
+priv fn table(bytes: [u8], tag: [u8]) -> u64 {
+    for i in 0u64..std.bytes.load_u16_be(bytes, 4).to_u64() {
+        if bytes[12+i*16..16+i*16] == tag { return std.bytes.load_u32_be(bytes, 20+i*16).to_u64() }
+    }
+    0
+}
+
+priv fn put(mut bytes: Vec<u8>, at: u64, n: u32) { bytes[at] = (n >> 8).to_u8(); bytes[at+1] = (n & 255).to_u8() }
+
+@timeout(ms: 60000)
+test "a font with endless lists, empty contours, nested parts or huge advances stays small" {
+    provide { std.sys.Host } {
+        let whole = std.sys.Fs.read("typeset/fonts/latin.ttf")?
+        let view = draw.View { width: 200, height: 40 }
+        for kind in 0u32..4 {
+            let bytes = whole.clone()
+            if kind == 0 {
+                // Every feature of every script claims 65,535 lookups.
+                for name in [b"GSUB", b"GPOS"] {
+                    let features = table(whole, name)+std.bytes.load_u16_be(whole, table(whole, name)+6).to_u64()
+                    for i in 0u64..std.bytes.load_u16_be(whole, features).to_u64() {
+                        let at = features+std.bytes.load_u16_be(whole, features+6+i*6).to_u64()
+                        put(mut bytes, at+2, 65535)
+                    }
+                }
+            } else if kind == 3 {
+                let (from, to) = (table(whole, b"hmtx"), table(whole, b"hmtx")+4*std.bytes.load_u16_be(whole, table(whole, b"hhea")+34).to_u64())
+                for i in 0u64..(to-from)/4 { put(mut bytes, from+i*4, 65535) }
+                put(mut bytes, table(whole, b"head")+18, 16)
+                put(mut bytes, table(whole, b"hhea")+4, 20)
+                put(mut bytes, table(whole, b"hhea")+6, 0)
+            } else {
+                // Glyphs 0, 2, 4 and so on each start 1,000 bytes after the
+                // last. Each holds 64 copies of the next one. The chain ends in
+                // nothing, or in 4,000 contours that share one point.
+                let (glyf, loca) = (table(whole, b"glyf"), table(whole, b"loca"))
+                let depth = if kind == 1 { 2u64 } else { 5 }
+                for g in 0u64..200 {
+                    // Letters have higher numbers. They all start the chain.
+                    let level = if g/2 <= depth { g/2 } else { 0 }
+                    put(mut bytes, loca+g*2, if g%2 == 0 { level.to_u32()*500 } else { 20000 })
+                }
+                for level in 0u64..depth {
+                    let at = glyf+level*1000
+                    put(mut bytes, at, 65535)
+                    for i in 0u64..64 {
+                        put(mut bytes, at+10+i*6, if i == 63 { 2 } else { 0x22 })
+                        put(mut bytes, at+12+i*6, (level.to_u32()+1)*2)
+                        put(mut bytes, at+14+i*6, 0)
+                    }
+                }
+                let end = glyf+depth*1000
+                for i in 0u64..8100 { bytes[end+i] = 0 }
+                if kind == 1 { put(mut bytes, end, 4000) }
+            }
+            let .Some(font) = typeset.Font.open(bytes) else { assert false; return }
+            let .Some(set) = typeset.Fonts.new([move font]) else { assert false; return }
+            let size = if kind == 3 { 128u32 } else { 24 }
+            let text = if kind == 3 { std.text.repeat("W", typeset.MAX_TEXT) } else { "Wave office" }
+            let .Some(p) = set.layout(text, typeset.Style { size }) else { assert false; return }
+            // No letter takes more than eight times the text size.
+            if kind == 3 { assert p.lines[0].width == 8*128*16384 }
+            let pixels = Vec.filled(8000, 0u32)
+            let (start, heap) = (std.perf.now_ns(), std.perf.heap_bytes())
+            assert set.paint(view, mut pixels, framewake.Vec2 { x: 0, y: 0 }, p, 0xffffffff)
+            assert std.perf.now_ns()-start < 2000000000 && std.perf.heap_bytes()-heap < 4000000
         }
     }
 }

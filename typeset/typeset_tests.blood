@@ -53,6 +53,8 @@ test "lines break after spaces and hyphens and between kana but not before closi
 test "plural forms follow each language" {
     let cases: [(str, u64, Plural)] = [
         ("en", 1, .One), ("en", 0, .Other), ("fr", 0, .One), ("pt-BR", 0, .One), ("pt-PT", 0, .Other)
+        ("pt-AO", 0, .Other), ("pt", 0, .One), ("vi", 0, .One), ("gl", 1000000, .Many), ("lv", 0, .Zero), ("lt", 21, .One)
+        ("ro", 0, .Few), ("sl", 103, .Few), ("cs", 3, .Few), ("ga", 7, .Many), ("cy", 6, .Many), ("is", 21, .One), ("sr", 2, .Few)
         ("pl", 1, .One), ("pl", 22, .Few), ("pl", 12, .Many), ("pl", 21, .Many), ("ru", 21, .One)
         ("ar", 0, .Zero), ("ar", 2, .Two), ("ar", 103, .Few), ("ar", 11, .Many), ("ar", 100, .Other)
         ("he", 2, .Two), ("ja", 1, .Other), ("es", 1000000, .Many)
@@ -77,6 +79,13 @@ test "messages fall back to the source, isolate values and report every gap" {
     assert c.count(1, "lamp", 3) == "\u{2068}3\u{2069} lampy" && c.count(0, "lamp", 1) == "\u{2068}1\u{2069} lamp"
     let gaps = [(g.key.clone(), g.kind) for g in c.gaps()]
     assert gaps == [("bye", GapKind.Missing), ("hi", .Placeholders), ("lamp", .Forms), ("old", .Unknown)]
+    // "one" means only 1 in Polish, so its text may leave the number out.
+    for (one, few, found) in [("Lampa", "{n} lampy", false), ("{n} lampa", "{nn} lampy", true), ("{n} lampa", "Lampy", true), ("{nn} lampa", "{n} lampy", true)] {
+        let .Some(source) = messages("en", "", r#""lamp":{"one":"{n} lamp","other":"{n} lamps"}"#) else { assert false; return }
+        let .Some(other) = messages("pl", "", "\"lamp\":{\"one\":\"$one\",\"few\":\"$few\",\"many\":\"{n} lamp\",\"other\":\"{n} lampy\"}") else { assert false; return }
+        let .Some(both) = Catalogue.new([move source, move other]) else { assert false; return }
+        assert [g.kind for g in both.gaps()] == (if found { [GapKind.Placeholders].to_vec() } else { [] })
+    }
     assert c.choose(["xx", "pl-PL"]) == 1 && c.choose(["ja"]) == 0 && c.choose([]) == 0
     assert c.characters().contains("ś") && !c.characters().contains("z ")
 }

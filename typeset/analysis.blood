@@ -33,7 +33,7 @@ pub fn Font.shape_run(f: Font, text: str, right: bool) -> Vec<ShapedGlyph> {
     for (at, _) in text.char_indices() { offsets.push(at) }
     let s: Script = .Common
     for c in chars { let own = script(c); if own != .Common { s = own; break } }
-    let run = f.shape(chars, joins(chars), 0, chars.len(), s, right)
+    let run = f.shape(chars, joins(chars), 0, chars.len(), s, right, .None)
     let out: Vec<ShapedGlyph> = []
     for k in 0u64..run.glyphs.len() {
         let g = run.glyphs[if right { run.glyphs.len()-1-k } else { k }]

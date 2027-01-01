@@ -46,8 +46,9 @@ pub fn plural(locale: str, n: u64) -> Option<Plural> {
     let million = n != 0 && n%1000000 == 0
     let slavic: Plural = if ten == 1 && hundred != 11 { .One }
         else if ten >= 2 && ten <= 4 && !(hundred >= 12 && hundred <= 14) { .Few } else { .Many }
-    // European Portuguese counts zero as a plural. Brazilian does not.
-    let kind: Family = if locale == "pt-PT" { .Romance } else { family(language(locale))? }
+    // Brazil counts zero as one. Portuguese elsewhere counts it as a plural.
+    let abroad = locale.starts_with("pt-") && locale != "pt-BR"
+    let kind: Family = if abroad { .Romance } else { family(language(locale))? }
     .Some(match kind {
         .Same => .Other
         .One => if n == 1 { .One } else { .Other }

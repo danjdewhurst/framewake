@@ -61,9 +61,15 @@ function start(api) {
 
     let width = 0, height = 0, pixels = 0, room = 0, density = 1, dirty = true
     function resize() {
-        density = Math.min(4, Math.max(1, devicePixelRatio || 1))
-        const w = Math.round(stage.clientWidth * density), h = Math.round(stage.clientHeight * density)
-        if (w === width && h === height || !api.lamp_resize(id, w, h, Math.round(density * 100))) return
+        const wide = stage.clientWidth, tall = stage.clientHeight
+        if (!wide || !tall) return
+        // The menu needs 160 layout pixels each way. A tiny stage gets a finer
+        // picture, and then smaller parts.
+        const finer = Math.max(Math.min(4, Math.max(1, devicePixelRatio || 1)), 160 / wide, 160 / tall)
+        const w = Math.round(wide * finer), h = Math.round(tall * finer)
+        const scale = Math.floor(Math.min(4, finer, w / 160, h / 160) * 100)
+        if (w === width && h === height || !api.lamp_resize(id, w, h, scale)) return
+        density = finer
         width = w
         height = h
         canvas.width = w
@@ -77,7 +83,8 @@ function start(api) {
         sync()
     }
 
-    let state = null, shown = "", writing = false
+    let state = null, shown = "", writing = false, composing = null
+    const caretOf = node => encoder.encode(node.value.slice(0, node.selectionStart)).length
     const nodes = new Map()
     const tags = {Heading: "h2", Label: "p", List: "div", Slider: "input", Choice: "input", Field: "input"}
     function create(item) {
@@ -97,14 +104,25 @@ function start(api) {
         else {
             // The browser owns composition and the phone's keyboard.
             const write = () => send({Write: {id: item.id, text: node.value,
-                caret: encoder.encode(node.value.slice(0, node.selectionStart)).length}})
+                caret: caretOf(node)}})
             node.oninput = event => { if (!event.isComposing) write() }
-            node.addEventListener("compositionend", write)
-            node.onkeyup = event => { if (/^(Arrow|Home|End)/.test(event.key)) write() }
+            node.addEventListener("compositionstart", () => { composing = node })
+            node.addEventListener("compositionend", () => { composing = null; write() })
         }
         return node
     }
     const set = (node, name, value) => { if (node.getAttribute(name) !== String(value)) node.setAttribute(name, value) }
+    // Follow the menu's caret. A selection that starts there stays.
+    function place(node, caret) {
+        if (caretOf(node) === caret) return
+        const at = decoder.decode(encoder.encode(node.value).slice(0, caret)).length
+        node.setSelectionRange(at, at)
+    }
+    document.addEventListener("selectionchange", () => {
+        const node = document.activeElement
+        if (state?.playing || node?.dataset?.kind !== "Field" || node === composing || caretOf(node) === state.menu.caret) return
+        send({Write: {id: Number(node.dataset.id), text: node.value, caret: caretOf(node)}})
+    })
     // Copy the accessible tree into real elements. Keep each element while its
     // control exists, so that focus and composition survive.
     function reflect() {
@@ -116,9 +134,17 @@ function start(api) {
         canvas.setAttribute("aria-label", state.title)
         menuButton.textContent = state.open
         document.title = state.title + " · Framewake"
-        if (playing) { mirror.replaceChildren(); nodes.clear(); shown = ""; return }
+        if (playing) { mirror.replaceChildren(); nodes.clear(); composing = null; shown = ""; return }
         const fresh = shown !== String(menu.screen)
-        if (fresh) { mirror.replaceChildren(); nodes.clear(); shown = String(menu.screen) }
+        if (fresh) {
+            mirror.replaceChildren()
+            nodes.clear()
+            composing = null
+            shown = String(menu.screen)
+            // A direction held for the game must not walk through a new menu.
+            for (const code of pressed) stale.add(code)
+            for (const code of held.keys()) held.set(code, Infinity)
+        }
         set(mirror, "role", "dialog")
         set(mirror, "aria-label", menu.title)
         const keep = new Set(), groups = new Map(), places = new Map()
@@ -151,10 +177,10 @@ function start(api) {
                 if (node.value !== String(item.now)) node.value = item.now
                 set(node, "aria-valuetext", item.value)
             }
-            if (item.kind === "Field" && node.value !== item.value) {
-                node.value = item.value
-                const caret = decoder.decode(encoder.encode(item.value).slice(0, menu.caret)).length
-                if (document.activeElement === node) node.setSelectionRange(caret, caret)
+            // An unfinished composition belongs to the browser.
+            if (item.kind === "Field" && node !== composing) {
+                if (node.value !== item.value) node.value = item.value
+                if (document.activeElement === node) place(node, menu.caret)
             }
         })
         for (const [key, node] of nodes) if (!keep.has(key)) { node.remove(); nodes.delete(key) }
@@ -174,7 +200,7 @@ function start(api) {
             writing = true
             target.focus({preventScroll: true})
             writing = false
-            if (target.type === "text") target.setSelectionRange(target.value.length, target.value.length)
+            if (target.type === "text") place(target, state.menu.caret)
         }
     }
     function send(input) {
@@ -192,6 +218,10 @@ function start(api) {
     const sides = {ArrowLeft: 0, ArrowRight: 1, ArrowUp: 2, ArrowDown: 3, KeyA: 0, KeyD: 1, KeyW: 2, KeyS: 3}
     const keys = {ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right", Enter: "Accept", NumpadEnter: "Accept",
         Space: "Accept", Escape: "Back", Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown"}
+    // Keys that are down, and those that were down when a menu opened.
+    const pressed = new Set(), stale = new Set()
+    window.addEventListener("keydown", event => { if (!event.repeat) { pressed.add(event.code); stale.delete(event.code) } }, true)
+    window.addEventListener("keyup", event => { pressed.delete(event.code); stale.delete(event.code) }, true)
     function pause() {
         api.lamp_pause(id)
         sync()
@@ -214,7 +244,7 @@ function start(api) {
         if (field && /^(ArrowLeft|ArrowRight|Home|End|Space)$/.test(event.code)) return
         event.preventDefault()
         // A held Enter must not press a button that appears under it.
-        if (event.repeat && (key === "Accept" || key === "Back")) return
+        if (event.repeat && (key === "Accept" || key === "Back" || stale.has(event.code))) return
         send({Key: {key}})
     })
     window.addEventListener("keyup", event => {
@@ -224,7 +254,7 @@ function start(api) {
     })
 
     let pointer = null
-    function place(event) {
+    function spot(event) {
         const r = canvas.getBoundingClientRect()
         return {x: Math.floor((event.clientX - r.left) * width / r.width), y: Math.floor((event.clientY - r.top) * height / r.height)}
     }
@@ -234,15 +264,15 @@ function start(api) {
         event.preventDefault()
         pointer = event.pointerId
         canvas.setPointerCapture(pointer)
-        send({Down: {...place(event), touch: event.pointerType !== "mouse"}})
+        send({Down: {...spot(event), touch: event.pointerType !== "mouse"}})
     })
     canvas.addEventListener("pointermove", event => {
-        if (event.pointerId === pointer) send({Move: place(event)})
+        if (event.pointerId === pointer) send({Move: spot(event)})
     })
     canvas.addEventListener("pointerup", event => {
         if (event.pointerId !== pointer) return
         pointer = null
-        send({Up: place(event)})
+        send({Up: spot(event)})
     })
     for (const name of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(name, event => {
         if (event.pointerId !== pointer) return
@@ -254,12 +284,13 @@ function start(api) {
         if (state.playing) return
         event.preventDefault()
         const unit = event.deltaMode === 1 ? 24 : event.deltaMode === 2 ? stage.clientHeight : 1
-        send({Wheel: {...place(event), by: Math.round(event.deltaY * unit * density)}})
+        send({Wheel: {...spot(event), by: Math.round(event.deltaY * unit * density)}})
     }, {passive: false})
 
     function rest() {
         api.lamp_release(id)
         held.clear()
+        pressed.clear()
         previous = null
     }
     window.addEventListener("blur", rest)
@@ -313,7 +344,7 @@ function start(api) {
                 // Play alone leaves the page and its focus as they are.
                 if (!state.playing || !api.lamp_playing(id)) sync()
             }
-            if (dirty) {
+            if (dirty && width) {
                 if (!api.lamp_paint(id, pixels, width * height)) throw Error("Cannot paint")
                 context.putImageData(new ImageData(new Uint8ClampedArray(api.memory.buffer, pixels, width * height * 4), width, height), 0, 0)
                 dirty = false

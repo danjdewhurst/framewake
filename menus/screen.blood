@@ -161,10 +161,11 @@ fn clean(text: str, limit: i32) -> str {
     }
     let at = 0u64
     for _ in 0i32..limit {
-        if at >= out.len() { return move out }
-        at = std.text.next_grapheme(out, at)
+        if at >= out.len() { break }
+        // Many marks can share one letter. Keep a name short in bytes too.
+        let next = std.text.next_grapheme(out, at)
+        if next > 512 { break }
+        at = next
     }
-    // Many marks can share one letter. Keep a name short in bytes too.
-    while at > 512 { at = std.text.prev_grapheme(out, at) }
     out[..at].clone()
 }

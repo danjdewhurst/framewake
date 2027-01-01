@@ -31,14 +31,18 @@ pub fn main() fails { Problem, std.sys.IoError, std.Malformed } {
         }
         if n >= 6 && args[0] == "image" {
             // image SIZE WIDTH TEXT OUT FONT...
+            if args[5..].len() > typeset.MAX_FONTS { fail Problem { message: "Choose 1 to 8 fonts" } }
             let fonts: Vec<typeset.Font> = []
             for path in args[5..] { fonts.push(open(path)?) }
             let size = (std.num.parse_u64(args[1]) ?? 0).to_u32()
             let width = (std.num.parse_u64(args[2]) ?? 0).to_u32()
             let set = typeset.Fonts.new(move fonts) ?? fail Problem { message: "Choose 1 to 8 fonts" }
-            let p = set.layout(std.sys.Fs.read_text(args[3])?, typeset.Style { size, width }) ??
+            let text = std.text.from_utf8_slice(std.sys.Fs.read_regular_bounded(args[3], typeset.MAX_TEXT)?) ??
+                fail Problem { message: "The text is not UTF-8" }
+            let p = set.layout(text, typeset.Style { size, width }) ??
                 fail Problem { message: "Use 6 to 128 pixels and up to 16 KiB of text" }
             let view = draw.View { width: p.width+32, height: p.height+32 }
+            if view.width.to_u64()*view.height.to_u64() > 16777216 { fail Problem { message: "The image is over 16,777,216 pixels" } }
             let pixels = Vec.filled(view.width.to_u64()*view.height.to_u64(), draw.rgba(20, 22, 31, 255))
             let _ = set.paint(view, mut pixels, framewake.Vec2 { x: 16, y: 16 }, p, draw.rgba(236, 238, 245, 255))
             let png = draw.encode_png(view.width, view.height, pixels) ?? fail Problem { message: "Cannot encode the image" }

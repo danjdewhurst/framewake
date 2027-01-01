@@ -12,6 +12,7 @@
     "again": "Start again",
     "again_ask": "Start again?",
     "again_note": "The lamps go out and this run ends.",
+    "full": "This run has reached its limit of ten minutes.",
     "back": "Back",
     "language": "Language",
     "text_size": "Text size",

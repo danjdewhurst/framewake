@@ -34,15 +34,15 @@ priv fn tag(s: Script) -> [u8] {
 }
 
 /// Shape characters `from..to`, which share a font, a script and a direction.
-/// Glyphs stay in reading order and in font units.
-fn Font.shape(f: Font, chars: [u32], forms: [Form], from: u64, to: u64, s: Script, right: bool) -> Run {
+/// Glyphs stay in reading order and in font units. `ending` replaces
+/// a soft hyphen at `to`, where a line breaks. Others stay hidden.
+fn Font.shape(f: Font, chars: [u32], forms: [Form], from: u64, to: u64, s: Script, right: bool, ending: Option<u32>) -> Run {
     let run = Run { glyphs: Vec.with_capacity(to-from) }
     let last: Option<u32> = .None
     for i in from..to {
         let c = chars[i]
         if hidden(c) && c != 0x200c && c != 0xad { continue }
-        // Show a soft hyphen only where a line ends with it.
-        if c == 0xad { if i+1 != to || i+1 == chars.len() { continue }; c = 0x2d }
+        if c == 0xad { if i+1 != to || ending is .None { continue }; c = ending ?? c }
         if right { c = pair(MIRRORS, c) ?? c }
         // Prefer the font's own accented letter to a stacked mark.
         if last is .Some(base) && run.glyphs.len() > 0 && compose(base, c) is .Some(whole) && f.glyph(whole) != 0 {
@@ -75,7 +75,10 @@ fn Font.shape(f: Font, chars: [u32], forms: [Form], from: u64, to: u64, s: Scrip
     for g in mut run.glyphs { g.advance = if g.id == NO_GLYPH { 0 } else { f.advance(g.id) } }
     let lookups = f.gather(f.gpos, script, [b"kern", b"mark", b"mkmk"])
     for index in lookups { f.position(mut run, index) }
+    let most = f.furthest()
+    for g in mut run.glyphs { g.advance = std.num.clamp(g.advance, -most, most) }
     settle(mut run, right)
+    for g in mut run.glyphs { g.x = std.num.clamp(g.x, -most, most); g.y = std.num.clamp(g.y, -most, most) }
     move run
 }
 

@@ -95,8 +95,27 @@ def keyboard(browser, shots):
     # A composed character reaches the game once, when it is finished.
     client = page.context.new_cdp_session(page)
     client.send("Input.imeSetComposition", dict(text="に", selectionStart=1, selectionEnd=1))
+    # A new layout in the middle of it leaves the browser's text alone.
+    page.set_viewport_size(dict(width=900, height=600))
+    game.pixels()
+    expect(role("textbox", "Your name")).to_have_value("J Anに")
+    page.set_viewport_size(dict(width=960, height=600))
+    game.pixels()
     client.send("Input.insertText", dict(text="日"))
-    expect(role("textbox", "Your name")).to_have_value("J An日")
+    name = role("textbox", "Your name")
+    expect(name).to_have_value("J An日")
+    # A click puts the browser's caret where the picture shows it.
+    caret = "node => [node.selectionStart, node.selectionEnd]"
+    game.click(name, .075, .7)
+    assert 0 <= name.evaluate(caret)[0] < 3, name.evaluate(caret)
+    page.keyboard.press("Home")
+    page.keyboard.type("x")
+    expect(name).to_have_value("xJ An日")
+    page.keyboard.press("Backspace")
+    page.keyboard.press("Control+a")
+    game.pixels()
+    assert name.evaluate(caret) == [0, 5]
+    page.keyboard.press("End")
     size = role("slider", "Text size")
     size.focus()
     page.keyboard.press("ArrowRight")
@@ -136,9 +155,13 @@ def play(browser, shots):
     page.keyboard.down("ArrowUp")
     dialog = role("dialog", "Oona, Laternenwärterin")
     expect(dialog).to_be_visible()
+    game.focused("Danke")
+    # The held arrows still repeat. They must not reach the second answer.
+    for _ in range(3):
+        page.keyboard.down("ArrowRight")
+    game.focused("Danke")
     page.keyboard.up("ArrowRight")
     page.keyboard.up("ArrowUp")
-    game.focused("Danke")
     text = page.locator("#" + dialog.get_attribute("aria-describedby"))
     expect(text).to_contain_text("Das ist die erste Laterne")
     game.shot("dialogue")
@@ -223,7 +246,13 @@ def finger(browser, shots, width, height):
     game.shot(f"settings-{width}")
     # A tap on a field gives it the real focus, which opens a phone's keyboard.
     field = role("textbox", "名前")
-    field.focus()
+    for _ in range(8):
+        box = field.bounding_box()
+        if box["y"] + box["height"] < height - 70:
+            break
+        drag(width / 2, height / 2, -height / 4)
+    game.click(field, .5, .7)
+    assert field.evaluate("node => node === document.activeElement")
     box = field.bounding_box()
     assert box["height"] > 44 and box["x"] >= 0 and box["x"] + box["width"] <= width
     page.keyboard.press("Escape")
@@ -241,6 +270,18 @@ def finger(browser, shots, width, height):
     game.close()
 
 
+def tiny(browser):
+    """A stage below the menu's smallest layout still opens one."""
+    game = Game(browser, 150, 400, locale="en-GB")
+    game.page.keyboard.press("Escape")
+    expect(game.role("dialog", "Paused")).to_be_visible()
+    game.page.set_viewport_size(dict(width=120, height=300))
+    game.pixels()
+    game.page.keyboard.press("ArrowDown")
+    game.focused("Satchel")
+    game.close()
+
+
 if __name__ == "__main__":
     folder = Path(sys.argv[1]) if len(sys.argv) > 1 else None
     if folder:
@@ -250,6 +291,7 @@ if __name__ == "__main__":
         keyboard(chrome, folder)
         play(chrome, folder)
         controller(chrome)
+        tiny(chrome)
         for w, h in ((390, 844), (320, 568), (568, 320)):
             finger(chrome, folder, w, h)
         chrome.close()

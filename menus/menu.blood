@@ -167,21 +167,26 @@ priv fn Menu.scroll(mut m: Menu, home: u64, to: i32) {
     if m.look.still { m.plan.regions[home].shown = to }
 }
 
-/// Move the presentation on by some milliseconds. Returns whether another
-/// frame would differ. Simulation ticks never depend on this.
+// The panel rises by a few pixels as it opens.
+fn Menu.lift(m: Menu) -> i32 { m.look.px(20)*m.opening*m.opening/(OPENING*OPENING) }
+
+/// Move the presentation on by some milliseconds. Returns whether the picture
+/// changed. Simulation ticks never depend on this.
 pub fn Menu.advance(mut m: Menu, ms: u32) -> bool {
     let step = std.num.min(ms, 100).to_i32()
-    let more = false
-    m.opening = if m.look.still { 0 } else { std.num.max(m.opening-step, 0) }
+    let before = m.opening
+    // The panel waits under a finger, so that a tap ends where it began.
+    if m.look.still { m.opening = 0 } else if m.held is .None { m.opening = std.num.max(m.opening-step, 0) }
+    let changed = m.opening != before
     for r in mut m.plan.regions {
         let left = r.scroll-r.shown
         if left == 0 { continue }
         // Cover the distance in about a tenth of a second.
         let part = left*std.num.min(step, 60)/60
         r.shown = if part == 0 || left.abs() <= 2 { r.scroll } else { r.shown+part }
-        more = more || r.shown != r.scroll
+        changed = true
     }
-    more || m.opening != 0
+    changed
 }
 
 // Whether a node is at least partly inside every box around it.
@@ -237,11 +242,11 @@ pub fn Menu.input(mut m: Menu, input: Input) -> Event {
     match input {
         .Key { key, pad } => m.key(key, pad)
         .Text { text } => m.insert(text)
-        .Down { x, y, touch } => m.down(x, y, touch)
-        .Move { x, y } => m.move_pointer(x, y)
-        .Up { x, y } => m.up(x, y)
+        .Down { x, y, touch } => m.down(x, y-m.lift(), touch)
+        .Move { x, y } => m.move_pointer(x, y-m.lift())
+        .Up { x, y } => m.up(x, y-m.lift())
         .Cancel => { m.held = .None; .Shown }
-        .Wheel { x, y, by } => if m.drag(m.over(x, y), by, true) { .Shown } else { .Ignored }
+        .Wheel { x, y, by } => if m.drag(m.over(x, y-m.lift()), by, true) { .Shown } else { .Ignored }
         .Focus { id } => {
             let .Some(i) = m.screen.find(id) else { return .Ignored }
             if !m.screen.nodes[i].kind.control() { return .Ignored }
@@ -259,7 +264,7 @@ pub fn Menu.input(mut m: Menu, input: Input) -> Event {
             let kind = m.screen.nodes[i].kind
             if kind != .Slider && kind != .Choice { return .Ignored }
             m.move_to(id)
-            m.change(i, value)
+            m.change(i, value.to_i64())
         }
         .Write { id, text, caret } => {
             let .Some(i) = m.screen.find(id) else { return .Ignored }
@@ -273,11 +278,11 @@ pub fn Menu.input(mut m: Menu, input: Input) -> Event {
     }
 }
 
-priv fn Menu.change(mut m: Menu, i: u64, value: i32) -> Event {
+priv fn Menu.change(mut m: Menu, i: u64, value: i64) -> Event {
     let n = m.screen.nodes[i]
     // Count steps from the low end, so that every device reaches the same values.
-    let to = n.lo+(std.num.clamp(value, n.lo, n.hi)-n.lo+n.step/2)/n.step*n.step
-    if to > n.hi { to = n.hi }
+    let (lo, hi, step) = (n.lo.to_i64(), n.hi.to_i64(), n.step.to_i64())
+    let to = std.num.min(lo+(std.num.clamp(value, lo, hi)-lo+step/2)/step*step, hi).to_i32()
     if n.disabled || to == n.now { return .Shown }
     .Change { id: n.id, value: to }
 }
@@ -349,7 +354,7 @@ priv fn Menu.key(mut m: Menu, key: Key, pad: bool) -> Event {
         return if key == .Down || key == .PageDown { m.page(1) } else if key == .Up || key == .PageUp { m.page(-1) } else { .Ignored }
     }
     let n = m.screen.nodes[i]
-    let (kind, now, lo, hi, step) = (n.kind, n.now, n.lo, n.hi, n.step)
+    let (kind, now, lo, hi, step) = (n.kind, n.now.to_i64(), n.lo.to_i64(), n.hi.to_i64(), n.step.to_i64())
     let value = kind == .Slider || kind == .Choice
     match key {
         .Next => m.step(i, true)
@@ -383,7 +388,7 @@ priv fn Menu.key(mut m: Menu, key: Key, pad: bool) -> Event {
         }
         .PageUp | .PageDown => {
             let by = if key == .PageDown { 1 } else { -1 }
-            if kind == .Slider { return m.change(i, now-by*std.num.max((hi-lo)/5, step)) }
+            if kind == .Slider { return m.change(i, now-by.to_i64()*std.num.max((hi-lo)/5, step)) }
             m.page(by)
         }
         _ => .Ignored
@@ -495,7 +500,7 @@ priv fn Menu.slide(mut m: Menu, i: u64, x: i32) -> Event {
     let n = m.screen.nodes[i]
     let along = std.num.clamp(if m.look.right { left+width-x } else { x-left }, 0, width)
     let value = n.lo.to_i64()+(along.to_i64()*(n.hi.to_i64()-n.lo.to_i64())+width.to_i64()/2)/width.to_i64()
-    m.change(i, value.to_i32())
+    m.change(i, value)
 }
 
 priv fn Menu.move_pointer(mut m: Menu, x: i32, y: i32) -> Event {

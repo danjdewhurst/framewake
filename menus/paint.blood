@@ -60,8 +60,7 @@ pub fn Menu.paint(m: Menu, mut fonts: typeset.Fonts, mut pixels: [u32]) -> bool 
     if m.screen.id == 0 || pixels.len() != m.view.x.to_u64()*m.view.y.to_u64() { return false }
     let look = m.look
     let ink = look.palette()
-    // The panel rises by a few pixels as it opens.
-    let lift = look.px(20)*m.opening*m.opening/(OPENING*OPENING)
+    let lift = m.lift()
     let panel = shift(m.plan.regions[0].rect, lift)
     let line = look.px(2)
     let all = Brush { width: m.view.x, top: 0, bottom: m.view.y }
@@ -109,11 +108,11 @@ pub fn Menu.paint(m: Menu, mut fonts: typeset.Fonts, mut pixels: [u32]) -> bool 
                 b.round(mut pixels, draw.Rect { x, y: part.y+inset, width: side, height: side }, side/2, if on { ink.on_accent } else { ink.edge })
             }
             .Slider => {
-                let knob = look.px(20)
+                let knob = look.px(KNOB)
                 let track = draw.Rect { x: part.x, y: part.y+part.height/2-look.px(3), width: part.width, height: look.px(6) }
                 b.round(mut pixels, track, look.px(3), ink.edge)
-                let span = std.num.max(n.hi-n.lo, 1).to_i64()
-                let along = ((part.width-knob).to_i64()*(n.now-n.lo).to_i64()/span).to_i32()
+                let span = std.num.max(n.hi.to_i64()-n.lo.to_i64(), 1)
+                let along = ((part.width-knob).to_i64()*(n.now.to_i64()-n.lo.to_i64())/span).to_i32()
                 let x = if look.right { part.x+part.width-knob-along } else { part.x+along }
                 let done = if look.right { draw.Rect { x: x+knob/2, width: part.x+part.width-x-knob/2, ..track } } else { draw.Rect { width: along+knob/2, ..track } }
                 b.round(mut pixels, done, look.px(3), ink.accent)
@@ -148,7 +147,7 @@ pub fn Menu.paint(m: Menu, mut fonts: typeset.Fonts, mut pixels: [u32]) -> bool 
         let b = Brush { width: m.view.x, top: if i == 0 { 0 } else { std.num.clamp(w.top+lift, 0, m.view.y) }, bottom: if i == 0 { m.view.y } else { std.num.clamp(w.bottom+lift, 0, m.view.y) } }
         let room = r.rect.height-look.px(24)
         let size = std.num.max(room*r.rect.height/r.content, look.px(16))
-        let at = y+look.px(12)+(room-size)*r.shown/r.limit()
+        let at = y+look.px(12)+((room-size).to_i64()*r.shown.to_i64()/r.limit().to_i64()).to_i32()
         let side = if look.right { r.rect.x+look.px(4) } else { r.rect.x+r.rect.width-look.px(8) }
         b.round(mut pixels, draw.Rect { x: side, y: at, width: look.px(4), height: size }, look.px(2), ink.edge)
     }
