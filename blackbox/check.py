@@ -77,7 +77,8 @@ class Clean:
         args = [a if self.alone else a.replace("/home/", str(self.root / "home") + "/") for a in args]
         done = subprocess.run([*command, *args], cwd=cwd, env={"TMPDIR": "/tmp"} if self.alone else {}, capture_output=True, text=True, timeout=120)
         assert done.returncode == code, (name, args, done.returncode, done.stdout, done.stderr)
-        return done.stdout
+        # A refusal is on the standard error.
+        return done.stderr if code == 2 else done.stdout
 
 
 def has(text, *parts):
@@ -155,6 +156,20 @@ def mismatch(clean, tools):
     (clean.root / "home/hostile.json").write_text(json.dumps(hostile))
     told = clean.run("blackbox", "explain", "/home/hostile.json", "/home/chimes.symbols", "/home/same")
     assert "gdb" not in told and "#0 chimes.pitch" in told, told
+    # Neither way to start takes a report of another game or other saves, and a
+    # strange name does nothing to the terminal.
+    for field, value in [("schema", 2), ("game", "\x1b[2Jother")]:
+        (clean.root / "home/other.json").write_text(json.dumps({**json.loads(text), field: value}))
+        for way in ["replay", "debug"]:
+            no = clean.run("chimes", way, "/home/other.json", code=2)
+            has(no, "This is Chimes with version 1.")
+            assert "\x1b" not in no, no
+    # An export that nobody could read is not written.
+    wide = json.dumps({**json.loads(text), "release": "\u200b" * 45000}, ensure_ascii=False)
+    (clean.root / "home/wide.json").write_text(wide)
+    for way in [["show", "/home/wide.json"], ["export", "/home/wide.json", "/home/wide-out.json"]]:
+        has(clean.run("chimes", *way, code=2), "A report has at most 262144.")
+    assert not (clean.root / "home/wide-out.json").exists()
     # A report without some of its inputs plays well up to there, and that
     # proves nothing.
     partial = json.loads(text)
@@ -256,7 +271,7 @@ def interruption(chimes, where):
         recorder.wait(20)
     names = sorted(p.name for p in where.glob("report-*.json"))
     assert names == [f"report-{n:04}.json" for n in range(4, 12)], names
-    assert sorted(p.name for p in where.iterdir() if p.name not in names) == ["run.lock"]
+    assert sorted(p.name for p in where.iterdir() if p.name not in names) == ["reports.list", "run.lock"]
     assert all(p.stat().st_mode & 0o77 == 0 for p in [where, *where.iterdir()])
 
 
@@ -279,7 +294,7 @@ def strangers(chimes, where):
     (where / "report-0001.json").write_text("mine")
 
     def held():
-        return {str(p.relative_to(where)): "fifo" if p.is_fifo() else "" if p.is_dir() else p.read_text() for p in sorted(where.rglob("*")) if p.name != "run.lock" and not p.name.startswith("report-0")}
+        return {str(p.relative_to(where)): "fifo" if p.is_fifo() else "" if p.is_dir() else p.read_text() for p in sorted(where.rglob("*")) if p.name not in ("run.lock", "reports.list") and not p.name.startswith("report-0")}
 
     def run(*args, code):
         done = subprocess.run([chimes, *args], capture_output=True, text=True, timeout=60)
@@ -293,6 +308,25 @@ def strangers(chimes, where):
     assert held() == before, held()
     # Eight reports of ours are left, and the one that is not ours.
     assert (where / "report-0001.json").read_text() == "mine" and len(list(where.glob("report-*.json"))) == 9
+    # A good report of another game, and one of ours that somebody edited, are
+    # not ours to delete. A damaged list deletes nothing.
+    ours = sorted(where.glob("report-*.json"))[1:]
+    guest = json.loads(ours[0].read_text())
+    guest["game"] = "another"
+    ours[0].write_text(json.dumps(guest))
+    ours[1].unlink()
+    for _ in range(9):
+        run("play", where, code=1)
+    assert json.loads(ours[0].read_text())["game"] == "another" and not ours[1].exists() and not ours[2].exists()
+    assert len(list(where.glob("report-*.json"))) == 10
+    rows = (where / "reports.list").read_text()
+    (where / "reports.list").write_text(rows[:-5])
+    run("play", where, code=1)
+    assert len(list(where.glob("report-*.json"))) == 11 and (where / "reports.list").read_text() == rows[:-5]
+    (where / "reports.list").write_text(rows)
+    run("play", where, code=1)
+    left = len(list(where.glob("report-*.json")))
+    assert left == 11, left
     # A run with a file that no run writes is not cleared away.
     odd = where / "run-5-6"
     odd.mkdir()
@@ -300,7 +334,7 @@ def strangers(chimes, where):
         (odd / name).write_text(text)
     has(run("recover", where, code=2), "has photo, which no run wrote")
     [moved] = [p.parent for p in where.glob("old-*/photo")]
-    assert moved.joinpath("photo").read_text() == "mine" and not odd.exists() and len(list(where.glob("report-*.json"))) == 9
+    assert moved.joinpath("photo").read_text() == "mine" and not odd.exists() and len(list(where.glob("report-*.json"))) == left
     (moved / "photo").unlink()
     has(run("recover", where, code=0), "report-")
     # Both names of a run can be somebody's empty directory. Each stays.

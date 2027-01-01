@@ -66,6 +66,9 @@ Events:
 The same failure: bounds_check in chimes.pitch at blackbox/chimes/chimes.blood:15, in tick 123.
 ```
 
+A crash such as SIGSEGV names no line. Then the two stacks must be the same. If
+they cannot tell, the replay says so and not that it found the failure.
+
 The release build put `pitch` into `ring` and `ring` into `play`. The symbols
 say which code came from where, so each call still has its own line.
 
@@ -129,7 +132,8 @@ your workspace. [Chimes](chimes) is a whole example.
    saves, its buttons, up to 12 values and up to 32 events. Each event names the
    function that decides it.
 2. Handle the words `game JOURNAL` and `game JOURNAL REPORT` in `main`. Pass all
-   other words to `boxhost.command`. It has `play`, `recover`, `show`, `export`,
+   other words to `boxhost.command`. Read a report with `boxhost.tape`, which
+   refuses one of another game or with saves of another version. It has `play`, `recover`, `show`, `export`,
    `replay` and `inputs`.
 3. Put the recorder around each tick:
 
@@ -171,7 +175,8 @@ runs. Both ended in the same state. Only the save allocates, twice each.
 A report has at most 256 KiB. `play` keeps the last eight in its directory. The
 directory that it makes, its reports and its journal are open to their owner
 alone. Each run has a marked directory of its own in there. The recorder reads
-and deletes only files that it wrote itself.
+and deletes only files that it wrote itself. `reports.list` has the checksum of
+each report that it made, so one that you changed or put there stays.
 
 - **Nothing is sent.** No package here has access to a network. `export` writes
   a file, and you decide what happens to it.

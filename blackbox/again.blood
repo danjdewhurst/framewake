@@ -62,7 +62,8 @@ pub fn compare(old: Report, new: Report) -> Again {
     }
     let verdict: Verdict = .Other
     if first is .Some(tick) {
-        lines.push("Tick $tick is the first with another state. $matched ticks before it were the same.")
+        let unknown = tick-old.from-matched
+        lines.push(if unknown == 0 { "Tick $tick is the first with another state. $matched ticks before it were the same." } else { "Tick $tick is the first known to have another state. $matched ticks before it were the same, and nobody knows about $unknown more." })
         if new.failure is .Some(f) { lines.push(seen(f)) }
         return Again { verdict, matched, lines: move lines }
     }
@@ -82,10 +83,14 @@ pub fn compare(old: Report, new: Report) -> Again {
             lines.push("The report has ${told(a)}${within(old)}. Nobody can compare the two.")
             return Again { verdict: .Unknown, matched, lines: move lines }
         }
-        let line = build != .Some(true) || (a.file == b.file && a.line == b.line)
         // Between two ticks, the last whole one says when it was.
         let when = old.open == new.open && (old.open is .Some(_) || old.complete == new.complete)
-        if a.kind == b.kind && a.code == b.code && a.function == b.function && line && when {
+        let place: Option<bool> = if a.kind == b.kind && a.code == b.code && when { one_place(old, new, a, b) } else { .Some(false) }
+        if place is .None {
+            lines.push("The replay stopped with ${told(b)}${within(new)}, as the report says. Nothing tells if it was the same place in the program.")
+            return Again { verdict: .Unknown, matched, lines: move lines }
+        }
+        if place == .Some(true) {
             verdict = .Same
             lines.push("The same failure: ${told(b)}${within(new)}.")
         } else {
@@ -104,6 +109,29 @@ pub fn compare(old: Report, new: Report) -> Again {
         }
     } else { lines.push("The replay ended in another way: ${new.ending.kind} ${new.ending.number ?? 0}.") }
     Again { verdict, matched, lines: move lines }
+}
+
+// Whether two failures of one kind were in the same place, or nothing if
+// neither a line nor a stack can tell. Lines and addresses count only within
+// one build.
+priv fn one_place(old: Report, new: Report, a: Failure, b: Failure) -> Option<bool> {
+    let same = same_build(old, new) == .Some(true)
+    if a.function is .Some(f) && b.function is .Some(g) {
+        if f != g { return .Some(false) }
+        if !same { return .Some(true) }
+        if a.line is .Some(_) && b.line is .Some(_) { return .Some(a.file == b.file && a.line == b.line) }
+    }
+    if !same || old.stack.is_empty() || new.stack.is_empty() { return .None }
+    if old.stack[0].at is .Some(x) && new.stack[0].at is .Some(y) && x != y { return .Some(false) }
+    // The same innermost place can have another caller, and a place in a
+    // library has no address here. Only whole stacks are alike then.
+    if old.stack.len() != new.stack.len() { return .None }
+    let known = false
+    for i in 0u64..old.stack.len() {
+        if old.stack[i].at != new.stack[i].at { return .None }
+        if old.stack[i].at is .Some(_) { known = true }
+    }
+    if known { .Some(true) } else { .None }
 }
 
 priv fn within(r: Report) -> str { if r.open is .Some(t) { ", in tick $t" } else { "" } }

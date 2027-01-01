@@ -56,21 +56,27 @@ priv fn cost(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { boxhost.Prob
     std.sys.Stdio.write_out("$TICKS ticks, median of 5: ${nanoseconds(bare[2])} for each tick without the recorder and ${nanoseconds(kept[2])} with it.\n${allocations} allocations with it, for ${TICKS/blackbox.SPAN+1} saves. Both ended in the same state.\n")?
 }
 
-// What a report says that the game needs to begin where it began.
-priv fn open(path: str) -> (Chimes, Vec<u64>) needs { std.sys.Fs } fails { boxhost.Problem, std.sys.IoError } {
-    let tape = boxhost.read(path)?.tape() ?? fail boxhost.Problem { message: "The report has no inputs to replay." }
+// The state where a report began, its inputs, and the tick of the first one
+// that it lost.
+priv fn open(path: str) -> (Chimes, Vec<u64>, Option<u64>) needs { std.sys.Fs } fails { boxhost.Problem, std.sys.IoError } {
+    let tape = boxhost.tape(path, about())?
     let c = load(tape.save) ?? fail boxhost.Problem { message: "This program cannot read the save in the report." }
     if c.mote.tick != tape.tick { fail boxhost.Problem { message: "The save in the report belongs to another tick." } }
-    (c, tape.inputs.clone())
+    (c, tape.inputs.clone(), tape.lost)
 }
 
 priv fn run(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { boxhost.Problem, std.sys.IoError } {
     let what = if args.is_empty() { "" } else { args[0].clone() }
     match (what, args.len()) {
         ("game", 2) => { play(args[1], start(), flight(), true)?; 0 }
-        ("game", 3) => { let (c, inputs) = open(args[2])?; play(args[1], c, inputs, false)?; 0 }
+        ("game", 3) => { let (c, inputs, _) = open(args[2])?; play(args[1], c, inputs, false)?; 0 }
         // For a debugger: the same ticks in this process, without a recorder.
-        ("debug", 2) => { let (c, inputs) = open(args[1])?; for bits in inputs { let _ = c.tick(bits) }; 0 }
+        ("debug", 2) => { 
+            let (c, inputs, lost) = open(args[1])?
+            if lost is .Some(tick) { std.sys.Stdio.eprintln("The report lost the input of tick $tick, so this ends there.") }
+            for bits in inputs { let _ = c.tick(bits) }
+            0
+        }
         ("cost", 2) => { cost(args[1])?; 0 }
         _ => boxhost.command("chimes", args, about())?
     }

@@ -319,3 +319,36 @@ test "failures between two ticks are the same only after the same tick" {
     b.complete = .Some(5)
     assert compare(a, b).verdict == .Other
 }
+
+priv fn died(log: str) -> Report { Report.of(sample(), read(played(0, 8)), log, Ending { kind: "signal", number: .Some(11) }) }
+priv fn let_go(count: u64) -> Report { Report.of(sample(), read(played(0, count)), "blood failure: NotFound\n", Ending { kind: "exit", number: .Some(1) }) }
+
+test "a crash is the same only if its stack is" {
+    let text = "blood crash: SIGSEGV (signal 11) addr=0x0\nbacktrace:\n  #0 0x1234\n  #1 0x1300\n"
+    let old = died(text)
+    let .Some(f) = old.failure else { assert false; return }
+    assert f.confirmed && old.stack[0].at is .Some(_)
+    assert compare(old, died(text)).verdict == .Same
+    assert compare(old, died(text.replace("0x1234", "0x1235"))).verdict == .Other
+    // Another caller, no stack, only library code, and another build.
+    let bare = text.replace("0x1234", "0x7af177e2a600").replace("0x1300", "0x7af177e2a700")
+    for log in [text.replace("0x1300", "0x1301"), "blood crash: SIGSEGV (signal 11) addr=0x0\n"] {
+        let a = compare(old, died(log))
+        assert a.verdict == .Unknown && a.lines[a.lines.len()-1].contains("Nothing tells if it was the same place")
+    }
+    assert compare(died(bare), died(bare)).verdict == .Unknown
+    let other = died(text)
+    other.build = .Some("ffff")
+    assert compare(old, other).verdict == .Unknown
+    // An error that main let through names no place at all.
+    assert compare(let_go(8), let_go(8)).verdict == .Unknown && compare(let_go(8), let_go(7)).verdict == .Other
+}
+
+test "a difference after an unknown state is not called the first" {
+    let (old, new) = (failed(8, TRAP), failed(8, TRAP))
+    new.digests[4] = .Some(1)
+    assert compare(old, new).lines[0].contains("Tick 4 is the first with another state. 4 ticks before")
+    old.digests[3] = .None
+    let a = compare(old, new)
+    assert a.verdict == .Other && a.lines[0].contains("first known to have another state. 3 ticks before it were the same, and nobody knows about 1 more.")
+}

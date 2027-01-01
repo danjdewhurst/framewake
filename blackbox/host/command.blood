@@ -25,6 +25,28 @@ pub fn read(path: str) -> blackbox.Report needs { std.sys.Fs } fails { Problem, 
     blackbox.Report.decode(text) ?? fail refuse("$path is not a whole report of version ${blackbox.VERSION}.")
 }
 
+// A report's words can hold codes for a terminal, so an error takes them out.
+priv fn fits(r: blackbox.Report, about: blackbox.About) fails { Problem } {
+    if r.game != about.game || r.schema != about.schema { fail refuse("The report is from ${blackbox.visible(r.game)} with saves of version ${r.schema}. This is ${about.game} with version ${about.schema}.") }
+}
+
+/// What a game needs to begin where a report began. Refuses a report of
+/// another game or with saves of another version. Use this for every way to
+/// start from a report.
+pub fn tape(path: str, about: blackbox.About) -> blackbox.Tape needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let r = read(path)?
+    fits(r, about)?
+    r.tape() ?? fail refuse("The report has no inputs to replay.")
+}
+
+// The bytes of an export. A hidden character takes more room there, so a
+// report that could be read can make one that nobody could.
+priv fn encoded(r: blackbox.Report) -> str fails { Problem } {
+    let text = r.encode()
+    if text.len() > blackbox.MAX_REPORT { fail refuse("The export would have ${text.len()} bytes. A report has at most ${blackbox.MAX_REPORT}.") }
+    text
+}
+
 // Write a file that nobody has, for its owner alone.
 priv fn publish(path: str, text: str) needs { std.sys.Fs } fails { Problem } {
     let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600) catch {
@@ -69,7 +91,7 @@ pub fn command(name: str, args: [str], about: blackbox.About) -> u8 needs { std.
         ("play", 0) => {
             let p = play(path, about)?
             for old in p.before { say("An earlier run was cut off. Its report is $old.")? }
-            if !p.log.is_empty() { std.sys.Stdio.eprintln(p.log.trim_end()) }
+            if !p.log.is_empty() { for line in p.log.trim_end().split("\n") { std.sys.Stdio.eprintln(blackbox.visible(line)) } }
             let .Some(made) = p.path else { return 0 }
             for line in p.report.summary() { say(line)? }
             say("The report is $made. It stays on this computer. See it with: $name show $made")?
@@ -86,7 +108,7 @@ pub fn command(name: str, args: [str], about: blackbox.About) -> u8 needs { std.
         }
         ("show", _) => {
             let r = read(path)?.share(choices(rest, name)?)
-            let text = r.encode()
+            let text = encoded(r)?
             for line in r.summary() { say(line)? }
             say("An export would hold these ${text.len()} bytes and nothing else:")?
             say(text)?
@@ -94,13 +116,13 @@ pub fn command(name: str, args: [str], about: blackbox.About) -> u8 needs { std.
         }
         ("export", 0) => fail refuse(usage(name))
         ("export", _) => {
-            publish(rest[0], read(path)?.share(choices(rest[1..], name)?).encode())?
+            publish(rest[0], encoded(read(path)?.share(choices(rest[1..], name)?))?)?
             say("${rest[0]} is ready. Nothing was sent.")?
             0
         }
         ("replay", 0) => {
             let old = read(path)?
-            if old.game != about.game || old.schema != about.schema { fail refuse("The report is from ${old.game} with saves of version ${old.schema}. This is ${about.game} with version ${about.schema}.") }
+            fits(old, about)?
             if old.tape() is .None { fail refuse("The report has no inputs to replay.") }
             let a = replay(old, about)?
             for line in a.lines { say(line)? }
@@ -111,6 +133,7 @@ pub fn command(name: str, args: [str], about: blackbox.About) -> u8 needs { std.
             if t.tick != 0 { fail refuse("The report starts at tick ${t.tick}. Studio needs every input from tick 0.") }
             publish(rest[0], "{\"version\":1,\"inputs\":${std.json.encode(t.inputs)}}\n")?
             say("${rest[0]} has ${t.inputs.len()} inputs.")?
+            if t.lost is .Some(tick) { say("The report lost the input of tick $tick, so they end there.")? }
             0
         }
         _ => fail refuse(usage(name))
