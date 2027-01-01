@@ -258,19 +258,27 @@ export async function createProjects(wasm) {
 const clash = (a, b) => a.id === b.id || a.game.toLowerCase() === b.game.toLowerCase()
 
 // The inspector builds one control per field from its kind and its value.
+// Mirror Kind.check in inspection/schema.blood.
 function checkValue(kind, value) {
-    const [type, {0: now}] = Object.entries(value)[0]
-    const {min, max} = kind[type] ?? {}
-    const whole = (...items) => items.every(Number.isSafeInteger)
-    if (!(type === "Bool" ? kind === type && typeof now === "boolean" :
-        type === "Asset" ? whole(now.project, now.id, now.revision) && kind.Asset :
-        (type === "I32" || type === "U32") && whole(min, now, max) && min <= now && now <= max))
-        throw new Error("Unexpected value.")
+    const only = item => {
+        const entries = Object.entries(item)
+        if (entries.length !== 1) throw new Error("Unexpected value.")
+        return entries[0]
+    }
+    const whole = (low, high, ...items) => items.every(n => Number.isInteger(n) && n >= low && n <= high)
+    const [type, cell] = only(value), [slot, now] = only(cell)
+    const [name, rule] = typeof kind === "string" ? [kind] : only(kind)
+    const range = {I32: [-0x80000000, 0x7fffffff], U32: [0, 0xffffffff]}[type]
+    const ok = range ? rule && whole(...range, rule.min, rule.max) && whole(rule.min, rule.max, now) :
+        type === "Bool" ? !rule && typeof now === "boolean" :
+        type === "Asset" && rule && whole(1, Number.MAX_SAFE_INTEGER, rule.project, now.project, now.id, now.revision) &&
+            now.project === rule.project
+    if (slot !== "0" || name !== type || !ok) throw new Error("Unexpected value.")
 }
 
 // Check the parts of a scene and the state that Studio's panels read.
 // The module checks the same things in Blood. Do not rely on that here.
-function checkProject({scene, state}, item) {
+export function checkProject({scene, state}, item) {
     const expect = ok => { if (!ok) throw new Error("Unexpected scene.") }
     const text = value => typeof value === "string" && value.trim() !== ""
     const list = value => { expect(Array.isArray(value)); return value }

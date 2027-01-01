@@ -2,7 +2,7 @@
 // usage: node scaffold/sled/studio_test.mjs STUDIO_HTML RESULTS_DIR
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
-import {createProjects, createShelf, GAME_MODULE_LIMIT} from "../../studio/project_engine.mjs"
+import {checkProject, createProjects, createShelf, GAME_MODULE_LIMIT} from "../../studio/project_engine.mjs"
 
 const [page, results] = process.argv.slice(2)
 const html = readFileSync(page, "utf8")
@@ -55,6 +55,36 @@ undo.remove()
 undo.remove()
 assert.deepEqual(names(), ["Mote", "Crossing"])
 assert.throws(() => shelf.open(1000), /Game 1000 is not open/)
+
+// Damage one field of a subject that is not selected. Every panel that could
+// read it later must find out before Studio lists the game.
+{
+    const module = await createProjects(sled), project = module.open(1000), [item] = module.games
+    const {scene, state} = project, subject = scene.groups.at(-1).subjects.at(-1), field = subject.fields[0]
+    assert.notDeepEqual(subject.id, state.selection.entity)
+    const attempt = change => {
+        const copy = structuredClone({scene, state}), {id, fields} = copy.scene.groups.at(-1).subjects.at(-1)
+        const row = copy.state.rows.find(r => r.entity.serial === id.serial && r.field === fields[0].id)
+        change(fields[0], row, copy)
+        checkProject(copy, item)
+    }
+    assert.deepEqual(Object.keys(field.kind), ["I32"])
+    attempt(() => {})
+    attempt((spec, row) => { spec.kind = "Bool"; row.value = {Bool: {0: true}} })
+    const asset = {project: 4, id: 5, revision: 6}
+    attempt((spec, row) => { spec.kind = {Asset: {project: 4}}; row.value = {Asset: {0: asset}} })
+    for (const change of [
+        spec => { delete spec.kind }, spec => { delete spec.kind.I32.min }, spec => { spec.kind.I32.max = -1 },
+        spec => { spec.kind = "I32" }, spec => { spec.kind = "Bool" }, spec => { spec.kind.U32 = {min: 0, max: 9} },
+        (spec, row) => { row.value.Asset = {} }, (spec, row) => { row.value.I32[1] = 2 },
+        (spec, row) => { row.value = {} }, (spec, row) => { row.value.I32[0] = "7" },
+        (spec, row) => { row.value.I32[0] = spec.kind.I32.max + 1 }, spec => { spec.kind.I32.max = 2 ** 31 },
+        (spec, row, copy) => { copy.state.rows.splice(copy.state.rows.indexOf(row), 1) },
+        ...[{...asset, project: 3}, {...asset, id: 0}, {...asset, revision: 0}, {}].map(value =>
+            (spec, row) => { spec.kind = {Asset: {project: 4}}; row.value = {Asset: {0: value}} })
+    ]) assert.throws(() => attempt(change), undefined, String(change))
+    assert(project.close())
+}
 
 // Two checks can overlap. Only the first one to finish adds its game.
 const [first, second] = await Promise.all([shelf.install(sled), shelf.install(sled)])

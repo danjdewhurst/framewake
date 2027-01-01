@@ -218,6 +218,41 @@ def delayed(page, out):
         assert page.title() == title
 
 
+def capacity(page, out):
+    # A file that fails to draw must not use up one of the eight places.
+    page.goto((ROOT / "target/framewake.html").as_uri())
+    expect(page.locator("#tick")).to_have_value("38")
+    page.click("#browseProjects")
+    games = page.locator("#deskGames")
+
+    def choose(name):
+        with page.expect_file_chooser() as chooser:
+            page.click("#deskOpen")
+        chooser.value.set_files(out / name)
+
+    choose("sled.wasm")
+    expect(games).to_have_value("1000")
+    places = games.locator("option").count()
+    for _ in range(9):
+        page.evaluate("""() => {
+            const draw = CanvasRenderingContext2D.prototype.putImageData
+            CanvasRenderingContext2D.prototype.putImageData = function () {
+                CanvasRenderingContext2D.prototype.putImageData = draw
+                throw new Error("No canvas")
+            }
+        }""")
+        choose("slick.fwtrial")
+        expect(page.locator("#deskNotice")).to_have_text("No canvas")
+        expect(games.locator("option")).to_have_count(places)
+        expect(games).to_have_value("1000")
+        page.evaluate("document.querySelector('#deskNotice').textContent = ''")
+    for count in range(1, 9):
+        choose("slick.fwtrial")
+        expect(games).to_have_value(f"file{count}")
+    choose("slick.fwtrial")
+    expect(page.locator("#deskNotice")).to_contain_text("Eight files are open")
+
+
 def explanations(page):
     # Names that the built-in games use have no special meaning in another game.
     source = (ROOT / "studio/project_inspector.mjs").read_text()
@@ -378,6 +413,7 @@ def main():
                 if name == "desktop":
                     toolbar(page, out)
                     delayed(page, out)
+                    capacity(page, out)
                     explanations(page)
                     frames(browser, out)
                 player(page, out, press, capture, small)
