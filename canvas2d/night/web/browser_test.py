@@ -236,7 +236,7 @@ def frames(browser):
     assert [int(tick) for tick, _ in nights[0]] == [18, 36, 54, 72, 90], nights[0]
     assert nights[0] == nights[1] == nights[2] and len({state for _, state in nights[0]}) == 5, nights
     # A night of 30 ticks with something in the middle, at 0.25 seconds.
-    lone, tap, press, away, stall = night.page.evaluate("""() => [
+    lone, tap, press, away, hang, stall = night.page.evaluate("""() => [
         () => {},
         // A tap and the blur come between two ticks, so no tick sees it.
         at => { keyAt(at, "keydown", "ArrowLeft"); blurAt(at + 1) },
@@ -245,6 +245,7 @@ def frames(browser):
         // Nobody sees the page for ten seconds. The key does not stay down.
         at => { keyAt(at, "keydown", "ArrowLeft"); hideAt(at + 1, true); keyAt(at + 5000, "keydown", "KeyD"); hideAt(at + 10000, false) },
         // The page hangs for longer than 32 bits of microseconds, then a key.
+        () => {},
         at => { keyAt(at + 4300000, "keydown", "ArrowLeft"); blurAt(at + 4300000) }
     ].map((act, i) => {
         const start = 100000 + 10000000 * i
@@ -252,13 +253,13 @@ def frames(browser):
         document.querySelector("#play").click()
         frameAt(start + 251)
         act(start + 251)
-        const late = [0, 0, 0, 9999, 4300000][i]
+        const late = [0, 0, 0, 9999, 4300000, 4300000][i]
         frameAt(start + late + 501)
         return facts()
     })""")
     assert lone[0] == "30" and tap == lone and away == lone, (lone, tap, away)
     assert press[0] == "30" and press[1] != lone[1], press
-    assert int(stall[0]) == 4300501 * 60 // 1000, stall
+    assert int(hang[0]) == 4300501 * 60 // 1000 and stall == hang, (hang, stall)
     night.close()
 
 
