@@ -61,6 +61,7 @@ failed jump offline and lists the checks for new development tools.
 | [Bitmap labels](labels.md) | Measure and paint a line of 5 × 7 text with clipping, scaling and alpha blending. |
 | [Sound effects](cues.md) | Schedule effects by tick, mix stereo audio in blocks and report missed starts. |
 | [Desktop host](../desktop/README.md) | Open an SDL2 window on Linux, read keyboard and focus changes, present RGBA pixels and queue stereo sound. |
+| [Crash reports](../blackbox/README.md) | Keep the last ticks of a game. Lead a crash back to its source line, tick and state, preview what a report holds and repeat it offline. |
 | [Traces](../traces/README.md) | Time ticks, frames, workers and drawing with allocations and memory. Open a spike at its tick, compare two runs and export the samples offline. |
 | [Schedule](../engine/schedule.blood) | Applies velocity changes before movement. A late change or stale handle rejects the whole batch for that tick. |
 | [Indexed replay](replay.md) | Store typed inputs and a game checkpoint every 120 ticks. [Firefly](../starter/game/session.blood) can seek to a boundary by replaying at most 119 inputs. |

@@ -213,6 +213,21 @@ See [the Studio file limits](../studio/PROJECTS.md#data-and-limits) for
 the exact game schemas and [the offline checks](../studio/README.md#check-the-build)
 for the native CLI and packaged Wasm comparison.
 
+## Follow a crash to its source
+
+A recording starts with a game that runs. If the game stops, start with its
+[crash report](../blackbox/README.md). It has the ID of the build, the recent
+inputs, the last complete tick and the stack. The guide shows how to:
+
+- [set source breakpoints, read the call stack and inspect variables](../blackbox/README.md#stop-at-the-line)
+  with Blood's `--symbols` and GDB
+- lead an address and an event back to a source line of the same build
+- preview a report, take parts out and export it
+- repeat the same ticks, or open their inputs in Studio
+
+The tools refuse symbols of another build and say when a source file changed.
+They leave a cause that nobody saw empty.
+
 ## Review a Studio problem report
 
 In the [offline Studio](../studio/README.md#build), select **Jump pressed**

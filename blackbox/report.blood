@@ -1,0 +1,267 @@
+namespace blackbox
+
+// A report holds what the recorder saw and nothing else. Every field that
+// nobody observed is empty, so a reader cannot mistake a guess for a fact.
+
+pub const VERSION: u32 = 1
+/// The largest report, in bytes.
+pub const MAX_REPORT: u64 = 262_144
+const MAX_ROWS: u64 = 64
+const MAX_LOG: u64 = 4096
+
+/// How the process ended: `exit` or `signal` with its number, `unseen` if the
+/// recorder stopped first, or `done` if the game also said that it was over.
+@derive(Eq, std.Json)
+pub struct Ending { pub kind: str, pub number: Option<u32> = .None }
+
+/// The values after one tick. Tick 12 leads to boundary 13.
+@derive(Eq, std.Json)
+pub struct Row { pub tick: u64, pub values: Vec<i64> }
+@derive(Eq, std.Json)
+pub struct Event { pub tick: u64, pub name: str, pub function: str }
+/// The game's own save before `tick`, in hexadecimal.
+@derive(Eq, std.Json)
+pub struct Before { pub tick: u64, pub data: str }
+
+@derive(Eq, std.Json)
+pub struct Report {
+    pub version: u32
+    pub game: str
+    pub release: str
+    pub schema: u32
+    pub build: Option<str>
+    pub system: str
+    pub ending: Ending
+    pub failure: Option<Failure>
+    pub stack: Vec<Frame>
+    /// The last tick with a whole record, and the one that never ended.
+    pub complete: Option<u64>
+    pub open: Option<u64>
+    /// Records that were damaged.
+    pub lost: u64
+    pub save: Option<Before>
+    /// The tick of the first input.
+    pub from: u64
+    pub buttons: Vec<str>
+    pub inputs: Vec<Option<u64>>
+    /// A checksum of the game after each input's tick.
+    pub digests: Vec<Option<u32>>
+    pub names: Vec<str>
+    pub rows: Vec<Row>
+    pub events: Vec<Event>
+    pub log: Vec<str>
+    /// What somebody took out before sharing.
+    pub removed: Vec<str>
+}
+
+const DIGITS: str = "0123456789abcdef"
+/// Two digits for each byte.
+pub fn to_hex(bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(2*bytes.len())
+    for b in bytes { out.push_byte(DIGITS.byte((b >> 4).to_u64())); out.push_byte(DIGITS.byte((b & 15).to_u64())) }
+    out.to_str() ?? ""
+}
+fn from_hex(text: str) -> Option<Vec<u8>> {
+    if text.len()%2 != 0 { return .None }
+    let out: Vec<u8> = Vec.with_capacity(text.len()/2)
+    let high = 0u8
+    for i in 0u64..text.len() {
+        let c = text.byte(i)
+        let d = if c >= '0' && c <= '9' { c-'0' } else if c >= 'a' && c <= 'f' { c-'a'+10 } else { return .None }
+        if i%2 == 0 { high = d } else { out.push(high << 4 | d) }
+    }
+    .Some(move out)
+}
+
+priv fn last<T: Clone>(list: [T], most: u64) -> Vec<T> { list[list.len()-std.num.min(list.len(), most)..].to_vec() }
+
+// The end of a log, from the start of a line if one is left.
+priv fn tail(log: str) -> Vec<str> {
+    let text = log.trim_end()
+    let from = if text.len() > MAX_LOG { text.floor_char_boundary(text.len()-MAX_LOG) } else { 0 }
+    let out: Vec<str> = []
+    let rest = text[from..].clone()
+    for line in rest.split("\n") { out.push(line.clone()) }
+    if from != 0 && out.len() > 1 { out = last(out, out.len()-1) }
+    if out.len() == 1 && out[0].is_empty() { out.clear() }
+    out
+}
+
+priv fn ended_by(f: Failure, e: Ending) -> bool {
+    match e.kind {
+        "exit" => e.number == .Some(if f.kind == "trap" { 101 } else { 1 }) && f.kind != "crash"
+        "signal" => f.kind == "crash"
+        _ => true
+    }
+}
+
+/// Put together what is known about a run that ended. `journal` is empty if
+/// the program never wrote one that can be read. `log` is its standard error.
+pub fn Report.of(about: About, journal: Option<Journal>, log: str, move ending: Ending) -> Report {
+    let of = if journal is .Some(j) { j.about.clone() } else { about.clone() }
+    let r = Report {
+        version: VERSION, game: of.game.clone(), release: of.version.clone(), schema: of.schema, build: of.build.clone(), system: of.system.clone()
+        ending: move ending, failure: .None, stack: [], complete: .None, open: .None, lost: 0, save: .None, from: 0
+        buttons: of.buttons.clone(), inputs: [], digests: [], names: of.values.clone(), rows: [], events: [], log: tail(log), removed: []
+    }
+    // Blood ends a program in its own way after each message. In any other
+    // case the game wrote those words itself, and they stay in the log.
+    if stopped(log, of) is .Some(s) && ended_by(s.failure, r.ending) { r.failure = .Some(s.failure.clone()); r.stack = s.stack.clone() }
+    let .Some(j) = journal else { return r }
+    if j.finished && r.ending.kind == "unseen" { r.ending = Ending { kind: "done" } }
+    r.from = j.first
+    if j.save is .Some(s) { r.save = .Some(Before { tick: s.tick, data: to_hex(s.bytes) }) }
+    for i in 0u64..j.ticks.len() {
+        let (tick, last) = (j.first+i, i+1 == j.ticks.len())
+        let .Some(t) = j.ticks[i] else { r.lost += 1; r.inputs.push(.None); r.digests.push(.None); continue }
+        r.inputs.push(.Some(t.input))
+        for k in 0u64..of.events.len() {
+            if (t.events ?? 0) >> k.to_u32() & 1 != 0 { r.events.push(Event { tick, name: of.events[k].name.clone(), function: of.events[k].function.clone() }) }
+        }
+        let .Some(d) = t.done else {
+            r.digests.push(.None)
+            // Only the newest tick can be open. An older one lost its end.
+            if last { r.open = .Some(tick) } else { r.lost += 1 }
+            continue
+        }
+        r.digests.push(.Some(d.digest))
+        r.complete = .Some(tick)
+        r.rows.push(Row { tick, values: d.values[..of.values.len()].to_vec() })
+    }
+    r.rows = last(r.rows, MAX_ROWS)
+    r.events = last(r.events, MAX_ROWS)
+    r
+}
+
+/// What to put into a copy for somebody else. The log stays at home unless you
+/// ask for it, because a program can write anything there.
+@derive(Copy, Eq)
+pub struct Share {
+    pub inputs: bool = true
+    pub values: bool = true
+    pub stack: bool = true
+    pub detail: bool = true
+    pub log: bool = false
+}
+
+priv fn plain(c: u8) -> bool { (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '.' || c == '-' }
+priv fn stops(c: u8) -> bool { match c { ' ' | '\t' | '"' | '\'' | '`' | '(' | ')' | '<' | '>' | '[' | ']' | '{' | '}' | ',' | ';' | ':' => true, _ => false } }
+// A path from the root or from a home directory can name a person.
+fn no_paths(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let i = 0u64
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '/' && i+1 < text.len() && (plain(text.byte(i+1)) || text.byte(i+1) >= 0x80) && (i == 0 || !(plain(text.byte(i-1)) || text.byte(i-1) >= 0x80)) {
+            while i < text.len() && !stops(text.byte(i)) { i += 1 }
+            out.push_bytes("<path>")
+            continue
+        }
+        out.push_byte(c)
+        i += 1
+    }
+    out.to_str() ?? "<path>"
+}
+
+/// A copy for somebody else. `removed` names what is not in it.
+pub fn Report.share(r: Report, what: Share) -> Report {
+    let out = r.clone()
+    let drop: Vec<str> = r.removed.clone()
+    if !what.inputs { out.inputs = []; out.digests = []; out.save = .None; drop.push("inputs") }
+    if !what.values { out.rows = []; drop.push("values") }
+    if !what.stack { out.stack = []; drop.push("stack") }
+    if !what.log { out.log = []; drop.push("log") }
+    if r.failure is .Some(f) {
+        let code = no_paths(f.code)
+        let file: Option<str> = if f.file is .Some(name) { .Some(no_paths(name)) } else { .None }
+        let detail = if what.detail { no_paths(f.detail) } else { "" }
+        out.failure = .Some(Failure { code, file, detail, ..f.clone() })
+        if !what.detail { drop.push("detail") }
+    }
+    let lines: Vec<str> = []
+    for line in out.log { lines.push(no_paths(line)) }
+    out.log = move lines
+    out.removed = []
+    for name in drop { if !out.removed.contains(name) { out.removed.push(name.clone()) } }
+    out
+}
+
+pub fn Report.encode(r: Report) -> str { std.json.encode(r) }
+
+/// Read a report. Refuses one of another version and one whose lists disagree.
+pub fn Report.decode(text: str) -> Option<Report> {
+    if text.len() > MAX_REPORT { return .None }
+    let r = std.json.decode<Report>(text) ?? return .None
+    if r.version != VERSION || r.inputs.len() > ROOM || r.inputs.len() != r.digests.len() || r.names.len() > MAX_VALUES || r.buttons.len() > 64 || r.rows.len() > MAX_ROWS || r.stack.len() > MAX_FRAMES { return .None }
+    if r.from >= MAX_TICK || (r.complete ?? 0) >= MAX_TICK || (r.open ?? 0) >= MAX_TICK { return .None }
+    for row in r.rows { if row.tick >= MAX_TICK || row.values.len() != r.names.len() { return .None } }
+    .Some(move r)
+}
+
+/// Text for a terminal. A report from somebody else could hold codes that move
+/// the cursor or hide a line.
+pub fn visible(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for c in text.chars() {
+        // Controls, and marks that change the direction of what follows.
+        let hidden = c < 32 || (c >= 127 && c < 160) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)
+        let _ = out.push_scalar(if hidden { 32 } else { c })
+    }
+    out.to_str() ?? ""
+}
+
+/// The names of the held buttons.
+pub fn pressed(names: [str], input: u64) -> str {
+    let list: Vec<str> = []
+    for i in 0u64..64 { if input >> i.to_u32() & 1 != 0 { list.push(if i < names.len() { names[i].clone() } else { "button $i" }) } }
+    if list.is_empty() { "nothing" } else { std.text.join(list, ", ") }
+}
+
+fn place(f: Failure) -> str {
+    let at = if f.function is .Some(name) { " in $name" } else { "" }
+    if f.file is .Some(file) && f.line is .Some(line) { "$at at $file:$line" } else { at }
+}
+
+/// Say what the report knows, in sentences. It never gives a reason that
+/// nobody recorded.
+pub fn Report.summary(r: Report) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push("${r.game} ${r.release} on ${r.system}")
+    out.push(if r.build is .Some(id) { "Build $id" } else { "The build has no ID. Build with --symbols to have one." })
+    let unseen = r.ending.kind == "unseen"
+    if unseen { out.push("Nobody saw how this run ended. The recorder stopped first.") }
+    if r.failure is .Some(f) {
+        let colon = if f.detail.is_empty() { "." } else { ": ${f.detail}" }
+        let lead = if unseen { "Its log ends with" } else { "The program stopped with" }
+        out.push("$lead ${f.code}${place(f)}$colon")
+    } else if !unseen {
+        let n = r.ending.number ?? 0
+        out.push(if r.ending.kind == "done" { "The game said that it was over. Nobody saw its process end." } else if r.ending.kind == "signal" { "Signal $n ended the program, without a message from Blood." } else if n == 0 { "The program ended normally." } else { "The program ended with exit code $n, without a message from Blood." })
+    }
+    if r.open is .Some(tick) {
+        out.push("Tick $tick started and did not finish.")
+        if !r.inputs.is_empty() && r.inputs[r.inputs.len()-1] is .Some(input) { out.push("It held ${pressed(r.buttons, input)}.") }
+    } else if r.failure is .Some(_) && r.complete is .Some(_) { out.push("No tick was open at that moment.") }
+    if r.complete is .Some(tick) {
+        out.push("Tick $tick is the last complete one. It led to boundary ${tick+1}.")
+        if !r.rows.is_empty() && r.rows[r.rows.len()-1].tick == tick {
+            let values: Vec<str> = []
+            for i in 0u64..r.names.len() { values.push("${r.names[i]} ${r.rows[r.rows.len()-1].values[i]}") }
+            out.push("Values there: ${std.text.join(values, ", ")}.")
+        }
+    } else { out.push("No complete tick was recorded.") }
+    if r.lost != 0 { out.push("${r.lost} tick records were damaged and are missing.") }
+    if !r.removed.is_empty() { out.push("Left out: ${std.text.join(r.removed, ", ")}.") }
+    out
+}
+
+/// What a replay needs: the game's save and the inputs up to the first one that
+/// was lost.
+pub struct Tape { pub tick: u64, pub save: Vec<u8>, pub inputs: Vec<u64> }
+pub fn Report.tape(r: Report) -> Option<Tape> {
+    let .Some(s) = r.save else { return .None }
+    if s.tick != r.from || s.data.len() > 2*MAX_SAVE { return .None }
+    let inputs: Vec<u64> = []
+    for n in r.inputs { if n is .Some(input) { inputs.push(input) } else { break } }
+    .Some(Tape { tick: s.tick, save: from_hex(s.data)?, inputs: move inputs })
+}

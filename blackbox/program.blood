@@ -1,0 +1,333 @@
+namespace blackbox
+
+// Read what a Blood build with `--symbols` says about itself: its ID, its
+// functions and the source line of each address. This knows 64-bit ELF with
+// DWARF 4, which Blood 0.0.25 writes on Linux. Every read checks its bounds.
+
+pub const MAX_PROGRAM: u64 = 268_435_456
+
+// Marks the end of a run of code while the rows are sorted.
+const GAP: u32 = 0xffffffff
+
+@derive(Copy)
+struct Part { at: u64, len: u64, kind: u32, link: u32 }
+
+// A cursor that turns bad instead of reading past its end.
+@derive(Copy)
+struct Reader { at: u64, end: u64, bad: bool = false }
+
+fn Reader.byte(mut r: Reader, d: [u8]) -> u64 {
+    if r.at >= r.end || r.at >= d.len() { r.bad = true; return 0 }
+    r.at += 1
+    d[r.at-1].to_u64()
+}
+fn Reader.fixed(mut r: Reader, d: [u8], size: u64) -> u64 {
+    let n = 0u64
+    for i in 0u64..size { n |= r.byte(d) << (8*i) }
+    n
+}
+fn Reader.leb(mut r: Reader, d: [u8]) -> u64 {
+    let (n, shift) = (0u64, 0u64)
+    while true {
+        let b = r.byte(d)
+        if shift < 64 { n |= (b & 127) << shift }
+        shift += 7
+        if b & 128 == 0 { break }
+    }
+    n
+}
+fn Reader.signed(mut r: Reader, d: [u8]) -> i64 {
+    let (n, shift) = (0u64, 0u64)
+    while true {
+        let b = r.byte(d)
+        if shift < 64 { n |= (b & 127) << shift }
+        shift += 7
+        if b & 128 == 0 { if b & 64 != 0 && shift < 64 { n |= std.u64.MAX << shift }; break }
+    }
+    n.cast_signed()
+}
+fn Reader.skip(mut r: Reader, n: u64) { if n > r.end-std.num.min(r.at, r.end) { r.bad = true; r.at = r.end } else { r.at += n } }
+
+// The text from `at` to its zero byte.
+fn string(d: [u8], at: u64, end: u64) -> str {
+    let stop = at
+    let limit = std.num.min(end, d.len())
+    while stop < limit && d[stop] != 0 { stop += 1 }
+    if stop >= limit { return "" }
+    let text = std.text.from_utf8_slice(d[at..stop]) ?? return ""
+    text.clone()
+}
+fn Reader.text(mut r: Reader, d: [u8]) -> str {
+    let s = string(d, r.at, r.end)
+    while !r.bad && r.byte(d) != 0 {}
+    move s
+}
+
+fn at(d: [u8], from: u64, size: u64) -> u64 {
+    if from > d.len() || size > d.len()-from { return 0 }
+    let n = 0u64
+    for i in 0u64..size { n |= d[from+i].to_u64() << (8*i) }
+    n
+}
+
+priv fn elf(d: [u8]) -> bool { d.len() >= 64 && at(d, 0, 4) == 0x464c457f && d[4] == 2 && d[5] == 1 }
+
+priv fn parts(d: [u8]) -> Vec<(str, Part)> {
+    let out: Vec<(str, Part)> = []
+    if !elf(d) { return out }
+    let (table, size, count, names) = (at(d, 40, 8), at(d, 58, 2), at(d, 60, 2), at(d, 62, 2))
+    if size != 64 || table > d.len() || count*64 > d.len()-table || names >= count { return out }
+    let text = at(d, table+names*64+24, 8)
+    for i in 0u64..count {
+        let h = table+i*64
+        let p = Part { at: at(d, h+24, 8), len: at(d, h+32, 8), kind: at(d, h+4, 4).to_u32(), link: at(d, h+40, 4).to_u32() }
+        // A part without bytes in the file, such as zeroed memory, is not read.
+        if p.kind == 8 || p.at > d.len() || p.len > d.len()-p.at || text > d.len() { p.len = 0; p.at = 0 }
+        out.push((string(d, std.num.min(text, d.len())+at(d, h, 4), d.len()), p))
+    }
+    out
+}
+
+fn find(list: [(str, Part)], name: str) -> Option<Part> {
+    for (own, p) in list { if own == name && p.len != 0 { return .Some(p) } }
+    .None
+}
+
+/// The ID that the linker gave this program, or nothing.
+pub fn build_id(d: [u8]) -> Option<str> {
+    let p = find(parts(d), ".note.gnu.build-id")?
+    if p.len < 16 || at(d, p.at, 4) != 4 || at(d, p.at+8, 4) != 3 || at(d, p.at+12, 4) != 0x554e47 { return .None }
+    let len = at(d, p.at+4, 4)
+    if len == 0 || len > 64 || len > p.len-16 { return .None }
+    .Some(to_hex(d[p.at+16..p.at+16+len]))
+}
+
+/// A function's own place in the program.
+@derive(Eq, std.Json)
+pub struct Function { pub at: u64, pub size: u64, pub name: str }
+/// Where the source declares a function. Inlined ones are here, too.
+@derive(Eq, std.Json)
+pub struct Declared { pub name: str, pub file: u32, pub line: u32 }
+/// From this address on, the code is of this line. Line 0 is of no line.
+@derive(Copy, Eq, std.Json)
+pub struct Line { pub at: u64, pub file: u32, pub line: u32 }
+
+pub struct Debug {
+    pub functions: Vec<Function>
+    pub declared: Vec<Declared>
+    pub files: Vec<str>
+    pub lines: Vec<Line>
+}
+
+/// The source's name for a function of the linker. Blood calls pkg.fn in the
+/// package pkg "blood$pkg_pkg.fn$HASH", and adds "_HASH" to a name of several
+/// versions. A name of another form stays as it is.
+pub fn linked(name: str) -> str {
+    let out = name.clone()
+    let end = std.text.rfind(name, "$") ?? 0
+    if end > 6 && name.starts_with("blood$") { out = name[6..end].clone() }
+    let at = std.text.rfind(out, "_") ?? 0
+    if at != 0 && out.len()-at > 32 && hex_digits(out, at+1) { out = out[0..at].clone() }
+    for i in 1u64..out.len() {
+        if out.byte(i) == '_' && out[i+1..].starts_with("${out[0..i]}.") { return out[i+1..].clone() }
+    }
+    out
+}
+priv fn hex_digits(text: str, from: u64) -> bool {
+    for i in from..text.len() { let c = text.byte(i); if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return false } }
+    true
+}
+
+priv fn functions(d: [u8], list: [(str, Part)]) -> Vec<Function> {
+    let out: Vec<Function> = []
+    let .Some(p) = find(list, ".symtab") else { return out }
+    if p.link.to_u64() >= list.len() { return out }
+    let names = list[p.link.to_u64()].1
+    for i in 0u64..p.len/24 {
+        let e = p.at+24*i
+        let (size, start) = (at(d, e+16, 8), at(d, e+8, 8))
+        if at(d, e+4, 1) & 15 != 2 || size == 0 || start == 0 { continue }
+        out.push(Function { at: start, size, name: linked(string(d, names.at+at(d, e, 4), names.at+names.len)) })
+    }
+    out.sort_by_key({ f => f.at })
+    out
+}
+
+// The number of a path in the list for the whole program.
+priv fn number(mut files: Vec<str>, move path: str) -> u32 {
+    for i in 0u64..files.len() { if files[i] == path { return i.to_u32() } }
+    files.push(move path)
+    (files.len()-1).to_u32()
+}
+
+// The rows of one line table, and the numbers of its files. Damaged numbers
+// wrap here and find no line later.
+@overflow(wrap)
+priv fn table(d: [u8], lines: Part, offset: u64, mut out: Debug) -> Option<Vec<u32>> {
+    if offset >= lines.len { return .None }
+    let r = Reader { at: lines.at+offset, end: lines.at+lines.len }
+    let size = r.fixed(d, 4)
+    if size >= 0xfffffff0 || size > r.end-r.at { return .None }
+    r.end = r.at+size
+    if r.fixed(d, 2) != 4 { return .None }
+    let header = r.fixed(d, 4)
+    let program = r.at+header
+    let step = r.fixed(d, 1)
+    // One operation for each instruction, as on this processor.
+    if r.fixed(d, 1) != 1 { return .None }
+    let _ = r.byte(d)
+    // A signed byte.
+    let base = (r.byte(d)^128).to_i64()-128
+    let (range, first) = (r.byte(d).to_i64(), r.byte(d))
+    if range == 0 || first == 0 { return .None }
+    let args: Vec<u64> = [0]
+    for _ in 1u64..first { args.push(r.byte(d)) }
+    let folders: Vec<str> = [""]
+    while !r.bad { let name = r.text(d); if name.is_empty() { break }; folders.push(move name) }
+    let files: Vec<u32> = [number(mut out.files, "")]
+    while !r.bad {
+        let name = r.text(d)
+        if name.is_empty() { break }
+        let folder = r.leb(d)
+        let _ = r.leb(d)
+        let _ = r.leb(d)
+        let path = if name.starts_with("/") || folder == 0 || folder >= folders.len() { move name } else { "${folders[folder]}/$name" }
+        files.push(number(mut out.files, move path))
+    }
+    if r.bad || program > r.end { return .None }
+    r.at = program
+    let (address, file, line) = (0u64, 1u64, 1i64)
+    while r.at < r.end && !r.bad {
+        let op = r.byte(d)
+        let emit = false
+        if op >= first {
+            let n = op-first
+            address += n/range.to_u64()*step
+            line += base+(n%range.to_u64()).to_i64()
+            emit = true
+        } else if op == 0 {
+            let len = r.leb(d)
+            let end = r.at+std.num.min(len, r.end-r.at)
+            match r.byte(d) {
+                // The end of a run of code. What follows belongs to no line.
+                1 => { out.lines.push(Line { at: address, file: GAP, line: 0 }); address = 0; file = 1; line = 1 }
+                2 => address = r.fixed(d, 8)
+                _ => {}
+            }
+            r.at = end
+        } else {
+            match op {
+                1 => emit = true
+                2 => address += r.leb(d)*step
+                3 => line += r.signed(d)
+                4 => file = r.leb(d)
+                8 => address += (255-first)/range.to_u64()*step
+                9 => address += r.fixed(d, 2)
+                _ => for _ in 0u64..args[op] { let _ = r.leb(d) }
+            }
+        }
+        if emit {
+            let known = file < files.len() && line >= 0 && line <= 0xffffffff
+            out.lines.push(Line { at: address, file: if known { files[file] } else { 0 }, line: if known { line.to_u32() } else { 0 } })
+        }
+    }
+    if r.bad { .None } else { .Some(move files) }
+}
+
+struct Shape { tag: u64, children: bool, fields: Vec<(u64, u64)> }
+
+priv fn shapes(d: [u8], p: Part, offset: u64) -> std.Map<u64, Shape> {
+    let out: std.Map<u64, Shape> = std.Map.new()
+    if offset >= p.len { return out }
+    let r = Reader { at: p.at+offset, end: p.at+p.len }
+    while !r.bad {
+        let code = r.leb(d)
+        if code == 0 { break }
+        let s = Shape { tag: r.leb(d), children: r.byte(d) != 0, fields: [] }
+        while !r.bad {
+            let (name, form) = (r.leb(d), r.leb(d))
+            if name == 0 && form == 0 { break }
+            s.fields.push((name, form))
+        }
+        out.insert(code, move s)
+    }
+    out
+}
+
+// A field's number, or for a text its place in the file.
+@overflow(wrap)
+priv fn field(d: [u8], mut r: Reader, form: u64, unit: u64, names: Part) -> u64 {
+    match form {
+        0x01 | 0x07 | 0x20 => r.fixed(d, 8)
+        0x05 | 0x12 => if form == 0x12 { unit+r.fixed(d, 2) } else { r.fixed(d, 2) }
+        0x06 | 0x17 | 0x10 => r.fixed(d, 4)
+        0x0b | 0x0c => r.fixed(d, 1)
+        0x0d => r.signed(d).cast_unsigned()
+        0x0f => r.leb(d)
+        0x0e => names.at+r.fixed(d, 4)
+        0x08 => { let from = r.at; let _ = r.text(d); from }
+        0x11 => unit+r.fixed(d, 1)
+        0x13 => unit+r.fixed(d, 4)
+        0x14 => unit+r.fixed(d, 8)
+        0x15 => unit+r.leb(d)
+        0x19 => 1
+        0x0a => { let n = r.fixed(d, 1); r.skip(n); 0 }
+        0x03 => { let n = r.fixed(d, 2); r.skip(n); 0 }
+        0x04 => { let n = r.fixed(d, 4); r.skip(n); 0 }
+        0x09 | 0x18 => { let n = r.leb(d); r.skip(n); 0 }
+        _ => { r.bad = true; 0 }
+    }
+}
+
+// The declared functions of each unit, and its line table.
+priv fn units(d: [u8], list: [(str, Part)], mut out: Debug) -> bool {
+    let (.Some(info), .Some(abbrev), .Some(lines), .Some(names)) = (find(list, ".debug_info"), find(list, ".debug_abbrev"), find(list, ".debug_line"), find(list, ".debug_str")) else { return false }
+    let unit = info.at
+    while unit < info.at+info.len {
+        let r = Reader { at: unit, end: info.at+info.len }
+        let size = r.fixed(d, 4)
+        if size >= 0xfffffff0 || size > r.end-r.at { return false }
+        r.end = r.at+size
+        if r.fixed(d, 2) != 4 { return false }
+        let known = shapes(d, abbrev, r.fixed(d, 4))
+        if r.fixed(d, 1) != 8 { return false }
+        let files: Vec<u32> = []
+        while r.at < r.end && !r.bad {
+            let code = r.leb(d)
+            if code == 0 { continue }
+            let .Some(s) = known.get_view(code) else { return false }
+            let (name, file, line, table_at) = (0u64, 0u64, 0u64, Option<u64>.None)
+            for (what, form) in s.fields {
+                let n = field(d, mut r, form, unit, names)
+                match what { 0x03 => name = n, 0x3a => file = n, 0x3b => line = n, 0x10 => table_at = .Some(n), _ => {} }
+            }
+            if s.tag == 0x11 && table_at is .Some(offset) { files = table(d, lines, offset, mut out) ?? return false }
+            if s.tag == 0x2e && name != 0 && line != 0 && line <= 0xffffffff && file != 0 && file < files.len() {
+                out.declared.push(Declared { name: string(d, name, d.len()), file: files[file], line: line.to_u32() })
+            }
+        }
+        if r.bad { return false }
+        unit = r.end
+    }
+    true
+}
+
+/// Read the symbols of a program. Returns nothing for one without them and for
+/// one that this cannot read to its end.
+pub fn debug(d: [u8]) -> Option<Debug> {
+    let list = parts(d)
+    let out = Debug { functions: functions(d, list), declared: [], files: [""], lines: [] }
+    if out.functions.is_empty() || !units(d, list, mut out) { return .None }
+    // Code can start where other code ends. Its row then counts.
+    out.lines.sort_by_key({ l => (l.at, l.file != GAP) })
+    let lines: Vec<Line> = []
+    for l in out.lines {
+        let row = if l.file == GAP { Line { at: l.at, file: 0, line: 0 } } else { l }
+        if !lines.is_empty() && lines[lines.len()-1].at == l.at { lines[lines.len()-1] = row; continue }
+        // Neighbours of the same line are one row.
+        if lines.is_empty() || lines[lines.len()-1].file != row.file || lines[lines.len()-1].line != row.line { lines.push(row) }
+    }
+    out.lines = move lines
+    out.declared.sort_by_key({ d => (d.file, d.line) })
+    .Some(move out)
+}

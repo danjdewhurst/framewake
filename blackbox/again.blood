@@ -1,0 +1,76 @@
+namespace blackbox
+
+/// How a replay compares with the report that it came from.
+@derive(Copy, Eq, Show)
+pub enum Verdict {
+    /// The same failure in the same tick, and every state that both have agrees.
+    Same
+    /// Another state, failure or tick.
+    Other
+    /// The replay finished without a failure.
+    Passed
+    /// The report has too little to compare with.
+    Unknown
+}
+
+pub struct Again {
+    pub verdict: Verdict
+    /// Ticks whose state is known in both and the same.
+    pub matched: u64
+    pub lines: Vec<str>
+}
+
+priv fn same_build(a: Report, b: Report) -> Option<bool> {
+    if a.build is .Some(x) && b.build is .Some(y) { .Some(x == y) } else { .None }
+}
+
+priv fn told(f: Failure) -> str { "${f.code}${place(f)}" }
+
+/// Compare a replay with the run that it repeats. Lines can move between two
+/// builds, so those count only when both have the same ID.
+pub fn compare(old: Report, new: Report) -> Again {
+    let lines: Vec<str> = []
+    let build = same_build(old, new)
+    match build {
+        .Some(true) => {}
+        .Some(false) => lines.push("This program is another build. Its result says nothing certain about the build that failed.")
+        .None => lines.push("One of the two builds has no ID, so nobody can say if they are the same.")
+    }
+    let (matched, first) = (0u64, Option<u64>.None)
+    for i in 0u64..old.digests.len() {
+        let tick = old.from+i
+        if tick < new.from || tick-new.from >= new.digests.len() { break }
+        let (a, b) = (old.digests[i], new.digests[tick-new.from])
+        if a is .Some(x) && b is .Some(y) {
+            if x != y { first = .Some(tick); break }
+            matched += 1
+        }
+    }
+    let verdict: Verdict = .Other
+    if first is .Some(tick) {
+        lines.push("Tick $tick is the first with another state. $matched ticks before it were the same.")
+        if new.failure is .Some(f) { lines.push("The replay stopped with ${told(f)}.") }
+        return Again { verdict, matched, lines: move lines }
+    }
+    lines.push("$matched ticks had the same state.")
+    if old.failure is .Some(a) {
+        if new.failure is .Some(b) {
+            let line = build != .Some(true) || (a.file == b.file && a.line == b.line)
+            if a.kind == b.kind && a.code == b.code && a.function == b.function && line && old.open == new.open {
+                verdict = .Same
+                lines.push("The same failure: ${told(b)}${if new.open is .Some(t) { ", in tick $t" } else { "" }}.")
+            } else {
+                lines.push("Another failure: ${told(b)}${if new.open is .Some(t) { ", in tick $t" } else { "" }}.")
+                lines.push("The report has ${told(a)}${if old.open is .Some(t) { ", in tick $t" } else { "" }}.")
+            }
+        } else if new.ending == (Ending { kind: "exit", number: .Some(0) }) {
+            verdict = .Passed
+            lines.push("No failure. The report has ${told(a)}.")
+        } else { lines.push("The replay ended in another way: ${new.ending.kind} ${new.ending.number ?? 0}.") }
+    } else {
+        verdict = .Unknown
+        lines.push("The report holds no failure to compare with.")
+        if new.failure is .Some(f) { lines.push("The replay stopped with ${told(f)}.") }
+    }
+    Again { verdict, matched, lines: move lines }
+}

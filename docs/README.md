@@ -30,6 +30,12 @@ effect off and compare the two runs.
 draw or a burst of allocations. Open the spike at its tick and compare the run
 with a clean one.
 
+## Follow a crash to its source
+
+[Let a small game stop](../blackbox/README.md) with a mistake in its source.
+Read the report it leaves on your computer, find the line and the tick, and
+repeat the failure in a debugger.
+
 ## Try Framewake Studio
 
 [Compare the two jumps](play.md#try-framewake-studio) that ship with Studio. Jump grace changes how long the player can still jump after leaving a platform. Adjust it, take control of the trial and discard it to return to the recording.

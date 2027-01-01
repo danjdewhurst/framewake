@@ -1,0 +1,84 @@
+namespace chimes
+
+// The flight of Mote's demo, one input for each tick.
+priv fn flight() -> Vec<u64> {
+    let out: Vec<u64> = []
+    for t in 0u64..mote.DEMO_TICKS { out.push(bits(mote.demo(t))) }
+    out
+}
+
+// Play with a recorder. The chime rings after the event is kept, so a fault
+// there still shows which lantern it was for.
+priv fn play(path: str, move from: Chimes, inputs: [u64], pace: bool) needs { std.sys.Fs, std.sys.Clock } fails { boxhost.Problem, std.sys.IoError } {
+    let box = boxhost.Recorder.open(path, boxhost.identify(about()))?
+    let c = from
+    for i in 0u64..inputs.len() {
+        let now = c.mote.tick
+        if box.wants_save(now, i == 0) { let _ = box.save(now, c.save()) }
+        box.begin(now, inputs[i])
+        let lit = c.step(input(inputs[i]))
+        for n in 0u32..3 { if lit >> n & 1 != 0 { box.event(n) } }
+        c.ring(lit)
+        box.end(c.values(), c.digest())
+        if pace { std.time.sleep(std.time.millis(16)) }
+    }
+    box.finish()
+}
+
+priv const TICKS: u64 = 1_000_000
+priv fn nanoseconds(all: u64) -> str { "${all/TICKS}.${all*10/TICKS%10} ns" }
+// The price of the recorder for each tick, between two lanterns that stay
+// dark. The same ticks run with and without it, in turns.
+priv fn cost(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { boxhost.Problem, std.sys.IoError } {
+    let box = boxhost.Recorder.open(path, boxhost.identify(about()))?
+    let (bare, kept): (Vec<u64>, Vec<u64>) = ([], [])
+    let (ends, allocations) = ([0u32, 0], 0u64)
+    for round in 0u64..10 {
+        let c = start()
+        let (from, before) = (std.perf.now_ns(), std.perf.heap_allocs())
+        for i in 0u64..TICKS {
+            let bits = if i%2 == 0 { 2u64 } else { 1 }
+            if round%2 == 0 { let _ = c.tick(bits); continue }
+            let now = c.mote.tick
+            if box.wants_save(now, i == 0) { let _ = box.save(now, c.save()) }
+            box.begin(now, bits)
+            c.ring(c.step(input(bits)))
+            box.end(c.values(), c.digest())
+        }
+        let time = std.perf.now_ns()-from
+        if round%2 == 0 { bare.push(time) } else { kept.push(time); allocations = std.perf.heap_allocs()-before }
+        ends[round%2] = c.digest()
+    }
+    box.finish()
+    if ends[0] != ends[1] { fail boxhost.Problem { message: "The recorder changed the game." } }
+    bare.sort()
+    kept.sort()
+    std.sys.Stdio.write_out("$TICKS ticks, median of 5: ${nanoseconds(bare[2])} for each tick without the recorder and ${nanoseconds(kept[2])} with it.\n${allocations} allocations with it, for ${TICKS/blackbox.SPAN+1} saves. Both ended in the same state.\n")?
+}
+
+// What a report says that the game needs to begin where it began.
+priv fn open(path: str) -> (Chimes, Vec<u64>) needs { std.sys.Fs } fails { boxhost.Problem, std.sys.IoError } {
+    let tape = boxhost.read(path)?.tape() ?? fail boxhost.Problem { message: "The report has no inputs to replay." }
+    let c = load(tape.save) ?? fail boxhost.Problem { message: "This program cannot read the save in the report." }
+    if c.mote.tick != tape.tick { fail boxhost.Problem { message: "The save in the report belongs to another tick." } }
+    (c, tape.inputs.clone())
+}
+
+priv fn run(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { boxhost.Problem, std.sys.IoError } {
+    let what = if args.is_empty() { "" } else { args[0].clone() }
+    match (what, args.len()) {
+        ("game", 2) => { play(args[1], start(), flight(), true)?; 0 }
+        ("game", 3) => { let (c, inputs) = open(args[2])?; play(args[1], c, inputs, false)?; 0 }
+        // For a debugger: the same ticks in this process, without a recorder.
+        ("debug", 2) => { let (c, inputs) = open(args[1])?; for bits in inputs { let _ = c.tick(bits) }; 0 }
+        ("cost", 2) => { cost(args[1])?; 0 }
+        _ => boxhost.command("chimes", args, about())?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+    try { run(std.os.args())? } catch {
+        boxhost.Problem { message } => { std.sys.Stdio.eprintln(message); 2 }
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("chimes: $kind at $path"); 2 }
+    }
+}

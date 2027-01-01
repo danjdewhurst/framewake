@@ -1,0 +1,6 @@
+Package {
+    name: "boxtool"
+    entry: "boxtool.main"
+    deps: [Dep { name: "blackbox" }]
+    caps: [.Env, .Fs, .Stdio]
+}

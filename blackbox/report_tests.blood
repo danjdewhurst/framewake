@@ -1,0 +1,108 @@
+namespace blackbox
+
+const TRAP: str = "loading /home/someone/song.ogg
+blood trap: bounds_check in game:game.pick at src/game.blood:12: index 3 out of bounds for len 3
+backtrace:
+  #0 game_game.pick (0x1234)
+  #1 0x2000
+  #2 0x7af177e2a600
+"
+
+fn failed(count: u64, log: str) -> Report { Report.of(sample(), read(played(0, count)), log, Ending { kind: "exit", number: .Some(101) }) }
+
+test "the message of a stop becomes its parts, and a strange one stays unknown" {
+    let .Some(s) = stopped(TRAP, sample()) else { assert false; return }
+    assert s.failure == (Failure { kind: "trap", code: "bounds_check", function: .Some("game.pick"), file: .Some("src/game.blood"), line: .Some(12), detail: "index 3 out of bounds for len 3" })
+    // An address of a library has no place in the program.
+    assert s.stack == [Frame { at: .Some(0x234), name: .Some("game.pick") }, Frame { at: .Some(0x1000) }, Frame { at: .None }]
+    // Blood leaves out the detail of some, and adds a hint to others.
+    let .Some(plain) = stopped("blood trap: integer_overflow in a:a.b at c.blood:7\nhint: x\nbacktrace:\n  #0 0x1001\nbye", sample()) else { assert false; return }
+    assert plain.failure.line == .Some(7) && plain.failure.detail.is_empty() && plain.stack == [Frame { at: .Some(1) }]
+    let .Some(crash) = stopped("blood crash: SIGSEGV (signal 11) addr=0x3e8\nbacktrace:\n  #0 0x1001", sample()) else { assert false; return }
+    assert crash.failure == (Failure { kind: "crash", code: "SIGSEGV" }) && crash.stack.len() == 1
+    let .Some(error) = stopped("blood failure: game.Problem", sample()) else { assert false; return }
+    assert error.failure == (Failure { kind: "failure", code: "game.Problem" })
+    for odd in ["blood trap: ", "blood trap: a", "blood trap: a in b", "blood trap: a in b at c", "blood trap: a in b at c:d", "blood trap: a in b at c:0", "blood trap: a in b at :5"] {
+        let .Some(s) = stopped(odd, sample()) else { assert false; return }
+        assert s.failure.line is .None && s.failure.file is .None
+    }
+    for none in ["", "ok", "a blood trap: x in y at z:1", "backtrace:\n  #0 0x1001"] { assert stopped(none, sample()) is .None }
+    // The last message counts.
+    let .Some(two) = stopped("$TRAP\nblood failure: Late", sample()) else { assert false; return }
+    assert two.failure.code == "Late" && two.stack.is_empty()
+}
+
+test "a report says what it knows and no more" {
+    let text = std.text.join(failed(8, TRAP).summary(), "\n")
+    for part in ["bounds_check in game.pick at src/game.blood:12: index 3", "Tick 7 started and did not finish.", "It held Left, Right.", "Tick 6 is the last complete one. It led to boundary 7.", "Values there: x 6, y -5."] { assert text.contains(part) }
+    assert failed(8, TRAP).events == [Event { tick: 7, name: "Hit", function: "game.hit" }]
+    // Nothing on standard error, and killed from outside.
+    let killed = Report.of(sample(), read(played(0, 8)), "", Ending { kind: "signal", number: .Some(9) })
+    assert killed.failure is .None && std.text.join(killed.summary(), "\n").contains("Signal 9 ended the program, without a message from Blood.")
+    let unseen = std.text.join(Report.of(sample(), read(played(0, 8)), TRAP, Ending { kind: "unseen" }).summary(), "\n")
+    assert unseen.contains("Nobody saw how this run ended.") && unseen.contains("Its log ends with bounds_check")
+    // A game can write such words itself and end in another way.
+    for (kind, number) in [("exit", 0u32), ("exit", 2), ("signal", 9)] { assert Report.of(sample(), .None, TRAP, Ending { kind: kind.clone(), number: .Some(number) }).failure is .None }
+    let empty = Report.of(sample(), .None, "", Ending { kind: "exit", number: .Some(1) })
+    assert empty.tape() is .None && std.text.join(empty.summary(), "\n").contains("No complete tick was recorded.")
+    // A game that ended well and lost only its recorder did not fail.
+    let image = played(0, 8)
+    put(mut image, STATE, [DONE])
+    assert Report.of(sample(), read(image), "", Ending { kind: "unseen" }).ending.kind == "done"
+}
+
+test "a shared report leaves out the log, and what else one asks" {
+    let r = failed(300, "blood trap: assertion_failed in game:game.load at src/a.blood:3: cannot open '/home/someone/my song.ogg' 1/2 a/b /x")
+    let open = r.share(Share {})
+    assert open.log.is_empty() && open.removed == ["log"] && open.inputs == r.inputs && open.rows == r.rows
+    assert open.failure is .Some(f) && f.detail == "cannot open '<path> song.ogg' 1/2 a/b <path>"
+    assert !open.encode().contains("someone")
+    let logged = r.share(Share { log: true })
+    assert logged.log.len() == 1 && !logged.encode().contains("someone") && logged.removed.is_empty()
+    let bare = r.share(Share { inputs: false, values: false, stack: false, detail: false })
+    assert bare.inputs.is_empty() && bare.digests.is_empty() && bare.save is .None && bare.rows.is_empty() && bare.stack.is_empty() && bare.tape() is .None
+    assert bare.failure is .Some(g) && g.detail.is_empty() && g.line == .Some(3)
+    assert bare.removed == ["inputs", "values", "stack", "log", "detail"] && bare.share(Share {}).removed == bare.removed
+    assert visible("a\x1b[2Jb\tc é") == "a [2Jb c é"
+}
+
+test "a report has a size limit and refuses lists that disagree" {
+    // The longest of everything.
+    let a = sample()
+    a.values = Vec.filled(MAX_VALUES, "a long name of a value")
+    let image = Vec.filled(SIZE, 0u8)
+    for (at, bytes) in [(0u64, head(a) ?? []), (save_at(0), save(0, Vec.filled(MAX_SAVE, 255u8)) ?? [])] { for i in 0u64..bytes.len() { image[at+i] = bytes[i] } }
+    for t in 0u64..ROOM {
+        let (b, h, e) = (begin(t, std.u64.MAX), happen(t, 3), end(t, Vec.filled(MAX_VALUES, std.i64.MIN), std.u32.MAX))
+        put(mut image, b.at, b.words); put(mut image, h.at, h.words); put(mut image, e.at, e.words)
+    }
+    let r = Report.of(a, read(image), "\x01".repeat(9000), Ending { kind: "exit", number: .Some(101) })
+    assert r.rows.len() == MAX_ROWS && r.events.len() == MAX_ROWS && r.inputs.len() == ROOM
+    let text = r.encode()
+    assert text.len() < MAX_REPORT && Report.decode(text) == .Some(r.clone())
+    assert Report.decode(text[0..text.len()-1]) is .None && Report.decode("{}") is .None && Report.decode("") is .None
+    for (from, to) in [("\"version\":1", "\"version\":2"), ("\"complete\":1023", "\"complete\":18446744073709551615"), ("\"digests\":[4294967295,", "\"digests\":["), ("\"from\":0", "\"from\":18446744073709551615")] {
+        assert text.contains(from) && Report.decode(text.replace(from, to)) is .None
+    }
+}
+
+test "a replay is the same, different, or another build, and never more" {
+    let old = failed(8, TRAP)
+    let same = compare(old, old)
+    assert same.verdict == .Same && same.matched == 7
+    // Another tick, line or code is another failure.
+    for (count, log) in [(7u64, TRAP.clone()), (8, TRAP.replace(":12:", ":13:")), (8, TRAP.replace("bounds_check", "division_by_zero"))] { assert compare(old, failed(count, log)).verdict == .Other }
+    let other = failed(8, TRAP.replace(":12:", ":13:"))
+    other.build = .Some("ffff")
+    let far = compare(old, other)
+    assert far.verdict == .Same && far.lines[0].contains("another build")
+    other.build = .None
+    assert compare(old, other).lines[0].contains("has no ID")
+    let fixed = Report.of(sample(), read(played(0, 20)), "", Ending { kind: "exit", number: .Some(0) })
+    assert compare(old, fixed).verdict == .Passed && compare(old, Report.of(sample(), read(played(0, 20)), "", Ending { kind: "signal", number: .Some(9) })).verdict == .Other
+    // The first tick with another state ends the comparison.
+    fixed.digests[3] = .Some(1)
+    let split = compare(old, fixed)
+    assert split.verdict == .Other && split.matched == 3 && split.lines[0].contains("Tick 3 is the first")
+    assert compare(Report.of(sample(), read(played(0, 8)), "", Ending { kind: "unseen" }), old).verdict == .Unknown
+}

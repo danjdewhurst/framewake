@@ -1,0 +1,211 @@
+namespace blackbox
+
+// A game writes its last ticks into one file of fixed size while it runs. The
+// host maps the file, so what the game wrote survives the end of its process.
+// Each part has a checksum. A reader never takes half a record for a whole one.
+//
+// Head      magic, state, length, sum, then `About` as JSON
+// Two saves tick, length, sum, then the bytes of the game's own save
+// Ticks     a ring of records: tick, input, sum, events, sum, values, digest, sum
+
+/// Ticks that the ring holds.
+pub const ROOM: u64 = 1024
+/// Ticks between two saves. The ring holds all ticks since the older save.
+pub const SPAN: u64 = 512
+pub const MAX_VALUES: u64 = 12
+pub const MAX_EVENTS: u64 = 32
+// No game reaches this tick, and sums with it cannot overflow.
+const MAX_TICK: u64 = 1u64 << 62
+/// The longest save of a game, in bytes.
+pub const MAX_SAVE: u64 = 4072
+
+const HEAD: u64 = 8192
+const TEXT: u64 = 32
+const SAVE: u64 = 4096
+const WORDS: u64 = 20
+const RING: u64 = HEAD+2*SAVE
+/// The size of every journal, in bytes.
+pub const SIZE: u64 = RING+ROOM*WORDS*8
+
+const MAGIC: u64 = 0x31584f4257465f5f
+const RUNNING: u64 = 1
+const FINISHED: u64 = 2
+
+/// An event that a tick can have, and the function that decides it.
+@derive(Eq, std.Json)
+pub struct Mark { pub name: str, pub function: str }
+
+/// What a game says about itself once. `schema` changes with the save.
+@derive(Eq, std.Json)
+pub struct About {
+    pub game: str
+    pub version: str
+    pub schema: u32
+    /// Names of the input bits, the values and the events, in order.
+    pub buttons: Vec<str> = []
+    pub values: Vec<str> = []
+    pub events: Vec<Mark> = []
+    /// The linker's ID of the program. Only a build with `--symbols` has one.
+    pub build: Option<str> = .None
+    pub system: str = ""
+    /// Where the system loaded the program, from `low` up to `high`.
+    pub low: u64 = 0
+    pub high: u64 = 0
+}
+
+pub fn About.valid(a: About) -> bool {
+    !a.game.is_empty() && a.buttons.len() <= 64 && a.values.len() <= MAX_VALUES && a.events.len() <= MAX_EVENTS && a.low <= a.high
+}
+
+@overflow(wrap)
+fn fold(sum: u64, n: u64) -> u64 { let next = (sum^n)*0x9e3779b97f4a7c15; next^(next >> 29) }
+/// A checksum of the numbers that make up a game's state, without an
+/// allocation.
+pub fn digest(state: [u64]) -> u32 { let s = sum(state); (s^(s >> 32)).to_u32() }
+const START: u64 = 0x426c61636b626f78
+fn sum(list: [u64]) -> u64 { let s = START; for n in list { s = fold(s, n) }; s }
+fn sum_bytes(bytes: [u8]) -> u64 { let s = fold(START, bytes.len()); for b in bytes { s = fold(s, b.to_u64()) }; s }
+
+/// Words and the byte where they go. A host stores them in order.
+@derive(Copy)
+pub struct Begin { pub at: u64, pub words: [u64; 5] }
+@derive(Copy)
+pub struct Happen { pub at: u64, pub words: [u64; 2] }
+pub struct End { pub at: u64, pub words: [u64; 14] }
+
+fn slot(tick: u64) -> u64 { RING+tick%ROOM*WORDS*8 }
+
+/// The start of a tick. Store it before the game steps.
+pub fn begin(tick: u64, input: u64) -> Begin {
+    Begin { at: slot(tick), words: [tick, input, sum([tick, input]), 0, sum([tick, 0, 1])] }
+}
+/// The events of the open tick so far, one bit for each.
+pub fn happen(tick: u64, events: u32) -> Happen {
+    let n = events.to_u64()
+    Happen { at: slot(tick)+24, words: [n, sum([tick, n, 1])] }
+}
+/// The end of a tick, with what the game shows at its new boundary.
+pub fn end(tick: u64, values: [i64], digest: u32) -> End {
+    let words = [0u64; 14]
+    for i in 0u64..std.num.min(values.len(), MAX_VALUES) { words[i] = values[i].cast_unsigned() }
+    words[12] = digest.to_u64()
+    words[13] = fold(sum(words[..13]), tick)
+    End { at: slot(tick)+40, words }
+}
+
+/// A save before `tick`, as bytes for `save_at`.
+pub fn save(tick: u64, bytes: [u8]) -> Option<Vec<u8>> {
+    if bytes.len() > MAX_SAVE { return .None }
+    let out: Vec<u8> = Vec.with_capacity(24+bytes.len())
+    out.push_u64_le(tick)
+    out.push_u64_le(bytes.len())
+    out.push_u64_le(fold(sum_bytes(bytes), tick))
+    for b in bytes { out.push(b) }
+    .Some(move out)
+}
+/// Two places take turns, so one whole save is always left.
+pub fn save_at(tick: u64) -> u64 { HEAD+tick/SPAN%2*SAVE }
+
+/// The head of a journal for a game that runs.
+pub fn head(about: About) -> Option<Vec<u8>> {
+    let text = std.json.encode(about)
+    if !about.valid() || text.len() > HEAD-TEXT { return .None }
+    let out: Vec<u8> = Vec.with_capacity(TEXT+text.len())
+    out.push_u64_le(MAGIC)
+    out.push_u64_le(RUNNING)
+    out.push_u64_le(text.len())
+    let bytes = std.bytes.of_str(text)
+    out.push_u64_le(sum_bytes(bytes))
+    for b in bytes { out.push(b) }
+    .Some(move out)
+}
+/// The state of a game that came to its own end, and its place.
+pub const STATE: u64 = 8
+pub const DONE: u64 = FINISHED
+
+/// One tick out of a journal. `done` is empty for a tick that never ended.
+pub struct Tick {
+    pub tick: u64
+    pub input: u64
+    pub events: Option<u32>
+    pub done: Option<Done>
+}
+pub struct Done { pub values: [i64; 12], pub digest: u32 }
+
+@derive(Eq)
+pub struct Save { pub tick: u64, pub bytes: Vec<u8> }
+
+pub struct Journal {
+    pub about: About
+    /// The game said that it was done.
+    pub finished: bool
+    /// The older save of which every later tick still has its place.
+    pub save: Option<Save>
+    /// From the tick of the save on. A lost record is empty.
+    pub first: u64
+    pub ticks: Vec<Option<Tick>>
+}
+
+priv fn word(bytes: [u8], at: u64) -> u64 {
+    let n = 0u64
+    for i in 0u64..8 { n |= bytes[at+i].to_u64() << (8*i) }
+    n
+}
+
+priv fn record(bytes: [u8], i: u64) -> Option<Tick> {
+    let at = RING+i*WORDS*8
+    let (tick, input) = (word(bytes, at), word(bytes, at+8))
+    if tick%ROOM != i || tick >= MAX_TICK || word(bytes, at+16) != sum([tick, input]) { return .None }
+    let happened = word(bytes, at+24)
+    let events: Option<u32> = if happened <= 0xffffffff && word(bytes, at+32) == sum([tick, happened, 1]) { .Some(happened.to_u32()) } else { .None }
+    let words = [0u64; 13]
+    for k in 0u64..13 { words[k] = word(bytes, at+40+8*k) }
+    let done: Option<Done> = if words[12] <= 0xffffffff && word(bytes, at+144) == fold(sum(words), tick) {
+        let values = [0i64; 12]
+        for k in 0u64..12 { values[k] = words[k].cast_signed() }
+        .Some(Done { values, digest: words[12].to_u32() })
+    } else { .None }
+    .Some(Tick { tick, input, events, done })
+}
+
+priv fn saved(bytes: [u8], i: u64) -> Option<Save> {
+    let at = HEAD+i*SAVE
+    let (tick, len) = (word(bytes, at), word(bytes, at+8))
+    if len > MAX_SAVE || tick >= MAX_TICK { return .None }
+    let data = bytes[at+24..at+24+len]
+    if word(bytes, at+16) != fold(sum_bytes(data), tick) { return .None }
+    .Some(Save { tick, bytes: data.to_vec() })
+}
+
+/// Read a journal that a game left. Returns nothing if the head is not whole.
+/// Any other damage leaves out the record that has it.
+pub fn read(bytes: [u8]) -> Option<Journal> {
+    if bytes.len() != SIZE || word(bytes, 0) != MAGIC { return .None }
+    let (state, len) = (word(bytes, STATE), word(bytes, 16))
+    if len > HEAD-TEXT || word(bytes, 24) != sum_bytes(bytes[TEXT..TEXT+len]) { return .None }
+    let text = std.text.from_utf8_slice(bytes[TEXT..TEXT+len]) ?? return .None
+    let about = std.json.decode<About>(text) ?? return .None
+    if !about.valid() { return .None }
+    let last: Option<u64> = .None
+    for i in 0u64..ROOM {
+        if record(bytes, i) is .Some(t) { if (last ?? 0) <= t.tick { last = .Some(t.tick) } }
+    }
+    let finished = state == FINISHED
+    let low = if last is .Some(n) && n >= ROOM { n-ROOM+1 } else { 0 }
+    // The older save reaches back further, if the ring still has its ticks.
+    let save: Option<Save> = .None
+    for i in 0u64..2 {
+        let .Some(s) = saved(bytes, i) else { continue }
+        if s.tick < low || s.tick > (last ?? 0)+1 || (if save is .Some(old) { old.tick <= s.tick } else { false }) { continue }
+        save = .Some(move s)
+    }
+    let first = if save is .Some(s) { s.tick } else { low }
+    let ticks: Vec<Option<Tick>> = []
+    if last is .Some(end) {
+        for n in first..end+1 {
+            let t = record(bytes, n%ROOM)
+            ticks.push(if t is .Some(r) && r.tick == n { .Some(r) } else { .None })
+        }
+    }
+    .Some(Journal { about: move about, finished, save: move save, first, ticks: move ticks })
+}

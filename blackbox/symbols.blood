@@ -1,0 +1,106 @@
+namespace blackbox
+
+// What a developer keeps of each build that players get: its ID, where its
+// code came from and a checksum of every source file. The player's program can
+// then go without symbols, and a later source tree cannot pass for the old one.
+
+pub const MAX_SYMBOLS: u64 = 67_108_864
+
+@derive(Eq, std.Json)
+pub struct Source {
+    pub path: str
+    /// SHA-256 in hexadecimal. Empty for a file that was not with the sources,
+    /// such as one of Blood's own library.
+    pub sum: Option<str> = .None
+}
+
+@derive(Eq, std.Json)
+pub struct Symbols {
+    pub version: u32
+    pub build: str
+    pub files: Vec<Source>
+    pub functions: Vec<Function>
+    pub declared: Vec<Declared>
+    pub lines: Vec<Line>
+}
+
+/// A place in the source. Each part is empty if the symbols do not say it.
+@derive(Eq)
+pub struct Spot {
+    /// The function that the line belongs to, also if the build put its code
+    /// into another one.
+    pub function: Option<str> = .None
+    /// The function in the program that holds the address.
+    pub within: Option<str> = .None
+    pub file: Option<u32> = .None
+    pub line: u32 = 0
+}
+
+/// The symbols of a program, without the checksums. `program` is the whole
+/// file. Returns nothing for a program without an ID or symbols.
+pub fn Symbols.of(program: [u8]) -> Option<Symbols> {
+    let build = build_id(program)?
+    let d = debug(program)?
+    let files: Vec<Source> = []
+    // A path from the root belongs to the computer that made the build.
+    for path in d.files { files.push(Source { path: if path.starts_with("/") { "" } else { path.clone() } }) }
+    .Some(Symbols { version: VERSION, build: move build, files: move files, functions: d.functions.clone(), declared: d.declared.clone(), lines: d.lines.clone() })
+}
+
+pub fn Symbols.encode(s: Symbols) -> str { std.json.encode(s) }
+pub fn Symbols.decode(text: str) -> Option<Symbols> {
+    if text.len() > MAX_SYMBOLS { return .None }
+    let s = std.json.decode<Symbols>(text) ?? return .None
+    if s.version != VERSION || s.build.is_empty() { return .None }
+    let n = s.files.len()
+    let before = 0u64
+    for l in s.lines { if l.file.to_u64() >= n || l.at < before { return .None }; before = l.at }
+    before = 0
+    for f in s.functions { if f.at < before { return .None }; before = f.at }
+    for d in s.declared { if d.file.to_u64() >= n { return .None } }
+    .Some(move s)
+}
+
+/// Where an address of a report's stack is in the source. Blood prints an
+/// address inside the call, so this needs no step back from a return address.
+pub fn Symbols.spot(s: Symbols, at: u64) -> Spot {
+    let out = Spot {}
+    for f in s.functions { if f.at > at { break }; if at-f.at < f.size { out.within = .Some(f.name.clone()) } }
+    if out.within is .None { return out }
+    let (low, high) = (0u64, s.lines.len())
+    while low < high { let mid = low+(high-low)/2; if s.lines[mid].at <= at { low = mid+1 } else { high = mid } }
+    if low == 0 || s.lines[low-1].line == 0 || s.files[s.lines[low-1].file.to_u64()].path.is_empty() { return out }
+    let l = s.lines[low-1]
+    out.file = .Some(l.file)
+    out.line = l.line
+    for d in s.declared { if d.file == l.file && d.line <= l.line { out.function = .Some(d.name.clone()) } }
+    out
+}
+
+/// Where the source declares a function, or nothing if the symbols have no
+/// place or more than one for this name.
+pub fn Symbols.declared(s: Symbols, name: str) -> Option<Spot> {
+    let found: Option<Spot> = .None
+    for d in s.declared {
+        if d.name != name || s.files[d.file.to_u64()].path.is_empty() { continue }
+        let spot = Spot { function: .Some(d.name.clone()), file: .Some(d.file), line: d.line }
+        if found is .Some(old) && old != spot { return .None }
+        found = .Some(move spot)
+    }
+    found
+}
+
+/// The lines around one, with their numbers and a mark. Empty if there is no
+/// such line.
+pub fn excerpt(text: str, line: u32, around: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = 0u32
+    for own in text.split("\n") {
+        n += 1
+        if n+around < line { continue }
+        if n > line+around { break }
+        out.push("${if n == line { ">" } else { " " }} $n | $own")
+    }
+    if n < line { out.clear() }
+    out
+}

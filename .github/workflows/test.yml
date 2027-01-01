@@ -99,6 +99,8 @@ jobs:
           blood test --engine native --frozen
           bash test.sh
           bash ../test_assets3d_native.sh
+      - name: Follow a crash from a clean place to its source
+        run: python3 -IB blackbox/check.py
       - name: Check paired Firefly benchmark reports
         env:
           BLOOD_THREADS: "4"

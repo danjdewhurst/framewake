@@ -1,0 +1,107 @@
+namespace blackbox
+
+// A small program file by hand: two functions, one of them also built into the
+// other, and a library function without a source.
+
+priv fn leb(mut d: Vec<u8>, n: u64) { let v = n; while v >= 128 { d.push((v&127).to_u8()|128); v = v >> 7 }; d.push(v.to_u8()) }
+priv fn words(mut d: Vec<u8>, text: str) { for i in 0u64..text.len() { d.push(text.byte(i)) }; d.push(0) }
+priv fn sized(move body: Vec<u8>) -> Vec<u8> { let d: Vec<u8> = []; d.push_u32_le(body.len().to_u32()); for b in body { d.push(b) }; d }
+
+priv fn line_table() -> Vec<u8> {
+    let h: Vec<u8> = [1, 1, 1, 0xfb, 14, 13, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]
+    words(mut h, "src"); h.push(0)
+    for (name, folder) in [("game.blood", 1u64), ("/else/where.blood", 0)] { words(mut h, name); leb(mut h, folder); h.push(0); h.push(0) }
+    h.push(0)
+    let d: Vec<u8> = []
+    d.push_u16_le(4); d.push_u32_le(h.len().to_u32())
+    for b in h { d.push(b) }
+    for (from, line, to) in [(0x1040u64, 20i64, 0x20u64), (0x1000, 10, 0x40)] {
+        d.push(0); d.push(9); d.push(2); d.push_u64_le(from)
+        // Forward by line, a row, then 0x10 further and 2 lines on.
+        d.push(3); leb(mut d, line.to_u64()-1); d.push(1)
+        d.push(13+14*16+(2+5))
+        // No line for the rest, then the end.
+        if from == 0x1040 { d.push(4); d.push(2); d.push(1) }
+        d.push(2); leb(mut d, to-16)
+        d.push(0); d.push(1); d.push(1)
+    }
+    sized(move d)
+}
+
+priv fn made() -> Vec<u8> {
+    let (names, strings): (Vec<u8>, Vec<u8>) = ([0], [0])
+    words(mut names, "blood$$game_game.step$$00"); words(mut names, "blood$$game_game.pick_${"0a".repeat(20)}$$00")
+    words(mut strings, "game.step"); words(mut strings, "game.pick")
+    let symbols: Vec<u8> = Vec.filled(24, 0u8)
+    for (name, at, size) in [(1u32, 0x1000u64, 0x40u64), (25, 0x1040, 0x20)] { symbols.push_u32_le(name); symbols.push(2); symbols.push(0); symbols.push_u16_le(1); symbols.push_u64_le(at); symbols.push_u64_le(size) }
+    let shape: Vec<u8> = [1, 0x11, 1, 0x10, 0x17, 0, 0, 2, 0x2e, 0, 0x03, 0x0e, 0x3a, 0x0b, 0x3b, 0x05, 0, 0, 0]
+    let info: Vec<u8> = []
+    info.push_u16_le(4); info.push_u32_le(0); info.push(8)
+    info.push(1); info.push_u32_le(0)
+    for (name, line) in [(1u32, 9u16), (11, 12)] { info.push(2); info.push_u32_le(name); info.push(1); info.push_u16_le(line) }
+    info.push(0)
+    let note: Vec<u8> = [4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 'G', 'N', 'U', 0, 0xde, 0xad, 0xbe, 0xef]
+    let sections: Vec<u8> = [0]
+    let parts: Vec<(str, u32, u32, Vec<u8>)> = [(".symtab", 2, 2, move symbols), (".strtab", 3, 0, move names), (".note.gnu.build-id", 7, 0, move note), (".debug_abbrev", 1, 0, move shape), (".debug_info", 1, 0, sized(move info)), (".debug_line", 1, 0, line_table()), (".debug_str", 1, 0, move strings)]
+    let d: Vec<u8> = Vec.filled(64, 0u8)
+    let heads: Vec<u8> = Vec.filled(64, 0u8)
+    for (name, kind, link, body) in parts {
+        heads.push_u32_le(sections.len().to_u32()); words(mut sections, name); heads.push_u32_le(kind); heads.push_u64_le(0); heads.push_u64_le(0)
+        heads.push_u64_le(d.len()); heads.push_u64_le(body.len()); heads.push_u32_le(link); heads.push_u32_le(0); heads.push_u64_le(1); heads.push_u64_le(0)
+        for b in body { d.push(b) }
+    }
+    heads.push_u32_le(0); heads.push_u32_le(3); heads.push_u64_le(0); heads.push_u64_le(0); heads.push_u64_le(d.len()); heads.push_u64_le(sections.len()); heads.push_u64_le(0); heads.push_u64_le(1); heads.push_u64_le(0)
+    for b in sections { d.push(b) }
+    let table = d.len()
+    for b in heads { d.push(b) }
+    for (at, n, size) in [(0u64, 0x464c457fu64, 4u64), (4, 2, 1), (5, 1, 1), (40, table, 8), (58, 64, 2), (60, 9, 2), (62, 8, 2)] { for k in 0u64..size { d[at+k] = (n >> (8*k)).to_u8() } }
+    d
+}
+
+test "the symbols of a program lead from an address to a line" {
+    let .Some(s) = Symbols.of(made()) else { assert false; return }
+    assert s.build == "deadbeef"
+    let names: Vec<str> = []
+    for f in s.functions { names.push(f.name.clone()) }
+    assert names == ["game.step", "game.pick"]
+    let call = s.spot(0x1000)
+    assert call.function == .Some("game.step") && call.within == .Some("game.step") && call.line == 10
+    let .Some(file) = call.file else { assert false; return }
+    assert s.files[file.to_u64()].path == "src/game.blood"
+    // Line 12 belongs to game.pick, and the build put it into game.step.
+    let inlined = s.spot(0x1010)
+    assert inlined.function == .Some("game.pick") && inlined.within == .Some("game.step") && inlined.line == 12
+    // The end of one run of code does not hide the start of the next.
+    assert s.spot(0x1040).line == 20
+    // No source that belongs here, and no code at all.
+    let outside = s.spot(0x1054)
+    assert outside.within == .Some("game.pick") && outside.file is .None && outside.function is .None
+    for none in [0u64, 0xfff, 0x1060, std.u64.MAX] { assert s.spot(none) == (Spot {}) }
+    assert s.declared("game.pick") is .Some(d) && d.line == 12 && s.declared("game.none") is .None
+    let text = s.encode()
+    assert !text.contains("where.blood") && Symbols.decode(text) == .Some(s.clone()) && Symbols.decode(text[1..]) is .None
+    // Two places for one name are no answer.
+    s.declared.push(Declared { name: "game.pick", file, line: 40 })
+    assert s.declared("game.pick") is .None
+    assert excerpt("a\nb\nc", 2, 1) == ["  1 | a", "> 2 | b", "  3 | c"] && excerpt("a\nb", 3, 1).is_empty()
+}
+
+test "a damaged program never stops the reader" {
+    let d = made()
+    assert build_id([]) is .None && debug([]) is .None && debug(Vec.filled(100, 0xffu8)) is .None
+    for n in 0u64..d.len() { let _ = debug(d[..n]) }
+    let r = 7u64
+    for _ in 0u32..20000 {
+        r = r^(r << 13)
+        r = r^(r >> 7)
+        r = r^(r << 17)
+        let (i, k) = (r%d.len(), (r >> 32)%d.len())
+        let (a, b) = (d[i], d[k])
+        d[i] = (r >> 16).to_u8()
+        d[k] = 0xff
+        if Symbols.of(d) is .Some(s) { for at in [1u64, 0x1001, 0x1055, std.u64.MAX] { let _ = s.spot(at) } }
+        d[k] = b
+        d[i] = a
+    }
+    assert debug(d) is .Some(_)
+}
