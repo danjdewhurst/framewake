@@ -32,3 +32,9 @@ It refuses to overwrite a checksummed incompatible save. Try the game
 version that wrote that file. A storage error, such as a directory
 in place of a file, stops the command. Fix the storage error before
 retrying. If neither bank is usable, restore a backup or use a new slot.
+
+To continue from the usable copy without changing either original file,
+copy each bank into a separate empty directory under its original name.
+Run `load` in each directory. Check the checkpoint in the directory that
+loads successfully. Use `play` there to continue from that copy. Keep the
+original pair for the version that wrote the incompatible bank.

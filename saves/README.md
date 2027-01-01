@@ -58,6 +58,10 @@ generations are ambiguous. If neither copy loads or there is a tie,
 restore a known good backup or start a new slot. Two banks cannot recover
 a deleted directory or cleared browser storage.
 
+A missing bank looks like an unused bank. If a file or key is deleted,
+loading may silently resume at an earlier checkpoint. Copy both banks
+together with the game closed.
+
 Run the shared, desktop and bridge tests from the repository root.
 
 ```sh

@@ -52,3 +52,28 @@ test "a storage error aborts the write and corrupt data cannot create a new slot
         assert std.sys.Fs.read("/slots/other.a")?.is_empty()
     }
 }
+
+test "recover refuses healthy and incompatible copies without changing either file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/slots")?
+        assert run(["new", "/slots", "trip"]) == .Some(0)
+        assert run(["play", "/slots", "trip"]) == .Some(1)
+        let first = std.sys.Fs.read("/slots/trip.a")?
+        let second = std.sys.Fs.read("/slots/trip.b")?
+        assert run(["recover", "/slots", "trip"]) is .None
+        assert std.sys.Fs.read("/slots/trip.a")? == first
+        assert std.sys.Fs.read("/slots/trip.b")? == second
+
+        // A valid envelope with a schema this game cannot migrate.
+        let future = first[..first.len()-4].to_vec()
+        future[16] = 99
+        let crc = std.hash.crc32(future.view_of())
+        future.push_u32_le(crc)
+        std.sys.Fs.write("/slots/trip.a", future)?
+        let .Some(result) = command(["load", "/slots", "trip"]) else { assert false; return }
+        assert result.recovered && result.checkpoint == 1
+        assert run(["recover", "/slots", "trip"]) is .None
+        assert std.sys.Fs.read("/slots/trip.a")?.view_of() == future.view_of()
+        assert std.sys.Fs.read("/slots/trip.b")? == second
+    }
+}

@@ -66,7 +66,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
         return 1
     }
     if result.recovered {
-        std.sys.Stdio.eprintln("One copy is unusable. Back up both files before trying recover.")
+        std.sys.Stdio.eprintln("Back up both files. Use recover for damage only. Incompatible saves require a compatible game version.")
     }
     std.sys.Stdio.write_out("checkpoint ${result.checkpoint}\n") ?? return 2
     0
