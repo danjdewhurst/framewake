@@ -463,3 +463,35 @@ test "a small rectangle finds what it lies in" {
     assert w.over(framewake.Solid { position: v(100, 100), size: v(1, 1) }) == [c] && w.over(framewake.Solid { position: v(90, 99), size: v(20, 1) }) == [c]
     assert w.over(framewake.Solid { position: v(111, 99), size: v(1, 1) }).is_empty() && w.over(framewake.Solid { position: v(100, 100), size: v(0, 1) }).is_empty()
 }
+
+test "a hinge holds a small body at the end of its reach" {
+    for (x, y) in [(0i32, 100i32), (128, 128), (-128, 128), (90, 3), (0, 128)] {
+        for shape in [Shape.Box { width: 2, height: 2 }, Shape.Circle { radius: 1 }, Shape.Box { width: 40, height: 2 }] {
+            let w = empty()?
+            let post = add(mut w, Spec { shape: .Box { width: 4, height: 4 }, at: v(0, 0), motion: .Fixed })
+            let bob = add(mut w, Spec { shape: shape.clone(), at: v(x, y) })
+            let .Some(j) = w.join(post, bob, .Hinge { at: v(0, 0) }) else { assert false; return }
+            for _ in 0u32..300 { assert w.step() && gap(w, j) < UNIT/4 }
+            let far = length(place(w, bob))
+            assert (far-length(point(x, y))).abs() < UNIT
+        }
+    }
+}
+
+test "a ray reaches a circle at its very end and not one step before" {
+    let w = empty()?
+    let ball = add(mut w, Spec { shape: .Circle { radius: 1 }, at: v(0, 0) })
+    for (from, to) in [(point(2, 1), point(1, 0)), (point(-2, 1), point(-1, 0)), (point(1, 2), point(0, 1)), (point(7, 0), point(1, 0)), (point(3, 5), point(0, 1))] {
+        let .Some(h) = w.ray(from, to) else { assert false; return }
+        assert h.body == ball && h.part <= ONE && h.part > ONE-4096
+        assert w.ray(from, between(from, to, 99, 100)) is .None
+    }
+}
+
+test "a world at the last tick refuses to go on" {
+    let w = empty()?
+    w.state.tick = LAST_TICK-1
+    assert w.step() && w.tick() == LAST_TICK
+    let bytes = w.encode()
+    assert World.decode(bytes, 64, 512) is .Some(_) && !w.step() && w.encode() == bytes
+}

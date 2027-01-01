@@ -148,7 +148,7 @@ pub fn World.decode(bytes: [u8], most: u64, pairs: u64) -> Option<World> {
     let w = World.new(room, near, framewake.Vec2 {})?
     w.state.tick = src.u64_le()?
     w.state.gravity = get_point(mut src)?
-    if w.state.tick > 1u64 << 62 || !within(w.state.gravity.x, 4*UNIT) || !within(w.state.gravity.y, 4*UNIT) { return .None }
+    if w.state.tick > LAST_TICK || !within(w.state.gravity.x, 4*UNIT) || !within(w.state.gravity.y, 4*UNIT) { return .None }
     let slots = src.u32_le()?.to_u64()
     if slots > room { return .None }
     for _ in 0u64..slots { w.state.slots.push(get_slot(mut src)?) }

@@ -72,9 +72,10 @@ priv const BOUNCE: i64 = UNIT/2
 const MOST_PUSH: i64 = 1i64 << 44
 
 /// Advance one tick. Returns false when more pairs come near each other than
-/// the world has room for, or a body leaves the limits. The world then stays
-/// at the previous tick.
+/// the world has room for, a body leaves the limits or the ticks run out. The
+/// world then stays at the previous tick.
 pub fn World.step(mut w: World) -> bool {
+    if w.state.tick >= LAST_TICK { return false }
     copy(w.state, mut w.spare)
     if w.advance() { return true }
     copy(w.spare, mut w.state)
@@ -289,7 +290,8 @@ priv fn lever(s: Slot, n: Point, p: Point, q: Point) -> i64 {
 priv fn shared(s: Slot, t: Slot, n: Point, one: Part, two: Part) -> Inverse {
     let xx = give(s, one.ra, n)+give(t, one.rb, n)
     let yy = give(s, two.ra, n)+give(t, two.rb, n)
-    invert(xx, lever(s, n, one.ra, two.ra)+lever(t, n, one.rb, two.rb), yy)
+    // Two points too close together to tell apart are solved one by one.
+    invert(xx, lever(s, n, one.ra, two.ra)+lever(t, n, one.rb, two.rb), yy, 12)
 }
 
 // Find where each pair touches now.

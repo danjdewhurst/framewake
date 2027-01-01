@@ -25,7 +25,7 @@ test "every boundary of the demo opens to the same yard and plays on to the same
     for at in 0u64..=DEMO_TICKS {
         let .Some(p) = film.seek(at) else { assert false; return }
         assert p.game().world().encode() == worlds[at]
-        if at%60 != 7 { continue }
+        if at%60 != 7 && at%120 != 0 { continue }
         let .Some((y, next)) = branch(film, at, DEMO_TICKS, 2) else { assert false; return }
         for t in at..DEMO_TICKS { assert y.play(mut next, demo(t)) }
         assert y.world().encode() == worlds[DEMO_TICKS] && first_difference(next, film.run()) is .None && next.compare(film.run()) is .Some(c) && c.fields.changed == 0 && c.inputs.changed == 0
@@ -105,8 +105,8 @@ test "a session watches, seeks, takes over, compares and goes back without losin
     assert !s.advance(100) && !s.tick() && s.seek(30) && s.yard().tick() == 30 && !s.seek(121) && s.yard().tick() == 30
     s.roll(true)
     let ticks = 0u32
-    while s.tick() { ticks += 1 }
-    assert ticks == 90 && !s.rolling() && s.yard().world().encode() == there
+    while s.rolling() { assert s.advance(17); ticks += 1 }
+    assert ticks >= 88 && ticks <= 90 && s.yard().tick() == 120 && !s.rolling() && s.yard().world().encode() == there
     assert s.leave() && !s.leave() && s.run().encode() == first && s.yard().world().encode() == there && s.tick()
     // Take over before the second shot, and do not fire.
     assert s.watch() && s.seek(70) && s.take_over() && !s.watching() && s.split() is .None
@@ -140,6 +140,7 @@ test "a full run stops and can still be watched" {
 }
 
 test "a full recording refuses a tick and the yard stays with it" {
+    assert begin(1, std.u64.MAX) is .Some(wide) && wide.1.end() == 0
     let .Some((y, r)) = begin(1, 1) else { assert false; return }
     assert y.play(mut r, Input { fire: true })
     let (world, run) = (y.world().encode(), r.encode())

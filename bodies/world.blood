@@ -106,6 +106,8 @@ pub struct World {
     priv scratch: Scratch
 }
 
+// A saved world has to load, so a tick number stops here.
+const LAST_TICK: u64 = 1u64 << 62
 /// The largest number of bodies, joints and touching pairs.
 pub const MAX_BODIES: u64 = 1024
 pub const MAX_PAIRS: u64 = 8192

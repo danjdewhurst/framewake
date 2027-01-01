@@ -41,6 +41,8 @@ target/yard frame target/demo.fwrn 168 target/168.png
 target/yard cost
 ```
 
+The tool never replaces a file. Choose a new name for each output.
+
 ## Use it in a game
 
 Copy the source files of `bodies/` without its `yard` folder. Add the package
@@ -97,8 +99,9 @@ copies a world for a branch. `decode` refuses damaged bytes.
   pairs come near each other. The world then stays at the tick before.
 
 The tests save the scrapyard's demo every 30 ticks, seek to each of its 720
-ticks and compare the whole world with uninterrupted play. They branch at every
-sixtieth tick and play on to the same end. Each recorded tick holds a 64-bit
+ticks and compare the whole world with uninterrupted play. They branch at
+six checkpoints and at twelve ticks between checkpoints, and play on to the same
+end. Each recorded tick holds a 64-bit
 hash of the world, and each checkpoint holds all of it. The browser test
 compares those hashes for the same demo in Chrome with the native recording.
 It also compares every pixel of one tick. Only Linux x86-64 and Chrome's
@@ -132,7 +135,8 @@ moves more than about a unit in one step. Fast projectiles therefore do not
 pass through thin walls, but one fast body makes the whole tick cost more.
 
 Contacts are slightly soft. A resting body sinks in by about an eighth of a
-unit. A hard hit with no bounce still parts at about 5% of its speed. A rope
+unit. A hard hit with no bounce still parts at about 5% of its speed. A hinge
+on a swinging arm of 180 units gives by up to a quarter of a unit. A rope
 of ten links stretches by up to 2.5 units at each joint under a load of 50
 times a link's mass. Use heavier links or a `Tie` to limit its length.
 Resting bodies do not go to sleep, so they cost the same as moving ones.
@@ -146,12 +150,12 @@ The table shows the worst value of three runs.
 
 | Work | Median | 99th percentile | Slowest |
 | --- | --- | --- | --- |
-| Wall of 25 crates | 0.25 ms | 1.30 ms | 17.24 ms |
-| Wall of 100 crates | 1.21 ms | 3.94 ms | 7.10 ms |
-| Pit of 200 balls and crates | 1.29 ms | 4.26 ms | 8.85 ms |
-| Pit of 1,000 balls and crates | 7.74 ms | 17.82 ms | 49.28 ms |
-| Bridge of 40 planks with 9 crates | 0.13 ms | 0.18 ms | 1.24 ms |
-| Recorded scrapyard with 28 bodies | 0.11 ms | 0.67 ms | 0.79 ms |
+| Wall of 25 crates | 0.23 ms | 0.36 ms | 0.37 ms |
+| Wall of 100 crates | 1.08 ms | 1.54 ms | 1.66 ms |
+| Pit of 200 balls and crates | 1.16 ms | 1.40 ms | 2.83 ms |
+| Pit of 1,000 balls and crates | 7.36 ms | 11.28 ms | 37.32 ms |
+| Bridge of 40 planks with 9 crates | 0.13 ms | 0.19 ms | 0.23 ms |
+| Recorded scrapyard with 29 bodies | 0.11 ms | 0.66 ms | 0.71 ms |
 
 The time covers one `World.step` and excludes drawing. The scenes made no
 heap allocation on the measuring thread. The recorded yard covers the 720

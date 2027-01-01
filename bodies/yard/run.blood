@@ -7,7 +7,8 @@ pub const MAX_BYTES: u64 = 8388608
 
 priv fn version() -> inspection.Version { inspection.Version { game: 0x59415244, build: 1, schema: 1, content: 1 } }
 
-pub fn limits(ticks: u64) -> recording.Limits {
+pub fn limits(most: u64) -> recording.Limits {
+    let ticks = std.num.min(most, MAX_TICKS)
     recording.Limits { ticks, data: 4*ticks+32768*(ticks/INTERVAL.to_u64()+1), facts: 64+8*ticks, fields: 12*(ticks+1) }
 }
 

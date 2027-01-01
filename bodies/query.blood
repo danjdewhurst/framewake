@@ -109,7 +109,11 @@ priv fn ring(d: Point, way: Point, round: i64) -> Option<(i64, Point)> {
     if ahead < 0 || side.abs() > round { return .None }
     let back = root(round*round-side*side)
     let reach = ahead-back
-    if reach > far { return .None }
+    // Rounding can put the edge just past the end of a ray that stops on it.
+    if reach > far {
+        if length(d.plus(way)) > round { return .None }
+        reach = far
+    }
     let at = d.plus(Point { x: scale(u.x, reach, 30), y: scale(u.y, reach, 30) })
     .Some((ratio(std.num.max(reach, 0), far), direction(at)))
 }

@@ -22,6 +22,20 @@ priv fn checked(path: str) -> recording.Verified<scrapyard.Yard> needs { std.sys
     scrapyard.verify(read(path)?) ?? fail refuse("$path does not replay to the same result.")
 }
 
+// Publish a finished file under a name that nothing has. An existing file,
+// such as the source of a branch, stays as it is.
+priv fn publish(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let stage = std.sys.AtomicFile.create(path, 0o644)?
+    let (temporary, file) = std.sys.AtomicFile.into_parts(move stage)
+    defer { let _ = try std.sys.Fs.remove_os(temporary) }
+    let written = try std.sys.Fs.write_all(file, bytes)
+    let closed = try std.sys.Fs.close(move file)
+    if written is .Err(_) || closed is .Err(_) { fail refuse("Cannot write $path.") }
+    let source = temporary.to_str() ?? fail refuse("Cannot write $path.")
+    let .Ok(size) = try std.sys.Fs.copy_file_with(source, path, std.sys.CopyOptions { overwrite: .FailIfExists }) else { fail refuse("Cannot create $path. Choose a new name.") }
+    if size != bytes.len { fail refuse("Cannot write all of $path.") }
+}
+
 priv fn tick(text: str) -> u64 fails { Problem } { std.num.parse_u64(text) ?? fail refuse(USAGE) }
 
 priv fn frame(path: str, at: u64, out: str) needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
@@ -29,7 +43,7 @@ priv fn frame(path: str, at: u64, out: str) needs { std.sys.Fs, std.sys.Stdio } 
     let p = film.seek(at) ?? fail refuse("The recording has no tick $at.")
     let pixels = Vec.filled((scrapyard.WIDTH*scrapyard.HEIGHT).to_u64(), 0u32)
     if !p.game().paint(mut pixels) { fail refuse("Cannot draw this tick.") }
-    std.sys.Fs.write_atomic(out, draw.encode_png(scrapyard.WIDTH, scrapyard.HEIGHT, pixels) ?? fail refuse("Cannot encode the picture."))?
+    publish(out, draw.encode_png(scrapyard.WIDTH, scrapyard.HEIGHT, pixels) ?? fail refuse("Cannot encode the picture."))?
     say("Tick $at, ${p.game().world().len()} bodies, bell rung: ${p.game().rung()}")?
 }
 
@@ -50,7 +64,7 @@ priv fn split(path: str, at: u64, out: str) needs { std.sys.Fs, std.sys.Stdio } 
     while run.end() < left {
         if !yard.play(mut run, scrapyard.Input { fire: run.end() == at }) { fail refuse("The branch stopped.") }
     }
-    std.sys.Fs.write_atomic(out, run.encode())?
+    publish(out, run.encode())?
     say("Branched at boundary $at and played to ${run.end()}.")?
 }
 
@@ -60,7 +74,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let n = args.len()
         if n == 2 && args[0] == "demo" {
             let run = scrapyard.demo_run() ?? fail refuse("The demo stopped.")
-            std.sys.Fs.write_atomic(args[1], run.encode())?
+            publish(args[1], run.encode())?
             say("Recorded ${run.end()} ticks.")?
         } else if n == 2 && args[0] == "verify" {
             let film = checked(args[1])?

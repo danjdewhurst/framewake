@@ -138,7 +138,7 @@ fn brace(b: Bond, s: Slot, t: Slot) -> Brace {
     let south = Point { y: ONE }
     let (xx, yy) = (give(s, ra, east)+give(t, rb, east), give(s, ra, south)+give(t, rb, south))
     let mixed = -scale(s.loose, ((ra.x >> 4)*(ra.y >> 4)) >> 16, 26)-scale(t.loose, ((rb.x >> 4)*(rb.y >> 4)) >> 16, 26)
-    out.both = invert(xx, mixed, yy)
+    out.both = invert(xx, mixed, yy, HINGED)
     let turn = s.loose+t.loose
     out.turn = if turn == 0 { 0 } else { std.num.min((1i64 << 60)/turn, (1i64 << 46)-1) }
     out
@@ -148,26 +148,31 @@ fn brace(b: Bond, s: Slot, t: Slot) -> Brace {
 @derive(Copy)
 struct Inverse { xx: i64 = 0, xy: i64 = 0, yy: i64 = 0, shift: i64 = 0 }
 
-fn invert(xx: i64, xy: i64, yy: i64) -> Inverse {
+// The smallest body at the end of the longest arm turns about 2^16 times more
+// easily than it moves. That leaves a hinge within these places.
+const HINGED: i64 = 18
+
+// Returns zeros when the entries exceed the determinant by `places` or more,
+// both taken with 30 places.
+fn invert(xx: i64, xy: i64, yy: i64, places: i64) -> Inverse {
     let most = std.num.max(xx, yy)
     if most == 0 { return Inverse {} }
-    // Bring the larger entry between 2^29 and 2^30. The products then fit,
-    // and a heavy body keeps as many digits as a light one.
+    // Keep each entry under 2^30, so that the products fit. A heavy body's
+    // small ones move up, so that they keep their digits.
     let shift = 0i64
     while (most >> shift) >= ONE { shift += 1 }
     let up = 0i64
-    while (most << up) < ONE/2 { up += 1 }
+    while up < 13 && (most << up) < ONE/2 { up += 1 }
     let (a, c, d) = ((xx << up) >> shift, (xy << up) >> shift, (yy << up) >> shift)
     let det = (a*d-c*c) >> 30
-    // Two points too close together to tell apart.
-    if det <= std.num.max(a, d)/4096 { return Inverse {} }
-    Inverse { xx: (d << 32)/det, yy: (a << 32)/det, xy: (-c << 32)/det, shift: shift-up }
+    if det <= std.num.max(a, d) >> places { return Inverse {} }
+    Inverse { xx: (d << 28)/det, yy: (a << 28)/det, xy: (-c << 28)/det, shift: shift-up }
 }
 
 // The impulse that removes a velocity.
 fn Inverse.solve(k: Inverse, v: Point) -> Point {
     Point {
-        x: -scale(v.x, k.xx, 34+k.shift)-scale(v.y, k.xy, 34+k.shift)
-        y: -scale(v.x, k.xy, 34+k.shift)-scale(v.y, k.yy, 34+k.shift)
+        x: -scale(v.x, k.xx, 30+k.shift)-scale(v.y, k.xy, 30+k.shift)
+        y: -scale(v.x, k.xy, 30+k.shift)-scale(v.y, k.yy, 30+k.shift)
     }
 }

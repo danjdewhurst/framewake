@@ -69,6 +69,7 @@ pub fn Session.advance(mut s: Session, ms: u32) -> bool {
 pub fn Session.tick(mut s: Session) -> bool {
     if s.watching() {
         if !s.rolling || !s.project() { s.rolling = false; return false }
+        s.rolling = s.film is .Some(f) && s.yard.tick() < f.run().end()
     } else {
         let (held, taps) = (s.input, s.taps)
         let input = Input { up: held.up || taps.up, down: held.down || taps.down, fire: held.fire || taps.fire, release: held.release || taps.release }

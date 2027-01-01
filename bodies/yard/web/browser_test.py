@@ -71,6 +71,12 @@ def desktop(browser, yard, work, shots):
     game.text("notice", "The demo is ready. Choose Roll.")
     assert game.ticks() == (0, 720)
     native(yard, "demo", work / "native.fwrn")
+    # The tool never writes over a file, such as the source of a branch.
+    kept = (work / "native.fwrn").read_bytes()
+    for args in (["demo"], ["branch", work / "native.fwrn", 300], ["frame", work / "native.fwrn", 168]):
+        for out in (work / "native.fwrn", f"{work}/./native.fwrn"):
+            assert subprocess.run([yard, *map(str, args), str(out)], capture_output=True, timeout=60).returncode == 1
+    assert (work / "native.fwrn").read_bytes() == kept
     game.save(work / "web.fwrn")
     said = native(yard, "compare", work / "web.fwrn", work / "native.fwrn")
     assert "Compared boundaries 0 to 720. 0 and 0 ticks" in said and "The inputs are the same.\nThe worlds are the same." in said, said
