@@ -281,6 +281,20 @@ def moving(browser):
         canvas.dispatchEvent(new PointerEvent("pointerup", at))
     }""")
     expect(role("dialog", "Einstellungen")).to_be_visible()
+    # The focus is off the picture. A late frame must show it before A acts.
+    page.wait_for_timeout(400)
+    role("button", "Zurück").evaluate("""async node => {
+        node.focus({preventScroll: true})
+        const end = performance.now() + 100
+        pad.buttons[0].pressed = true
+        while (performance.now() < end);
+        await new Promise(r => setTimeout(r, 300))
+        pad.buttons[0].pressed = false
+    }""")
+    expect(role("dialog", "Einstellungen")).to_be_visible()
+    game.pixels()
+    game.press(0)
+    game.focused("Einstellungen")
     game.close()
 
 

@@ -251,6 +251,13 @@ test "a moving panel takes a tap where it is drawn" {
         assert item(s, 5).y == under.y-10
         let _ = s.input(.Up { x: 195, y: 190 })
         assert !s.advance(50) && item(s, 5).y == under.y-10
+        // A tap ends a scroll too. The control under it stays there.
+        press(mut s, .Previous)
+        press(mut s, .Next)
+        let _ = s.advance(16)
+        let there = item(s, 10)
+        tap(mut s, there.x+5, std.num.max(there.y, 20)+5, true)
+        assert !s.advance(50) && item(s, 10).y == there.y && s.menu().focus() == 10
         while s.advance(16) {}
         assert s.resize(960, 540, 100) && s.preview(.Play)
         s.pause()
@@ -312,6 +319,8 @@ test "the widest slider, the longest page and the narrowest list stay in range" 
             let s = menus.Screen.new(20, "Group")
             if flow { s.flow() } else { s.row() }
             for id in 1u32..4 { s.list(10+id, "List"); s.button(id, "+"); s.close() }
+            s.list(20, "Empty")
+            s.close()
             s.close()
             let fresh = menus.Menu.new()
             for width in [160i32, 240, 300, 960] { assert s.valid() && fresh.show(set, s.clone(), menus.Look {}, width, 1200) }

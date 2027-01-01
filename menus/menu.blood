@@ -220,10 +220,13 @@ priv fn Menu.over(m: Menu, x: i32, y: i32) -> u64 {
     found
 }
 
+// The player takes over from a scroll that is still moving.
+priv fn Menu.stop(mut m: Menu) { for r in mut m.plan.regions { r.scroll = r.shown } }
+
 // Scroll the innermost box that still has room, then the ones around it. With
 // `now` the player moves it directly, from the place that the picture shows.
 priv fn Menu.drag(mut m: Menu, from: u64, by: i32, now: bool) -> bool {
-    if now { for r in mut m.plan.regions { r.scroll = r.shown } }
+    if now { m.stop() }
     let home = from
     while true {
         let r = m.plan.regions[home]
@@ -476,6 +479,7 @@ priv fn Menu.down(mut m: Menu, x: i32, y: i32, touch: bool) -> Event {
     let node = m.hit(x, y)
     let panel = inside(m.plan.regions[0].rect, x, y)
     if !panel { m.held = .None; return .Ignored }
+    m.stop()
     let id = if node is .Some(i) { m.screen.nodes[i].id } else { 0 }
     m.held = .Some(Press { id, home: m.over(x, y), x, y, last: y, touch })
     let .Some(i) = node else { return .Shown }

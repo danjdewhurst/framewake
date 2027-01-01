@@ -43,6 +43,8 @@ pub const MAX_NODES: u64 = 256
 pub const KEYS: u32 = 0x10000000
 priv const MAX_FIELD: i32 = 64
 
+/// Give each screen its own ID. The menu keeps the focus and scroll position
+/// of a screen by its ID. 0 means no screen.
 pub fn Screen.new(id: u32, title: str, place: Place = .Centre) -> Screen {
     Screen { id, title: title.clone(), place }
 }
@@ -66,8 +68,8 @@ fn Screen.find(s: Screen, id: u32) -> Option<u64> {
     .None
 }
 
-/// A screen with a title, closed groups, distinct IDs and values in range.
-pub fn Screen.valid(s: Screen) -> bool { !s.bad && s.open.is_empty() && !s.title.is_empty() && !s.nodes.is_empty() }
+/// A screen with an ID above 0, a title, closed groups, distinct IDs and values in range.
+pub fn Screen.valid(s: Screen) -> bool { !s.bad && s.id != 0 && s.open.is_empty() && !s.title.is_empty() && !s.nodes.is_empty() }
 
 priv fn Screen.begin(mut s: Screen, move n: Node) {
     s.open.push(s.nodes.len())

@@ -372,8 +372,12 @@ function start(api) {
 
     function frame(time) {
         try {
-            pass(time, true)
+            // Buttons act on the last picture of a menu, before it moves on. The
+            // game moves first, because its time passed before the press.
+            const playing = state.playing
+            if (playing) pass(time, true)
             pollPads(time)
+            if (!playing) pass(time, true)
             if (dirty && width) {
                 if (!api.lamp_paint(id, pixels, width * height)) throw Error("Cannot paint")
                 context.putImageData(new ImageData(new Uint8ClampedArray(api.memory.buffer, pixels, width * height * 4), width, height), 0, 0)

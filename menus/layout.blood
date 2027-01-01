@@ -58,7 +58,7 @@ priv fn Builder.natural(b: Builder, fonts: typeset.Fonts, s: Screen, i: u64) -> 
         let most = 0
         let k = i+1
         while k < n.end { most = std.num.max(most, b.natural(fonts, s, k)?); k = s.nodes[k].end }
-        return .Some(if n.kind == .List { most+2*pad } else { most })
+        return .Some(std.num.max(if n.kind == .List { most+2*pad } else { most }, b.look.px(TARGET)))
     }
     let wide = fonts.layout(n.text, typeset.Style { size: b.look.size(BODY) })?.width
     let most = match n.kind {

@@ -21,6 +21,9 @@ test "a screen refuses unnamed controls, repeated IDs, open groups and values ou
     fine.button(1, "One")
     fine.close()
     assert fine.valid() && !Screen.new(1, "Menu").valid()
+    let none = Screen.new(0, "Menu")
+    none.button(1, "One")
+    assert !none.valid()
     for i in 0u64..9 {
         let s = Screen.new(1, if i == 8 { "" } else { "Menu" })
         s.button(1, "One")
