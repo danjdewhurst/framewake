@@ -1,0 +1,98 @@
+namespace fernway
+
+/// Reserved working storage. Painting a frame allocates nothing.
+pub struct Stage { priv screen: view2d.Screen, priv pool: view2d.Pool, priv output: framewake.Vec2 }
+
+/// Any output shape works. It shows the whole 480 by 270 design area and
+/// more of the world along its longer side.
+pub fn Stage.new(output: framewake.Vec2, min_zoom: i32, particles: u64 = view2d.MAX_PARTICLES) -> Option<Stage> {
+    let screen = view2d.Screen.new(framewake.Vec2 { x: WIDTH, y: HEIGHT }, output, min_zoom)?
+    .Some(Stage { screen: move screen, pool: view2d.Pool.new(particles)?, output })
+}
+
+pub fn Stage.screen(s: Stage) -> view view2d.Screen { s.screen }
+pub fn Stage.particles(s: Stage) -> u64 { s.pool.live().len() }
+
+fn sky(stage: draw.View, mut pixels: [u32]) -> bool {
+    let v = draw.View { width: stage.width, height: stage.height }
+    for y in 0..v.height {
+        let rgb = if y*2 < v.height { mixed(0x4f8f96, 0xa9cfae, y*2, v.height) }
+                  else { mixed(0xa9cfae, 0xf4e3a6, y*2-v.height, v.height) }
+        if !v.fill(mut pixels, draw.Rect { x: 0, y, width: v.width, height: 1 }, ink(rgb)) { return false }
+    }
+    true
+}
+
+fn speck(v: draw.View, mut pixels: [u32], p: view2d.Particle) -> bool {
+    let (x, y) = ((p.x/view2d.UNIT).to_i32(), (p.y/view2d.UNIT).to_i32())
+    let left = (p.life-p.age).to_i32()
+    let age = p.age.to_i32()
+    let tint = (p.tint%4).to_u64()
+    if p.emitter.to_u64() == LEAVES {
+        let flat = (age+(p.tint%16).to_i32())/8%2 == 0
+        let (w, h) = if flat { (3i32, 1i32) } else { (2i32, 2i32) }
+        let rgb = [0xd98a3du32, 0xe6b450, 0xb85c38, 0x9fb552][tint]
+        return v.fill(mut pixels, draw.Rect { x, y, width: w, height: h }, ink(rgb, (std.num.min(left, 20)*255/20).to_u8()))
+    }
+    if p.emitter.to_u64() == FIREFLIES {
+        // Glow up and down, and never at full strength at birth or at the end.
+        let pulse = std.i32.abs((age+(p.tint%64).to_i32())%64-32)
+        let glow = std.num.min(std.num.min(age, left)*10, 60+pulse*6)
+        return v.fill(mut pixels, draw.Rect { x: x-2, y: y-1, width: 6, height: 4 }, ink(0xfff2a0, (glow/5).to_u8())) &&
+            v.fill(mut pixels, draw.Rect { x, y, width: 2, height: 2 }, ink(0xfff8cf, glow.to_u8()))
+    }
+    let size = if age*2 < p.life.to_i32() { 3i32 } else { 2i32 }
+    v.fill(mut pixels, draw.Rect { x, y, width: size, height: size }, ink(0xd9c49a, (left*200/p.life.to_i32()).to_u8()))
+}
+
+/// Paint one finished boundary. Nothing here can change the walk.
+pub fn Stage.paint(mut s: Stage, art: Art, world: World, look: Look, reel: Reel,
+                   walk: Walk, boundary: u64, mut out: [u32]) -> bool {
+    if !look.valid() { return false }
+    let .Some(pose) = reel.pose(look, boundary) else { return false }
+    if !s.screen.begin(pose, look.bounds()) { return false }
+    let n = s.screen.count()
+    let .Some(v) = s.screen.layer(view2d.Layer { order: 0 }, boundary) else { return false }
+    if !sky(v, mut s.screen.pixels[..n]) { return false }
+    let order = [0u32; 4]
+    let layers = look.layers
+    if !look.effects { for i in 0u64..LAYERS { layers[i].visible = false } }
+    let .Some(count) = view2d.paint_order(layers, mut order) else { return false }
+    let next = 0u64
+    while next < count && layers[order[next].to_u64()].order < 0 {
+        if !s.plates(art, layers[order[next].to_u64()], order[next].to_u64(), boundary) { return false }
+        next += 1
+    }
+    if !art.ground(v, mut s.screen.pixels[..n], world) { return false }
+    // Earth continues below the level on a tall display.
+    let deep = draw.Rect { x: v.camera.x, y: ROWS*CELL, width: v.width, height: 4096 }
+    if !v.fill(mut s.screen.pixels[..n], deep, ink(0x372d31)) ||
+        !art.walker(v, mut s.screen.pixels[..n], walk) { return false }
+    if look.effects {
+        // A seek ahead of this boundary has not happened yet.
+        let seek: Option<u64> = if look.seek is .Some(at) && at <= boundary { look.seek } else { .None }
+        if !s.pool.fill(look.emitters, reel.cues, boundary, seek) { return false }
+        for p in s.pool.live() { if !speck(v, mut s.screen.pixels[..n], p) { return false } }
+    } else { s.pool.clear() }
+    while next < count {
+        if !s.plates(art, layers[order[next].to_u64()], order[next].to_u64(), boundary) { return false }
+        next += 1
+    }
+    s.screen.present(mut out)
+}
+
+priv fn Stage.plates(mut s: Stage, art: Art, layer: view2d.Layer, index: u64, boundary: u64) -> bool {
+    let n = s.screen.count()
+    let .Some(v) = s.screen.layer(layer, boundary) else { return false }
+    for copy in 0..=layer.copies(v) {
+        if !art.layers[index].paint(v, mut s.screen.pixels[..n], copy*layer.repeat) { return false }
+    }
+    true
+}
+
+/// Where a world rectangle appears in the output at a boundary.
+pub fn Reel.project(r: Reel, look: Look, boundary: u64, output: framewake.Vec2, rect: draw.Rect) -> Option<draw.Rect> {
+    let pose = r.pose(look, boundary)?
+    let frame = pose.frame(framewake.Vec2 { x: WIDTH, y: HEIGHT }, output, look.bounds())?
+    frame.project(output, rect)
+}

@@ -4,6 +4,7 @@ Package {
         Dep { name: "levels" }, Dep { name: "workbench" }, Dep { name: "inspection" }, Dep { name: "recording" }
         Dep { name: "framewake" }, Dep { name: "crossing", caps: [.Stdio] }
         Dep { name: "mote" }, Dep { name: "motescene" }, Dep { name: "motetape" }
+        Dep { name: "view2d" }, Dep { name: "fernway" }, Dep { name: "draw" }
     ]
     caps: [.Stdio]
     ffi: Ffi { symbols: ["project_*"] }

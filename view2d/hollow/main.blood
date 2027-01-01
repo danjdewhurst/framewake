@@ -1,0 +1,62 @@
+namespace hollow
+
+struct Problem { message: str }
+
+/// A finished walk with its picture history.
+struct Show { world: fernway.World, walks: Vec<fernway.Walk>, reel: fernway.Reel, look: fernway.Look }
+
+fn Show.new(look: fernway.Look) -> Option<Show> {
+    let world = fernway.World.new(fernway.SPEED, fernway.JUMP)?
+    let walks: Vec<fernway.Walk> = Vec.with_capacity(fernway.MAX_TICKS+1)
+    walks.push(world.start()?)
+    let reel = fernway.Reel.new(look, walks[0], fernway.MAX_TICKS)?
+    while !walks[walks.len()-1].over() && walks.len() <= fernway.MAX_TICKS {
+        let before = walks[walks.len()-1]
+        let after = world.step(before, world.pilot(before))?
+        if !reel.follow(look, before, after) { return .None }
+        walks.push(after)
+    }
+    .Some(Show { world: move world, walks: move walks, reel: move reel, look: look.clone() })
+}
+
+fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$text\n")? }
+
+priv fn size(text: str) -> Option<framewake.Vec2> {
+    let parts = text.split("x")
+    if parts.len() != 2 { return .None }
+    let x: Option<u64> = try std.num.parse_u64(parts[0])
+    let y: Option<u64> = try std.num.parse_u64(parts[1])
+    if (x ?? 0) < 1 || (x ?? 0) > 4096 || (y ?? 0) < 1 || (y ?? 0) > 4096 { return .None }
+    .Some(framewake.Vec2 { x: (x ?? 0).to_i32(), y: (y ?? 0).to_i32() })
+}
+
+priv fn frame(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let output = size(args[1]) ?? fail Problem { message: "Use a size such as 480x270." }
+    let look = fernway.Look.sample()
+    if args.len() == 5 { look.effects = false }
+    let show = Show.new(look) ?? fail Problem { message: "Cannot replay the walk." }
+    let parsed: Option<u64> = try std.num.parse_u64(args[2])
+    let boundary = parsed ?? show.walks.len()
+    if boundary >= show.walks.len() { fail Problem { message: "Choose a boundary from 0 to ${show.walks.len()-1}." } }
+    let stage = fernway.Stage.new(output, 1000) ?? fail Problem { message: "Choose a smaller size." }
+    let pixels = Vec.filled<u32>(output.x.to_u64()*output.y.to_u64(), 0)
+    if !stage.paint(fernway.Art.new(), show.world, look, show.reel, show.walks[boundary], boundary, mut pixels) {
+        fail Problem { message: "Cannot paint this frame." }
+    }
+    let png = draw.encode_png(output.x, output.y, pixels) ?? fail Problem { message: "Cannot encode this frame." }
+    std.sys.Fs.write(args[3], png)?
+    say("Boundary $boundary of ${show.walks.len()-1}, ${stage.particles()} particles, ${args[1]}")?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    try {
+        if (args.len() == 4 || (args.len() == 5 && args[4] == "--plain")) && args[0] == "frame" { frame(args)? }
+        else if args.len() == 1 && args[0] == "cost" { cost()? }
+        else { fail Problem { message: "Use hollow frame WIDTHxHEIGHT BOUNDARY OUT.png [--plain], or hollow cost." } }
+    } catch {
+        Problem { message } => { std.sys.Stdio.eprintln("hollow: $message"); return 1 }
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("hollow: $kind at $path"); return 2 }
+    }
+    0
+}

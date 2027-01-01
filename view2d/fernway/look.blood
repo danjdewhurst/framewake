@@ -1,0 +1,127 @@
+namespace fernway
+
+pub const LAYERS: u64 = 4
+pub const EMITTERS: u64 = 3
+/// Emitters by index. A landing cues the dust.
+pub const LEAVES: u64 = 0
+pub const FIREFLIES: u64 = 1
+pub const DUST: u64 = 2
+
+/// The clearing holds the camera between these columns.
+const CLEARING: i32 = 72
+const CLEARING_END: i32 = 87
+/// A landing at this speed or faster shakes the view.
+const HEAVY: i32 = 11
+
+/// Everything an author can change about the picture. No rule reads it.
+pub struct Look {
+    pub walk: view2d.Shot
+    /// Keep the view inside the level.
+    pub bounded: bool = true
+    /// Used in the clearing when enabled.
+    pub hollow: view2d.Shot
+    pub clearing: bool = true
+    /// Clouds, ridge, trees and ferns. Negative orders paint behind the world.
+    pub layers: [view2d.Layer; 4]
+    pub emitters: [view2d.Emitter; 3]
+    /// Thousandths of the authored shake. Zero turns it off.
+    pub shake: i32 = 1000
+    /// Off leaves the world, the walker and the camera.
+    pub effects: bool = true
+    /// The last seek, for emitters that restart. None plays without one.
+    pub seek: Option<u64> = .None
+}
+
+pub fn Look.sample() -> Look {
+    Look {
+        walk: view2d.Shot {
+            dead: framewake.Vec2 { x: 24, y: 20 }, catch_up: 120
+            offset: framewake.Vec2 { x: 56, y: -24 }, blend: 45
+        }
+        hollow: view2d.Shot { zoom: 1500, hold: .Some(framewake.Vec2 { x: 79*CELL+8, y: 150 }), blend: 60 }
+        layers: [
+            view2d.Layer { order: -30, depth_x: 80, depth_y: 300, drift: -40, repeat: 480 }
+            view2d.Layer { order: -20, depth_x: 250, depth_y: 700, repeat: 480 }
+            view2d.Layer { order: -10, depth_x: 550, depth_y: 850, repeat: 320 }
+            view2d.Layer { order: 10, depth_x: 1300, depth_y: 1000, repeat: 240 }
+        ]
+        emitters: [
+            view2d.Emitter {
+                seed: 101, area: draw.Rect { x: 0, y: 20, width: COLUMNS*CELL, height: 90 }
+                every: 4, burst: 2, life: view2d.Span { lo: 140, hi: 260 }
+                speed_x: view2d.Span { lo: -500, hi: -120 }, speed_y: view2d.Span { lo: 250, hi: 620 }
+            }
+            view2d.Emitter {
+                seed: 202, area: draw.Rect { x: 69*CELL, y: 110, width: 22*CELL, height: 90 }
+                every: 5, life: view2d.Span { lo: 90, hi: 200 }
+                speed_x: view2d.Span { lo: -180, hi: 180 }, speed_y: view2d.Span { lo: -220, hi: 60 }
+            }
+            view2d.Emitter {
+                seed: 303, area: draw.Rect { x: 0, y: 0, width: 16, height: 2 }
+                burst: 14, life: view2d.Span { lo: 10, hi: 24 }
+                speed_x: view2d.Span { lo: -900, hi: 900 }, speed_y: view2d.Span { lo: -900, hi: -100 }, gravity: 40
+            }
+        ]
+    }
+}
+
+pub fn Look.valid(l: Look) -> bool {
+    for layer in l.layers { if !layer.valid() { return false } }
+    let peak = 0u64
+    for e in l.emitters {
+        if !e.valid() { return false }
+        peak += e.peak()
+    }
+    l.walk.valid() && l.hollow.valid() && l.shake >= 0 && l.shake <= 1000 && peak <= view2d.MAX_PARTICLES
+}
+
+fn Look.shot(l: Look, target: framewake.Vec2) -> view2d.Shot {
+    let cell = target.x/CELL
+    if l.clearing && cell >= CLEARING && cell < CLEARING_END { l.hollow } else { l.walk }
+}
+
+/// The picture's own history, derived from finished ticks. It is never
+/// recorded. Replaying the same walk with the same look builds it again.
+pub struct Reel {
+    priv camera: view2d.Camera
+    priv poses: Vec<view2d.Pose>
+    priv cues: view2d.Cues
+    priv shakes: Vec<view2d.Shake>
+}
+
+/// Reserve for a whole run, so following it allocates nothing.
+pub fn Reel.new(look: Look, start: Walk, ticks: u64) -> Option<Reel> {
+    if !look.valid() || ticks > MAX_TICKS { return .None }
+    let target = start.centre()
+    let camera = view2d.Camera.new(look.shot(target), target)?
+    let poses: Vec<view2d.Pose> = Vec.with_capacity(ticks+1)
+    poses.push(camera.pose())
+    .Some(Reel { camera, poses: move poses, cues: view2d.Cues.with_capacity(ticks), shakes: Vec.with_capacity(ticks) })
+}
+
+pub fn Reel.end(r: Reel) -> u64 { r.poses.len()-1 }
+
+/// Call once after each tick with the states on both sides of it.
+pub fn Reel.follow(mut r: Reel, look: Look, before: Walk, after: Walk) -> bool {
+    let target = after.centre()
+    if r.poses.len() == r.poses.cap() || !r.camera.step(look.shot(target), target) { return false }
+    r.poses.push(r.camera.pose())
+    if after.control.motion.landed_from(before.control.motion) {
+        let boundary = r.end()
+        let foot = framewake.Vec2 { x: after.at.x-2, y: after.at.y+body().y-2 }
+        if !r.cues.push(view2d.Cue { emitter: DUST.to_u32(), boundary, at: foot }) { return false }
+        let speed = before.control.motion.velocity.y
+        if speed >= HEAVY {
+            r.shakes.push(view2d.Shake { seed: 404, start: boundary, ticks: 24, strength: speed*400 })
+        }
+    }
+    true
+}
+
+fn Look.bounds(l: Look) -> Option<draw.Rect> { if l.bounded { .Some(level_bounds()) } else { .None } }
+
+/// The camera at a boundary, with the shake that this look allows.
+pub fn Reel.pose(r: Reel, look: Look, boundary: u64) -> Option<view2d.Pose> {
+    if boundary >= r.poses.len() { return .None }
+    .Some(r.poses[boundary].shaken(r.shakes, boundary, if look.effects { look.shake } else { 0 }))
+}

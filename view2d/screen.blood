@@ -1,0 +1,173 @@
+namespace view2d
+
+priv const MAX_PIXELS: u64 = 4_194_304
+
+/// A reserved stage. Draw the visible world at one pixel per world pixel,
+/// then scale it to the output. Begin and present allocate nothing.
+pub struct Screen {
+    priv design: framewake.Vec2
+    priv output: framewake.Vec2
+    priv frame: Frame
+    priv size: framewake.Vec2
+    /// The stage. Use the first Screen.count() pixels, in row order.
+    pub pixels: Vec<u32>
+    priv columns: Vec<u32>
+}
+
+/// Reserve for every zoom from min_zoom up. A smaller minimum needs more memory.
+pub fn Screen.new(design: framewake.Vec2, output: framewake.Vec2, min_zoom: i32) -> Option<Screen> {
+    let frame = (Pose { x: 0, y: 0, zoom: min_zoom }).frame(design, output, .None)?
+    let count = pixels(frame.width).to_u64()*pixels(frame.height).to_u64()
+    if count > MAX_PIXELS { return .None }
+    .Some(Screen {
+        design, output, frame, size: framewake.Vec2 { x: 1, y: 1 }
+        pixels: Vec.filled<u32>(count, 0), columns: Vec.filled<u32>(output.x.to_u64(), 0)
+    })
+}
+
+/// Choose the visible area. Returns false for a zoom below the reserved minimum.
+pub fn Screen.begin(mut s: Screen, pose: Pose, bounds: Option<draw.Rect>) -> bool {
+    let .Some(f) = pose.frame(s.design, s.output, bounds) else { return false }
+    let w = pixels(f.width)
+    let h = pixels(f.height)
+    if w.to_u64()*h.to_u64() > s.pixels.len() { return false }
+    s.frame = f
+    s.size = framewake.Vec2 { x: w.to_i32(), y: h.to_i32() }
+    true
+}
+
+// A frame starts on a whole pixel and can end inside one.
+priv fn pixels(extent: i64) -> i64 { (extent+UNIT-1)/UNIT }
+
+pub fn Screen.frame(s: Screen) -> Frame { s.frame }
+
+/// Draw into s.pixels[..count] with a view from Screen.layer.
+pub fn Screen.count(s: Screen) -> u64 { s.size.x.to_u64()*s.size.y.to_u64() }
+
+/// Nearest sampling at output pixel centres. Fully covers the output.
+pub fn Screen.present(mut s: Screen, mut out: [u32]) -> bool {
+    let w = s.output.x.to_u64()
+    if out.len() != w*s.output.y.to_u64() { return false }
+    let stage = s.size.x.to_u64()
+    for i in 0..w {
+        s.columns[i] = sample(s.frame.width, i.to_i64(), s.output.x.to_i64(), s.size.x)
+    }
+    // At one world pixel per output pixel every row is one contiguous copy.
+    let plain = s.frame.width == s.output.x.to_i64()*UNIT
+    for y in 0..s.output.y.to_u64() {
+        let row = sample(s.frame.height, y.to_i64(), s.output.y.to_i64(), s.size.y).to_u64()*stage
+        let start = y*w
+        if plain {
+            let first = row+s.columns[0].to_u64()
+            let _ = std.slice.copy_from(mut out[start..start+w], s.pixels[first..first+w])
+        } else { for x in 0..w { out[start+x] = s.pixels[row+s.columns[x].to_u64()] } }
+    }
+    true
+}
+
+priv fn sample(extent: i64, i: i64, count: i64, limit: i32) -> u32 {
+    std.num.min((2*i+1)*extent/(2*count)/UNIT, limit.to_i64()-1).to_u32()
+}
+
+// The first output pixel whose centre reaches this distance into the frame.
+priv fn reached(distance: i64, extent: i64, count: i64) -> i64 {
+    -floor_div(extent-2*count*distance, 2*extent)
+}
+
+/// The output pixels that show a world rectangle, for picking and labels.
+/// Return none if no pixel shows it, because it lies outside the output or
+/// falls between two samples.
+pub fn Frame.locate(f: Frame, output: framewake.Vec2, r: draw.Rect) -> Option<draw.Rect> {
+    let box = f.project(output, r)?
+    let right = std.num.min(box.x+box.width, output.x)
+    let bottom = std.num.min(box.y+box.height, output.y)
+    let x = std.num.max(box.x, 0)
+    let y = std.num.max(box.y, 0)
+    if right <= x || bottom <= y { return .None }
+    .Some(draw.Rect { x, y, width: right-x, height: bottom-y })
+}
+
+/// Project a world rectangle without clipping it to the output, to point at
+/// something out of view. Edges clamp one output length beyond the output.
+/// The width or height is 0 where the rectangle falls between two samples.
+pub fn Frame.project(f: Frame, output: framewake.Vec2, r: draw.Rect) -> Option<draw.Rect> {
+    if output.x < 1 || output.y < 1 || !within(output, 4096) || r.width < 1 || r.height < 1 { return .None }
+    let (x, width) = span(f.left, f.width, output.x, r.x, r.width)
+    let (y, height) = span(f.top, f.height, output.y, r.y, r.height)
+    .Some(draw.Rect { x, y, width, height })
+}
+
+priv fn span(start: i64, extent: i64, count: i32, at: i32, size: i32) -> (i32, i32) {
+    let n = count.to_i64()
+    let first = std.num.clamp(reached(at.to_i64()*UNIT-start, extent, n), -n, 2*n)
+    let end = std.num.clamp(reached((at.to_i64()+size.to_i64())*UNIT-start, extent, n), first, 2*n)
+    (first.to_i32(), (end-first).to_i32())
+}
+
+/// One plane of scenery. Depth 1000 moves with the world. Smaller values lie
+/// further back, zero stays fixed to the view, and larger values pass in front.
+@derive(Copy, Eq)
+pub struct Layer {
+    /// Lower orders paint first. Equal orders keep their place in the list.
+    pub order: i32
+    pub depth_x: i32 = 1000
+    pub depth_y: i32 = 1000
+    /// Thousandths of a pixel per tick. Negative drifts left.
+    pub drift: i32 = 0
+    /// Repeat the art every this many pixels. Zero draws it once.
+    pub repeat: i32 = 0
+    pub visible: bool = true
+}
+
+pub fn Layer.valid(l: Layer) -> bool {
+    l.depth_x >= 0 && l.depth_x <= 4000 && l.depth_y >= 0 && l.depth_y <= 4000 &&
+        l.drift >= -10_000 && l.drift <= 10_000 && l.repeat >= 0 && l.repeat <= 8192
+}
+
+/// Coordinates for one layer at one boundary. Layer pixel (0, 0) is where
+/// the centre of the view lands when the camera looks at the world origin.
+pub fn Screen.layer(s: Screen, l: Layer, boundary: u64) -> Option<draw.View> {
+    if !l.valid() { return .None }
+    let x = scrolled(s.frame.left, s.frame.width, l.depth_x)-l.drift.to_i64()*(boundary%(1u64 << 40)).to_i64()
+    let y = scrolled(s.frame.top, s.frame.height, l.depth_y)
+    let left = floor_div(x, UNIT)
+    if l.repeat > 0 { left -= floor_div(left, l.repeat.to_i64())*l.repeat.to_i64() }
+    let top = floor_div(y, UNIT)
+    let limit = std.i32.MAX.to_i64()
+    if left < -limit || left > limit || top < -limit || top > limit { return .None }
+    .Some(draw.View {
+        width: s.size.x, height: s.size.y
+        camera: framewake.Vec2 { x: left.to_i32(), y: top.to_i32() }
+    })
+}
+
+priv fn scrolled(start: i64, extent: i64, depth: i32) -> i64 {
+    // Scale the centre, so the middle of the view agrees on every display.
+    let centre = start+extent/2
+    floor_div(centre*depth.to_i64(), 1000)-(centre-start)
+}
+
+/// Draw copies -1 through this count, shifted by copy * repeat. Copy -1
+/// covers art that crosses its own right edge.
+pub fn Layer.copies(l: Layer, view: draw.View) -> i32 {
+    if l.repeat <= 0 { return 0 }
+    (view.camera.x+view.width-1)/l.repeat
+}
+
+/// Write the paint order of the visible layers. Returns how many to paint.
+pub fn paint_order(layers: [Layer], mut out: [u32]) -> Option<u64> {
+    if out.len() < layers.len() { return .None }
+    let n = 0u64
+    for i in 0u64..layers.len() {
+        if !layers[i].valid() { return .None }
+        if !layers[i].visible { continue }
+        let at = n
+        while at > 0 && layers[out[at-1].to_u64()].order > layers[i].order {
+            out[at] = out[at-1]
+            at -= 1
+        }
+        out[at] = i.to_u32()
+        n += 1
+    }
+    .Some(n)
+}

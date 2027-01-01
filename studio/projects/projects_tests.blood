@@ -212,6 +212,43 @@ test "each built-in game has its own number and name below the range for other p
         let .Some(p) = Project.new(scene.version.game, 1) else { assert false; return }
         let .Some(bytes) = p.recording(false) else { assert false; return }
         assert foreign_game(bytes) is .None
+        // Watchpost, the level editor, the animation editor, Latch, Beacon Bay
+        // and Patrol write FWRN files too. A shared number misroutes them.
+        for used in [3u32, 6, 7, 391, 398, 404] {
+            assert scene.version.game != used && Project.new(used, 1) is .None
+        }
     }
     assert foreign_game([]) is .None && foreign_game(b"FWRN") is .None
+}
+
+test "Fernway's camera, layers and particles never change a recorded observation" {
+    let .Some(p) = Project.new(401, 1) else { assert false; return }
+    let original = p.recording(false)
+    let frame = Vec.filled(480*270, 0u32)
+    let edited = Vec.filled(480*270, 0u32)
+    assert p.paint(mut frame)
+    let look = [
+        [inspection.Row { entity: id(40), field: 1, value: .Bool(false) }].to_vec(),
+        [setting(10, 1, 60), setting(10, 4, 100), inspection.Row { entity: id(10), field: 7, value: .Bool(false) }].to_vec(),
+        [setting(22, 2, 90), setting(23, 3, 50), inspection.Row { entity: id(31), field: 1, value: .U32(5) }].to_vec(),
+        [inspection.Row { entity: id(31), field: 6, value: .Bool(false) }, inspection.Row { entity: id(40), field: 2, value: .U32(270) }].to_vec()
+    ]
+    for rows in look {
+        assert p.apply(workbench.Command { at: p.stamp(), action: .Edit { rows: rows.clone() } }) is .None
+        let .Some(result) = p.comparison() else { assert false; return }
+        assert result.settings.len() >= 1 && result.first is .None && result.first_events is .None
+        assert p.paint(mut edited) && edited != frame
+        assert p.recording(false) == original
+    }
+    // Too many particles and an empty range fail without a partial change.
+    let before = p.recording(true)
+    for bad in [[inspection.Row { entity: id(31), field: 2, value: .U32(1) }, inspection.Row { entity: id(31), field: 3, value: .U32(64) }].to_vec(),
+                [setting(32, 4, 500)].to_vec()] {
+        assert p.apply(workbench.Command { at: p.stamp(), action: .Edit { rows: bad.clone() } }) is .Some
+        assert p.recording(true) == before
+    }
+    // A rule does change the walk.
+    assert p.apply(workbench.Command { at: p.stamp(), action: .Edit { rows: [setting(1, 12, 6)] } }) is .None
+    let .Some(result) = p.comparison() else { assert false; return }
+    assert result.first is .Some
 }

@@ -1,0 +1,5 @@
+Package {
+    name: "view2d"
+    deps: [Dep { name: "framewake" }, Dep { name: "draw" }]
+    caps: []
+}

@@ -3,7 +3,8 @@
 [Build Studio](README.md#build) from this checkout with Blood 0.0.25.
 Open `target/framewake.html` directly. Choose **Game projects** in the
 toolbar. On a narrow screen, open the project menu next to the cube first.
-The same offline page includes Mote and Crossing. [Open your own game](#add-a-game)
+The same offline page includes Mote, Crossing and
+[Fernway](../view2d/README.md#try-fernway). [Open your own game](#add-a-game)
 as a module from disk. You can switch between
 them and return to the [Crossing editor](EDITOR.md) without losing a trial.
 
@@ -197,7 +198,8 @@ browser knows how to present those declarations. It has no game-specific
 simulation or editing rules.
 
 1. Implement `workbench.Game` in Blood. See [Pond](projects/pond.blood)
-   for Mote and [Harbour](projects/harbour.blood) for Crossing. Keep each
+   for Mote, [Harbour](projects/harbour.blood) for Crossing and
+   [Forest](projects/forest.blood) for Fernway. Keep each
    game's production step and renderer. Reserve pose storage in `start`.
    Validate settings together before returning the initial pose. `step`
    accepts one mask, advances once and appends ordered `recording.Fact.Event`
@@ -291,8 +293,9 @@ stamp even when its recording bytes match another session.
 
 ### Data and limits
 
-- All games use FWRN v1. Mote has game ID 1 and Crossing has ID 2.
-  Each uses build 1, schema 2 and content 1. Each recording is an
+- All games use FWRN v1. Mote has game ID 1, Crossing has ID 2 and
+  Fernway has ID 401. Each uses build 1 and content 1. Mote and Crossing
+  use schema 2 and Fernway uses schema 1. Each recording is an
   independent replay from spawn with root run 1 in its own file. The
   fixed roster uses birth run 1. A changed rule can affect the first
   tick, so the trial runs the entire simulation again. The common
