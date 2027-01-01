@@ -2,7 +2,7 @@ namespace traceweb
 
 // A page whose every frame takes 20 ms, and whose clock the test turns.
 priv fn fly(fault: murmuration.Fault, gpu: bool) -> Option<traces.Trace> {
-    let l = Live.new(fault, gpu, "test", "fake")?
+    let l = Live.new(fault, if gpu { .Timed } else { .Gl }, ["test", "fake", "none"])?
     let at = 0u32
     loop {
         let .Some(ticks) = l.due(at) else { break }
@@ -55,4 +55,40 @@ test "the lens serves both runs and a picture of any tick" {
     let _ = f.paint(mut two, .None)
     for t in [599u32, 0, 130] { assert l.picture(t, mut one) }
     assert one == two && !l.picture(600, mut one) && !l.picture(0, mut one[1..])
+}
+
+test "a finished or stopped capture gives its handle back" {
+    let id = new()
+    let old: Vec<u64> = []
+    let dot = [0u32; 1]
+    for i in 0u32..40 {
+        let live = begin(0, i%3, std.bytes.of_str("host\nclock\nbuild"))
+        assert live != 0
+        old.push(live)
+        if i%2 == 0 { abort(live) } else { assert !finish(id, live, false) }
+        // A late call from the page finds nothing.
+        assert !finish(id, live, false) && !pixels(live, mut dot)
+    }
+    for live in old { abort(live); assert !finish(id, live, true) }
+    assert begin(0, 3, std.bytes.of_str("a\nb\nc")) == 0 && begin(0, 1, std.bytes.of_str("a\nb")) == 0
+}
+
+test "memory has a place on the timeline" {
+    let lanes: Vec<traces.Lane> = [
+        traces.Lane { name: "Game", device: .Cpu, cover: traces.Cover { time: true } }
+        traces.Lane { name: "Heap", device: .Memory, cover: traces.Cover { bytes: true } }
+        traces.Lane { name: "GPU", device: .Gpu, cover: traces.Cover {} }
+    ]
+    let .Some(t) = traces.Trace.new(move lanes, ["work", "in use"], 64) else { assert false; return }
+    for f in 0u32..10 {
+        for k in 0u32..2 { let _ = t.add(traces.Sample { lane: 0, name: 0, tick: 2*f+k, frame: f, start: f.to_u64() }) }
+        // Without a tick of its own, a size belongs to the last of its frame.
+        let _ = t.add(traces.Sample { lane: 1, name: 1, frame: f, start: f.to_u64(), bytes: if f < 6 { 1000 } else { 9000 } })
+    }
+    let _ = t.add(traces.Sample { lane: 2, name: 0, tick: 4, start: 1 })
+    let l = Lens {}
+    l.put(false, .Some(move t))
+    assert l.series(false, 1, 1) && std.text.from_utf8_lossy(l.text()).starts_with("[[1,1000],[3,1000],")
+    assert l.series(false, 2, 0) && l.text() == b"[[4,-1]]"
+    assert l.overview(false) && std.text.from_utf8_lossy(l.text()).contains("\"tick\":13,\"cause\":\"Memory\"")
 }

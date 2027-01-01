@@ -13,7 +13,7 @@ pub struct Lens {
 }
 
 @derive(std.Json)
-priv struct Find { at: traces.Sample, cause: traces.Cause, value: u64, usual: u64 }
+priv struct Find { at: traces.Sample, tick: Option<u32>, cause: traces.Cause, value: u64, usual: u64 }
 
 @derive(std.Json)
 priv struct Overview {
@@ -48,7 +48,8 @@ pub fn Lens.overview(mut l: Lens, second: bool) -> bool {
         last = .Some(std.num.max(last ?? s.tick, s.tick))
     }
     let spikes: Vec<Find> = []
-    for s in t.spikes(4) { if t.at(s.index) is .Some(at) { spikes.push(Find { at, cause: s.cause, value: s.value, usual: s.usual }) } }
+    let ends = ends(t)
+    for s in t.spikes(4) { if t.at(s.index) is .Some(at) { spikes.push(Find { at, tick: placed(at, ends), cause: s.cause, value: s.value, usual: s.usual }) } }
     let text = std.json.encode(Overview {
         about: t.about().to_owned(), output: "${t.about().output}", lanes: t.lanes().to_vec(), names: t.names().to_vec(), samples: t.len(), dropped: t.dropped(), first, last
         stats: t.summary(), spikes: move spikes, flock: t.about().workload == murmuration.WORKLOAD
@@ -56,29 +57,54 @@ pub fn Lens.overview(mut l: Lens, second: bool) -> bool {
     l.say(text)
 }
 
-/// The time of one kind of work at each tick, or at each frame for work that
-/// has no tick, as `[tick or -1, frame or -1, duration or -1]`.
+/// The time or size of one kind of work at each tick, as
+/// `[tick or -1, value or -1]`. Work with no tick goes to the last one of its
+/// frame.
 pub fn Lens.series(mut l: Lens, second: bool, lane: u32, name: u32) -> bool {
     let .Some(t) = l.run(second) else { return false }
     let text = "["
+    let ends = ends(t)
     for i in 0u64..t.len() {
         let s = t.at(i) ?? break
         if s.lane != lane || s.name != name { continue }
         if text.len() > 1 { text.push(",") }
         let value = if t.lanes()[lane.to_u64()].device == .Memory { s.bytes } else { s.duration }
-        text.push("[${number(s.tick)},${number(s.frame)},${if s.known { value.to_i64() } else { -1i64 }}]")
+        let value = if s.known && (t.lanes()[lane.to_u64()].cover.time || t.lanes()[lane.to_u64()].device == .Memory) { "$value" } else { "-1" }
+        text.push("[${if placed(s, ends) is .Some(tick) { tick.to_i64() } else { -1i64 }},$value]")
     }
     text.push("]")
     l.say(text)
 }
 
-priv fn number(n: u32) -> i64 { if n == traces.NONE { -1 } else { n.to_i64() } }
+// The last tick of each frame.
+priv fn ends(t: traces.Trace) -> Map<u32, u32> {
+    let out = Map.new<u32, u32>()
+    for i in 0u64..t.len() {
+        let s = t.at(i) ?? break
+        if s.tick != traces.NONE && s.frame != traces.NONE { out.insert(s.frame, std.num.max(s.tick, out.get(s.frame) ?? 0)) }
+    }
+    move out
+}
 
+priv fn placed(s: traces.Sample, ends: Map<u32, u32>) -> Option<u32> {
+    if s.tick != traces.NONE { return .Some(s.tick) }
+    let last = ends.get(s.frame) ?? traces.NONE
+    if last == traces.NONE { .None } else { .Some(last) }
+}
+
+/// The page shows at most this many samples around one tick.
+pub const NEAR: u64 = 2000
+
+@derive(std.Json)
+priv struct Near { total: u64, samples: Vec<traces.Sample> }
+
+/// The earliest `NEAR` samples around a tick, and how many there are.
 pub fn Lens.around(mut l: Lens, second: bool, tick: u32, radius: u32) -> bool {
     let .Some(t) = l.run(second) else { return false }
     let out: Vec<traces.Sample> = []
-    for i in t.around(tick, radius) { if t.at(i) is .Some(s) { out.push(s) } }
-    let text = std.json.encode(out)
+    let all = t.around(tick, radius)
+    for i in all[..std.num.min(all.len(), NEAR)] { if t.at(i) is .Some(s) { out.push(s) } }
+    let text = std.json.encode(Near { total: all.len(), samples: move out })
     l.say(text)
 }
 

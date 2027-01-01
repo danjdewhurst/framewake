@@ -16,9 +16,14 @@ struct Captured {
     // What the run made, tick by tick and picture by picture.
     digests: Vec<u64>
     pictures: Vec<u64>
-    // Wall time of each frame, measured whether or not the trace is on.
+    // Wall time of each frame with all that the capture adds to it. It is
+    // measured whether or not the trace is on.
     frames: Vec<u64>
 }
+
+// Where a capture ran. Both texts go into the trace.
+@derive(Eq)
+struct Place { build: str, system: str }
 
 priv fn crew(width: u64) -> u32 { std.num.min(width+1, WORKERS.to_u64()).to_u32() }
 
@@ -39,7 +44,7 @@ priv fn lanes(width: u64) -> Vec<traces.Lane> {
 // Run the same ticks on the same schedule. No frame waits for a display, so a
 // frame's time is its work. That includes a digest of each tick, which has its
 // own sample.
-fn capture(fault: murmuration.Fault, on: bool, keep: u64) -> Captured needs { std.tasks.Tasks } fails { Problem } {
+fn capture(fault: murmuration.Fault, on: bool, keep: u64, place: Place) -> Captured needs { std.tasks.Tasks } fails { Problem } {
     let trace = traces.Trace.new(lanes(std.tasks.Tasks.width()), murmuration.names(), keep) ?? fail refuse("A trace keeps 1 to ${traces.MAX_SAMPLES} samples.")
     let pen = traces.Pen.new(move trace, on)
     let digests: Vec<u64> = Vec.with_capacity(murmuration.TICKS.to_u64())
@@ -75,11 +80,11 @@ fn capture(fault: murmuration.Fault, on: bool, keep: u64) -> Captured needs { st
             let count = flock.paint(mut pixels, if shows { .Draw } else { .None })
             pen.end(drawing, DRAWING, murmuration.PAINT, count)
             pen.end(whole, GAME, murmuration.FRAME)
+            if frame%30 == 0 { memory(mut pen) }
             if !warm {
                 frames.push(std.perf.now_ns()-began)
                 pictures.push(murmuration.blend_picture(murmuration.OUTPUT, pixels))
             }
-            if frame%30 == 0 { memory(mut pen) }
             frame += 1
         }
     }
@@ -88,7 +93,7 @@ fn capture(fault: murmuration.Fault, on: bool, keep: u64) -> Captured needs { st
     let output = murmuration.OUTPUT
     for d in digests { output = murmuration.blend(output, d) }
     output = murmuration.blend_picture(output, pixels)
-    let about = traces.About { workload: murmuration.WORKLOAD, build: "release, Blood 0.0.25", host: "Linux x86-64, ${std.tasks.Tasks.width()} workers", clock: "monotonic, nanoseconds", output }
+    let about = traces.About { workload: murmuration.WORKLOAD, build: place.build.clone(), host: "${place.system}, ${std.tasks.Tasks.width()} workers", clock: "monotonic, nanoseconds", output }
     if !pen.describe(move about) || pen.refused() != 0 { fail refuse("The trace refused ${pen.refused()} samples.") }
     Captured { trace: pen.into_trace(), digests: move digests, pictures: move pictures, frames: move frames }
 }
@@ -100,26 +105,30 @@ priv fn memory(mut pen: traces.Pen) {
     if std.perf.peak_rss_bytes() is .Some(bytes) { let _ = pen.add(traces.Sample { lane: MEMORY, name: murmuration.PEAK, start, bytes }) }
 }
 
-// Time the same run with the capture off and on, in turns, and then run each
-// fault. All of them must make the same ticks and pictures.
-fn overhead() needs { std.sys.Stdio, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
-    let (off, on): (Vec<u64>, Vec<u64>) = ([], [])
-    let first = capture(.None, false, KEEP)?
-    for round in 0u32..10 {
-        let with = (round+round/2)%2 == 1
-        let c = capture(.None, with, KEEP)?
-        if !c.same(first) { fail refuse("The flock changed with the capture.") }
-        if with { on.append_cloned(c.frames) } else { off.append_cloned(c.frames) }
+// Time each case with the capture off and on, in turns. All runs must make the
+// same ticks and pictures.
+fn overhead() needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let place = place_of()?
+    let first = capture(.None, false, KEEP, place)?
+    for (fault, name) in [(murmuration.Fault.None, "No fault"), (.Cpu, "CPU fault"), (.Draw, "Drawing fault"), (.Allocation, "Allocation fault")] {
+        let (off, on): (Vec<u64>, Vec<u64>) = ([], [])
+        for round in 0u32..10 {
+            let with = (round+round/2)%2 == 1
+            let c = capture(fault, with, KEEP, place)?
+            if !c.same(first) { fail refuse("$name: the flock changed.") }
+            if with { on.append_cloned(c.frames) } else { off.append_cloned(c.frames) }
+        }
+        times("$name, capture off", off)?
+        times("$name, capture on", on)?
     }
-    say("Every tick and picture of ten runs is the same with the capture off and on.")?
-    for fault in [murmuration.Fault.Cpu, .Draw, .Allocation] { if !capture(fault, true, KEEP)?.same(first) { fail refuse("A fault changed the flock.") } }
-    say("Every tick and picture is the same with each fault.")?
-    for (name, list) in [("off", off.clone()), ("on", on.clone())] {
-        let times = list.clone()
-        times.sort()
-        let n = times.len()
-        say("Capture $name: $n frames, median ${times[n/2]/1000} us, p99 ${times[n*99/100]/1000} us, longest ${times[n-1]/1000} us")?
-    }
+    say("Every tick and picture of all 40 runs is the same.")?
+}
+
+priv fn times(name: str, frames: [u64]) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let list = frames.to_vec()
+    list.sort()
+    let n = list.len()
+    say("$name: $n frames, median ${list[n/2]/1000} us, p99 ${list[n*99/100]/1000} us, longest ${list[n-1]/1000} us")?
 }
 
 priv fn Captured.same(a: Captured, b: Captured) -> bool { a.digests == b.digests && a.pictures == b.pictures }

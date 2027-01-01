@@ -11,10 +11,10 @@ pub struct Pen {
     // Samples that the trace refused. A correct host has none.
     refused: u64 = 0
     // The threads that have worked so far, in the order of their lanes.
-    threads: Vec<u64> = []
+    threads: Vec<u64>
 }
 
-pub fn Pen.new(move trace: Trace, on: bool) -> Pen { Pen { trace: move trace, on, origin: if on { std.perf.now_ns() } else { 0 } } }
+pub fn Pen.new(move trace: Trace, on: bool) -> Pen { Pen { trace: move trace, on, origin: if on { std.perf.now_ns() } else { 0 }, threads: Vec.with_capacity(MAX_LANES) } }
 pub fn Pen.on(p: Pen) -> bool { p.on }
 pub fn Pen.origin(p: Pen) -> u64 { p.origin }
 pub fn Pen.trace(p: Pen) -> view Trace { p.trace }
@@ -53,10 +53,11 @@ pub fn Pen.add(mut p: Pen, s: Sample) -> Option<u64> {
 }
 
 /// The place of a thread among the workers, starting at 0. A new thread gets
-/// the next one. Returns none, and counts a refusal, past `most`.
+/// the next one. Returns none, and counts a refusal, past `most` or as many
+/// lanes as a trace can have.
 pub fn Pen.crew(mut p: Pen, thread: u64, most: u32) -> Option<u32> {
     for i in 0u64..p.threads.len() { if p.threads[i] == thread { return .Some(i.to_u32()) } }
-    if p.threads.len() >= most.to_u64() { p.refused += 1; return .None }
+    if p.threads.len() >= std.num.min(most.to_u64(), MAX_LANES) { p.refused += 1; return .None }
     p.threads.push(thread)
     .Some((p.threads.len()-1).to_u32())
 }

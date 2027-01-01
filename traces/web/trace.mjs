@@ -7,6 +7,16 @@ function make(tag, text, attributes = {}) {
     return node
 }
 
+// Tells two builds apart. The page cannot know more about its module.
+function checksum(bytes) {
+    let crc = -1
+    for (const byte of bytes) {
+        crc ^= byte
+        for (let bit = 0; bit < 8; bit++) crc = crc >>> 1 ^ (crc & 1 ? 0xedb88320 : 0)
+    }
+    return ~crc >>> 0
+}
+
 function failure(error) {
     item("boot").hidden = false
     update(item("boot"), "The page stopped. Reopen it to try again.")
@@ -26,7 +36,7 @@ function screen(canvas, lost) {
     const gl = canvas.getContext("webgl2", {alpha: false, antialias: false})
     if (!gl) {
         const flat = canvas.getContext("2d", {alpha: false})
-        return {timer: false, draws: 0, show: pixels => flat.putImageData(new ImageData(pixels, canvas.width, canvas.height), 0, 0), poll: () => 0, forget() {}}
+        return {gl: false, timer: false, draws: 0, show: pixels => flat.putImageData(new ImageData(pixels, canvas.width, canvas.height), 0, 0), poll: () => 0, forget() {}}
     }
     let timer = null, waiting = []
     function setup() {
@@ -55,6 +65,7 @@ function screen(canvas, lost) {
     canvas.addEventListener("webglcontextlost", event => { event.preventDefault(); timer = null; waiting = []; lost(false) })
     canvas.addEventListener("webglcontextrestored", () => { setup(); lost(true) })
     return {
+        gl: true,
         get timer() { return !!timer },
         draws: 1,
         // `then` gets the device's nanoseconds some frames later, if they come.
@@ -84,7 +95,7 @@ function screen(canvas, lost) {
     }
 }
 
-function start(api) {
+function start(api, build) {
     api.__wasm_call_ctors()
     const WIDTH = 320, HEIGHT = 180, TICKS = 600, ROOM = 4 * 1024 * 1024
     const [GAME, DRAWING, GPU, , DISPLAY] = [0, 1, 2, 3, 4]
@@ -200,9 +211,9 @@ function start(api) {
         for (const spike of run.spikes) {
             const button = make("button", undefined, {type: "button"})
             const [value, usual] = [spike.value, spike.usual].map(spike.cause === "Time" ? time : spike.cause === "Memory" ? size : n => number.format(n))
-            button.append(make("strong", title(run, spike.at) + (spike.at.tick === NONE ? "" : " at tick " + spike.at.tick)),
+            button.append(make("strong", title(run, spike.at) + (spike.tick === null ? "" : " at tick " + spike.tick)),
                 make("span", {Time: "Took " + value + ". Usually " + usual + ".", Allocations: "Allocated " + value + " times. Usually " + usual + ".", Memory: "Grew to " + value + " from " + usual + "."}[spike.cause]))
-            button.onclick = () => { pick(title(run, spike.at)); if (spike.at.tick !== NONE) select(spike.at.tick); later() }
+            button.onclick = () => { pick(title(run, spike.at)); if (spike.tick !== null) select(spike.tick); later() }
             const row = make("li")
             row.append(button)
             spikes.append(row)
@@ -229,7 +240,10 @@ function start(api) {
         }
     }
 
-    function table(node, heads, rows) {
+    // A strange file can hold thousands of rows. Nobody reads that many.
+    const ROWS = 400
+    function table(node, heads, all, total = all.length) {
+        const rows = all.slice(0, ROWS)
         const head = make("thead"), body = make("tbody"), line = make("tr")
         for (const text of heads) line.append(make("th", text, {scope: "col"}))
         head.append(line)
@@ -243,6 +257,7 @@ function start(api) {
             body.append(row)
         }
         node.replaceChildren(head, body)
+        if (total > rows.length) node.prepend(make("caption", "The first " + number.format(rows.length) + " of " + number.format(total) + ". Export the trace to see the rest."))
     }
     function choice(name) {
         const button = make("button", name, {type: "button", "aria-pressed": name === kind})
@@ -256,12 +271,15 @@ function start(api) {
     // A lane that does not measure something says so and never shows a zero.
     const counted = (on, text) => on ? text : "not measured"
 
+    // The same for a time that no sample has.
+    const timed = (lane, s, ns) => !lane.cover.time ? "not measured" : s.samples === s.unknown ? "unknown" : time(ns)
+
     function work(run) {
         table(item("work"), ["Work", "Samples", "Median", "99th percentile", "Longest", "Allocations", "Buffer copies"], run.stats.map(s => {
             const lane = run.lanes[s.lane], name = title(run, s)
             if (lane.device === "Memory") return [choice(name), number.format(s.samples), "–", "–", "largest " + size(s.peak), "–", "–"]
-            return [choice(name), number.format(s.samples) + (s.unknown ? ", " + number.format(s.unknown) + " without a time" : ""),
-                ...(s.samples === s.unknown ? ["unknown", "unknown", "unknown"] : [time(s.median), time(s.p99), time(s.most)]),
+            return [choice(name), number.format(s.samples) + (s.unknown && lane.cover.time ? ", " + number.format(s.unknown) + " without a time" : ""),
+                ...[s.median, s.p99, s.most].map(ns => timed(lane, s, ns)),
                 counted(lane.cover.allocations, number.format(s.allocations)), counted(lane.cover.copies, number.format(s.copies))]
         }))
     }
@@ -287,19 +305,19 @@ function start(api) {
         table(item("work"), ["Work", "Median A", "Median B", "99th percentile A", "99th percentile B", "Allocations A", "Allocations B", "Most extra time in B"], c.changes.map((x, n) => {
             const lanes = [runs[0].lanes[x.left.lane], runs[1].lanes[x.right.lane]], sides = [x.left, x.right]
             if (lanes[0].device === "Memory") return [choice(names[n]), "–", "–", "largest " + size(x.left.peak), "largest " + size(x.right.peak), "–", "–", "–"]
-            let extra = "none"
+            let extra = x.ticks ? "none" : "no tick has both times"
             if (x.tick !== null) {
                 extra = make("button", "Tick " + x.tick + ": " + time(x.left_ns) + " to " + time(x.right_ns), {type: "button"})
                 extra.onclick = () => { pick(names[n]); select(x.tick); item("plot").scrollIntoView({block: "nearest"}) }
             }
-            const known = (s, value) => s.samples === s.unknown ? "unknown" : time(value)
-            return [choice(names[n]), ...sides.map(s => known(s, s.median)), ...sides.map(s => known(s, s.p99)),
+            return [choice(names[n]), ...sides.map((s, k) => timed(lanes[k], s, s.median)), ...sides.map((s, k) => timed(lanes[k], s, s.p99)),
                 ...sides.map((s, k) => counted(lanes[k].cover.allocations, number.format(s.allocations))), extra]
         }))
     }
 
     function surface(node, height) {
-        const ratio = devicePixelRatio || 1
+        // Browsers refuse a canvas that is much taller than this.
+        const ratio = Math.min(devicePixelRatio || 1, 16000 / height)
         const width = node.clientWidth
         node.style.height = height + "px"
         node.width = Math.round(width * ratio)
@@ -314,7 +332,7 @@ function start(api) {
     function series(slot) {
         const s = find(runs[slot], kind)
         const points = new Map(), unknown = new Set()
-        for (const [at, , value] of s ? json(5, slot, s.lane, s.name) : []) {
+        for (const [at, value] of s ? json(5, slot, s.lane, s.name) : []) {
             if (at < 0) continue
             if (value < 0) unknown.add(at)
             else points.set(at, Math.max(points.get(at) ?? 0, value))
@@ -417,11 +435,14 @@ function start(api) {
     }
 
     // Lay the samples near the tick out by lane. Work inside other work goes
-    // one row down.
+    // one row down, and what is deeper than that shares the last row.
+    const DEEP = 6
     function near() {
         if (view === 2) return
         const run = runs[view]
-        const samples = json(1, view, tick, 1).filter(s => run.lanes[s.lane].device !== "Memory")
+        const near = json(1, view, tick, 1)
+        // Sizes have no length, so only the table shows them.
+        const samples = near.samples.filter(s => run.lanes[s.lane].device !== "Memory")
         update(item("around"), "Around tick " + tick)
         drawn = null
         if (!samples.length) {
@@ -435,7 +456,7 @@ function start(api) {
             if (!lanes.has(s.lane)) lanes.set(s.lane, [])
             const depths = lanes.get(s.lane)
             let depth = 0
-            while (depth < depths.length && depths[depth] > s.start) depth += 1
+            while (depth < Math.min(depths.length, DEEP - 1) && depths[depth] > s.start) depth += 1
             depths[depth] = s.start + Math.max(s.duration, 1)
             rows.push([s, depth])
         }
@@ -493,11 +514,11 @@ function start(api) {
         legend(item("key"), Object.keys(names).filter(k => used.has(k)).map(k => [names[k], HUES[k]]))
         const ticks = new Set(samples.filter(s => s.tick !== NONE).map(s => s.tick)), frames = new Set(samples.filter(s => s.frame !== NONE).map(s => s.frame))
         item("lanes").setAttribute("aria-label", samples.length + " samples of " + ticks.size + " ticks in " + frames.size + " frames. The table below lists them.")
-        table(item("samples"), ["Work", "Tick", "Frame", "Start", "Time", "Count", "Allocations", "Buffer copies"], samples.map(s => {
-            const c = run.lanes[s.lane].cover
-            return [title(run, s), s.tick === NONE ? "–" : String(s.tick), s.frame === NONE ? "–" : String(s.frame), time(s.start), s.known ? time(s.duration) : "unknown",
+        table(item("samples"), ["Work", "Tick", "Frame", "Start", "Time or size", "Count", "Allocations", "Buffer copies"], near.samples.map(s => {
+            const c = run.lanes[s.lane].cover, held = run.lanes[s.lane].device === "Memory"
+            return [title(run, s), s.tick === NONE ? "–" : String(s.tick), s.frame === NONE ? "–" : String(s.frame), time(s.start), held ? size(s.bytes) : !c.time ? "not measured" : s.known ? time(s.duration) : "unknown",
                 s.count ? number.format(s.count) : "–", counted(c.allocations, number.format(s.allocations)), counted(c.copies, number.format(s.copies))]
-        }))
+        }), near.total)
     }
 
     // The same facts as the table and the slider, beside the pointer.
@@ -548,18 +569,25 @@ function start(api) {
     }
 
     function capture() {
+        reading += 1
         const slot = view
-        const text = new TextEncoder().encode(host().join("\n"))
+        const text = new TextEncoder().encode([...host(), build].join("\n"))
         memory(text.length).set(text)
-        const handle = api.trace_begin(Number(item("fault").value), shown.timer, scratch, text.length)
+        const handle = api.trace_begin(Number(item("fault").value), shown.timer ? 2 : shown.gl ? 1 : 0, scratch, text.length)
         if (!handle) return notice("Cannot start a capture.", true)
         shown.forget()
         live = {handle, slot, zero: 0, before: 0, frames: 0, warm: true, timed: shown.timer}
         notice("Warming up…")
         update(item("caption"), "The flock flies live.")
         render()
-        requestAnimationFrame(frame)
+        next(live)
     }
+    // A frame belongs to one capture. One that was asked for before a stop must
+    // not drive the capture after it.
+    const next = run => requestAnimationFrame(now => {
+        if (live !== run) return
+        try { advance(run, now) } catch (error) { failure(error) }
+    })
     function stop(text) {
         if (!live) return
         api.trace_abort(live.handle)
@@ -568,12 +596,7 @@ function start(api) {
         render()
         notice(text, true)
     }
-    function frame(now) {
-        if (!live) return
-        try { advance(now) } catch (error) { failure(error) }
-    }
-    function advance(now) {
-        const run = live
+    function advance(run, now) {
         run.zero ||= Math.min(now, performance.now())
         const clock = () => Math.round((performance.now() - run.zero) * 1000)
         const note = (lane, name, count, from, to) => api.trace_note(run.handle, lane, name, count, from, to === undefined ? NONE : Math.max(0, to - from))
@@ -607,13 +630,13 @@ function start(api) {
         note(GAME, FRAME, 0, began, clock())
         if (run.frames++ % 30 === 0) api.trace_memory(run.handle, clock(), api.memory.buffer.byteLength)
         notice(warm ? "Warming up…" : "Capturing tick " + (state & 0x7fffffff) + " of " + TICKS)
-        requestAnimationFrame(frame)
+        next(run)
     }
     // Give late results from the device some frames to arrive. The rest stay
     // unknown.
     function settle(run, left) {
         if (live !== run) return
-        if (shown.poll() && left) return requestAnimationFrame(() => settle(run, left - 1))
+        if (shown.poll() && left) return requestAnimationFrame(() => { try { settle(run, left - 1) } catch (error) { failure(error) } })
         shown.forget()
         const done = api.trace_finish(id, run.handle, run.slot)
         live = null
@@ -625,8 +648,8 @@ function start(api) {
     // Show a new run at what stands out most in it.
     function open(slot) {
         runs[slot] = json(0, slot)
-        const spike = runs[slot].spikes.find(s => s.at.tick !== NONE)
-        tick = spike ? spike.at.tick : runs[slot].first ?? 0
+        const spike = runs[slot].spikes.find(s => s.tick !== null)
+        tick = spike ? spike.tick : runs[slot].first ?? 0
         if (spike) kind = title(runs[slot], spike.at)
         render()
     }
@@ -640,18 +663,23 @@ function start(api) {
         notice("Saved " + name + ".")
     }
 
-    for (const input of document.querySelectorAll("[name=run]")) input.onchange = () => { view = Number(input.value); notice(""); render() }
+    for (const input of document.querySelectorAll("[name=run]")) input.onchange = () => { reading += 1; view = Number(input.value); notice(""); render() }
     item("capture").onclick = () => live ? stop("The capture stopped. Nothing changed.") : capture()
     item("save").onclick = () => download(bytes(4, view), "run-" + "ab"[view] + ".fwtc")
     item("events").onclick = () => download(bytes(3, view), "run-" + "ab"[view] + ".json")
     item("open").onclick = () => item("file").click()
+    // A file can take a while to read. Only the newest one counts, and only if
+    // nobody has moved on.
+    let reading = 0
     item("file").onchange = async event => {
         const [file] = event.target.files
-        const slot = view
+        const slot = view, turn = ++reading
         if (!file) return
-        const data = file.size <= ROOM ? new Uint8Array(await file.arrayBuffer()) : new Uint8Array()
+        let data = new Uint8Array()
+        try { if (file.size <= ROOM) data = new Uint8Array(await file.arrayBuffer()) }
+        catch { if (turn === reading) notice("Cannot read this file. Nothing changed.", true); return }
+        if (turn !== reading) return
         event.target.value = ""
-        if (live) return
         memory(data.length).set(data)
         if (!data.length || !api.trace_open(id, slot, scratch, data.length)) return notice("This file is not a complete trace. Nothing changed.", true)
         view = slot
@@ -673,7 +701,7 @@ try {
     item("credits").textContent = item("notices").textContent.trim()
     const code = Uint8Array.from(atob(item("module").textContent), c => c.charCodeAt(0))
     const {instance} = await WebAssembly.instantiate(code, {})
-    start(instance.exports)
+    start(instance.exports, "Blood 0.0.25, Wasm module " + checksum(code))
 } catch (error) {
     failure(error)
 }

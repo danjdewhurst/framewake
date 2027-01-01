@@ -1,7 +1,8 @@
 namespace traces
 
 /// The samples of one kind of work on one lane. Times leave out the samples
-/// whose duration never came. `unknown` counts those.
+/// without a duration, and `unknown` counts those. With nothing else, the times
+/// here are 0 and mean nothing. Check `timed` first.
 @derive(Eq, std.Json)
 pub struct Stats {
     pub lane: u32
@@ -40,7 +41,7 @@ pub fn Trace.summary(t: Trace) -> Vec<Stats> {
         s.peak = std.num.max(s.peak, k.bytes)
         s.count += k.count.to_u64()
         s.total += k.duration
-        if k.known { times.push(k.duration) } else { s.unknown += 1 }
+        if t.timed(k) { times.push(k.duration) } else { s.unknown += 1 }
         if (i+1 == all.len() || all[i+1].0 != slot) && times.len() != 0 {
             s.median = rank(times, 50)
             s.p99 = rank(times, 99)
@@ -61,6 +62,9 @@ priv fn Trace.by_kind(t: Trace, value: fn(Sample) -> u64) -> Vec<(u64, u64, u64)
 }
 
 priv fn rank(sorted: [u64], percent: u64) -> u64 { sorted[(sorted.len*percent+99)/100-1] }
+
+/// Whether the median and the other times exist.
+pub fn Stats.timed(s: Stats) -> bool { s.unknown < s.samples }
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Cause { Time, Allocations, Memory }
@@ -133,22 +137,18 @@ priv fn Trace.typical(t: Trace) -> Vec<u64> {
     move out
 }
 
-/// The kept samples from some ticks before one tick to some after it, and
-/// the frames that contain them, in the order of their start.
+/// The kept samples from some ticks before one tick to some after it, with
+/// everything else in the frames that held them, in the order of their start.
+/// A frame and its drawing often carry the last tick of several.
 pub fn Trace.around(t: Trace, tick: u32, radius: u32) -> Vec<u64> {
     let low = tick.saturating_sub(radius)
     let high = tick.saturating_add(radius)
-    let (first, last) = (NONE, 0u32)
-    for s in t.ring {
-        if s.tick == NONE || s.tick < low || s.tick > high || s.frame == NONE { continue }
-        first = std.num.min(first, s.frame)
-        last = std.num.max(last, s.frame)
-    }
+    let frames = Set.new<u32>()
+    for s in t.ring { if s.tick != NONE && s.tick >= low && s.tick <= high && s.frame != NONE { frames.insert(s.frame) } }
     let out: Vec<u64> = []
     for i in 0u64..t.len() {
         let s = t.at(i) ?? break
-        let near = if s.tick == NONE { s.frame != NONE && s.frame >= first && s.frame <= last } else { s.tick >= low && s.tick <= high }
-        if near { out.push(i) }
+        if (s.tick != NONE && s.tick >= low && s.tick <= high) || (s.frame != NONE && frames.contains(s.frame)) { out.push(i) }
     }
     // Samples arrive when they end, so an outer one comes after its parts.
     let t2 = t
@@ -158,9 +158,10 @@ pub fn Trace.around(t: Trace, tick: u32, radius: u32) -> Vec<u64> {
 
 priv fn start(t: Trace, i: u64) -> u64 { if t.at(i) is .Some(s) { s.start } else { 0 } }
 
-/// One kind of work in two traces. `tick` is where the right one took the
-/// most extra time, with both times. It looks at the ticks that both have, and
-/// at the longest sample of each. `ticks` counts them.
+/// One kind of work in two traces. `ticks` counts the ticks where both have
+/// a known time, and is 0 when nothing can be compared. `tick` is where the
+/// right one took the most extra time, with both times. It looks at the
+/// longest sample of each tick.
 @derive(Eq, std.Json)
 pub struct Change { pub left: Stats, pub right: Stats, pub ticks: u64, pub tick: Option<u32>, pub left_ns: u64, pub right_ns: u64 }
 
@@ -174,14 +175,15 @@ pub struct Comparison {
     pub left_dropped: u64
     pub right_dropped: u64
     pub changes: Vec<Change>
-    /// Kinds of work that only one trace has, as `lane / name`.
+    /// Kinds of work that only one trace has, as `lane / name`. A lane of
+    /// another device is another kind, whatever its name.
     pub only_left: Vec<str>
     pub only_right: Vec<str>
 }
 
 /// Compare two captures of one workload. Returns none when they ran different
 /// ones, since their ticks then mean different things. Lanes and names match
-/// by their text.
+/// by their text and device.
 pub fn Trace.compare(a: Trace, b: Trace) -> Option<Comparison> {
     if a.about.workload.is_empty() || a.about.workload != b.about.workload { return .None }
     let out = Comparison {
@@ -191,18 +193,16 @@ pub fn Trace.compare(a: Trace, b: Trace) -> Option<Comparison> {
         changes: [], only_left: [], only_right: []
     }
     let right = b.summary()
+    let places = Map.new<str, u64>()
+    for k in 0u64..right.len() { places.insert(b.title(right[k]), k) }
     let used = Vec.filled(right.len(), false)
+    let (x, y) = (a.per_tick(), b.per_tick())
     for s in a.summary() {
-        let found = false
-        for k in 0u64..right.len() {
-            let r = right[k]
-            if used[k] || a.title(s) != b.title(r) { continue }
-            used[k] = true
-            found = true
-            out.changes.push(change(a, b, s, r))
-            break
-        }
-        if !found { out.only_left.push(a.title(s)) }
+        let title = a.title(s)
+        let k = places.get(title) ?? right.len()
+        if k == right.len() || a.lanes[s.lane.to_u64()].device != b.lanes[right[k].lane.to_u64()].device { out.only_left.push(move title); continue }
+        used[k] = true
+        out.changes.push(change(s, kind(x, a.slot(s.lane, s.name)), right[k], kind(y, b.slot(right[k].lane, right[k].name))))
     }
     for k in 0u64..right.len() { if !used[k] { out.only_right.push(b.title(right[k])) } }
     .Some(move out)
@@ -210,39 +210,57 @@ pub fn Trace.compare(a: Trace, b: Trace) -> Option<Comparison> {
 
 priv fn Trace.title(t: Trace, s: Stats) -> str { "${t.lanes[s.lane.to_u64()].name} / ${t.names[s.name.to_u64()]}" }
 
-priv fn change(a: Trace, b: Trace, left: Stats, right: Stats) -> Change {
+@derive(Copy)
+priv struct Longest { slot: u64, tick: u32, ns: u64 }
+
+priv fn change(left: Stats, x: [Longest], right: Stats, y: [Longest]) -> Change {
     let out = Change { left: left.clone(), right: right.clone(), ticks: 0, tick: .None, left_ns: 0, right_ns: 0 }
-    let (x, y) = (a.per_tick(left), b.per_tick(right))
     let worst = 0u64
     let k = 0u64
-    for (tick, before) in x {
-        while k < y.len() && y[k].0 < tick { k += 1 }
-        if k == y.len() { break }
-        if y[k].0 != tick { continue }
+    for before in x {
+        while k < y.len && y[k].tick < before.tick { k += 1 }
+        if k == y.len { break }
+        if y[k].tick != before.tick { continue }
         out.ticks += 1
-        let after = y[k].1
-        if after > before && after-before > worst {
-            worst = after-before
-            out.tick = .Some(tick)
-            out.left_ns = before
+        let after = y[k].ns
+        if after > before.ns && after-before.ns > worst {
+            worst = after-before.ns
+            out.tick = .Some(before.tick)
+            out.left_ns = before.ns
             out.right_ns = after
         }
     }
     out
 }
 
-// The longest sample of each tick, in tick order. One tick can have several of
-// a kind, such as one for each chunk of work. If one of those has no time, the
-// longest is not known either.
-priv fn Trace.per_tick(t: Trace, kind: Stats) -> Vec<(u32, u64)> {
-    let all: Vec<(u32, u64)> = []
-    for s in t.ring { if s.lane == kind.lane && s.name == kind.name && s.tick != NONE { all.push((s.tick, if s.known { s.duration } else { std.u64.MAX })) } }
-    all.sort_by { a, b => a.0.cmp(b.0) }
-    let out: Vec<(u32, u64)> = []
-    for (tick, ns) in all {
-        let n = out.len()
-        if n != 0 && out[n-1].0 == tick { out[n-1].1 = std.num.max(out[n-1].1, ns) } else { out.push((tick, ns)) }
+// The part of a sorted list that belongs to one kind.
+priv fn kind(all: [Longest], slot: u64) -> [Longest] { all[first_of(all, slot)..first_of(all, slot+1)] }
+
+priv fn first_of(all: [Longest], slot: u64) -> u64 {
+    let (low, high) = (0u64, all.len)
+    while low < high {
+        let middle = (low+high)/2
+        if all[middle].slot < slot { low = middle+1 } else { high = middle }
     }
-    out.retain { k => k.1 != std.u64.MAX }
+    low
+}
+
+// The longest sample of each kind and tick, in that order. One tick can have
+// several, such as one for each chunk of work. If one of those has no time,
+// the longest is not known either.
+priv fn Trace.per_tick(t: Trace) -> Vec<Longest> {
+    let all: Vec<(u64, u32, u64)> = Vec.with_capacity(t.ring.len())
+    for s in t.ring { if s.tick != NONE { all.push((t.slot(s.lane, s.name), s.tick, if t.timed(s) { s.duration } else { std.u64.MAX })) } }
+    all.sort()
+    let out: Vec<Longest> = Vec.with_capacity(all.len())
+    for i in 0u64..all.len() {
+        let (slot, tick, ns) = all[i]
+        // The last of a tick is the longest, or the one without a time.
+        if i+1 < all.len() && all[i+1].0 == slot && all[i+1].1 == tick { continue }
+        if ns != std.u64.MAX { out.push(Longest { slot, tick, ns }) }
+    }
     move out
 }
+
+// A lane that does not tell the time has no duration, and not one of zero.
+fn Trace.timed(t: Trace, s: Sample) -> bool { s.known && t.lanes[s.lane.to_u64()].cover.time }

@@ -74,7 +74,7 @@ test "the summary uses nearest ranks and leaves out unknown durations" {
     for (i, bytes) in [(1u32, 500u64), (2, 900), (3, 700)] { let _ = keep(mut t, Sample { lane: 2, name: 2, tick: i, start: 0, bytes }) }
     let s = t.summary()
     assert s.len() == 2 && s[0] == Stats { lane: 0, name: 0, samples: 201, unknown: 1, median: 1000, p99: 1980, most: 2000, total: 201000, allocations: 400, bytes: 2000, count: 600, peak: 10 }
-    assert s[1].peak == 900 && s[1].samples == 3
+    assert s[1].peak == 900 && s[1].samples == 3 && !s[1].timed() && s[0].timed()
 }
 
 test "the largest numbers that a trace accepts still add up" {
@@ -146,8 +146,22 @@ test "the surroundings of a tick hold its frames and no others" {
     let near = t.around(10, 1)
     let seen: Vec<(u32, u32)> = []
     for i in near { let s = t.at(i) ?? work(999, 0); seen.push((s.tick, s.frame)) }
-    assert seen == [(NONE, 4), (9, 4), (10, 5), (NONE, 5), (11, 5)] || seen == [(9, 4), (NONE, 4), (10, 5), (NONE, 5), (11, 5)]
+    // Tick 8 shares the frame of tick 9.
+    assert seen.len() == 6 && seen[0] == (8, 4) && seen[2] == (9, 4) && seen[3] == (10, 5) && seen[5] == (11, 5)
     assert t.around(500, 3).is_empty() && t.around(NONE-1, NONE).len() == 60
+}
+
+test "a frame that holds several ticks is near each of them" {
+    let t = small_trace(512)?
+    // As the hosts do, the frame and its drawing carry the last tick.
+    for f in 0u32..10 {
+        for k in 0u32..4 { let _ = keep(mut t, Sample { frame: f, ..work(4*f+k, 1000) }) }
+        let _ = keep(mut t, Sample { name: 1, frame: f, ..work(4*f+3, 50) })
+    }
+    let near = t.around(20, 0)
+    assert near.len() == 5
+    for i in near { assert (t.at(i) ?? work(0, 0)).frame == 5 }
+    assert t.around(19, 1).len() == 10 && t.around(40, 0).is_empty()
 }
 
 test "two runs compare tick by tick and only for the same work" {
@@ -170,6 +184,39 @@ test "two runs compare tick by tick and only for the same work" {
     assert b.describe(About { workload: "w", output: 6 }) && (a.compare(b) ?? c).same_output == .Some(false)
     assert b.describe(About { workload: "w" }) && (a.compare(b) ?? fail std.Malformed { at: 0 }).same_output is .None
     assert b.describe(About { workload: "other" }) && a.compare(b) is .None
+}
+
+test "a time that nobody measured is neither zero nor comparable" {
+    let (a, b) = (small_trace()?, small_trace()?)
+    let lanes: Vec<Lane> = [Lane { name: "GPU", device: .Gpu, cover: Cover {} }, Lane { name: "Game", device: .Display, cover: Cover { time: true } }]
+    let other = Trace.new(move lanes, ["draw", "tick"], 8) ?? fail std.Malformed { at: 0 }
+    for i in 0u32..3 {
+        let _ = keep(mut a, Sample { lane: 1, name: 1, tick: i, start: 0, duration: 70 })
+        let _ = keep(mut b, Sample { lane: 1, name: 1, tick: i, start: 0, known: false })
+        let _ = keep(mut a, work(i, 10))
+        let _ = keep(mut other, Sample { lane: 0, name: 0, tick: i, start: 0 })
+        let _ = keep(mut other, Sample { lane: 1, name: 1, tick: i, start: 0, duration: 10 })
+    }
+    assert a.describe(About { workload: "w" }) && b.describe(About { workload: "w" }) && other.describe(About { workload: "w" })
+    let c = a.compare(b) ?? fail std.Malformed { at: 0 }
+    assert c.changes.len() == 1 && c.changes[0].ticks == 0 && !c.changes[0].right.timed() && c.changes[0].left.timed()
+    // A lane without a clock, and a display with the name of a thread.
+    let d = a.compare(other) ?? fail std.Malformed { at: 0 }
+    assert d.changes.len() == 1 && d.changes[0].ticks == 0 && !d.changes[0].right.timed()
+    assert d.only_left == ["Game / tick"] && d.only_right == ["Game / tick"]
+}
+
+test "the largest comparison takes one pass" {
+    let (lanes, names): (Vec<Lane>, Vec<str>) = ([], [])
+    for i in 0u64..MAX_LANES { lanes.push(Lane { name: "L$i", device: .Cpu, cover: ALL }) }
+    for i in 0u64..MAX_NAMES { names.push("N$i") }
+    let t = Trace.new(move lanes, move names, MAX_SAMPLES) ?? fail std.Malformed { at: 0 }
+    for i in 0u32..MAX_SAMPLES.to_u32() { assert t.add(Sample { lane: i%MAX_LANES.to_u32(), name: i/MAX_LANES.to_u32()%MAX_NAMES.to_u32(), tick: i/10240, start: 0, duration: 5 }) is .Some(_) }
+    assert t.describe(About { workload: "w" })
+    let c = t.compare(t) ?? fail std.Malformed { at: 0 }
+    let ticks = 0u64
+    for k in c.changes { ticks += k.ticks }
+    assert c.changes.len() == MAX_LANES*MAX_NAMES && ticks == MAX_SAMPLES && c.only_left.is_empty() && c.only_right.is_empty()
 }
 
 test "damaged files are refused and accepted ones are canonical" {
@@ -247,7 +294,8 @@ test "a warm capture allocates nothing" {
     for _ in 0u32..3 {
         pen.restart()
         let before = std.perf.heap_allocs()
-        for i in 0u32..1000 { pen.at(i, i); let m = pen.begin(); pen.end(m, 0, 0) }
+        for i in 0u32..1000 { pen.at(i, i); let m = pen.begin(); pen.end(m, 0, 0); let _ = pen.crew(i.to_u64(), 500) }
         assert std.perf.heap_allocs() == before
     }
+    assert pen.crew(MAX_LANES-1, 500) == .Some((MAX_LANES-1).to_u32()) && pen.crew(MAX_LANES, 500) is .None
 }

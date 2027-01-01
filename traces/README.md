@@ -57,6 +57,8 @@ The faults are `cpu`, `draw` and `allocation`. The tool never replaces a file.
   makes spikes of its own. Capture twice before you blame a tick.
 - **The plot and the comparison** use the longest sample of a kind in each
   tick. A tick with an unknown time does not compare.
+- **The samples around a tick** include all work of the frames that held them.
+  A frame and its drawing carry the last of their ticks.
 - **A full trace** replaces its oldest samples and counts them. The page
   marks the ticks that it lost.
 - **A missing number** never reads as zero. Each lane says what it measures.
@@ -91,7 +93,8 @@ pen.end(from, 0, 0)
 - **Devices.** Add a sample with `known: false`, keep the number that `add`
   returns and call `settle` when the device answers.
 - **Files** are checked before they load and hold no picture or input. Call
-  `describe` to name the workload, build, host, clock and output.
+  `describe` to name the workload, build, host, clock and output. The tool and
+  the page name a build by the checksum of their own program.
 
 ## What is measured
 
@@ -107,17 +110,23 @@ pen.end(from, 0, 0)
 Copies count the buffers that Blood duplicates. They leave out copies inside
 the system, the browser and the graphics driver.
 
-`trace overhead` runs the same flock with the capture off and on, five times
-each in turns. It fails unless every tick and every picture is the same. It
-does the same for each fault. One result with a release build on an AMD Ryzen
-7 3800X virtual machine with 12 threads, shared with other work:
+`trace overhead` runs the flock without a fault and with each one. Each case
+runs five times with the capture off and five times with it on, in turns and
+after a warmup. The tool fails unless every tick and every picture of all runs
+is the same. A frame's time covers its ticks, its drawing, the digests that
+check them and all that the capture adds. It leaves out the start and the end
+of a capture. One result on an AMD Ryzen 7 3800X virtual machine with 12
+threads, shared with other work, from the build above:
 
-| Capture | Frames | Median | 99th percentile | Longest |
+| Case, 2,500 frames each | Median off | Median on | 99th percentile off | 99th percentile on |
 | --- | --- | --- | --- | --- |
-| Off | 2,500 | 136 µs | 410 µs | 3,042 µs |
-| On | 2,500 | 131 µs | 318 µs | 653 µs |
+| No fault | 224 µs | 238 µs | 987 µs | 1,293 µs |
+| CPU fault | 274 µs | 286 µs | 1,728 µs | 2,311 µs |
+| Drawing fault | 278 µs | 275 µs | 2,236 µs | 2,377 µs |
+| Allocation fault | 282 µs | 292 µs | 2,490 µs | 2,097 µs |
 
-The noise of the host was larger than the cost of about 20 samples a tick.
+The median grew by at most 14 µs for about 25 samples in a frame. The other
+numbers differ more between two runs of one case than between off and on.
 
 ## Gaps
 

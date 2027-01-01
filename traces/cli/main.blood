@@ -10,7 +10,8 @@ priv const USAGE: str = "usage: trace capture OUT.fwtc [none|cpu|draw|allocation
        trace overhead
 capture runs 600 ticks of the flock and injects the fault at tick 300. It
 keeps the newest 32768 samples, or KEEP of them.
-overhead compares runs with the capture off and on.
+overhead compares runs with the capture off and on, without a fault and with
+each one.
 export writes Chrome trace events for a local viewer. Nothing is uploaded.
 No command replaces a file."
 
@@ -35,6 +36,18 @@ priv fn publish(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Problem, st
     if size != bytes.len { fail refuse("Cannot write all of $path.") }
 }
 
+// The system, and a checksum of this program to tell two builds apart.
+fn place_of() -> Place needs { std.sys.Fs } fails { std.sys.IoError } {
+    let program = std.sys.Fs.read_regular_bounded("/proc/self/exe", 64*1024*1024)?
+    Place { build: "Blood 0.0.25, program ${std.hash.crc32(program)}", system: "${kernel("ostype")} ${kernel("arch")}" }
+}
+
+priv fn kernel(name: str) -> str needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded("/proc/sys/kernel/$name", 64) else { return "unknown" }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return "unknown" }
+    text.trim().clone()
+}
+
 priv fn number(text: str) -> u32 fails { Problem } {
     let n = std.num.parse_u64(text) ?? fail refuse(USAGE)
     if n >= traces.NONE.to_u64() { fail refuse(USAGE) }
@@ -45,6 +58,7 @@ priv fn us(ns: u64) -> str { "${ns/1000}.${ns%1000/100} us" }
 
 // A number that the lane does not measure is never shown as zero.
 priv fn measured(on: bool, text: str) -> str { if on { text.clone() } else { "not measured" } }
+priv fn timed(l: traces.Lane, s: traces.Stats, ns: u64) -> str { if s.timed() { us(ns) } else if l.cover.time { "unknown" } else { "not measured" } }
 
 priv fn report(t: traces.Trace) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let a = t.about()
@@ -62,8 +76,8 @@ priv fn report(t: traces.Trace) needs { std.sys.Stdio } fails { std.sys.IoError 
         let l = t.lanes()[s.lane.to_u64()].clone()
         let name = "${l.name} / ${t.names()[s.name.to_u64()]}"
         if l.device == .Memory { say("$name: ${s.samples} samples, largest ${s.peak} bytes")?; continue }
-        let late = if s.unknown == 0 { "" } else { ", ${s.unknown} without a duration" }
-        say("$name: ${s.samples} samples$late, median ${us(s.median)}, p99 ${us(s.p99)}, longest ${us(s.most)}, allocations ${measured(l.cover.allocations, "${s.allocations}")}, copies ${measured(l.cover.copies, "${s.copies}")}")?
+        let late = if s.unknown == 0 || !l.cover.time { "" } else { ", ${s.unknown} without a duration" }
+        say("$name: ${s.samples} samples$late, median ${timed(l, s, s.median)}, p99 ${timed(l, s, s.p99)}, longest ${timed(l, s, s.most)}, allocations ${measured(l.cover.allocations, "${s.allocations}")}, copies ${measured(l.cover.copies, "${s.copies}")}")?
     }
     say("")?
     let found = t.spikes(5)
@@ -94,7 +108,7 @@ priv fn around(t: traces.Trace, tick: u32, radius: u32) needs { std.sys.Stdio } 
         let s = t.at(i) ?? continue
         let l = t.lanes()[s.lane.to_u64()].clone()
         let name = t.names()[s.name.to_u64()].clone()
-        let time = if l.device == .Memory { "${s.bytes} bytes" } else if s.known { us(s.duration) } else { "unknown duration" }
+        let time = if l.device == .Memory { "${s.bytes} bytes" } else if !l.cover.time { "not measured" } else if s.known { us(s.duration) } else { "unknown duration" }
         say("${us(s.start)}  ${l.name} / $name  ${place(s)}  $time")?
     }
 }
@@ -110,7 +124,10 @@ priv fn compare(a: traces.Trace, b: traces.Trace) needs { std.sys.Stdio } fails 
         let l = a.lanes()[k.left.lane.to_u64()].clone()
         let name = "${l.name} / ${a.names()[k.left.name.to_u64()]}"
         if l.device == .Memory { say("$name: largest ${k.left.peak} then ${k.right.peak} bytes")?; continue }
-        say("$name: median ${us(k.left.median)} then ${us(k.right.median)}, p99 ${us(k.left.p99)} then ${us(k.right.p99)}, allocations ${measured(l.cover.allocations, "${k.left.allocations} then ${k.right.allocations}")}")?
+        let r = b.lanes()[k.right.lane.to_u64()].clone()
+        let counts = "${measured(l.cover.allocations, "${k.left.allocations}")} then ${measured(r.cover.allocations, "${k.right.allocations}")}"
+        say("$name: median ${timed(l, k.left, k.left.median)} then ${timed(r, k.right, k.right.median)}, p99 ${timed(l, k.left, k.left.p99)} then ${timed(r, k.right, k.right.p99)}, allocations $counts")?
+        if k.ticks == 0 { say("    No tick has a known time in both.")? }
         if k.tick is .Some(t) { say("    Most extra time at tick $t: ${us(k.left_ns)} then ${us(k.right_ns)}")? }
     }
     for n in c.only_left { say("Only in the first: $n")? }
@@ -128,7 +145,7 @@ priv fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Ta
         if n >= 2 && n <= 4 && args[0] == "capture" {
             let word = if n > 2 { args[2].clone() } else { "none" }
             let fault: murmuration.Fault = match word { "none" => .None, "cpu" => .Cpu, "draw" => .Draw, "allocation" => .Allocation, _ => fail refuse(USAGE) }
-            let t = capture(fault, true, if n == 4 { number(args[3])?.to_u64() } else { KEEP })?
+            let t = capture(fault, true, if n == 4 { number(args[3])?.to_u64() } else { KEEP }, place_of()?)?
             publish(args[1], t.trace.encode())?
             say("Kept ${t.trace.len()} samples of 600 ticks and dropped ${t.trace.dropped()}.")?
         } else if n == 2 && args[0] == "report" { report(read(args[1])?)? }

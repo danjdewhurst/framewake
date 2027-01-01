@@ -7,21 +7,23 @@ pub fn new() -> u64 { std.hot.box_new(Lens {}) }
 
 priv const UNKNOWN: u32 = std.u32.MAX
 
-/// Start a capture with fault 0 none, 1 CPU, 2 drawing or 3 allocation. It has
-/// its own ID, until `trace_finish` or `trace_abort`. `text` holds the host and
-/// the clock on two lines.
+/// Start a capture with fault 0 none, 1 CPU, 2 drawing or 3 allocation, shown
+/// in 0 a plain canvas, 1 WebGL or 2 WebGL with timer queries. It has its own
+/// ID, until `trace_finish` or `trace_abort`. `text` holds the host, the clock
+/// and the build on three lines.
 @export("trace_begin")
-pub fn begin(fault: u32, gpu: bool, text: [u8]) -> u64 {
+pub fn begin(fault: u32, screen: u32, text: [u8]) -> u64 {
     let kind: murmuration.Fault = match fault { 0 => .None, 1 => .Cpu, 2 => .Draw, 3 => .Allocation, _ => return 0 }
+    let shown: Screen = match screen { 0 => .Flat, 1 => .Gl, 2 => .Timed, _ => return 0 }
     let .Ok(said) = try std.text.from_utf8_slice(text) else { return 0 }
-    let end = said.find("\n") ?? said.len()
-    let clock = if end < said.len() { said[end+1..].clone() } else { "" }
-    let .Some(live) = Live.new(kind, gpu, said[..end], clock) else { return 0 }
+    let about: Vec<str> = []
+    for line in said.split("\n") { about.push(line.clone()) }
+    let .Some(live) = Live.new(kind, shown, about) else { return 0 }
     std.hot.box_new(move live)
 }
 
 @export("trace_abort")
-pub fn abort(live: u64) { let _ = std.hot.try_box_take<Live>(live) }
+pub fn abort(live: u64) { let _ = std.hot.try_box_drop<Live>(live) }
 
 /// Ticks to run in this frame, or -1 after the last one.
 @export("trace_due")
@@ -67,7 +69,7 @@ pub fn memory(live: u64, start: u32, bytes: u32) -> bool { std.hot.with_box_mut<
 /// Turn the finished capture into the first or second run.
 @export("trace_finish")
 pub fn finish(id: u64, live: u64, second: bool) -> bool {
-    let .Some(l) = std.hot.try_box_take<Live>(live) else { return false }
+    let .Some(l) = std.hot.try_box_into_inner<Live>(live) else { return false }
     let .Some(t) = Live.finish(move l) else { return false }
     keep(id, second, .Some(move t))
 }

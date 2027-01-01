@@ -27,14 +27,20 @@ pub struct Live {
     begun: Counters = Counters {}
 }
 
-priv fn lanes(gpu: bool) -> Vec<traces.Lane> {
+/// How the page shows a picture: in a plain canvas, or with WebGL, with or
+/// without a clock on the device.
+@derive(Copy, Eq)
+pub enum Screen { Flat, Gl, Timed }
+
+priv fn lanes(screen: Screen) -> Vec<traces.Lane> {
+    let gpu = screen == .Timed
     let heap = traces.Cover { time: true, allocations: true, copies: true, bytes: true }
     [
         traces.Lane { name: "Game", device: .Cpu, cover: heap, note: "The page's thread. It runs every patch itself. Counters cover Blood code and not the browser's own work." }
-        traces.Lane { name: "Drawing", device: .Cpu, cover: heap, note: "Software drawing, then the WebGL calls that send the picture. The count for present is the number of draw calls." }
+        traces.Lane { name: "Drawing", device: .Cpu, cover: heap, note: if screen == .Flat { "Software drawing, then a copy to a canvas without WebGL. Present makes no draw call." } else { "Software drawing, then the WebGL calls that send the picture. The count for present is the number of draw calls." } }
         traces.Lane {
             name: "GPU", device: .Gpu, cover: traces.Cover { time: gpu }
-            note: if gpu { "WebGL timer queries for the draw call. Results come some frames later." } else { "Not measured. This browser offers no timer query." }
+            note: if gpu { "WebGL timer queries for the draw call. Results come some frames later." } else if screen == .Gl { "Not measured. This browser offers no timer query." } else { "Not measured. The page draws without WebGL." }
         }
         traces.Lane { name: "Page memory", device: .Memory, cover: traces.Cover { bytes: true }, note: "Size of the module's memory, which never shrinks. The browser's own memory is not measured." }
         traces.Lane { name: "Display", device: .Display, cover: traces.Cover { time: true }, note: "Time from one picture to the next. Most of it is waiting and not work." }
@@ -42,9 +48,10 @@ priv fn lanes(gpu: bool) -> Vec<traces.Lane> {
     ]
 }
 
-pub fn Live.new(fault: murmuration.Fault, gpu: bool, host: str, clock: str) -> Option<Live> {
-    let trace = traces.Trace.new(lanes(gpu), murmuration.names(), 16384)?
-    if !trace.describe(traces.About { workload: murmuration.WORKLOAD, build: "release, Blood 0.0.25, Wasm", host: host.clone(), clock: clock.clone() }) { return .None }
+pub fn Live.new(fault: murmuration.Fault, screen: Screen, about: [str]) -> Option<Live> {
+    if about.len() != 3 { return .None }
+    let trace = traces.Trace.new(lanes(screen), murmuration.names(), 16384)?
+    if !trace.describe(traces.About { workload: murmuration.WORKLOAD, host: about[0].clone(), clock: about[1].clone(), build: about[2].clone() }) { return .None }
     .Some(Live { flock: murmuration.Flock.new(), trace: move trace, fault, pixels: Vec.filled((murmuration.WIDTH*murmuration.HEIGHT).to_u64(), 0u32) })
 }
 
@@ -116,9 +123,8 @@ pub fn Live.warming(l: Live) -> bool { l.warm }
 /// Keep a piece of work at the frame at hand. A time that is still to come
 /// has no `duration`. Returns the sample's number.
 pub fn Live.note(mut l: Live, lane: u32, name: u32, count: u32, start: u32, duration: Option<u32>) -> Option<u64> {
-    let t = l.flock.tick()
     let s = traces.Sample {
-        lane, name, count, frame: l.frame, tick: if t == 0 { traces.NONE } else { t-1 }
+        lane, name, count, frame: l.frame, tick: l.latest()
         start: (start.to_u64()*1000).saturating_sub(l.origin), known: duration is .Some(_)
     }
     if duration is .Some(us) { s.duration = us.to_u64()*1000 }
@@ -131,8 +137,11 @@ pub fn Live.note(mut l: Live, lane: u32, name: u32, count: u32, start: u32, dura
     l.trace.add(s)
 }
 
+// The tick that ran last, which the picture shows.
+priv fn Live.latest(l: Live) -> u32 { if l.flock.tick() == 0 { traces.NONE } else { l.flock.tick()-1 } }
+
 pub fn Live.memory(mut l: Live, start: u32, bytes: u64) -> bool {
-    l.trace.add(traces.Sample { lane: MEMORY, name: murmuration.IN_USE, frame: l.frame, start: (start.to_u64()*1000).saturating_sub(l.origin), bytes }) is .Some(_)
+    l.trace.add(traces.Sample { lane: MEMORY, name: murmuration.IN_USE, frame: l.frame, tick: l.latest(), start: (start.to_u64()*1000).saturating_sub(l.origin), bytes }) is .Some(_)
 }
 
 pub fn Live.settle(mut l: Live, number: u64, ns: u64) -> bool { l.trace.settle(number, ns) }
@@ -140,10 +149,9 @@ pub fn Live.settle(mut l: Live, number: u64, ns: u64) -> bool { l.trace.settle(n
 /// The whole trace after the last tick.
 pub fn Live.finish(move l: Live) -> Option<traces.Trace> {
     if l.warm || l.flock.tick() < murmuration.TICKS { return .None }
-    let pixels = Vec.filled(l.pixels.len(), 0u32)
-    let _ = l.flock.paint(mut pixels, .None)
     let about = l.trace.about().to_owned()
-    about.output = murmuration.blend_picture(l.output, pixels)
+    // The picture that the last frame drew, and not a new one.
+    about.output = murmuration.blend_picture(l.output, l.pixels)
     if !l.trace.describe(move about) { return .None }
     .Some(move l.trace)
 }

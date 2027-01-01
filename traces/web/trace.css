@@ -68,6 +68,7 @@ ul { margin: 10px 0 0; padding: 0; list-style: none }
 table { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums }
 th, td { padding: 6px 10px 6px 0; text-align: right; white-space: nowrap; border-bottom: 1px solid #262c4f }
 th:first-child, td:first-child { text-align: left }
+caption { caption-side: bottom; padding: 8px 0; text-align: left; color: var(--muted) }
 thead th { color: var(--muted); font-weight: 400 }
 #work button { padding: 4px 10px; font-size: 14px }
 #work button[aria-pressed=true] { background: var(--text); color: var(--ground) }

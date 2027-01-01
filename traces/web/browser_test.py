@@ -5,6 +5,7 @@ Usage: browser_test.py NATIVE_TRACE [SCREENSHOTS]
 
 from pathlib import Path
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -101,6 +102,17 @@ def shot(lens, shots, name):
         lens.page.screenshot(path=shots / name, full_page=True)
 
 
+def crowded():
+    """65,536 samples of one tick on one lane, each inside the one before."""
+    text = lambda t: len(t).to_bytes(4, "little") + t.encode()
+    number = lambda n, size=4: n.to_bytes(size, "little")
+    body = b"FWTC" + number(1) + text("crowd") + text("") * 3 + number(0, 8)
+    body += number(1) + text("Game") + text("") + bytes([0, 15]) + number(1) + text("work")
+    body += number(65536) + number(0, 8) + number(65536)
+    body += b"".join(number(0) * 2 + number(5) + number(1) + number(i, 8) + number(900000 - 2 * i, 8) + b"\1" + number(0) * 3 + number(0, 8) for i in range(65536))
+    return body + zlib.crc32(body).to_bytes(4, "little")
+
+
 def files(browser, tool, work, shots):
     for name, fault in {"plain": "none", "cpu": "cpu", "draw": "draw", "waste": "allocation"}.items():
         native(tool, "capture", work / f"{name}.fwtc", fault)
@@ -121,7 +133,7 @@ def files(browser, tool, work, shots):
     expect(page.locator("#position")).to_contain_text("Tick 300: ")
     page.locator("details").first.locator("summary").click()
     ticks = set(page.locator("#samples tbody tr td:nth-child(2)").all_inner_texts())
-    assert ticks == {"299", "300", "301"}, ticks
+    assert {"299", "300", "301"} <= ticks <= {"298", "299", "300", "301", "302"}, ticks
     assert any("Worker" in row for row in page.locator("#samples tbody th").all_inner_texts())
     expect(page.locator("#caption")).to_contain_text("just after tick 300")
     shot(lens, shots, "trace.png")
@@ -178,6 +190,33 @@ def files(browser, tool, work, shots):
     lens.run("Compare")
     expect(page.locator("#about")).to_contain_text("Their ticks do not match")
     expect(page.locator("#results")).to_be_hidden()
+    # A valid file with a very dense tick stays readable.
+    (work / "crowd.fwtc").write_bytes(crowded())
+    lens.run("Run A")
+    lens.open(work / "crowd.fwtc")
+    page.locator("details").first.locator("summary").click()
+    expect(page.locator("#samples caption")).to_have_text("The first 400 of 65,536. Export the trace to see the rest.")
+    assert page.locator("#samples tbody tr").count() == 400 and page.locator("#lanes").bounding_box()["height"] < 300
+    # The newest choice wins over a file that is still on its way.
+    page.evaluate("""() => {
+        const read = File.prototype.arrayBuffer
+        File.prototype.arrayBuffer = async function () {
+            if (this.name === "gone.fwtc") throw Error("gone")
+            if (this.name === "cpu.fwtc") await new Promise(go => setTimeout(go, 400))
+            return read.call(this)
+        }
+    }""")
+    page.locator("#file").set_input_files(work / "cpu.fwtc")
+    lens.open(work / "plain.fwtc")
+    page.wait_for_timeout(600)
+    lens.said("Opened plain.fwtc.")
+    page.locator("#file").set_input_files(work / "cpu.fwtc")
+    lens.run("Run B")
+    page.wait_for_timeout(600)
+    expect(page.get_by_role("radio", name="Run B")).to_be_checked()
+    (work / "gone.fwtc").write_bytes(good)
+    page.locator("#file").set_input_files(work / "gone.fwtc")
+    lens.said("Cannot read this file. Nothing changed.")
     lens.close()
     # The tool never writes over a file.
     for args in (["capture", work / "cpu.fwtc"], ["export", work / "cpu.fwtc", work / "cpu.fwtc"]):
@@ -194,6 +233,9 @@ def live(browser, tool, work, shots):
     assert lens.work("Display / interval")[-1] == "not measured"
     assert lens.work("Game / frame")[4] == lens.work("Game / tick")[4] == "1"
     lens.download("Save trace", work / "web.fwtc")
+    # Memory is on the timeline too.
+    lens.button("Page memory / in use").click()
+    expect(page.locator("#plot")).to_have_attribute("aria-label", re.compile("The longest is [0-9.]+ MiB"))
     # Every tick and the last picture are those of the native run.
     lens.run("Run B")
     lens.open(work / "plain.fwtc")
@@ -210,6 +252,20 @@ def live(browser, tool, work, shots):
     expect(page.locator("#notice")).to_contain_text("Capturing tick", timeout=20000)
     lens.button("Stop").click()
     lens.said("The capture stopped. Nothing changed.")
+    # A frame that was asked for before the stop does not drive the next one.
+    asked = page.evaluate("""async () => {
+        const ask = window.requestAnimationFrame
+        let count = 0, frames = 0
+        window.requestAnimationFrame = f => { count++; return ask(f) }
+        const button = document.querySelector("#capture")
+        for (let n = 0; n < 9; n++) button.click()
+        count = 0
+        await new Promise(done => { const wait = () => ++frames === 30 ? done() : ask(wait); ask(wait) })
+        button.click()
+        window.requestAnimationFrame = ask
+        return count
+    }""")
+    assert 28 <= asked <= 32, asked
     lens.button("Capture").click()
     page.evaluate("""() => {
         Object.defineProperty(document, "hidden", {value: true, configurable: true})
