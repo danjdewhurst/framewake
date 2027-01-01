@@ -1,0 +1,149 @@
+namespace traceweb
+
+// A picture of any tick is at most this many ticks from a kept one.
+priv const STRIDE: u32 = 60
+
+/// What the page has open: two traces, and the text that it reads in
+/// parts.
+pub struct Lens {
+    left: Option<traces.Trace> = .None
+    right: Option<traces.Trace> = .None
+    film: Vec<murmuration.Flock> = []
+    text: Vec<u8> = []
+}
+
+@derive(std.Json)
+priv struct Find { at: traces.Sample, index: u64, tick: Option<u32>, cause: traces.Cause, value: u64, usual: u64 }
+
+@derive(std.Json)
+priv struct Overview {
+    about: traces.About
+    /// A JavaScript number cannot hold the digest.
+    output: str
+    lanes: Vec<traces.Lane>
+    names: Vec<str>
+    samples: u64
+    dropped: u64
+    first: Option<u32>
+    last: Option<u32>
+    stats: Vec<traces.Stats>
+    spikes: Vec<Find>
+    /// Whether the page can fly the same flock to show each tick.
+    flock: bool
+}
+
+pub fn Lens.run(l: Lens, second: bool) -> view Option<traces.Trace> { if second { l.right } else { l.left } }
+
+pub fn Lens.put(mut l: Lens, second: bool, move t: Option<traces.Trace>) { if second { l.right = move t } else { l.left = move t } }
+
+priv fn Lens.say(mut l: Lens, text: str) -> bool { l.text = std.bytes.of_str(text); true }
+
+pub fn Lens.overview(mut l: Lens, second: bool) -> bool {
+    let .Some(t) = l.run(second) else { return false }
+    let (first, last): (Option<u32>, Option<u32>) = (.None, .None)
+    for i in 0u64..t.len() {
+        let s = t.at(i) ?? break
+        if s.tick == traces.NONE { continue }
+        first = .Some(std.num.min(first ?? s.tick, s.tick))
+        last = .Some(std.num.max(last ?? s.tick, s.tick))
+    }
+    let spikes: Vec<Find> = []
+    let ticks = t.ticks()
+    for s in t.spikes(4) { if t.at(s.index) is .Some(at) { spikes.push(Find { at, index: s.index, tick: if ticks[s.index] == traces.NONE { .None } else { .Some(ticks[s.index]) }, cause: s.cause, value: s.value, usual: s.usual }) } }
+    let text = std.json.encode(Overview {
+        about: t.about().to_owned(), output: "${t.about().output}", lanes: t.lanes().to_vec(), names: t.names().to_vec(), samples: t.len(), dropped: t.dropped(), first, last
+        stats: t.summary(), spikes: move spikes, flock: t.about().workload == murmuration.WORKLOAD
+    })
+    l.say(text)
+}
+
+/// The time or size of one kind of work at each tick, as
+/// `[tick or -1, value or -1]`. Work with no tick goes to the last one of its
+/// frame.
+pub fn Lens.series(mut l: Lens, second: bool, lane: u32, name: u32) -> bool {
+    let .Some(t) = l.run(second) else { return false }
+    let text = "["
+    let ticks = t.ticks()
+    for i in 0u64..t.len() {
+        let s = t.at(i) ?? break
+        if s.lane != lane || s.name != name { continue }
+        if text.len() > 1 { text.push(",") }
+        let value = if t.lanes()[lane.to_u64()].device == .Memory { s.bytes } else { s.duration }
+        let value = if s.known && (t.lanes()[lane.to_u64()].cover.time || t.lanes()[lane.to_u64()].device == .Memory) { "$value" } else { "-1" }
+        text.push("[${if ticks[i] == traces.NONE { -1i64 } else { ticks[i].to_i64() }},$value]")
+    }
+    text.push("]")
+    l.say(text)
+}
+
+/// The page shows at most this many samples around one tick.
+pub const NEAR: u64 = 400
+
+@derive(std.Json)
+priv struct Near { total: u64, samples: Vec<traces.Sample> }
+
+/// The samples around a tick in the order of their start, and how many there
+/// are. With too many, it keeps the one at `focus`, then the longest of that
+/// tick and its frames, then the longest of the others. One without a tick
+/// has the one that `Trace.ticks` gives it.
+pub fn Lens.around(mut l: Lens, second: bool, tick: u32, focus: u32) -> bool {
+    let .Some(t) = l.run(second) else { return false }
+    let all = t.around(tick, 1)
+    let inner = Set.new<u64>()
+    for i in t.around(tick, 0) { inner.insert(i) }
+    let ranked: Vec<(u32, u64, u64)> = Vec.with_capacity(all.len())
+    for n in 0u64..all.len() {
+        let s = t.at(all[n]) ?? break
+        let rank = if all[n] == focus.to_u64() { 0u32 } else if inner.contains(all[n]) { 1 } else { 2 }
+        ranked.push((rank, std.u64.MAX-s.duration, n))
+    }
+    ranked.sort()
+    let chosen: Vec<u64> = []
+    for r in ranked[..std.num.min(ranked.len(), NEAR)] { chosen.push(r.2) }
+    chosen.sort()
+    let ticks = t.ticks()
+    let out: Vec<traces.Sample> = []
+    for n in chosen {
+        let s = t.at(all[n]) ?? break
+        out.push(traces.Sample { tick: ticks[all[n]], ..s })
+    }
+    let text = std.json.encode(Near { total: all.len(), samples: move out })
+    l.say(text)
+}
+
+/// Compare the two runs. Writes `null` when they did different work.
+pub fn Lens.compare(mut l: Lens) -> bool {
+    let .Some(a) = l.left else { return false }
+    let .Some(b) = l.right else { return false }
+    let text = std.json.encode(a.compare(b))
+    l.say(text)
+}
+
+/// The run as Chrome trace events.
+pub fn Lens.events(mut l: Lens, second: bool) -> bool {
+    let .Some(t) = l.run(second) else { return false }
+    let text = t.events()
+    l.say(text)
+}
+
+/// The run as a trace file.
+pub fn Lens.file(mut l: Lens, second: bool) -> bool {
+    let .Some(t) = l.run(second) else { return false }
+    let out = t.encode()
+    l.text = move out
+    true
+}
+
+pub fn Lens.text(l: Lens) -> [u8] from { l } { l.text.view_of() }
+
+/// The flock just after a tick, flown again from the start.
+pub fn Lens.picture(mut l: Lens, tick: u32, mut pixels: [u32]) -> bool {
+    if tick >= murmuration.TICKS || pixels.len != (murmuration.WIDTH*murmuration.HEIGHT).to_u64() { return false }
+    if l.film.is_empty() { l.film.push(murmuration.Flock.new()) }
+    let f = l.film[std.num.min((tick/STRIDE).to_u64(), l.film.len()-1)].fork()
+    while f.tick() <= tick {
+        f.step_alone(murmuration.wind(f.tick()), .None)
+        if f.tick()%STRIDE == 0 && (f.tick()/STRIDE).to_u64() == l.film.len() { l.film.push(f.fork()) }
+    }
+    f.paint(mut pixels, .None) != 0
+}

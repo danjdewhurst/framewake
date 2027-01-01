@@ -1,0 +1,223 @@
+namespace murmuration
+
+/// Starlings over a marsh at dusk. Every tick moves 4,096 birds in patches
+/// that workers can share. It exists to have something to measure.
+pub const WIDTH: i32 = 320
+pub const HEIGHT: i32 = 180
+pub const PATCHES: u64 = 16
+const PATCH: u64 = 256
+const BIRDS: u64 = 4096
+/// The longest run.
+pub const MAX_TICKS: u32 = 3600
+
+// Positions and speeds have eight binary places.
+@derive(Copy, Eq)
+struct Bird { x: i32 = 0, y: i32 = 0, dx: i32 = 0, dy: i32 = 0 }
+
+@derive(Copy)
+struct Spot { x: i32, y: i32 }
+
+struct Patch {
+    first: u64
+    birds: Vec<Bird>
+    // Which thread moved it, and the work that took.
+    thread: u64 = 0
+    spent: traces.Sample = traces.Sample { lane: 0, name: 0, start: 0 }
+}
+
+pub struct Flock {
+    tick: u32 = 0
+    patches: Vec<Patch>
+    // Every position before the tick. Workers read it and write their patch.
+    before: Vec<Spot>
+}
+
+pub fn Flock.new() -> Flock {
+    let r = framewake.Random.new(411)
+    let patches: Vec<Patch> = Vec.with_capacity(PATCHES)
+    for p in 0u64..PATCHES {
+        let birds: Vec<Bird> = Vec.with_capacity(PATCH)
+        for _ in 0u64..PATCH {
+            let n = r.next()
+            birds.push(Bird { x: ((n%180+70)*256).to_i32(), y: (((n >> 16)%90+30)*256).to_i32(), dx: ((n >> 32)%512).to_i32()-256, dy: ((n >> 48)%256).to_i32()-128 })
+        }
+        patches.push(Patch { first: p*PATCH, birds: move birds })
+    }
+    Flock { patches: move patches, before: Vec.with_capacity(BIRDS) }
+}
+
+pub fn Flock.tick(f: Flock) -> u32 { f.tick }
+
+/// A fault to inject, and the tick of it. The birds fly the same with any.
+@derive(Copy, Eq, Show)
+pub enum Fault { None, Cpu, Draw, Allocation }
+
+/// Where the samples of a tick go: the lane of the game's thread, the lane of
+/// the first worker, and how many of those there are.
+@derive(Copy)
+pub struct Lanes { pub game: u32, pub workers: u32, pub most: u32 }
+/// The order of the names that a trace of this game needs.
+pub const TICK: u32 = 0
+pub const MOVE: u32 = 1
+pub const PATCH_NAME: u32 = 2
+pub const PAINT: u32 = 3
+pub const PRESENT: u32 = 4
+pub const FRAME: u32 = 5
+pub const IN_USE: u32 = 6
+pub const PEAK: u32 = 7
+pub const CHECK: u32 = 8
+pub const INTERVAL: u32 = 9
+pub fn names() -> Vec<str> { ["tick", "move the flock", "one patch", "paint", "present", "frame", "in use", "peak", "check the output", "interval"] }
+
+/// Ticks in a capture, and in the warmup before it.
+pub const TICKS: u32 = 600
+pub const WARM: u32 = 60
+/// The tick that has the fault.
+pub const FAULT: u32 = 300
+/// What every capture runs, on any host and at any frame rate.
+pub const WORKLOAD: str = "murmuration, 4096 birds, 600 ticks"
+
+/// The wind in every capture, so that all of them fly the same ticks.
+pub fn wind(tick: u32) -> i32 { if tick%240 < 60 { 1 } else if tick%240 > 200 { -2 } else { 0 } }
+
+/// Advance one tick, with the patches shared among workers. `wind` blows from
+/// -2 to 2. Workers join before it returns, so their number and order cannot
+/// change the birds.
+pub fn Flock.step(mut f: Flock, wind: i32, fault: Fault, mut pen: traces.Pen, lanes: Lanes) needs { std.tasks.Tasks } {
+    let whole = pen.begin()
+    f.ready(wind, fault)
+    let moving = pen.begin()
+    let (before, tick, on, origin) = (f.before.view_of(), f.tick, pen.on(), pen.origin())
+    std.tasks.par_for_chunks_mut(mut f.patches.view_of_mut(), 1) { _, mine =>
+        let from: Option<traces.Mark> = if on { .Some(traces.mark()) } else { .None }
+        glide(mut mine[0].birds, mine[0].first, before, tick, wind)
+        if from is .Some(m) {
+            mine[0].spent = m.sample(0, PATCH_NAME, origin)
+            mine[0].thread = std.perf.thread_id()
+        }
+    }
+    pen.end(moving, lanes.game, MOVE, BIRDS.to_u32())
+    if on { f.publish(mut pen, lanes) }
+    f.tick += 1
+    pen.end(whole, lanes.game, TICK)
+}
+
+/// Advance the same tick on the calling thread alone, for a host without
+/// workers. That host takes its own times.
+pub fn Flock.step_alone(mut f: Flock, wind: i32, fault: Fault) {
+    f.ready(wind, fault)
+    for p in mut f.patches { glide(mut p.birds, p.first, f.before, f.tick, wind) }
+    f.tick += 1
+}
+
+priv fn Flock.ready(mut f: Flock, wind: i32, fault: Fault) {
+    f.before.clear()
+    for p in f.patches { for b in p.birds { f.before.push(Spot { x: b.x, y: b.y }) } }
+    if fault == .Cpu {
+        // The same work again and again, thrown away.
+        let other = f.patches[0].birds.clone()
+        for _ in 0u32..1600 { glide(mut other, 0, f.before, f.tick, wind); let _ = other[0].x.black_box() }
+    }
+    if fault == .Allocation {
+        let total = 0u64
+        for i in 0u64..40000 { let waste = Vec.filled(64u64, i); total += waste[63] }
+        let _ = total.black_box()
+    }
+}
+
+/// A copy to go on from, for a seek.
+pub fn Flock.fork(f: Flock) -> Flock {
+    let patches: Vec<Patch> = Vec.with_capacity(PATCHES)
+    for p in f.patches { patches.push(Patch { first: p.first, birds: p.birds.clone() }) }
+    Flock { tick: f.tick, patches: move patches, before: Vec.with_capacity(BIRDS) }
+}
+
+// Give each thread its own lane, in the order of the patches that it took.
+priv fn Flock.publish(f: Flock, mut pen: traces.Pen, lanes: Lanes) {
+    for p in f.patches {
+        let lane = pen.crew(p.thread, lanes.most) ?? continue
+        let _ = pen.add(traces.Sample { lane: lanes.workers+lane, count: PATCH.to_u32(), ..p.spent })
+    }
+}
+
+// Each bird heads for one of three drifting lures, keeps clear of some others
+// and follows the wind.
+priv fn glide(mut birds: [Bird], first: u64, before: [Spot], tick: u32, wind: i32) {
+    for i in 0u64..birds.len {
+        let b = birds[i]
+        let me = first+i
+        let lure = (me*7+me/97)%3
+        let (tx, ty) = lures(lure, tick)
+        b.dx += std.num.clamp((tx-b.x) >> 9, -14, 14)+wind
+        b.dy += std.num.clamp((ty-b.y) >> 9, -11, 11)
+        for k in 1u64..9 {
+            let o = before[(me+k*k*31)%before.len]
+            let (ax, ay) = (b.x-o.x, b.y-o.y)
+            if ax.abs() < 1400 && ay.abs() < 1400 { b.dx += ax >> 8; b.dy += ay >> 8 }
+        }
+        b.dx = std.num.clamp(b.dx, -560, 560)
+        b.dy = std.num.clamp(b.dy, -380, 380)
+        b.x = std.num.clamp(b.x+b.dx, 0, WIDTH*256-1)
+        b.y = std.num.clamp(b.y+b.dy, 0, 150*256)
+        birds[i] = b
+    }
+}
+
+priv fn swing(t: i32, size: i32) -> i32 {
+    let p = t%(4*size)
+    if p < size { p } else if p < 3*size { 2*size-p } else { p-4*size }
+}
+
+priv fn lures(which: u64, tick: u32) -> (i32, i32) {
+    let t = tick.to_i32()
+    match which {
+        0 => ((160+swing(t, 90))*256, (70+swing(t*3/4, 34))*256)
+        1 => ((160-swing(t*2/3+40, 110))*256, (64+swing(t+20, 30))*256)
+        _ => ((150+swing(t/2+90, 70))*256, (80-swing(t*5/6, 40))*256)
+    }
+}
+
+/// The start of an output digest. `blend` adds each tick and the last picture.
+pub const OUTPUT: u64 = 1469598103934665603
+pub fn blend(output: u64, more: u64) -> u64 { (output^more).wrapping_mul(1099511628211) }
+pub fn blend_picture(output: u64, pixels: [u32]) -> u64 {
+    let n = output
+    for p in pixels { n = blend(n, p.to_u64()) }
+    n
+}
+
+/// A digest of every bird, to compare two runs tick by tick.
+pub fn Flock.digest(f: Flock) -> u64 {
+    let n = 14695981039346656037u64
+    for p in f.patches { for b in p.birds {
+        for x in [b.x, b.y, b.dx, b.dy] { n = blend(n, x.to_u32().to_u64()) }
+    } }
+    n
+}
+
+priv fn rgb(x: u32) -> u32 { 0xff000000 | (x & 0xff) << 16 | (x & 0xff00) | x >> 16 }
+
+/// Draw the marsh and every bird into 320 x 180 straight RGBA8 pixels. A
+/// drawing fault paints the same picture 1,000 times. Returns the number of
+/// pictures and birds drawn.
+pub fn Flock.paint(f: Flock, mut pixels: [u32], fault: Fault) -> u32 {
+    let (w, h) = (WIDTH.to_u64(), HEIGHT.to_u64())
+    if pixels.len != w*h { return 0 }
+    let count = 0u32
+    for _ in 0u32..(if fault == .Draw { 1000 } else { 1 }) {
+        let sky = [0x1f2747u32, 0x2f3560, 0x4d4274, 0x74507d, 0xa5627d, 0xd57c73, 0xf0a06d, 0xf7c77e]
+        for y in 0u64..h {
+            let colour = if y < 152 { sky[y*8/152] } else if (y/3)%2 == 0 { 0x3b3350 } else { 0x46395a }
+            for x in 0u64..w { pixels[y*w+x] = rgb(colour) }
+        }
+        for p in f.patches { for b in p.birds {
+            let at = (b.y >> 8).to_u64()*w+(b.x >> 8).to_u64()
+            pixels[at] = 0xff2a1a1a
+            if b.dx.abs() > 200 && at+1 < pixels.len { pixels[at+1] = 0xff2a1a1a }
+        } }
+        // Reeds in front.
+        for k in 0u64..64 { let x = (k*k*29+k*5)%w; for y in 168-(k*37%23)..h { pixels[y*w+x] = rgb(0x1a1830) } }
+        count += 1+BIRDS.to_u32()
+    }
+    count
+}

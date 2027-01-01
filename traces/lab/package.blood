@@ -1,0 +1,6 @@
+Package {
+    name: "murmuration"
+    deps: [Dep { name: "framewake" }, Dep { name: "traces" }]
+    caps: []
+    test_caps: [.Scheduler]
+}

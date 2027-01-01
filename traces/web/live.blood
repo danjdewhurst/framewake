@@ -1,0 +1,157 @@
+namespace traceweb
+
+// The browser runs every patch on the thread that draws, so there are no
+// workers to measure.
+const GAME: u32 = 0
+const DRAWING: u32 = 1
+const GPU: u32 = 2
+const MEMORY: u32 = 3
+
+/// A capture of the flock while it flies on the page. The page reads the time,
+/// because this module cannot. All times are microseconds from the start.
+pub struct Live {
+    flock: murmuration.Flock
+    clock: framewake.Clock = framewake.Clock {}
+    trace: traces.Trace
+    fault: murmuration.Fault
+    warm: bool = true
+    frame: u32 = 0
+    frames: u32 = 0
+    origin: u64 = 0
+    last: u64 = 0
+    output: u64 = murmuration.OUTPUT
+    pixels: Vec<u32>
+    // Counters of the last piece of work, until the page gives its time, and
+    // those at the start of the frame.
+    spent: Counters = Counters {}
+    begun: Counters = Counters {}
+}
+
+/// How the page shows a picture: in a plain canvas, or with WebGL, with or
+/// without a clock on the device.
+@derive(Copy, Eq)
+pub enum Screen { Flat, Gl, Timed }
+
+priv fn lanes(screen: Screen) -> Vec<traces.Lane> {
+    let gpu = screen == .Timed
+    let heap = traces.Cover { time: true, allocations: true, copies: true, bytes: true }
+    [
+        traces.Lane { name: "Game", device: .Cpu, cover: heap, note: "The page's thread. It runs every patch itself. Counters cover Blood code and not the browser's own work." }
+        traces.Lane { name: "Drawing", device: .Cpu, cover: heap, note: if screen == .Flat { "Software drawing, then a copy to a canvas without WebGL. Present makes no draw call." } else { "Software drawing, then the WebGL calls that send the picture. The count for present is the number of draw calls." } }
+        traces.Lane {
+            name: "GPU", device: .Gpu, cover: traces.Cover { time: gpu }
+            note: if gpu { "WebGL timer queries for the draw call. Results come some frames later." } else if screen == .Gl { "Not measured. This browser offers no timer query." } else { "Not measured. The page draws without WebGL." }
+        }
+        traces.Lane { name: "Page memory", device: .Memory, cover: traces.Cover { bytes: true }, note: "Size of the module's memory, which never shrinks. The browser's own memory is not measured." }
+        traces.Lane { name: "Display", device: .Display, cover: traces.Cover { time: true }, note: "Time from one picture to the next. Most of it is waiting and not work." }
+        traces.Lane { name: "Workers", device: .Cpu, cover: traces.Cover {}, note: "Not measured. The browser build has no workers." }
+    ]
+}
+
+pub fn Live.new(fault: murmuration.Fault, screen: Screen, about: [str]) -> Option<Live> {
+    if about.len() != 3 { return .None }
+    let trace = traces.Trace.new(lanes(screen), murmuration.names(), 16384)?
+    if !trace.describe(traces.About { workload: murmuration.WORKLOAD, host: about[0].clone(), clock: about[1].clone(), build: about[2].clone() }) { return .None }
+    .Some(Live { flock: murmuration.Flock.new(), trace: move trace, fault, pixels: Vec.filled((murmuration.WIDTH*murmuration.HEIGHT).to_u64(), 0u32) })
+}
+
+/// Begin a frame. Returns how many ticks it has to run, or none after the
+/// last one.
+pub fn Live.due(mut l: Live, at: u32) -> Option<u32> {
+    let now = at.to_u64()*1000
+    if l.warm && l.flock.tick() >= murmuration.WARM {
+        l.flock = murmuration.Flock.new()
+        l.clock = framewake.Clock {}
+        l.trace.clear()
+        l.warm = false
+        l.frames = 0
+        l.origin = now
+        l.last = now
+    }
+    if !l.warm && l.flock.tick() >= murmuration.TICKS { return .None }
+    let ticks = l.clock.advance(now.saturating_sub(l.last), 8)
+    l.last = now
+    l.begun = counters()
+    l.frame = l.frames
+    l.frames += 1
+    let most = if l.warm { murmuration.WARM } else { murmuration.TICKS }
+    .Some(std.num.min(ticks, (most-l.flock.tick()).to_u64()).to_u32())
+}
+
+priv fn Live.fault_now(l: Live, tick: u32) -> murmuration.Fault { if !l.warm && tick == murmuration.FAULT { l.fault } else { .None } }
+
+// What this thread has asked of the heap so far.
+@derive(Copy)
+struct Counters { allocations: u64 = 0, copies: u64 = 0, bytes: u64 = 0 }
+
+priv fn counters() -> Counters { Counters { allocations: std.perf.heap_allocs(), copies: std.perf.buffer_copies(), bytes: std.perf.heap_bytes() } }
+
+priv fn since(from: Counters) -> Counters {
+    let now = counters()
+    Counters { allocations: now.allocations-from.allocations, copies: now.copies-from.copies, bytes: now.bytes-from.bytes }
+}
+
+pub fn Live.tick(mut l: Live) {
+    let from = counters()
+    let t = l.flock.tick()
+    l.flock.step_alone(murmuration.wind(t), l.fault_now(t))
+    l.spent = since(from)
+}
+
+pub fn Live.check(mut l: Live) {
+    let from = counters()
+    let digest = l.flock.digest()
+    if !l.warm { l.output = murmuration.blend(l.output, digest) }
+    l.spent = since(from)
+}
+
+/// Draw the birds, and return the number of pictures and birds drawn. The
+/// frame that holds the fault's tick draws slowly.
+pub fn Live.paint(mut l: Live, ticks: u32) -> u32 {
+    let from = counters()
+    let t = l.flock.tick()
+    let here = !l.warm && l.fault == .Draw && t > murmuration.FAULT && t-ticks <= murmuration.FAULT
+    let n = l.flock.paint(mut l.pixels, if here { .Draw } else { .None })
+    l.spent = since(from)
+    n
+}
+
+pub fn Live.pixels(l: Live) -> [u32] from { l } { l.pixels.view_of() }
+pub fn Live.at(l: Live) -> u32 { l.flock.tick() }
+pub fn Live.warming(l: Live) -> bool { l.warm }
+
+/// Keep a piece of work at the frame at hand. A time that is still to come
+/// has no `duration`. Returns the sample's number.
+pub fn Live.note(mut l: Live, lane: u32, name: u32, count: u32, start: u32, duration: Option<u32>) -> Option<u64> {
+    let s = traces.Sample {
+        lane, name, count, frame: l.frame, tick: l.latest()
+        start: (start.to_u64()*1000).saturating_sub(l.origin), known: duration is .Some(_)
+    }
+    if duration is .Some(us) { s.duration = us.to_u64()*1000 }
+    if lane == GAME || name == murmuration.PAINT {
+        let n = if name == murmuration.FRAME { since(l.begun) } else { l.spent }
+        s.allocations = std.num.min(n.allocations, std.u32.MAX.to_u64()).to_u32()
+        s.copies = std.num.min(n.copies, std.u32.MAX.to_u64()).to_u32()
+        s.bytes = n.bytes
+    }
+    l.trace.add(s)
+}
+
+// The tick that ran last, which the picture shows.
+priv fn Live.latest(l: Live) -> u32 { if l.flock.tick() == 0 { traces.NONE } else { l.flock.tick()-1 } }
+
+pub fn Live.memory(mut l: Live, start: u32, bytes: u64) -> bool {
+    l.trace.add(traces.Sample { lane: MEMORY, name: murmuration.IN_USE, frame: l.frame, tick: l.latest(), start: (start.to_u64()*1000).saturating_sub(l.origin), bytes }) is .Some(_)
+}
+
+pub fn Live.settle(mut l: Live, number: u64, ns: u64) -> bool { l.trace.settle(number, ns) }
+
+/// The whole trace after the last tick.
+pub fn Live.finish(move l: Live) -> Option<traces.Trace> {
+    if l.warm || l.flock.tick() < murmuration.TICKS { return .None }
+    let about = l.trace.about().to_owned()
+    // The picture that the last frame drew, and not a new one.
+    about.output = murmuration.blend_picture(l.output, l.pixels)
+    if !l.trace.describe(move about) { return .None }
+    .Some(move l.trace)
+}
