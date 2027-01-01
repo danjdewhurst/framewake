@@ -76,9 +76,10 @@ class SourceInventory(unittest.TestCase):
                               blank)
 
         # A Studio project takes the shared tools unchanged. Its registry and
-        # package files name the game, so they live with the sample.
+        # package files name the game, so they live with the sample. Leave
+        # out the adapters for Mote, Crossing and the scene builder.
         studio = [pair for pair in blank if not pair[0].startswith("scaffold/")]
-        swap = {"registry.blood", "package.blood"}
+        swap = {"registry.blood", "package.blood", "games.blood", "harbour.blood", "levels.blood", "pond.blood"}
         studio.extend((f"studio/projects/{p.name}", f"vendor/projects/{p.name}")
                       for p in (root / "studio/projects").glob("*.blood")
                       if p.name not in swap and not p.name.endswith("_tests.blood"))
