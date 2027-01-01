@@ -222,7 +222,7 @@ impl workbench.Game for Forest {
             31 | 32 => g.look.emitters[entity.serial-31].area
             _ => return .None
         }
-        let r = g.reel.locate(g.look, at, framewake.Vec2 { x: fernway.WIDTH, y: fernway.HEIGHT }, rect)?
+        let r = g.reel.project(g.look, at, framewake.Vec2 { x: fernway.WIDTH, y: fernway.HEIGHT }, rect)?
         let layer = if entity.serial == 1 { 1u32 } else { 0u32 }
         .Some(workbench.Rect { x: r.x, y: r.y, width: r.width, height: r.height, layer })
     }

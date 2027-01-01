@@ -42,7 +42,7 @@ test "the walker stays in view on every display at every boundary" {
                    framewake.Vec2 { x: 390, y: 844 }, framewake.Vec2 { x: 844, y: 390 }] {
         for boundary in 0u64..p.walks.len() {
             let w = p.walks[boundary]
-            let .Some(r) = p.reel.locate(p.look, boundary, output, draw.Rect { x: w.at.x, y: w.at.y, width: body().x, height: body().y })
+            let .Some(r) = p.reel.project(p.look, boundary, output, draw.Rect { x: w.at.x, y: w.at.y, width: body().x, height: body().y })
                 else { assert false; return }
             assert r.x >= 0 && r.y >= 0 && r.x+r.width <= output.x && r.y+r.height <= output.y
         }

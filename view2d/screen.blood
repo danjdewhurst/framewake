@@ -74,10 +74,23 @@ priv fn reached(distance: i64, extent: i64, count: i64) -> i64 {
     -floor_div(extent-2*count*distance, 2*extent)
 }
 
-/// Convert a world rectangle to the output pixels that show it, for picking
-/// and labels. Edges clamp one output length beyond the output. A rectangle
-/// that falls between two output pixels still gets one pixel.
+/// The output pixels that show a world rectangle, for picking and labels.
+/// Return none if no pixel shows it, because it lies outside the output or
+/// falls between two samples.
 pub fn Frame.locate(f: Frame, output: framewake.Vec2, r: draw.Rect) -> Option<draw.Rect> {
+    let box = f.project(output, r)?
+    let right = std.num.min(box.x+box.width, output.x)
+    let bottom = std.num.min(box.y+box.height, output.y)
+    let x = std.num.max(box.x, 0)
+    let y = std.num.max(box.y, 0)
+    if right <= x || bottom <= y { return .None }
+    .Some(draw.Rect { x, y, width: right-x, height: bottom-y })
+}
+
+/// Project a world rectangle without clipping it to the output, to point at
+/// something out of view. Edges clamp one output length beyond the output.
+/// The width or height is 0 where the rectangle falls between two samples.
+pub fn Frame.project(f: Frame, output: framewake.Vec2, r: draw.Rect) -> Option<draw.Rect> {
     if output.x < 1 || output.y < 1 || !within(output, 4096) || r.width < 1 || r.height < 1 { return .None }
     let (x, width) = span(f.left, f.width, output.x, r.x, r.width)
     let (y, height) = span(f.top, f.height, output.y, r.y, r.height)
@@ -86,8 +99,8 @@ pub fn Frame.locate(f: Frame, output: framewake.Vec2, r: draw.Rect) -> Option<dr
 
 priv fn span(start: i64, extent: i64, count: i32, at: i32, size: i32) -> (i32, i32) {
     let n = count.to_i64()
-    let first = std.num.clamp(reached(at.to_i64()*UNIT-start, extent, n), -n, 2*n-1)
-    let end = std.num.clamp(reached((at.to_i64()+size.to_i64())*UNIT-start, extent, n), first+1, 2*n)
+    let first = std.num.clamp(reached(at.to_i64()*UNIT-start, extent, n), -n, 2*n)
+    let end = std.num.clamp(reached((at.to_i64()+size.to_i64())*UNIT-start, extent, n), first, 2*n)
     (first.to_i32(), (end-first).to_i32())
 }
 

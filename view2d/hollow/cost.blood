@@ -22,6 +22,17 @@ priv fn digest(pixels: [u32]) -> u64 {
     sum
 }
 
+@overflow(wrap)
+priv fn contents(list: [view2d.Particle]) -> u64 {
+    let sum = 0xcbf29ce484222325u64
+    for p in list {
+        for n in [(p.x+(1i64 << 40)).to_u64(), (p.y+(1i64 << 40)).to_u64(), p.age.to_u64(), p.life.to_u64(), p.emitter.to_u64(), p.tint.to_u64()] {
+            sum = (sum ^ n)*0x100000001b3u64
+        }
+    }
+    sum
+}
+
 // Steady births of 16 a tick that live exactly 256 ticks hold the pool at
 // its limit from boundary 255 onwards.
 priv fn crowd() -> view2d.Emitter {
@@ -42,16 +53,18 @@ fn cost() needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
     let art = fernway.Art.new()
     say("Release build, one thread, ${output.x}x${output.y}, 2000 samples after 200 warm frames")?
     fill("Fill 4096 steady particles", [crowd()], view2d.Cues.with_capacity(0), 256)?
-    // The worst history a game can push. Every cue is still alive.
-    let storm = view2d.Cues.with_capacity(view2d.MAX_PARTICLES)
-    for i in 0u64..view2d.MAX_PARTICLES {
+    // Six cues a tick is the steadiest load near the limit of 4096 in 600
+    // ticks. All 3600 are still alive and only the newest 64 fit.
+    let storm = view2d.Cues.with_capacity(6*2800)
+    for i in 0u64..6*2800 {
         let at = framewake.Vec2 { x: (i%1600).to_i32(), y: 100 }
-        if !storm.push(view2d.Cue { emitter: 0, boundary: i/16, at }) { fail Problem { message: "Cannot queue the cues." } }
+        if !storm.push(view2d.Cue { emitter: 0, boundary: i/6, at }) { fail Problem { message: "Cannot queue the cues." } }
     }
     let puff = crowd()
     puff.every = 0
     puff.burst = 64
-    fill("Fill from 4096 cues of 64", [puff], storm, 255)?
+    puff.life = view2d.Span { lo: 600, hi: 600 }
+    fill("Fill from 3600 cues of 64", [puff], storm, 600)?
     for (name, kind) in [("Frame without effects", 0u32), ("Frame with the sample effects", 1), ("Frame with 4096 particles", 2)] {
         let look = if kind == 2 { full } else { plain.look }
         look.effects = kind > 0
@@ -95,15 +108,21 @@ priv fn fill(name: str, emitters: [view2d.Emitter], cues: view2d.Cues, from: u64
     let times: Vec<u64> = Vec.with_capacity(2000)
     let allocations = 0u64
     let copies = 0u64
-    // A cue history only ages. Stay on its last boundary.
-    let moving = if cues.len() == 0 { 1u64 } else { 0u64 }
+    // A new pool for each boundary gives the reference.
+    let expected: Vec<(u64, u64)> = Vec.with_capacity(2200)
+    for i in 0u64..2200 {
+        let fresh = view2d.Pool.new(view2d.MAX_PARTICLES) ?? fail Problem { message: "Cannot reserve the pool." }
+        if !fresh.fill(emitters, cues, from+i, .None) { fail Problem { message: "Cannot fill." } }
+        expected.push((contents(fresh.live()), fresh.dropped()))
+    }
     for i in 0u64..2200 {
         let heap = std.perf.heap_allocs()
         let copied = std.perf.buffer_copies()
         let start = std.perf.now_ns()
-        let ok = pool.fill(emitters, cues, from+i*moving, .None)
+        let ok = pool.fill(emitters, cues, from+i, .None)
         let elapsed = std.perf.now_ns()-start
         if !ok || pool.live().len() != view2d.MAX_PARTICLES { fail Problem { message: "The pool is not full." } }
+        if (contents(pool.live()), pool.dropped()) != expected[i] { fail Problem { message: "A timed fill is wrong." } }
         if i >= 200 {
             times.push(elapsed)
             allocations += std.perf.heap_allocs()-heap

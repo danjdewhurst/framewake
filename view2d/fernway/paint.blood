@@ -91,8 +91,8 @@ priv fn Stage.plates(mut s: Stage, art: Art, layer: view2d.Layer, index: u64, bo
 }
 
 /// Where a world rectangle appears in the output at a boundary.
-pub fn Reel.locate(r: Reel, look: Look, boundary: u64, output: framewake.Vec2, rect: draw.Rect) -> Option<draw.Rect> {
+pub fn Reel.project(r: Reel, look: Look, boundary: u64, output: framewake.Vec2, rect: draw.Rect) -> Option<draw.Rect> {
     let pose = r.pose(look, boundary)?
     let frame = pose.frame(framewake.Vec2 { x: WIDTH, y: HEIGHT }, output, look.bounds())?
-    frame.locate(output, rect)
+    frame.project(output, rect)
 }

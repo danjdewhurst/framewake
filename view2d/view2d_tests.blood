@@ -382,6 +382,51 @@ test "located rectangles cover exactly the output pixels that show them" {
     }
 }
 
+test "a rectangle that no output pixel shows has no location" {
+    // Two samples of a four pixel frame read columns 1 and 3.
+    let .Some(f) = (Pose { x: 2*UNIT, y: 1*UNIT, zoom: 1000 }).frame(at(4, 2), at(2, 1), .None) else { assert false; return }
+    let output = at(2, 1)
+    assert f.locate(output, draw.Rect { x: 0, y: 0, width: 1, height: 2 }) is .None
+    let .Some(one) = f.locate(output, draw.Rect { x: 1, y: 0, width: 1, height: 2 }) else { assert false; return }
+    assert one.x == 0 && one.y == 0 && one.width == 1 && one.height == 1
+    assert f.locate(output, draw.Rect { x: 2, y: 0, width: 1, height: 2 }) is .None
+    for x in [-9i32, -1, 4, 9] { assert f.locate(output, draw.Rect { x, y: 0, width: 1, height: 2 }) is .None }
+    let .Some(far) = f.project(output, draw.Rect { x: 4, y: 0, width: 2, height: 2 }) else { assert false; return }
+    assert far.x == 2 && far.width == 1
+    let .Some(part) = f.locate(output, draw.Rect { x: -50, y: 0, width: 52, height: 2 }) else { assert false; return }
+    assert part.x == 0 && part.width == 1
+}
+
+test "a seek never frees the room of a hidden burst" {
+    let keep = breeze()
+    keep.every = 0
+    keep.burst = 1
+    keep.life = Span { lo: 10, hi: 10 }
+    let clear = keep.clone()
+    clear.seek = .Restart
+    let .Some(p) = Pool.new(1) else { assert false; return }
+    let cues = Cues.with_capacity(2)
+    assert cues.push(Cue { emitter: 0, boundary: 0, at: at(0, 0) }) && cues.push(Cue { emitter: 1, boundary: 1, at: at(0, 0) })
+    let all = [keep, clear]
+    assert p.fill(all, cues, 1, .None) && p.live().len() == 1 && p.live()[0].emitter == 1 && p.dropped() == 1
+    assert p.fill(all, cues, 1, .Some(1)) && p.live().is_empty() && p.dropped() == 1
+}
+
+test "a burst fits whole or stays out" {
+    let puff = breeze()
+    puff.every = 0
+    puff.life = Span { lo: 10, hi: 10 }
+    let small = puff.clone()
+    puff.burst = 4
+    small.burst = 2
+    let .Some(p) = Pool.new(7) else { assert false; return }
+    let cues = Cues.with_capacity(3)
+    for emitter in [1u32, 0, 0] { assert cues.push(Cue { emitter, boundary: 3, at: at(0, 0) }) }
+    // The newest takes four slots, the next needs four of three, the oldest fits.
+    assert p.fill([puff, small], cues, 3, .None) && p.live().len() == 6 && p.dropped() == 4
+    assert p.live()[0].emitter == 0 && p.live()[5].emitter == 1
+}
+
 test "distant poses are refused and distant rectangles clamp" {
     let size = at(480, 270)
     for x in [std.i64.MAX, std.i64.MIN, 2_097_152_001] {
@@ -391,9 +436,10 @@ test "distant poses are refused and distant rectangles clamp" {
     }
     let close = Pose { x: 0, y: 0, zoom: 8000 }
     let .Some(f) = close.frame(at(1, 1), at(4096, 4096), .None) else { assert false; return }
-    let .Some(box) = f.locate(at(4096, 4096), draw.Rect { x: std.i32.MAX, y: std.i32.MIN, width: std.i32.MAX, height: 1 })
-        else { assert false; return }
-    assert box.x == 8191 && box.width == 1 && box.y == -4096 && box.height == 1
+    let far = draw.Rect { x: std.i32.MAX, y: std.i32.MIN, width: std.i32.MAX, height: 1 }
+    let .Some(box) = f.project(at(4096, 4096), far) else { assert false; return }
+    assert box.x == 8192 && box.width == 0 && box.y == -4096 && box.height == 0
+    assert f.locate(at(4096, 4096), far) is .None
     assert f.locate(at(0, 9), draw.Rect { x: 0, y: 0, width: 1, height: 1 }) is .None
 }
 

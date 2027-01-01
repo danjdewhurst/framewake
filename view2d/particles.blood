@@ -112,8 +112,11 @@ pub fn Pool.clear(mut p: Pool) { p.count = 0; p.dropped = 0 }
 /// only on the arguments, never on the previous fill. Pass the boundary of
 /// the last seek, or none for uninterrupted play. Continuous emitters go
 /// first and must fit. Each cue then reserves its whole burst until its
-/// longest life ends, newest cue first. A fill computes at most one particle
-/// per slot. An invalid request returns false without writing.
+/// longest life ends, newest cue first. A burst that does not fit is left
+/// out and an older one may take the room. A seek hides particles without
+/// freeing their room, so it never changes another emitter. A fill computes
+/// at most one particle per slot. An invalid request returns false without
+/// writing.
 pub fn Pool.fill(mut p: Pool, emitters: [Emitter], cues: Cues, boundary: u64, seek: Option<u64>) -> bool {
     if boundary >= FOREVER { return false }
     let peak = 0u64
@@ -140,7 +143,7 @@ pub fn Pool.fill(mut p: Pool, emitters: [Emitter], cues: Cues, boundary: u64, se
         let oldest = if boundary-e.first < old { 0u64 } else { (boundary-e.first-old)/every+1 }
         for k in oldest..newest+1 {
             let born = e.first+k*every
-            if e.shows(born, boundary, seek) { p.birth(e, i.to_u32(), born, k, e.burst, at, boundary) }
+            if e.shows(born, seek) { p.birth(e, i.to_u32(), born, k, e.burst, at, boundary) }
         }
     }
     let room = (p.slots.len()-peak).to_u32()
@@ -148,20 +151,19 @@ pub fn Pool.fill(mut p: Pool, emitters: [Emitter], cues: Cues, boundary: u64, se
         let i = end-1-back
         let c = cues.list[i]
         let e = emitters[c.emitter.to_u64()]
-        if !e.shows(c.boundary, boundary, seek) { continue }
-        let count = std.num.min(e.burst, room)
+        if boundary-c.boundary >= e.life.hi.to_u64() { continue }
+        let shows = e.shows(c.boundary, seek)
+        if e.burst > room { if shows { p.dropped += e.burst.to_u64() }; continue }
+        room -= e.burst
         // Keep cue streams apart from the continuous births of one emitter.
-        if count > 0 { p.birth(e, c.emitter, c.boundary, (1u64 << 63) | i, count, c.at, boundary) }
-        room -= count
-        p.dropped += (e.burst-count).to_u64()
+        if shows { p.birth(e, c.emitter, c.boundary, (1u64 << 63) | i, e.burst, c.at, boundary) }
     }
     true
 }
 
 // A seek shows the boundary it lands on. Births there belong to the past.
-priv fn Emitter.shows(e: Emitter, born: u64, boundary: u64, seek: Option<u64>) -> bool {
-    if e.seek == .Restart && seek is .Some(at) && born <= at { return false }
-    boundary-born < e.life.hi.to_u64()
+priv fn Emitter.shows(e: Emitter, born: u64, seek: Option<u64>) -> bool {
+    !(e.seek == .Restart && seek is .Some(at) && born <= at)
 }
 
 priv fn Pool.birth(mut p: Pool, e: Emitter, emitter: u32, born: u64, index: u64, count: u32,

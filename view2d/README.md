@@ -54,8 +54,8 @@ settings and its [stage](fernway/paint.blood) paints a boundary.
   design area into any output and shows more of the world along the longer
   side. It stays inside the bounds and centres a level that is too small. The
   corner sits on a whole world pixel, so layers never jitter against each
-  other. `Frame.locate` gives the output pixels that a world rectangle
-  covers, or nothing when it lies outside the display.
+  other. `Frame.locate` gives the output pixels that show a world rectangle,
+  or nothing when none do. `Frame.project` also places things out of view.
 - **Shake.** `Pose.shaken(shakes, boundary, amount)` offsets one frame and
   leaves the camera alone. Keep the list in boundary order. Pass 0 for
   players who turn shake off. Offer that choice in your game.
@@ -89,7 +89,9 @@ Pass `.Some(boundary)` of the last seek, or `.None` before the first one. Only
 A pool holds up to 4,096 particles and a life lasts up to 600 ticks. `fill`
 refuses emitters whose steady births could exceed the pool, before it
 writes anything. Cues share the remaining room. Each cue reserves its whole
-burst, newest first. `Pool.dropped` counts the particles that did not fit.
+burst, newest first. A burst that does not fit whole is left out and
+`Pool.dropped` counts its particles. A seek can hide a burst but never frees
+its room.
 `Cues.push` refuses a cue that is out of order and more than 4,096 cues within
 600 ticks. Shake uses the newest 64 impacts within 600 ticks. Zoom ranges
 from 25% to 800%.
@@ -98,18 +100,19 @@ Measured with `target/hollow cost` at 480 × 270. The release build used one
 thread of a virtual machine on an AMD Ryzen 7 3800X. The machine was busy
 with other work, so the slowest frames include waiting. Each run took 2,000
 samples per row after 200 warm frames. The table shows the worst value of
-three consecutive runs.
+six runs. Two runs gave the long tail in the last row. In the other four,
+its 99th percentile stayed below 1.25 ms and its slowest frame below 2.6 ms.
 
 | Work | Median | 99th percentile | Slowest |
 | --- | --- | --- | --- |
-| Fill 4,096 steady particles | 0.25 ms | 0.30 ms | 0.61 ms |
-| Fill from 4,096 cues | 0.26 ms | 0.30 ms | 0.75 ms |
-| Frame without effects | 0.15 ms | 0.31 ms | 0.56 ms |
-| Frame with Fernway's effects | 0.61 ms | 0.90 ms | 1.62 ms |
-| Frame with 4,096 particles | 0.90 ms | 1.31 ms | 2.09 ms |
+| Fill 4,096 steady particles | 0.25 ms | 0.30 ms | 5.72 ms |
+| Fill from 3,600 live cues | 0.25 ms | 0.42 ms | 6.96 ms |
+| Frame without effects | 0.13 ms | 0.29 ms | 3.09 ms |
+| Frame with Fernway's effects | 0.47 ms | 0.81 ms | 2.44 ms |
+| Frame with 4,096 particles | 0.82 ms | 4.07 ms | 20.50 ms |
 
 The times cover painting into memory and exclude presentation. Outside the
-timer, the program compares every frame with one from a new stage. The
+timer, the program compares every fill and frame with one from new storage. The
 measuring thread made no heap allocation and no managed buffer copy. That
 count leaves out pixels: scaling a frame writes repeated rows with a plain
 memory copy. A full pool reserves 128 KiB. Studio reserves a new stage for
