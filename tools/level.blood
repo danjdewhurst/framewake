@@ -86,9 +86,9 @@ priv fn write_revision(out: str, before: levels.Project, after: levels.Project, 
 
 // Write a complete revision beside the old one. The sources stay as they are.
 // A hidden sibling holds the files until one rename publishes them all, so an
-// interrupted command never shows part of a revision. Creating the directory
-// claims its name, since that fails for anything already there. A rename then
-// replaces the claim, and only while it is still empty.
+// interrupted command leaves the chosen name free. The rename itself refuses a
+// file, a link or a directory with anything in it. If another program makes an
+// empty directory there after the check, the revision takes its place.
 priv fn accept_level(args: [str], anyway: bool) -> StudioReply needs { std.sys.Fs } fails { StudioProblem } {
     let before = read_level(args[1])?
     let after = read_level(args[2])?
@@ -114,12 +114,8 @@ priv fn accept_level(args: [str], anyway: bool) -> StudioReply needs { std.sys.F
     defer { stage.close_quiet() }
     let ready = stage.join("revision") ?? fail no_directory()
     write_revision(ready, before, after, list.view_of(), review, json)?
-    std.sys.Fs.create_dir_mode(out, 0o700) ?? fail no_directory()
-    if (try std.sys.Fs.rename(ready, out)) is .Err(_) {
-        // This fails if someone else has used the directory meanwhile.
-        std.sys.Fs.remove(out) ?? fail no_directory()
-        fail no_directory()
-    }
+    check_unused(out)?
+    std.sys.Fs.rename(ready, out) ?? fail no_directory()
     StudioReply { status: 0, json: move json }
 }
 
