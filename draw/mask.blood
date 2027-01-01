@@ -1,0 +1,24 @@
+namespace draw
+
+/// Blend one colour through 8-bit coverage, as for an antialiased glyph. The
+/// mask holds exactly width * height bytes in row order. Its top left goes to
+/// the given world position. Coverage scales the alpha of the colour.
+pub fn View.mask(v: View, mut pixels: [u32], at: framewake.Vec2, width: i32, height: i32, coverage: [u8], color: u32) -> bool {
+    if !valid(v.width, v.height, pixels.len()) || !valid(width, height, coverage.len()) { return false }
+    let x = clip(at.x, v.camera.x, width, v.width)
+    if x.start == x.end || color >> 24 == 0 { return true }
+    let y = clip(at.y, v.camera.y, height, v.height)
+    let ink = color & 0xffffff
+    for row in y.start..y.end {
+        let dst = row*v.width.to_u64()
+        let src = (y.skip+(row-y.start))*width.to_u64()+x.skip
+        for i in x.start..x.end {
+            let part = coverage[src+(i-x.start)].to_u32()
+            if part == 0 { continue }
+            let alpha = ((color >> 24)*part+127)/255
+            if alpha == 255 { pixels[dst+i] = color }
+            else if alpha != 0 { pixels[dst+i] = over(ink | (alpha << 24), pixels[dst+i]) }
+        }
+    }
+    true
+}

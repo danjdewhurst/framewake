@@ -1,0 +1,6 @@
+Package {
+    name: "typeproof"
+    version: "0.1.0"
+    deps: [Dep { name: "typeset" }, Dep { name: "draw" }, Dep { name: "framewake" }]
+    caps: [.Fs, .Stdio, .Env]
+}

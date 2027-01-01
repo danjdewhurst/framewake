@@ -1,0 +1,85 @@
+namespace typeset
+
+/// The CLDR plural categories.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Plural { Zero, One, Two, Few, Many, Other }
+
+pub fn Plural.name(p: Plural) -> str {
+    match p { .Zero => "zero", .One => "one", .Two => "two", .Few => "few", .Many => "many", .Other => "other" }
+}
+
+@derive(Copy)
+priv enum Family { Same, One, Pair, French, East, Polish, Czech, Lithuanian, Latvian, Romanian, Slovenian, Arabic
+                 Hebrew, Irish, Welsh, Romance, South, Icelandic }
+
+priv fn family(language: str) -> Option<Family> {
+    match language {
+        "ja" | "ko" | "zh" | "th" | "id" | "ms" | "lo" | "my" => .Some(.Same)
+        "en" | "da" | "de" | "nl" | "sv" | "nb" | "nn" | "no" | "fi" | "et" | "el" | "hu" | "bg" | "tr" | "eu" | "ka" |
+        "az" | "sq" | "sw" | "ur" | "fy" | "af" | "kk" | "uz" | "mn" | "ta" | "te" | "ml" | "mr" | "ne" => .Some(.One)
+        "hi" | "bn" | "vi" | "fa" | "gu" | "kn" | "am" | "zu" | "hy" => .Some(.Pair)
+        "fr" | "pt" => .Some(.French)
+        "es" | "it" | "ca" | "gl" => .Some(.Romance)
+        "ru" | "uk" | "be" => .Some(.East)
+        "sr" | "hr" | "bs" => .Some(.South)
+        "pl" => .Some(.Polish)
+        "cs" | "sk" => .Some(.Czech)
+        "lt" => .Some(.Lithuanian)
+        "lv" => .Some(.Latvian)
+        "ro" => .Some(.Romanian)
+        "sl" => .Some(.Slovenian)
+        "ar" => .Some(.Arabic)
+        "he" => .Some(.Hebrew)
+        "ga" => .Some(.Irish)
+        "cy" => .Some(.Welsh)
+        "is" | "mk" => .Some(.Icelandic)
+        _ => .None
+    }
+}
+
+/// Choose the form for a whole number in a language such as "pl" or "pt-BR".
+/// Return none for a language without a rule here.
+pub fn plural(locale: str, n: u64) -> Option<Plural> {
+    let ten = n%10
+    let hundred = n%100
+    // Romance languages count round millions with their own form.
+    let million = n != 0 && n%1000000 == 0
+    let slavic: Plural = if ten == 1 && hundred != 11 { .One }
+        else if ten >= 2 && ten <= 4 && !(hundred >= 12 && hundred <= 14) { .Few } else { .Many }
+    // European Portuguese counts zero as a plural. Brazilian does not.
+    let kind: Family = if locale == "pt-PT" { .Romance } else { family(language(locale))? }
+    .Some(match kind {
+        .Same => .Other
+        .One => if n == 1 { .One } else { .Other }
+        .Pair => if n <= 1 { .One } else { .Other }
+        .French => if n <= 1 { .One } else if million { .Many } else { .Other }
+        .Romance => if n == 1 { .One } else if million { .Many } else { .Other }
+        .East => slavic
+        .South => if slavic == .Many { .Other } else { slavic }
+        .Polish => if n == 1 { .One } else if slavic == .Few { .Few } else { .Many }
+        .Czech => if n == 1 { .One } else if n >= 2 && n <= 4 { .Few } else { .Other }
+        .Lithuanian => if hundred >= 11 && hundred <= 19 || ten == 0 { .Other } else if ten == 1 { .One } else { .Few }
+        .Latvian => if ten == 0 || (hundred >= 11 && hundred <= 19) { .Zero } else if ten == 1 { .One } else { .Other }
+        .Romanian => if n == 1 { .One } else if n == 0 || (hundred >= 1 && hundred <= 19) { .Few } else { .Other }
+        .Slovenian => if hundred == 1 { .One } else if hundred == 2 { .Two } else if hundred == 3 || hundred == 4 { .Few } else { .Other }
+        .Arabic => if n == 0 { .Zero } else if n == 1 { .One } else if n == 2 { .Two }
+            else if hundred >= 3 && hundred <= 10 { .Few } else if hundred >= 11 { .Many } else { .Other }
+        .Hebrew => if n == 1 { .One } else if n == 2 { .Two } else { .Other }
+        .Irish => if n == 1 { .One } else if n == 2 { .Two } else if n >= 3 && n <= 6 { .Few }
+            else if n >= 7 && n <= 10 { .Many } else { .Other }
+        .Welsh => if n == 0 { .Zero } else if n == 1 { .One } else if n == 2 { .Two } else if n == 3 { .Few }
+            else if n == 6 { .Many } else { .Other }
+        .Icelandic => if slavic == .One { .One } else { .Other }
+    })
+}
+
+/// The language part of a locale tag.
+pub fn language(locale: str) -> str { locale.split("-")[0].clone() }
+
+/// The forms that a language uses for whole numbers.
+pub fn plural_forms(locale: str) -> Vec<Plural> {
+    let out: Vec<Plural> = []
+    for n in 0u64..=200 { if plural(locale, n) is .Some(p) && !out.contains(p) { out.push(p) } }
+    if plural(locale, 1000000) is .Some(p) && !out.contains(p) { out.push(p) }
+    move out
+}

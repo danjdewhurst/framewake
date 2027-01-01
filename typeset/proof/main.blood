@@ -1,0 +1,51 @@
+namespace typeproof
+
+priv struct Problem { message: str }
+
+priv fn open(path: str) -> typeset.Font needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    typeset.Font.open(std.sys.Fs.read_regular_bounded(path, typeset.MAX_FONT)?) ??
+        fail Problem { message: "Choose a TrueType font with glyf outlines: $path" }
+}
+
+pub fn main() fails { Problem, std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let n = args.len()
+        if n == 4 && args[0] == "shape" {
+            // One JSON array of glyphs for each line, in font units.
+            let font = open(args[1])?
+            for line in std.sys.Fs.read_text(args[3])?.split("\n") {
+                if line.is_empty() { continue }
+                std.sys.Stdio.write_out("${std.json.encode(font.shape_run(line, args[2] == "rtl"))}\n")?
+            }
+            return
+        }
+        if n == 3 && args[0] == "plural" {
+            for i in 0u64..(std.num.parse_u64(args[2]) ?? 0) {
+                let form = typeset.plural(args[1], i) ?? fail Problem { message: "No plural rule for ${args[1]}" }
+                std.sys.Stdio.write_out("${form.name()}\n")?
+            }
+            let million = typeset.plural(args[1], 1000000) ?? .Other
+            std.sys.Stdio.write_out("${million.name()}\n")?
+            return
+        }
+        if n >= 6 && args[0] == "image" {
+            // image SIZE WIDTH TEXT OUT FONT...
+            let fonts: Vec<typeset.Font> = []
+            for path in args[5..] { fonts.push(open(path)?) }
+            let size = (std.num.parse_u64(args[1]) ?? 0).to_u32()
+            let width = (std.num.parse_u64(args[2]) ?? 0).to_u32()
+            let set = typeset.Fonts.new(move fonts) ?? fail Problem { message: "Choose 1 to 8 fonts" }
+            let p = set.layout(std.sys.Fs.read_text(args[3])?, typeset.Style { size, width }) ??
+                fail Problem { message: "Use 6 to 128 pixels and up to 16 KiB of text" }
+            let view = draw.View { width: p.width+32, height: p.height+32 }
+            let pixels = Vec.filled(view.width.to_u64()*view.height.to_u64(), draw.rgba(20, 22, 31, 255))
+            let _ = set.paint(view, mut pixels, framewake.Vec2 { x: 16, y: 16 }, p, draw.rgba(236, 238, 245, 255))
+            let png = draw.encode_png(view.width, view.height, pixels) ?? fail Problem { message: "Cannot encode the image" }
+            std.sys.Fs.write(args[4], png)?
+            std.sys.Stdio.write_out("${p.lines.len()} lines, ${p.missing} missing, ${p.unsupported} unsupported\n")?
+            return
+        }
+        fail Problem { message: "usage: typeproof shape FONT ltr|rtl TEXT, plural LOCALE COUNT, or image SIZE WIDTH TEXT OUT.png FONT..." }
+    }
+}

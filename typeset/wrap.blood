@@ -1,0 +1,196 @@
+namespace typeset
+
+// Line break opportunities, UAX 14 revision 53. The order matches the
+// generated table. QI and QF are opening and closing quotation marks. XP is
+// an unassigned pictograph.
+@derive(Copy, Eq)
+enum Break {
+    XX, BK, CR, LF, NL, SP, ZW, WJ, ZWJ, CM, GL, BA, BB, B2, HY, CB, CL, CP, EX, IN, NS, OP, QU, IS, NU, PO, PR, SY
+    AL, HL, ID, EB, EM, H2, H3, JL, JV, JT, RI, AK, AP, AS, VF, VI, AI, CJ, SA, SG, QI, QF, XP
+}
+
+priv const BREAKS: [Break; 51] = [.XX, .BK, .CR, .LF, .NL, .SP, .ZW, .WJ, .ZWJ, .CM, .GL, .BA, .BB, .B2, .HY, .CB,
+    .CL, .CP, .EX, .IN, .NS, .OP, .QU, .IS, .NU, .PO, .PR, .SY, .AL, .HL, .ID, .EB, .EM, .H2, .H3, .JL, .JV, .JT,
+    .RI, .AK, .AP, .AS, .VF, .VI, .AI, .CJ, .SA, .SG, .QI, .QF, .XP]
+
+@derive(Copy, Eq, Show)
+pub enum Wrap { No, May, Must }
+
+@derive(Copy)
+priv struct Unit { kind: Break, wide: bool, char: u32, joined: bool }
+
+priv fn is(c: Break, set: [Break]) -> bool { set.any { k => k == c } }
+priv fn quote(c: Break) -> bool { c == .QU || c == .QI || c == .QF }
+priv fn letter(c: Break) -> bool { c == .AL || c == .HL }
+priv fn picture(c: Break) -> bool { c == .ID || c == .EB || c == .EM || c == .XP }
+priv fn hangul(c: Break) -> bool { c == .JL || c == .JV || c == .JT || c == .H2 || c == .H3 }
+priv fn akshara(u: Unit) -> bool { u.kind == .AK || u.kind == .AS || u.char == 0x25cc }
+
+/// What may happen before each character and, in the last entry, at the end.
+fn breaks(chars: [u32]) -> Vec<Wrap> {
+    let n = chars.len()
+    let out: Vec<Wrap> = Vec.filled(n+1, .No)
+    out[n] = .Must
+    if n == 0 { return move out }
+    // LB1, LB9 and LB10. A mark takes the class of its base.
+    let units: Vec<Unit> = Vec.with_capacity(n)
+    for c in chars {
+        let data = lookup(LINES, c)
+        let kind: Break = match BREAKS[(data & 127).to_u64()] { .AI | .SG | .XX | .SA => .AL, .CJ => .NS, k => k }
+        let unit = Unit { kind, wide: data & 128 != 0, char: c, joined: false }
+        if kind == .CM || kind == .ZWJ {
+            let base = units.len()
+            if base > 0 && !is(units[base-1].kind, [.BK, .CR, .LF, .NL, .SP, .ZW]) {
+                unit = Unit { joined: true, ..units[base-1] }
+            } else { unit = Unit { kind: .AL, wide: false, char: c, joined: false } }
+        }
+        units.push(unit)
+    }
+    for i in 1u64..n { out[i] = between(chars, units, i) }
+    move out
+}
+
+// Step back over marks that share a base.
+priv fn previous(units: [Unit], at: u64) -> Option<u64> {
+    let i = at
+    while i > 0 && units[i].joined { i -= 1 }
+    if i == 0 { .None } else { .Some(i-1) }
+}
+
+priv fn base(units: [Unit], at: u64) -> u64 {
+    let i = at
+    while i > 0 && units[i].joined { i -= 1 }
+    i
+}
+
+priv fn next(units: [Unit], at: u64) -> Option<u64> {
+    let i = at+1
+    while i < units.len() && units[i].joined { i += 1 }
+    if i == units.len() { .None } else { .Some(i) }
+}
+
+// The last unit before a run of spaces that ends at `at`.
+priv fn past_spaces(units: [Unit], at: u64) -> Option<u64> {
+    let i = at
+    while units[i].kind == .SP { if i == 0 { return .None }; i -= 1 }
+    .Some(i)
+}
+
+priv fn kind(units: [Unit], at: Option<u64>) -> Option<Break> {
+    match at { .Some(i) => .Some(units[i].kind), .None => .None }
+}
+
+priv fn between(chars: [u32], units: [Unit], i: u64) -> Wrap {
+    let a = units[i-1]
+    let b = units[i]
+    // LB4 to LB6.
+    if a.kind == .BK || a.kind == .LF || a.kind == .NL || (a.kind == .CR && b.kind != .LF) { return .Must }
+    if is(b.kind, [.BK, .CR, .LF, .NL, .SP, .ZW]) { return .No }
+    // LB8, LB8a and LB9.
+    let left = past_spaces(units, i-1)
+    if left is .Some(k) && units[k].kind == .ZW { return .May }
+    if chars[i-1] == 0x200d { return .No }
+    if b.joined { return .No }
+    // LB11 to LB13.
+    if b.kind == .WJ || a.kind == .WJ || a.kind == .GL { return .No }
+    if b.kind == .GL && !is(a.kind, [.SP, .BA, .HY]) { return .No }
+    if is(b.kind, [.CL, .CP, .EX, .SY]) { return .No }
+    if left is .Some(k) {
+        // LB14 to LB15a.
+        if units[k].kind == .OP { return .No }
+        if units[k].kind == .QI {
+            let before = kind(units, previous(units, k))
+            if before is .None || is(before ?? .BK, [.BK, .CR, .LF, .NL, .OP, .QU, .QI, .QF, .GL, .SP, .ZW]) { return .No }
+        }
+    }
+    // LB15b to LB15d.
+    let after = next(units, i)
+    if b.kind == .QF {
+        let c = kind(units, after)
+        if c is .None || is(c ?? .BK, [.SP, .GL, .WJ, .CL, .QU, .QI, .QF, .CP, .EX, .IS, .SY, .BK, .CR, .LF, .NL, .ZW]) {
+            return .No
+        }
+    }
+    if a.kind == .SP && b.kind == .IS && kind(units, after) == .Some(.NU) { return .May }
+    if b.kind == .IS { return .No }
+    if left is .Some(k) {
+        // LB16 and LB17.
+        let c = units[k].kind
+        if (c == .CL || c == .CP) && b.kind == .NS { return .No }
+        if c == .B2 && b.kind == .B2 { return .No }
+    }
+    if a.kind == .SP { return .May }
+    // LB19 and LB19a. CJK text may break beside some quotation marks.
+    let two = previous(units, i-1)
+    if b.kind == .QU || b.kind == .QF || a.kind == .QU || a.kind == .QI { return .No }
+    if b.kind == .QI && (!a.wide || after is .None || !units[after ?? i].wide) { return .No }
+    if a.kind == .QF && (!b.wide || two is .None || !units[two ?? i].wide) { return .No }
+    if a.kind == .CB || b.kind == .CB { return .May }
+    // LB20a.
+    if (a.kind == .HY || a.char == 0x2010) && b.kind == .AL {
+        if two is .None || is(units[two ?? 0].kind, [.BK, .CR, .LF, .NL, .SP, .ZW, .CB, .GL]) { return .No }
+    }
+    // LB21 to LB22.
+    if is(b.kind, [.BA, .HY, .NS]) || a.kind == .BB { return .No }
+    if kind(units, two) == .Some(.HL) && (a.kind == .HY || (a.kind == .BA && !a.wide)) && b.kind != .HL { return .No }
+    if a.kind == .SY && b.kind == .HL { return .No }
+    if b.kind == .IN { return .No }
+    // LB23 to LB24.
+    if (letter(a.kind) && b.kind == .NU) || (a.kind == .NU && letter(b.kind)) { return .No }
+    if a.kind == .PR && picture(b.kind) { return .No }
+    if picture(a.kind) && b.kind == .PO { return .No }
+    if (a.kind == .PR || a.kind == .PO) && letter(b.kind) { return .No }
+    if letter(a.kind) && (b.kind == .PR || b.kind == .PO) { return .No }
+    if numeric(units, i, a, b, after) { return .No }
+    // LB26 and LB27.
+    if a.kind == .JL && is(b.kind, [.JL, .JV, .H2, .H3]) { return .No }
+    if (a.kind == .JV || a.kind == .H2) && (b.kind == .JV || b.kind == .JT) { return .No }
+    if (a.kind == .JT || a.kind == .H3) && b.kind == .JT { return .No }
+    if (hangul(a.kind) && b.kind == .PO) || (a.kind == .PR && hangul(b.kind)) { return .No }
+    if letter(a.kind) && letter(b.kind) { return .No }
+    // LB28a.
+    if a.kind == .AP && akshara(b) { return .No }
+    if akshara(a) && (b.kind == .VF || b.kind == .VI) { return .No }
+    if a.kind == .VI && (b.kind == .AK || b.char == 0x25cc) && two is .Some(k) && akshara(units[k]) { return .No }
+    if akshara(a) && akshara(b) && kind(units, after) == .Some(.VF) { return .No }
+    // LB29 to LB30b.
+    if a.kind == .IS && letter(b.kind) { return .No }
+    if (letter(a.kind) || a.kind == .NU) && b.kind == .OP && !b.wide { return .No }
+    if a.kind == .CP && !a.wide && (letter(b.kind) || b.kind == .NU) { return .No }
+    if a.kind == .RI && b.kind == .RI {
+        let count = 0u64
+        let at: Option<u64> = .Some(i-1)
+        while at is .Some(k) && units[base(units, k)].kind == .RI { count += 1; at = previous(units, k) }
+        if count%2 == 1 { return .No }
+    }
+    if (a.kind == .EB || a.kind == .XP) && b.kind == .EM { return .No }
+    .May
+}
+
+// LB25.
+priv fn numeric(units: [Unit], i: u64, a: Unit, b: Unit, after: Option<u64>) -> bool {
+    if b.kind == .PO || b.kind == .PR {
+        // A number with separators and an optional closing bracket.
+        let at: Option<u64> = .Some(base(units, i-1))
+        if a.kind == .CL || a.kind == .CP { at = previous(units, i-1) }
+        if number(units, at) { return true }
+    }
+    if a.kind == .PO || a.kind == .PR {
+        if b.kind == .NU { return true }
+        if b.kind == .OP && after is .Some(k) {
+            if units[k].kind == .NU { return true }
+            if units[k].kind == .IS && kind(units, next(units, k)) == .Some(.NU) { return true }
+        }
+    }
+    b.kind == .NU && (a.kind == .HY || a.kind == .IS || number(units, .Some(base(units, i-1))))
+}
+
+priv fn number(units: [Unit], from: Option<u64>) -> bool {
+    let at = from
+    while at is .Some(k) {
+        if units[k].kind == .NU { return true }
+        if units[k].kind != .SY && units[k].kind != .IS { return false }
+        at = previous(units, k)
+    }
+    false
+}

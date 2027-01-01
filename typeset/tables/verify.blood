@@ -1,0 +1,48 @@
+namespace typetables
+
+priv fn push_scalar(mut out: str, c: u32) -> bool {
+    let .Some(next) = std.text.Char.check(c) else { return false }
+    std.text.push_char(mut out, next)
+    true
+}
+
+/// Run the Unicode conformance files that ship beside the database.
+fn verify(dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError, std.Malformed } {
+    let bad = 0u64
+    let count = 0u64
+    for raw in std.sys.Fs.read_text("$dir/BidiCharacterTest.txt")?.split("\n") {
+        let row: str = raw.clone()
+        if row.is_empty() || row.starts_with("#") { continue }
+        let parts = row.split(";")
+        let text = ""
+        for c in parts[0].split(" ") { if !push_scalar(mut text, hex(c)?) { fail Problem { message: "Invalid scalar" } } }
+        let base: Option<u8> = if parts[1] == "0" { .Some(0) } else if parts[1] == "1" { .Some(1) } else { .None }
+        let (levels, order) = typeset.direction(text, base) ?? fail Problem { message: "No levels" }
+        let found = std.text.join([if l == 255 { "x" } else { "$l" } for l in levels], " ")
+        let visual = std.text.join(["$i" for i in order], " ")
+        count += 1
+        if found == parts[3] && visual == parts[4].trim() { continue }
+        bad += 1
+        if bad <= 10 { std.sys.Stdio.write_out("bidi ${parts[0]} ${parts[1]}: $found / $visual, expected ${parts[3]} / ${parts[4]}\n")? }
+    }
+    std.sys.Stdio.write_out("BidiCharacterTest: ${count-bad} of $count\n")?
+    let wrong = 0u64
+    count = 0
+    for raw in std.sys.Fs.read_text("$dir/LineBreakTest.txt")?.split("\n") {
+        let row: str = raw.split("#")[0].trim().clone()
+        if row.is_empty() { continue }
+        let text = ""
+        let marks: Vec<bool> = []
+        for part in row.split(" ") {
+            if part == "÷" { marks.push(true) } else if part == "×" { marks.push(false) }
+            else if !push_scalar(mut text, hex(part)?) { fail Problem { message: "Invalid scalar" } }
+        }
+        let found = [w != .No for w in typeset.opportunities(text)]
+        count += 1
+        if found == marks { continue }
+        wrong += 1
+        if wrong <= 20 { std.sys.Stdio.write_out("wrap $row\n")? }
+    }
+    std.sys.Stdio.write_out("LineBreakTest: ${count-wrong} of $count\n")?
+    bad == 0 && wrong == 0
+}

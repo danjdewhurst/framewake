@@ -1,0 +1,143 @@
+namespace typeset
+
+// Exact area coverage in 1/256 pixel. Integers give every host the same
+// pixels. `cells` holds the signed area that each edge adds to a row.
+struct Canvas {
+    priv cells: Vec<i32>
+    priv width: u64
+    priv height: u64
+}
+
+/// The largest glyph box on either axis, in pixels.
+const MAX_BOX: i64 = 512
+
+@derive(Copy)
+struct Bounds { left: i32 = 0, top: i32 = 0, width: u32 = 0, height: u32 = 0 }
+
+fn Canvas.new() -> Canvas { Canvas { cells: Vec.with_capacity(16384), width: 0, height: 0 } }
+
+priv fn floor(n: i64) -> i64 { n >> 8 }
+
+// Scale to `size` pixels per em with y down. `shift` is a fraction of a pixel.
+priv fn place(p: Point, size: i64, units: i64, shift: i64) -> (i64, i64) {
+    (std.i64.div_floor(p.x*size*256+units/2, units)+shift, std.i64.div_floor(-p.y*size*256+units/2, units))
+}
+
+/// Draw one glyph into 8-bit coverage and append it to `out`.
+fn Canvas.draw(mut c: Canvas, f: Font, glyph: u32, size: i64, shift: i64, mut s: Shape, mut out: Vec<u8>) -> Option<Bounds> {
+    if !f.trace(glyph, mut s) { return .None }
+    if s.points.is_empty() { return .Some(Bounds {}) }
+    let (x0, y0, x1, y1) = (std.i64.MAX, std.i64.MAX, std.i64.MIN, std.i64.MIN)
+    for i in 0u64..s.points.len() {
+        let (x, y) = place(s.points[i], size, f.units, shift)
+        s.points[i] = Point { x, y, on: s.points[i].on }
+        x0 = std.num.min(x0, x)
+        y0 = std.num.min(y0, y)
+        x1 = std.num.max(x1, x)
+        y1 = std.num.max(y1, y)
+    }
+    let left = floor(x0)
+    let top = floor(y0)
+    let width = floor(x1)-left+1
+    let height = floor(y1)-top+1
+    if width > MAX_BOX || height > MAX_BOX || left < -4096 || left > 4096 || top < -4096 || top > 4096 { return .None }
+    c.width = width.to_u64()
+    c.height = height.to_u64()
+    // One spare cell takes the area to the right of the last column.
+    c.cells.clear()
+    for _ in 0u64..(c.width+2)*c.height { c.cells.push(0) }
+    let from = 0u64
+    for end in s.ends { c.contour(s.points, from, end, left*256, top*256); from = end }
+    for y in 0u64..c.height {
+        let sum = 0i32
+        for x in 0u64..c.width {
+            sum += c.cells[y*(c.width+2)+x]
+            out.push(std.num.min((if sum < 0 { -sum } else { sum })/256, 255).to_u8())
+        }
+    }
+    .Some(Bounds { left: left.to_i32(), top: top.to_i32(), width: width.to_u32(), height: height.to_u32() })
+}
+
+priv fn at(points: [Point], from: u64, n: u64, i: u64, x: i64, y: i64) -> Point {
+    let p = points[from+i%n]
+    Point { x: p.x-x, y: p.y-y, on: p.on }
+}
+
+priv fn mid(a: Point, b: Point) -> Point { Point { x: (a.x+b.x)/2, y: (a.y+b.y)/2, on: true } }
+
+// Two curve points in a row imply a line point halfway between them.
+priv fn Canvas.contour(mut c: Canvas, points: [Point], from: u64, to: u64, x: i64, y: i64) {
+    if to < from+2 { return }
+    let n = to-from
+    let first = 0u64
+    while first < n && !at(points, from, n, first, x, y).on { first += 1 }
+    let start = if first == n { first = 0; mid(at(points, from, n, n-1, x, y), at(points, from, n, 0, x, y)) } else { at(points, from, n, first, x, y) }
+    let offset = if at(points, from, n, first, x, y).on { 1u64 } else { 0 }
+    let pen = start
+    let held: Option<Point> = .None
+    for i in 0u64..n+1-offset {
+        let p = if i+offset == n { start } else { at(points, from, n, first+offset+i, x, y) }
+        if held is .Some(q) {
+            let end = if p.on { p } else { mid(q, p) }
+            c.curve(pen, q, end)
+            pen = end
+            held = if p.on { .None } else { .Some(p) }
+        } else if p.on { c.edge(pen.x, pen.y, p.x, p.y); pen = p }
+        else { held = .Some(p) }
+    }
+    if held is .Some(q) { c.curve(pen, q, start) } else { c.edge(pen.x, pen.y, start.x, start.y) }
+}
+
+// Keep the error of each chord below about a sixteenth of a pixel.
+priv fn Canvas.curve(mut c: Canvas, a: Point, b: Point, d: Point) {
+    let bend = std.num.max((a.x-2*b.x+d.x).abs(), (a.y-2*b.y+d.y).abs())
+    let steps = 1i64
+    while steps < 32 && bend > 64*steps*steps { steps += 1 }
+    let (x, y) = (a.x, a.y)
+    for i in 1i64..steps+1 {
+        let j = steps-i
+        let nx = (a.x*j*j+2*b.x*i*j+d.x*i*i)/(steps*steps)
+        let ny = (a.y*j*j+2*b.y*i*j+d.y*i*i)/(steps*steps)
+        c.edge(x, y, nx, ny)
+        x = nx
+        y = ny
+    }
+}
+
+priv fn Canvas.edge(mut c: Canvas, ax: i64, ay: i64, bx: i64, by: i64) {
+    if ay == by { return }
+    let sign = if ay < by { 1i64 } else { -1 }
+    let (x0, y0, x1, y1) = if ay < by { (ax, ay, bx, by) } else { (bx, by, ax, ay) }
+    let y = y0
+    let x = x0
+    while y < y1 {
+        let row = floor(y)
+        let end = std.num.min((row+1)*256, y1)
+        let next = if end == y1 { x1 } else { x0+(x1-x0)*(end-y0)/(y1-y0) }
+        c.span(row.to_u64(), x, next, end-y, sign)
+        y = end
+        x = next
+    }
+}
+
+// One edge inside one row. Split it where it crosses a column.
+priv fn Canvas.span(mut c: Canvas, row: u64, from: i64, to: i64, height: i64, sign: i64) {
+    let base = row*(c.width+2)
+    let (a, b) = if from < to { (from, to) } else { (to, from) }
+    let x = a
+    let used = 0i64
+    while true {
+        let col = floor(x)
+        let end = std.num.min((col+1)*256, b)
+        let now = if end == b { height } else { height*(end-a)/(b-a) }
+        let part = now-used
+        // The mean distance from the left side of this column.
+        let inside = (x+end-2*col*256)/2
+        let i = base+col.to_u64()
+        c.cells[i] += (sign*part*(256-inside)).to_i32()
+        c.cells[i+1] += (sign*part*inside).to_i32()
+        if end == b { return }
+        used = now
+        x = end
+    }
+}

@@ -1,0 +1,144 @@
+namespace typeproof
+
+priv fn fonts(names: [str]) -> typeset.Fonts needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let list: Vec<typeset.Font> = []
+    for name in names { list.push(open("typeset/fonts/$name.ttf")?) }
+    typeset.Fonts.new(move list) ?? fail Problem { message: "fonts" }
+}
+
+priv fn every() -> [str; 4] { ["latin", "arabic", "hebrew", "japanese"] }
+
+test "marks, ligatures and joined letters become the glyphs a reader expects" {
+    provide { std.sys.Host } {
+        let latin = open("typeset/fonts/latin.ttf")?
+        // A combining accent composes into one glyph.
+        let single = latin.shape_run("é", false)
+        let pair = latin.shape_run("e\u{301}", false)
+        assert pair.len() == 1 && pair[0].glyph == single[0].glyph && pair[0].advance == single[0].advance
+        let arabic = open("typeset/fonts/arabic.ttf")?
+        // Lam before alef takes its own shape. Beh has one for each place.
+        assert arabic.shape_run("لا", true)[1].glyph != arabic.shape_run("لب", true)[1].glyph
+        // This font draws the dots as marks without an advance.
+        let word = [g for g in arabic.shape_run("ببب", true) if g.advance > 0]
+        assert word.len() == 3 && word[0].glyph != word[1].glyph && word[1].glyph != word[2].glyph && word[0].glyph != word[2].glyph
+        // Visual order runs from the last letter to the first.
+        assert word[0].cluster == 4 && word[2].cluster == 0
+        // A joiner stops the connection without a glyph of its own.
+        let apart = [g.glyph for g in arabic.shape_run("ب\u{200c}ب", true) if g.advance > 0]
+        let joined = [g.glyph for g in arabic.shape_run("بب", true) if g.advance > 0]
+        assert apart.len() == 2 && apart[0] == apart[1] && joined[0] != joined[1]
+    }
+}
+
+test "a paragraph wraps long words and text, counts missing characters and never exceeds its width" {
+    provide { std.sys.Host } {
+        let set = fonts(every())?
+        let long = "Rindfleischetikettierungsüberwachungsaufgabenübertragungsgesetz "
+        let text = ""
+        for _ in 0u64..40 { text.push(long); text.push("مفتاح الإعدادات 123 "); text.push("はじめる設定。"); text.push("הגדרות ") }
+        for width in [40u32, 120, 360] {
+            for size in [12u32, 32] {
+                let .Some(p) = set.layout(text, typeset.Style { size, width }) else { assert false; return }
+                assert p.missing == 0 && p.unsupported == 0 && p.height == p.lines.len().to_i32()*p.line_height
+                let at = 0u64
+                for line in p.lines {
+                    // No text disappears between two lines except spaces.
+                    assert line.start >= at && text[at..line.start].trim().is_empty()
+                    assert line.width <= width.to_i32() || line.end-line.start <= 4
+                    at = line.end
+                }
+            }
+        }
+        let .Some(rare) = set.layout("a☃b 𝄞 नम", typeset.Style {}) else { assert false; return }
+        assert rare.missing == 4 && rare.unsupported == 2
+        let .Some(shown) = set.layout("a\u{200f}\u{2068}b\u{2069}", typeset.Style {}) else { assert false; return }
+        assert shown.missing == 0
+        let .Some(empty) = set.layout("", typeset.Style {}) else { assert false; return }
+        assert empty.lines.len() == 1 && empty.width == 0 && empty.height == empty.line_height
+        let .Some(lines) = set.layout("a\n\nb\n", typeset.Style {}) else { assert false; return }
+        assert lines.lines.len() == 4
+        assert set.layout("a", typeset.Style { size: 5 }) is .None && set.layout("a", typeset.Style { size: 129 }) is .None
+        assert set.layout(std.text.repeat("a", typeset.MAX_TEXT+1), typeset.Style {}) is .None
+    }
+}
+
+test "fallback keeps each run in one font and the first font's box marks a gap" {
+    provide { std.sys.Host } {
+        let alone = fonts(["latin"])?
+        let .Some(gap) = alone.layout("שלום", typeset.Style {}) else { assert false; return }
+        assert gap.missing == 4 && gap.width > 0
+        let both = fonts(["latin", "hebrew"])?
+        let .Some(full) = both.layout("שלום", typeset.Style {}) else { assert false; return }
+        assert full.missing == 0 && full.lines[0].right
+    }
+}
+
+test "a caret and a pointer agree at every letter in both directions" {
+    provide { std.sys.Host } {
+        let set = fonts(every())?
+        for text in ["Wave lamp", "שלום עולם", "はじめる"] {
+            let .Some(p) = set.layout(text, typeset.Style { size: 32, width: 400 }) else { assert false; return }
+            let last: Option<i32> = .None
+            let at = 0u64
+            while at <= text.len() {
+                let caret = p.caret(at)
+                assert caret.height == p.line_height && caret.x >= 0 && caret.x <= 400
+                assert p.offset_at(framewake.Vec2 { x: caret.x, y: 5 }) == at
+                if last is .Some(x) { assert if p.lines[0].right { caret.x < x } else { caret.x > x } }
+                last = .Some(caret.x)
+                if at == text.len() { break }
+                at = std.text.next_grapheme(text, at)
+            }
+        }
+    }
+}
+
+// Damage that keeps the length. A shaped glyph can be wrong, never unsafe.
+@overflow(wrap)
+priv fn damage(mut bytes: Vec<u8>, seed: u64) {
+    let state = seed*0x9e3779b97f4a7c15u64+1
+    for _ in 0u64..24 {
+        state = state*0xd1342543de82ef95u64+0x2545f4914f6cdd1du64
+        bytes[(state >> 20)%bytes.len()] = (state >> 56).to_u8()
+    }
+}
+
+@timeout(ms: 60000)
+test "cut and damaged fonts are refused or drawn without a trap" {
+    provide { std.sys.Host } {
+        let text = "Wave é لا بَّ (12) שָׁ"
+        let view = draw.View { width: 200, height: 40 }
+        for name in ["latin", "arabic", "hebrew"] {
+            let whole = std.sys.Fs.read("typeset/fonts/$name.ttf")?
+            assert typeset.Font.open([]) is .None && typeset.Font.open(whole[..12]) is .None
+            let opened = 0u64
+            for i in 0u64..120 {
+                let bytes = whole.clone()
+                if i%2 == 0 { damage(mut bytes, i) } else { bytes = whole[..whole.len()*i/120].to_vec() }
+                let .Some(font) = typeset.Font.open(bytes) else { continue }
+                opened += 1
+                let .Some(set) = typeset.Fonts.new([move font]) else { assert false; return }
+                let .Some(p) = set.layout(text, typeset.Style { size: 24, width: 150 }) else { assert false; return }
+                let pixels = Vec.filled(8000, 0u32)
+                assert set.paint(view, mut pixels, framewake.Vec2 { x: 0, y: 0 }, p, 0xffffffff)
+            }
+            assert opened > 20
+        }
+    }
+}
+
+test "painting twice gives the same pixels from a cold and a warm cache" {
+    provide { std.sys.Host } {
+        let set = fonts(every())?
+        let .Some(p) = set.layout("Lamp لا 灯", typeset.Style { size: 28 }) else { assert false; return }
+        let view = draw.View { width: 220, height: 60 }
+        let cold = Vec.filled(220*60, 0xff000000u32)
+        let warm = cold.clone()
+        let blank = cold.clone()
+        assert set.paint(view, mut cold, framewake.Vec2 { x: 4, y: 4 }, p, 0xffffffff)
+        let heap = std.perf.heap_allocs()
+        assert set.paint(view, mut warm, framewake.Vec2 { x: 4, y: 4 }, p, 0xffffffff)
+        assert std.perf.heap_allocs() == heap && warm == cold && cold != blank
+        assert !set.paint(view, mut warm[..100], framewake.Vec2 { x: 4, y: 4 }, p, 0xffffffff)
+    }
+}

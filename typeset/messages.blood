@@ -1,0 +1,188 @@
+namespace typeset
+
+@derive(Eq, std.Json)
+priv struct File {
+    framewake_messages: u32
+    locale: str
+    name: str
+    text: Map<str, str>
+    counts: Map<str, Map<str, str>> = Map.new<str, Map<str, str>>()
+}
+
+/// One language: plain messages and messages that depend on a count.
+pub struct Messages { priv file: File }
+
+/// Every language of a game. The first one is the source.
+pub struct Catalogue { priv list: Vec<Messages> }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum GapKind { Missing, Unknown, Placeholders, Forms }
+
+/// A problem with one message, for a translator to fix.
+@derive(Eq, Show, std.Json)
+pub struct Gap { pub locale: str, pub key: str, pub kind: GapKind }
+
+pub const MAX_MESSAGES: u64 = 1048576
+
+/// Read a translation file. Unknown fields, unknown languages, an unfinished
+/// placeholder and an unknown plural form all fail.
+pub fn Messages.decode(text: str) -> Option<Messages> {
+    if text.len() > MAX_MESSAGES { return .None }
+    let .Ok(file) = try std.json.decode<File>(text) else { return .None }
+    if file.framewake_messages != 1 || file.name.is_empty() || plural(file.locale, 1) is .None { return .None }
+    for (_, value) in file.text.entries() { let _ = names(value)? }
+    for (_, forms) in file.counts.entries() {
+        if !forms.contains_str("other") { return .None }
+        for (form, value) in forms.entries() {
+            if form != "zero" && form != "one" && form != "two" && form != "few" && form != "many" && form != "other" { return .None }
+            let _ = names(value)?
+        }
+    }
+    .Some(Messages { file: move file })
+}
+
+pub fn Messages.locale(m: Messages) -> str { m.file.locale.clone() }
+/// The language's own name, for a menu.
+pub fn Messages.name(m: Messages) -> str { m.file.name.clone() }
+
+// The sorted placeholder names, or none for an unbalanced brace.
+priv fn names(text: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    let bytes: [u8] = text
+    let at = 0u64
+    while at < bytes.len() {
+        if bytes[at] == '}' { return .None }
+        if bytes[at] != '{' { at += 1; continue }
+        let end = at+1
+        while end < bytes.len() && bytes[end] != '}' {
+            if !((bytes[end] >= 'a' && bytes[end] <= 'z') || bytes[end] == '_') { return .None }
+            end += 1
+        }
+        if end == bytes.len() || end == at+1 { return .None }
+        let name: str = text[at+1..end].clone()
+        if !out.contains(name) { out.push(move name) }
+        at = end+1
+    }
+    out.sort()
+    .Some(move out)
+}
+
+pub fn Catalogue.new(move list: Vec<Messages>) -> Option<Catalogue> {
+    if list.is_empty() || list.len() > 64 { return .None }
+    for i in 0u64..list.len() {
+        for j in 0u64..i { if list[i].file.locale == list[j].file.locale { return .None } }
+    }
+    .Some(Catalogue { list: move list })
+}
+
+pub fn Catalogue.languages(c: Catalogue) -> [Messages] from { c } { c.list }
+
+/// The language for a player's preferred tags. Try each whole tag, then its
+/// language. Fall back to the source.
+pub fn Catalogue.choose(c: Catalogue, wanted: [str]) -> u64 {
+    for tag in wanted {
+        for i in 0u64..c.list.len() { if c.list[i].file.locale == tag { return i } }
+        for i in 0u64..c.list.len() { if language(c.list[i].file.locale) == language(tag) { return i } }
+    }
+    0
+}
+
+/// A message in one language, then in the source, then its key. Each value
+/// keeps its own direction inside the sentence.
+pub fn Catalogue.say(c: Catalogue, at: u64, key: str, values: [(str, str)] = []) -> str {
+    for i in [at, 0] {
+        if i < c.list.len() && (try c.list[i].file.text.get(key)) is .Ok(text) { return fill(text, values) }
+    }
+    key.clone()
+}
+
+/// A message for a count. `{n}` holds the number.
+pub fn Catalogue.count(c: Catalogue, at: u64, key: str, n: u64, values: [(str, str)] = []) -> str {
+    let all: Vec<(str, str)> = [("n", "$n")]
+    for v in values { all.push(v.clone()) }
+    for i in [at, 0] {
+        if i >= c.list.len() { continue }
+        if (try c.list[i].file.counts.get(key)) is .Ok(forms) {
+            let form = (plural(c.list[i].file.locale, n) ?? .Other).name()
+            let text = forms.get(form) ?? forms.get("other") ?? ""
+            return fill(text, all)
+        }
+    }
+    key.clone()
+}
+
+priv fn fill(text: str, values: [(str, str)]) -> str {
+    let out = ""
+    let bytes: [u8] = text
+    let at = 0u64
+    while at < bytes.len() {
+        let end = at
+        while end < bytes.len() && bytes[end] != '{' { end += 1 }
+        out.push(text[at..end])
+        if end == bytes.len() { break }
+        let close = end
+        while bytes[close] != '}' { close += 1 }
+        let name = text[end+1..close]
+        for (key, value) in values {
+            if key != name { continue }
+            // First strong isolate and its end, U+2068 and U+2069.
+            out.push("\u{2068}")
+            out.push(value)
+            out.push("\u{2069}")
+            break
+        } else { out.push(text[end..close+1]) }
+        at = close+1
+    }
+    move out
+}
+
+/// Every message that a translation lacks, adds or fills differently from
+/// the source. Run this in a test, so that a gap cannot reach a player.
+pub fn Catalogue.gaps(c: Catalogue) -> Vec<Gap> {
+    let out: Vec<Gap> = []
+    let source = c.list[0].file
+    for i in 0u64..c.list.len() {
+        let file = c.list[i].file
+        let locale = file.locale
+        for (key, text) in source.text.entries() {
+            if (try file.text.get(key)) is .Ok(own) {
+                if names(own) != names(text) { out.push(Gap { locale: locale.clone(), key: key.clone(), kind: .Placeholders }) }
+            } else { out.push(Gap { locale: locale.clone(), key: key.clone(), kind: .Missing }) }
+        }
+        for (key, _) in file.text.entries() {
+            if !source.text.contains_str(key) { out.push(Gap { locale: locale.clone(), key: key.clone(), kind: .Unknown }) }
+        }
+        for (key, _) in source.counts.entries() {
+            let .Ok(forms) = try file.counts.get(key) else {
+                out.push(Gap { locale: locale.clone(), key: key.clone(), kind: .Missing })
+                continue
+            }
+            let needed = plural_forms(locale)
+            let complete = forms.len() == needed.len() || (needed.len()+1 == forms.len() && !needed.contains(Plural.Other))
+            for form in needed { if !forms.contains_str(form.name()) { complete = false } }
+            if !complete { out.push(Gap { locale: locale.clone(), key: key.clone(), kind: .Forms }) }
+        }
+        for (key, _) in file.counts.entries() {
+            if !source.counts.contains_str(key) { out.push(Gap { locale: locale.clone(), key: key.clone(), kind: .Unknown }) }
+        }
+    }
+    out.sort_by(|a, b| "${a.locale} ${a.key}".cmp("${b.locale} ${b.key}"))
+    move out
+}
+
+/// Every character that the messages show. Check it against your fonts.
+pub fn Catalogue.characters(c: Catalogue) -> str {
+    let all = Set.new<u32>()
+    for m in c.list {
+        for ch in m.file.name.chars() { let n: u32 = ch; let _ = all.insert(n) }
+        for (_, text) in m.file.text.entries() { for ch in text.chars() { let n: u32 = ch; let _ = all.insert(n) } }
+        for (_, forms) in m.file.counts.entries() {
+            for (_, text) in forms.entries() { for ch in text.chars() { let n: u32 = ch; let _ = all.insert(n) } }
+        }
+    }
+    let list = all.items()
+    list.sort()
+    let out = ""
+    for n in list { if std.text.Char.check(n) is .Some(ch) { std.text.push_char(mut out, ch) } }
+    move out
+}

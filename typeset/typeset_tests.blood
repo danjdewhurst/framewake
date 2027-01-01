@@ -1,0 +1,94 @@
+namespace typeset
+
+priv fn order(text: str, base: Option<u8>) -> str {
+    let .Some((_, shown)) = direction(text, base) else { return "?" }
+    let chars = [c for c in text.chars()]
+    let out = ""
+    for i in shown { std.text.push_char(mut out, chars[i]) }
+    move out
+}
+
+test "numbers, brackets and isolated values keep their place in right-to-left text" {
+    assert order("abc", .None) == "abc" && order("אבג", .None) == "גבא"
+    assert order("אבג 123 דה", .None) == "הד 123 גבא"
+    assert order("start (אב) end", .None) == "start (בא) end"
+    // The bracket pair takes the direction of its sentence. Painting mirrors it.
+    assert order("אב (cd) הו", .None) == "וה )cd( בא"
+    // A Latin name with a number must not reorder the words around it.
+    assert order("אב \u{2068}Ann 2\u{2069} גד", .None) == "דג \u{2069}Ann 2\u{2068} בא"
+    assert order("", .None) == "" && order("123", .Some(1)) == "123"
+}
+
+test "deep nesting and unmatched controls return every character once" {
+    let text = ""
+    for i in 0u64..300 { text.push(if i%2 == 0 { "\u{2067}a" } else { "\u{2066}ב" }) }
+    for _ in 0u64..400 { text.push("\u{2069}") }
+    let .Some((levels, shown)) = direction(text, .None) else { assert false; return }
+    let seen = Vec.filled(shown.len(), false)
+    for i in shown { assert !seen[i]; seen[i] = true }
+    assert shown.len() == 1000 && !(levels.any { l => l > 126 && l != 255 })
+}
+
+priv fn pieces(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from = 0u64
+    let at = opportunities(text)
+    let i = 0u64
+    for (offset, _) in text.char_indices() {
+        if i != 0 && at[i] != .No { out.push(text[from..offset].clone()); from = offset }
+        i += 1
+    }
+    out.push(text[from..].clone())
+    move out
+}
+
+test "lines break after spaces and hyphens and between kana but not before closing marks" {
+    assert pieces("Light the lamp-post.") == ["Light ", "the ", "lamp-", "post."]
+    assert pieces("はい。「いえ」") == ["は", "い。", "「い", "え」"]
+    assert pieces("10 000,5 €") == ["10 ", "000,5 ", "€"]
+    assert pieces("no\u{a0}break") == ["no\u{a0}break"]
+    assert opportunities("a\nb")[2] == .Must
+}
+
+test "plural forms follow each language" {
+    let cases: [(str, u64, Plural)] = [
+        ("en", 1, .One), ("en", 0, .Other), ("fr", 0, .One), ("pt-BR", 0, .One), ("pt-PT", 0, .Other)
+        ("pl", 1, .One), ("pl", 22, .Few), ("pl", 12, .Many), ("pl", 21, .Many), ("ru", 21, .One)
+        ("ar", 0, .Zero), ("ar", 2, .Two), ("ar", 103, .Few), ("ar", 11, .Many), ("ar", 100, .Other)
+        ("he", 2, .Two), ("ja", 1, .Other), ("es", 1000000, .Many)
+    ]
+    for (locale, n, form) in cases { assert plural(locale, n) == .Some(form) }
+    assert plural("xx", 1) is .None && plural("", 1) is .None
+    assert plural_forms("pl") == [Plural.Many, .One, .Few] && plural_forms("ar").len() == 6
+}
+
+priv fn messages(locale: str, text: str, counts: str) -> Option<Messages> {
+    Messages.decode("{\"framewake_messages\":1,\"locale\":\"$locale\",\"name\":\"$locale\",\"text\":{$text},\"counts\":{$counts}}")
+}
+
+test "messages fall back to the source, isolate values and report every gap" {
+    let .Some(en) = messages("en", r#""hi":"Hello, {name}.","bye":"Bye""#, r#""lamp":{"one":"{n} lamp","other":"{n} lamps"}"#) else { assert false; return }
+    let .Some(pl) = messages("pl", r#""hi":"Cześć.","old":"Stare""#, r#""lamp":{"one":"{n} lampa","few":"{n} lampy","other":"{n} lampy"}"#) else { assert false; return }
+    let .Some(c) = Catalogue.new([move en, move pl]) else { assert false; return }
+    assert c.say(0, "hi", [("name", "Ala")]) == "Hello, \u{2068}Ala\u{2069}."
+    assert c.say(1, "bye") == "Bye" && c.say(1, "none") == "none" && c.say(9, "bye") == "Bye"
+    // A value is never read as a template.
+    assert c.say(0, "hi", [("name", "{name}")]) == "Hello, \u{2068}{name}\u{2069}."
+    assert c.count(1, "lamp", 3) == "\u{2068}3\u{2069} lampy" && c.count(0, "lamp", 1) == "\u{2068}1\u{2069} lamp"
+    let gaps = [(g.key.clone(), g.kind) for g in c.gaps()]
+    assert gaps == [("bye", GapKind.Missing), ("hi", .Placeholders), ("lamp", .Forms), ("old", .Unknown)]
+    assert c.choose(["xx", "pl-PL"]) == 1 && c.choose(["ja"]) == 0 && c.choose([]) == 0
+    assert c.characters().contains("ś") && !c.characters().contains("z ")
+}
+
+test "damaged translation files are refused" {
+    assert messages("en", "", "").is_some()
+    assert messages("xx", "", "") is .None
+    assert messages("en", r#""a":"{name""#, "") is .None && messages("en", r#""a":"name}""#, "") is .None
+    assert messages("en", r#""a":"{}""#, "") is .None && messages("en", r#""a":"{Name}""#, "") is .None
+    assert messages("en", "", r#""a":{"one":"x"}"#) is .None && messages("en", "", r#""a":{"other":"x","lots":"y"}"#) is .None
+    assert Messages.decode("{}") is .None && Messages.decode("") is .None && Catalogue.new([]) is .None
+    let .Some(a) = messages("en", "", "") else { assert false; return }
+    let .Some(b) = messages("en", "", "") else { assert false; return }
+    assert Catalogue.new([move a, move b]) is .None
+}
