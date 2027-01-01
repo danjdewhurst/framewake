@@ -9,7 +9,7 @@ test "the pilot lights every brazier and the ghosts fade" {
     while n.dawn() is .None && n.tick < 6000 { n.step(p.press(n)); if n.dark == 150 { struck += 1 } }
     assert n.count() == 5 && n.tick < 3000 && struck >= 1
     fly(mut n, mut p, 400)
-    for i in 0u64..BRAZIERS { assert n.lit[i] != 0 }
+    for g in n.ghosts { assert g.fade == 256 }
 }
 
 test "walls, pillars and cold iron stop the keeper" {

@@ -4,13 +4,13 @@
 //
 // `text` has the shaders of canvas2d/shaders.blood: quadVertex, quadFragment,
 // lightVertex, lightFragment, wholeVertex, postFragment and showFragment.
-// `atlases` is a list of {width, height, pixels}. Throws if the browser
-// cannot open a device. After a "webglcontextlost" event, throw the device
+// `atlases` is a list of {width, height, pixels}, and `pictures` the checksum
+// of Art.pictures. Throws if the browser cannot open a device. After a "webglcontextlost" event, throw the device
 // away and make a new one on "webglcontextrestored".
 const HEADER = 16, BATCH = 4, QUAD = 8, LAMP = 8, BLOCKER = 2, MATERIAL = 8, MAGIC = 0x31503243
 const ROW = 1024, BLOCKERS = 4096
 
-function createDevice(canvas, text, atlases) {
+function createDevice(canvas, text, atlases, pictures) {
     const gl = canvas.getContext("webgl2", {alpha: false, antialias: false, depth: false})
     if (!gl) throw Error("This browser has no WebGL 2.")
     if (gl.isContextLost()) throw Error("The graphics device is gone.")
@@ -70,11 +70,14 @@ function createDevice(canvas, text, atlases) {
     const blockers = texture()
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16I, ROW, BLOCKERS / ROW, 0, gl.RGBA_INTEGER, gl.SHORT, null)
     const light = target(), scene = target(), post = target()
-    const pictures = atlases.map(a => {
+    const sheets = atlases.map(a => {
         const t = texture()
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, a.width, a.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, a.pixels)
         return t
     })
+    // In the place of an atlas while there is none.
+    const blank = texture()
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
     const programs = [program(text.quadVertex, text.quadFragment)]
     const lamp = program(text.lightVertex, text.lightFragment)
     const grade = program(text.wholeVertex, text.postFragment)
@@ -107,10 +110,11 @@ function createDevice(canvas, text, atlases) {
             if (programs[id]) gl.deleteProgram(programs[id].id)
             programs[id] = next
         },
-        // Returns false for a plan of another size or with other atlases, and for
-        // a lost device.
+        // Returns false for a plan of another size or with other pictures, for
+        // a lost device and after an error of the device. Load each shader
+        // that changed first.
         draw(plan) {
-            if (gl.isContextLost() || plan[0] !== MAGIC || plan[1] !== width || plan[2] !== height || plan[14] !== pictures.length) return false
+            if (gl.isContextLost() || plan[0] !== MAGIC || plan[1] !== width || plan[2] !== height || plan[14] !== pictures >>> 0) return false
             const [, , , tick, background, ambient, saturation, vignette, nquads, nbatches, nlights, nblockers, nmaterials, lit] = plan
             const q = HEADER + nbatches * BATCH, l = q + nquads * QUAD, b = l + nlights * LAMP, m = b + nblockers * BLOCKER
             calls = 0
@@ -137,6 +141,9 @@ function createDevice(canvas, text, atlases) {
             gl.enable(gl.BLEND)
             gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE)
             const materials = new Int32Array(plan.buffer, plan.byteOffset + 4 * m, nmaterials * MATERIAL)
+            // The last picture can still be on this unit, and a device must not
+            // read what it draws into.
+            bind(0, blank)
             let atlas = -1, used = null
             for (let i = 0; i < nbatches; i++) {
                 const at = HEADER + i * BATCH
@@ -149,7 +156,7 @@ function createDevice(canvas, text, atlases) {
                     gl.uniform1i(used.tick, tick)
                     gl.uniform4iv(used.materials, materials)
                 }
-                if (plan[at] !== atlas && pictures.length) { atlas = plan[at]; bind(0, pictures[atlas]) }
+                if (plan[at] !== atlas && sheets.length) { atlas = plan[at]; bind(0, sheets[atlas]) }
                 boxes(plan[at + 2], plan[at + 3])
             }
             gl.disable(gl.BLEND)
@@ -169,7 +176,7 @@ function createDevice(canvas, text, atlases) {
             gl.useProgram(window.id)
             gl.drawArrays(gl.TRIANGLES, 0, 3)
             calls += 1
-            return !gl.isContextLost()
+            return gl.getError() === gl.NO_ERROR && !gl.isContextLost()
         },
         // Copy the last picture, with the top row first.
         read(pixels) {

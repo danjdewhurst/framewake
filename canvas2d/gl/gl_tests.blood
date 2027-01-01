@@ -202,3 +202,40 @@ test "full lights and blockers match, and a warm frame allocates nothing" {
         device.close()
     } }
 }
+
+@tag("gl")
+test "frames of solids alone keep drawing, and other art is refused" {
+    provide { std.Unsafe } { provide { Live } {
+        let (bare, red, blue) = (canvas2d.Art.new(), canvas2d.Art.new(), canvas2d.Art.new())
+        assert red.atlas(2, 2, [0xff0000ff, 0xff0000ff, 0xff0000ff, 0xff0000ff]) is .Some(_) && blue.atlas(2, 2, [0xffff0000, 0xffff0000, 0xffff0000, 0xffff0000]) is .Some(_)
+        let .Some(c) = canvas2d.Canvas.new(16, 9, 8) else { assert false; return }
+        let refused: Vec<str> = []
+        let (p, plan) = (canvas2d.Painter.new(c), canvas2d.Plan.new(c))
+        // Each open has one close, and a new device starts clean.
+        for _ in 0u32..12 {
+            let device = Device.open(c.size(), bare, mut refused) catch { Problem { .. } => { assert false; return } }
+            for i in 0u32..4 {
+                let post = if i == 2 { canvas2d.Post { saturation: 0 } } else { canvas2d.Post {} }
+                assert c.begin(canvas2d.Scene { background: 0xff000000 | i*40, post }) && c.fill(box(2, 2, 5, 5), 0xff00ff00 | i)
+                assert both(mut p, mut plan, mut device, c, bare) == .Some((0, 0))
+            }
+            device.close()
+        }
+        let device = Device.open(c.size(), red, mut refused) catch { Problem { .. } => { assert false; return } }
+        assert c.begin(canvas2d.Scene {}) && c.sprite(red, canvas2d.Sprite { atlas: 0, source: box(0, 0, 2, 2), at: at(1, 1) })
+        assert both(mut p, mut plan, mut device, c, red) == .Some((0, 0))
+        plan.fill(c, blue)
+        assert !device.draw(plan)
+        // A new shader counts as other art until the device has tried it.
+        let (one, two) = (canvas2d.Art.new(), canvas2d.Art.new())
+        assert one.material(canvas2d.Material {}) is .Some(_) && two.material(canvas2d.Material { shader: WARP }) is .Some(_) && one.shaders() != two.shaders()
+        device.close()
+        device = Device.open(c.size(), one, mut refused) catch { Problem { .. } => { assert false; return } }
+        assert c.begin(canvas2d.Scene {})
+        plan.fill(c, one)
+        assert device.draw(plan) && one.set(1, canvas2d.Material { shader: "nonsense" })
+        plan.fill(c, one)
+        assert !device.draw(plan) && !(try { device.load(one, 1)?; true } catch { Problem { .. } => false }) && device.draw(plan)
+        device.close()
+    } }
+}

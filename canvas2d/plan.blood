@@ -11,7 +11,8 @@ pub struct Plan { words: Vec<u32>, lost: u64 = 0, blockers: Vec<Blocker> }
 
 /// The header holds `MAGIC`, width, height, tick, background, ambient,
 /// saturation, vignette, then the number of quads, batches, lights, blockers
-/// and materials, 1 if the light pass is needed, and the number of atlases.
+/// and materials, 1 if the light pass is needed, and the checksums of the
+/// pictures and the shaders.
 pub const HEADER: u64 = 16
 pub const MAGIC: u32 = 0x31503243
 /// Atlas, program, first quad, number of quads. Program 0 is the built-in one.
@@ -101,7 +102,8 @@ pub fn Plan.fill(mut p: Plan, c: Canvas, art: Art, together: bool = true) {
     p.words[11] = p.blockers.len().to_u32()
     p.words[12] = art.materials().len.to_u32()
     p.words[13] = if c.shaded() { 1 } else { 0 }
-    p.words[14] = art.atlases().to_u32()
+    p.words[14] = art.seen
+    p.words[15] = art.shaders
 }
 
 priv fn Plan.batch(mut p: Plan, atlas: u32, program: u32, first: u32, count: u32) { for n in [atlas, program, first, count] { p.words.push(n) } }

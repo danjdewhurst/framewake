@@ -4,7 +4,7 @@ test "the page's session plays, plans and paints, and refuses bad sizes" {
     let id = new()
     let pixels = Vec.filled((nightwatch.WIDTH*nightwatch.HEIGHT).to_u64(), 0u32)
     let ran = 0u32
-    for _ in 0u32..600 { ran += pass(id, 16667, 0) }
+    for _ in 0u32..600 { ran += pass(id, 16667, 0, 0) }
     assert ran == 600 && state(id, 0) == 600 && state(id, 2) >= 2
     let n = show(id, 15, 3)
     let words = Vec.filled(n.to_u64(), 0u32)
@@ -14,12 +14,32 @@ test "the page's session plays, plans and paints, and refuses bad sizes" {
     let _ = show(id, 7, 3)
     assert state(id, 7) == state(id, 6) && state(id, 0) == 600
     // Shaders come out as the host compiles them.
-    for what in 0u32..8 { let bytes = Vec.filled(text(id, what).to_u64(), 0u8); assert !bytes.is_empty() && take(id, mut bytes) }
+    assert !draft(id, [0xff]) && !draft(id, []) && draft(id, b"ivec4 shade(ivec4 texel, ivec2 at, ivec2 size) { return texel; }")
+    for what in 0u32..9 { let bytes = Vec.filled(text(id, what).to_u64(), 0u8); assert !bytes.is_empty() && take(id, mut bytes) }
     assert text(id, 32) == 0 && text(id, 32+nightwatch.FIRE) > text(id, 1) && text(id, 99) == 0
     assert atlas(id, 0) == 112 | 16 << 16 && atlas(id, 2) == 0
     let digest = state(id, 1)
-    assert shader(id, b"ivec4 shade(ivec4 texel, ivec2 at, ivec2 size) { return texel; }") && !shader(id, [0xff]) && tune(id, 0, 1, 256)
+    let before = text(id, 32+nightwatch.FIRE)
+    assert keep(id) && text(id, 32+nightwatch.FIRE) < before && text(id, 32+nightwatch.FIRE) == text(id, 8) && tune(id, 0, 1, 256)
     assert state(id, 1) == digest
     restart(id, false)
-    assert pass(id, 33334, nightwatch.LEFT) == 2 && state(id, 0) == 2
+    assert pass(id, 33334, nightwatch.LEFT, 0) == 2 && state(id, 0) == 2
+}
+
+test "the same time and presses give the same night in frames of any length" {
+    let ends: Vec<u32> = []
+    // 1.2 seconds, with a tap at 0.1 and LEFT held from 0.5 on.
+    for frame in [4000u32, 10000, 20000, 100000] {
+        let id = new()
+        restart(id, false)
+        for i in 0u32..1200000/frame { let at = i*frame; let _ = pass(id, frame, if at >= 500000 { nightwatch.LEFT } else { 0 }, if at == 100000 { nightwatch.UP } else { 0 }) }
+        assert state(id, 0) == 72
+        ends.push(state(id, 1))
+    }
+    // A stall of half a second loses no tick.
+    let id = new()
+    let _ = pass(id, 500000, 0, 0)
+    for _ in 0u32..5 { let _ = pass(id, 0, 0, 0) }
+    assert state(id, 0) == 30
+    for e in ends { assert e == ends[0] }
 }

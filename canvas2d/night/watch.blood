@@ -58,8 +58,8 @@ priv fn home(i: u64) -> framewake.Vec2 {
 @derive(Copy, Eq)
 pub struct Ghost {
     pub at: framewake.Vec2
-    /// From 0 to 256. A ghost in the light of a brazier fades, and a faded one
-    /// stays away.
+    /// From 0 to 256. A ghost fades in the light of a brazier and when all of
+    /// them burn. A faded one stays away.
     pub fade: i32 = 0
 }
 
@@ -131,7 +131,7 @@ pub fn Night.step(mut n: Night, buttons: u32) {
 priv fn Night.haunt(mut n: Night, i: u64) {
     let g = n.ghosts[i]
     if g.fade == 256 { return }
-    let warm = false
+    let warm = n.dawn() is .Some(_)
     for b in 0u64..BRAZIERS { if n.lit[b] != 0 && apart(g.at, brazier(b)) < 70*70 { warm = true } }
     g.fade = if warm { std.num.min(g.fade+4, 256) } else { std.num.max(g.fade-2, 0) }
     // Drift towards a keeper with a burning lantern, and home otherwise.

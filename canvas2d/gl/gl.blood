@@ -5,6 +5,7 @@ namespace canvas2dgl
 // count is 32 bits wide, so one shape serves many functions.
 pub extern service GL {
     fn load(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen";
+    fn unload(lib: u64) -> i32 = "dlclose";
     fn symbol(lib: u64, name: std.ffi.CStr) -> u64 = "dlsym";
     @indirect fn find(f: u64, name: std.ffi.CStr) -> u64;
     @indirect fn display(f: u64, platform: u32, native: u64, list: u64) -> u64;

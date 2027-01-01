@@ -11,6 +11,10 @@ priv fn apart(a: [u32], b: [u32]) -> (i32, u64) {
     (most, count)
 }
 
+// A device rounds each translucent layer by at most 1, and the grade of the
+// yard can add a little. More than this is a fault.
+priv const MOST: i32 = 4
+
 /// Play the whole watch. Draw every fifth tick in software, with one call for
 /// each quad and in batches, and compare the pixels. A second watch that draws
 /// nothing must reach the same state.
@@ -38,6 +42,12 @@ fn compare() needs { std.sys.Stdio, canvas2dgl.GL } fails { Problem, std.sys.IoE
         if !fine || !device.draw(plan) || !device.read(mut many) { fail Problem { message: "The device failed at tick $tick." } }
         if one != many { fail Problem { message: "Batches changed tick $tick." } }
         let (worst, count) = apart(soft, many)
+        if worst > MOST {
+            for i in 0u64..n {
+                let (worst, _) = apart([soft[i]], [many[i]])
+                if worst > MOST { fail Problem { message: "Tick $tick differs by $worst at pixel ${i%size.x.to_u64()}, ${i/size.x.to_u64()}." } }
+            }
+        }
         frames += 1
         most = std.num.max(most, worst)
         differ += count
@@ -80,7 +90,8 @@ priv const WARM: u64 = 20
 
 // Time the same canvas in three ways. The first time of a device covers the
 // plan and the calls, and the second also the wait until it has drawn. Neither
-// has the copy back. Software has one time for the whole picture.
+// has the copy back or a window. The allocations are those of this thread, so
+// they leave out the threads of the driver. Software has one time for the whole picture.
 priv fn measure(name: str, c: canvas2d.Canvas, art: canvas2d.Art, samples: u64) needs { std.sys.Stdio, canvas2dgl.GL } fails { Problem, std.sys.IoError } {
     let size = c.size()
     let device = open(size, art)?
@@ -131,7 +142,7 @@ fn cost() needs { std.sys.Stdio, canvas2dgl.GL } fails { Problem, std.sys.IoErro
     let list: [(str, Crowd); 4] = [
         ("Tiles and 2,000 sprites, one atlas each", Crowd { sprites: 2000, lights: 0, boxes: 0, mixed: false })
         ("Tiles and 16,000 sprites", Crowd { sprites: 16000, lights: 0, boxes: 0, mixed: false })
-        ("Tiles and 2,000 sprites that alternate between two atlases", Crowd { sprites: 2000, lights: 0, boxes: 0, mixed: true })
+        ("Tiles and 2,000 sprites, every fourth from the other atlas", Crowd { sprites: 2000, lights: 0, boxes: 0, mixed: true })
         ("Tiles, 2,000 sprites, 24 lights and 60 boxes", Crowd { sprites: 2000, lights: 24, boxes: 60, mixed: false })
     ]
     for (name, w) in list {

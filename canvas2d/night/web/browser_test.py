@@ -112,6 +112,11 @@ def watch(browser, shots):
     # The device goes away and comes back with that shader.
     night.button("Lose the device").click()
     expect(notice).to_contain_text("The graphics device went away at tick")
+    # Somebody writes a broken shader while there is no device.
+    good = code.input_value()
+    code.fill("nonsense")
+    night.button("Apply shader").click()
+    expect(fault).to_have_text("No device can compile it now. The next one will.")
     night.drawn_by("Software")
     expect(page.locator("#device")).to_be_hidden()
     gone = int(night.fact("Tick"))
@@ -119,6 +124,17 @@ def watch(browser, shots):
     assert night.fact("Draw calls") == "none"
     expect(notice).to_contain_text("The device came back at tick", timeout=10000)
     night.drawn_by("WebGL 2")
+    expect(fault).to_contain_text("The last shader that worked stays.")
+    # A good one that waited for a device is the one to fall back to.
+    page.evaluate("() => { window.gone = document.querySelector('#device').getContext('webgl2').getExtension('WEBGL_lose_context'); gone.loseContext() }")
+    night.drawn_by("Software")
+    code.fill(good.replace("90,", "91,"))
+    night.button("Apply shader").click()
+    page.evaluate("() => gone.restoreContext()")
+    expect(fault).to_have_text("The flames use this shader.")
+    code.fill("nonsense")
+    night.button("Apply shader").click()
+    expect(fault).to_contain_text("The last shader that worked stays.")
     night.tick(560)
     # Count the flames' green on the screen. Nothing else in the yard has it.
     page.get_by_label("Lights").uncheck()
@@ -127,7 +143,7 @@ def watch(browser, shots):
         const copy = document.createElement("canvas"); copy.width = 320; copy.height = 180
         const flat = copy.getContext("2d"); flat.drawImage(document.querySelector("#device"), 0, 0)
         const data = flat.getImageData(0, 0, 320, 180).data
-        let n = 0; for (let i = 0; i < data.length; i += 4) if (data[i] === 40 && data[i + 1] === 255 && data[i + 2] === 90) n++
+        let n = 0; for (let i = 0; i < data.length; i += 4) if (data[i] === 40 && data[i + 1] === 255 && data[i + 2] === 91) n++
         done(n)
     }))""")
     assert green > 50, green
@@ -169,6 +185,44 @@ def play(browser):
     for other, same in [(runs[1], True), (runs[2], False)]:
         late = [t for t in set(runs[0]) & set(other) if 20 <= int(t) <= 150]
         assert late and all((runs[0][t] == other[t]) == same for t in late), (same, late)
+    # A tap right before the window loses focus does nothing later.
+    night.button("Play").click()
+    page.wait_for_function("() => Number(document.querySelector('#facts dd').textContent) < 100")
+    page.evaluate(WATCH)
+    page.evaluate("""() => {
+        document.body.dispatchEvent(new KeyboardEvent("keydown", {code: "ArrowLeft", bubbles: true}))
+        dispatchEvent(new Event("blur"))
+    }""")
+    night.tick(150)
+    other = page.evaluate("seen")
+    assert set(runs[0]) & set(other) and all(runs[0][t] == other[t] for t in set(runs[0]) & set(other))
+    night.close()
+
+
+def solids(browser):
+    """The host alone, with plans of solids and no picture at all."""
+    night = Night(browser, 800, 600)
+    source = (PAGE.parents[1] / "canvas2d/web/device.mjs").read_text()
+    night.page.add_script_tag(content=source + "\nwindow.createDevice = createDevice")
+    result = night.page.evaluate("""async () => {
+        const code = Uint8Array.from(atob(document.querySelector("#module").textContent), c => c.charCodeAt(0))
+        const api = (await WebAssembly.instantiate(code, {})).instance.exports
+        api.__wasm_call_ctors()
+        const id = api.night_new(), at = api.blood_alloc(65536, 16) >>> 0
+        const text = what => { const n = api.night_text(id, what); api.night_take(id, at, n); return new TextDecoder().decode(new Uint8Array(api.memory.buffer, at, n)) }
+        const [quadVertex, quadFragment, lightVertex, lightFragment, wholeVertex, postFragment, showFragment] = [0, 1, 2, 3, 4, 5, 6].map(text)
+        const canvas = Object.assign(document.createElement("canvas"), {width: 8, height: 4})
+        const device = createDevice(canvas, {quadVertex, quadFragment, lightVertex, lightFragment, wholeVertex, postFragment, showFragment}, [], 0)
+        const plan = (colour, saturation, pictures = 0) => new Uint32Array([0x31503243, 8, 4, 0, 0xff000000, 0x808080, saturation, 0, 1, 1, 0, 0, 1, 0, pictures, 0,
+            0, 0, 0, 1, 0, 8 | 4 << 16, 0, 8 | 4 << 16, 0, colour, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        const out = [], pixels = new Uint8Array(128)
+        for (const [colour, saturation] of [[0xff0000ff, 256], [0xff00ff00, 256], [0xffff0000, 256], [0xff00ff00, 0], [0xff0000ff, 256], [0xff00ff00, 256]]) {
+            const fine = device.draw(plan(colour, saturation)) && device.read(pixels)
+            out.push([fine, ...pixels.slice(60, 63)])
+        }
+        return [out, device.draw(plan(0xff0000ff, 256, 7))]
+    }""")
+    assert result == [[[True, 255, 0, 0], [True, 0, 255, 0], [True, 0, 0, 255], [True, 149, 149, 149], [True, 255, 0, 0], [True, 0, 255, 0]], False], result
     night.close()
 
 
@@ -196,6 +250,7 @@ def main():
         browser = play_.chromium.launch(channel="chrome", chromium_sandbox=True)
         watch(browser, shots)
         play(browser)
+        solids(browser)
         phone(browser, shots)
         browser.close()
     print("The Nightwatch page passed.")

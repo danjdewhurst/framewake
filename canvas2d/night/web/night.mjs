@@ -24,19 +24,21 @@ function start(api) {
 
     const surface = item("device"), flat = item("soft").getContext("2d")
     let device = null, wanted = "device"
-    let keys = 0, pressed = 0, before = 0, drawn = -1, sum = 0, pictures = 0, shown = "–"
+    let keys = 0, tapped = 0, before = 0, drawn = -1, sum = 0, pictures = 0, shown = "–"
     const notice = text => update(item("notice"), text)
 
     // Open a device and give it all art again. The night goes on without one.
     function open() {
         try {
-            device = createDevice(surface, shaders, atlases)
+            device = createDevice(surface, shaders, atlases, api.night_pictures(id))
         } catch (error) {
             device = null
             notice(error.message + " Software draws the yard.")
         }
         if (device) {
-            try { device.load(FIRE, text(32 + FIRE)) } catch { fault("The device refused the shader. The built-in effect stands in.") }
+            try { device.load(FIRE, text(32 + FIRE)) } catch (error) { fault(error.message + "\nThe built-in effect stands in.") }
+            // Somebody asked for this one while there was no device.
+            if (pending !== null) { const code = pending; pending = null; use(code) }
         }
         choose()
     }
@@ -99,12 +101,12 @@ function start(api) {
     }
 
     function frame(now) {
-        // Return late from a hidden page without a rush of ticks.
-        const gone = Math.min(now - before, 250)
-        before = now
-        const ticks = api.night_pass(id, Math.round(Math.max(gone, 0) * 1000), keys | pressed) >>> 0
-        // A short press lasts until a tick has seen it.
-        if (ticks) pressed = 0
+        // A slow frame owes its ticks to the next ones, and a hidden page
+        // stands still. Whole microseconds add up without a loss.
+        const micros = Math.max(0, Math.floor(now * 1000) - before)
+        before += micros
+        api.night_pass(id, micros, keys, tapped)
+        tapped = 0
         const tick = api.night_state(id, 0) >>> 0
         if (tick !== drawn) {
             const from = performance.now()
@@ -124,24 +126,31 @@ function start(api) {
     addEventListener("keydown", event => {
         if (!KEYS[event.code] || event.ctrlKey || event.metaKey || event.altKey || event.target.closest("input, textarea, button, summary, pre")) return
         event.preventDefault()
-        if (!event.repeat) pressed |= KEYS[event.code]
+        if (!event.repeat) tapped |= KEYS[event.code]
         held.add(event.code)
         hold()
     })
     addEventListener("keyup", event => { held.delete(event.code); hold() })
-    addEventListener("blur", () => { held.clear(); hold() })
+    function release() {
+        held.clear()
+        hold()
+        tapped = 0
+        api.night_calm(id)
+    }
+    addEventListener("blur", release)
+    document.addEventListener("visibilitychange", () => { release(); before = Math.floor(performance.now() * 1000) })
     for (const button of document.querySelectorAll("#pad button")) {
         const key = button.dataset.key
-        button.onpointerdown = event => { event.preventDefault(); button.setPointerCapture(event.pointerId); pressed |= Number(key); held.add(key); hold() }
+        button.onpointerdown = event => { event.preventDefault(); button.setPointerCapture(event.pointerId); tapped |= Number(key); held.add(key); hold() }
         button.onpointerup = button.onpointercancel = button.onlostpointercapture = () => { held.delete(key); hold() }
         // A keyboard or a screen reader presses without a pointer.
-        button.onclick = event => { if (!event.detail) pressed |= Number(key) }
+        button.onclick = event => { if (!event.detail) tapped |= Number(key) }
         button.oncontextmenu = event => event.preventDefault()
     }
 
     function restart(demo) {
         api.night_restart(id, demo)
-        pressed = 0
+        tapped = 0
         drawn = -1
         document.activeElement?.blur()
     }
@@ -185,38 +194,39 @@ function start(api) {
         api.night_tune(id, ...["lean", "speed", "blue"].map(name => Number(item(name).value)))
         drawn = -1
     }
-    function apply() {
-        const code = new TextEncoder().encode(item("code").value)
+    // Only a shader that a device has compiled goes to the flames, so a new
+    // device always gets one that worked.
+    let pending = null
+    function use(source) {
+        const code = new TextEncoder().encode(source)
         if (code.length > 8192) return fault("Use at most 8,192 bytes.")
         bytes(code.length).set(code)
-        if (!code.length || !api.night_shader(id, scratch, code.length)) return fault("Write a shade function first.")
-        if (!device) return fault("No device can compile it now. The next one will.", true)
+        if (!code.length || !api.night_draft(id, scratch, code.length)) return fault("Write a shade function first.")
+        if (!device) {
+            pending = source
+            return fault("No device can compile it now. The next one will.", true)
+        }
         try {
-            device.load(FIRE, text(32 + FIRE))
-            works = item("code").value
+            device.load(FIRE, text(8))
+            api.night_keep(id)
             fault("The flames use this shader.", true)
         } catch (error) {
-            // A new device must not meet the broken one.
-            const last = new TextEncoder().encode(works)
-            bytes(last.length).set(last)
-            api.night_shader(id, scratch, last.length)
             fault(error.message + "\nThe last shader that worked stays.")
         }
         drawn = -1
     }
-    let works = text(7)
-    item("code").value = works
+    item("code").value = text(7)
     for (const name of ["lean", "speed", "blue"]) item(name).oninput = tune
-    item("apply").onclick = apply
+    item("apply").onclick = () => use(item("code").value)
     item("reset").onclick = () => {
         for (const name of ["lean", "speed", "blue", "code"]) item(name).value = item(name).defaultValue
         item("code").value = text(7)
         tune()
-        apply()
+        use(text(7))
     }
     open()
     item("boot").hidden = true
-    requestAnimationFrame(now => { before = now; frame(now) })
+    requestAnimationFrame(now => { before = Math.floor(now * 1000); frame(now) })
 }
 
 try {

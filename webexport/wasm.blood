@@ -61,7 +61,7 @@ priv fn required_exports(game: str) -> str fails { Problem } {
         }
         "night" => {
             names.push(" night_new night_restart night_pass night_show night_plan night_paint night_state night_atlas night_pixels")
-            names.push(" night_text night_take night_shader night_tune")
+            names.push(" night_text night_take night_draft night_keep night_tune night_calm night_pictures")
         }
         "bay" => {
             names.push(" bay_new bay_info bay_key bay_button bay_axis bay_contact bay_hotplug bay_focus bay_advance")

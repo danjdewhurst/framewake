@@ -52,13 +52,27 @@ struct Atlas { width: i32, height: i32, pixels: Vec<u32> }
 
 /// Pictures and materials that outlive a frame. Material 0 is plain. A
 /// renderer that lost its device loads everything from here again.
-pub struct Art { atlases: Vec<Atlas>, materials: Vec<Material>, none: Vec<u32> = [] }
+pub struct Art {
+    atlases: Vec<Atlas>
+    materials: Vec<Material>
+    none: Vec<u32> = []
+    // Checksums of all pictures and of all shaders. A device compares them with
+    // what it holds, so it never draws a plan with the art of another.
+    seen: u32 = 0
+    shaders: u32 = 0
+}
+
+const START: u32 = 0x811c9dc5
+@overflow(wrap)
+fn fold(sum: u32, n: u32) -> u32 { let next = (sum^n)*0x01000193; next^(next >> 15) }
 
 pub fn Art.new() -> Art { Art { atlases: [], materials: [Material {}] } }
 
 /// Keep a tightly packed atlas of straight RGBA8 pixels. Returns its number.
 pub fn Art.atlas(mut a: Art, width: i32, height: i32, move pixels: Vec<u32>) -> Option<u32> {
     if a.atlases.len() == MAX_ATLASES || !inside(width, 1, MAX_ATLAS) || !inside(height, 1, MAX_ATLAS) || pixels.len() != width.to_u64()*height.to_u64() { return .None }
+    a.seen = fold(fold(fold(a.seen, a.atlases.len().to_u32()+1), width.to_u32()), height.to_u32())
+    for c in pixels { a.seen = fold(a.seen, c) }
     a.atlases.push(Atlas { width, height, pixels: move pixels })
     .Some((a.atlases.len()-1).to_u32())
 }
@@ -66,6 +80,7 @@ pub fn Art.atlas(mut a: Art, width: i32, height: i32, move pixels: Vec<u32>) -> 
 pub fn Art.material(mut a: Art, move m: Material) -> Option<u32> {
     if a.materials.len() == MAX_MATERIALS || !m.valid() { return .None }
     a.materials.push(move m)
+    a.stamp()
     .Some((a.materials.len()-1).to_u32())
 }
 
@@ -73,8 +88,21 @@ pub fn Art.material(mut a: Art, move m: Material) -> Option<u32> {
 pub fn Art.set(mut a: Art, id: u32, move m: Material) -> bool {
     if id == 0 || id.to_u64() >= a.materials.len() || !m.valid() { return false }
     a.materials[id.to_u64()] = move m
+    a.stamp()
     true
 }
+
+priv fn Art.stamp(mut a: Art) {
+    a.shaders = START
+    for m in a.materials {
+        a.shaders = fold(a.shaders, m.shader.len().to_u32())
+        for i in 0u64..m.shader.len() { a.shaders = fold(a.shaders, m.shader.byte(i).to_u32()) }
+    }
+}
+/// A checksum of every picture.
+pub fn Art.pictures(a: Art) -> u32 { a.seen }
+/// A checksum of every shader, in the order of the materials.
+pub fn Art.shaders(a: Art) -> u32 { a.shaders }
 
 /// Change the numbers of a material and leave its shader alone. It allocates
 /// nothing, so a game can call it for each frame.

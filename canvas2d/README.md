@@ -105,13 +105,14 @@ What finds no room is left out and counted in `Canvas.dropped` and
 ## Recover from a lost device
 
 Keep the `Art`. It holds every picture and material, so a new device needs
-nothing else. `draw` returns false for a device that failed. Paint that frame
-in software, close the device and open a new one when you can. In a page, the
-browser says when with `webglcontextlost` and `webglcontextrestored`.
+nothing else. `draw` returns false for a device that failed or that holds other
+art. Paint that frame in software, close the device and open a new one when you
+can. In a page, the browser says when with `webglcontextlost` and
+`webglcontextrestored`.
 
 A device opens even if it refuses a material's shader. It returns the message
 and uses the effect of that material. `load` compiles a changed shader while
-the game runs.
+the game runs. On Linux, `draw` refuses a changed shader until you call it.
 
 ## What each host can do
 
@@ -124,14 +125,16 @@ the game runs.
 
 The Linux device has no window. It asks for a display without surfaces first
 and for the default one next. It finds the libraries when it opens, so a game
-starts without them and can use software. macOS and Windows have no native
-device yet. Use the page or software there.
+starts without them and can use software. The driver stays loaded after the
+device closes. macOS and Windows have no native device yet. Use the page or
+software there.
 
 ## How the pictures compare
 
 The software painter is the reference. All of its formulas use whole numbers,
 and the shaders repeat them. Devices blend translucent pixels with their own
-rounding, which is the only source of a difference.
+rounding, which is the only source of a difference. `night compare` fails above
+4 of 255 and names the tick and the pixel.
 
 - Opaque scenes are equal in every pixel. The tests draw 60 random scenes with
   clips, flips, tints, effects, lights, shadows and grades.
@@ -151,26 +154,29 @@ threads, and the painter uses one. A real card moves the "drawn" times, so run
 the tool on yours.
 
 Each cell has the median and the 99th percentile in milliseconds. "CPU" covers
-the plan and the calls. "Drawn" also waits until the device is done.
+the plan and the calls. "Drawn" also waits until the device is done. Neither
+has the copy back from the device or the time to show the picture.
 
 | Scene | Quads | Software | One call each: calls, CPU, drawn | Batched: calls, CPU, drawn |
 | --- | --- | --- | --- | --- |
 | The yard, 320 × 180, with its lights | 275 | 3.1 / 3.5 | 277, 2.2 / 4.8, 2.5 / 5.6 | 4, 1.8 / 3.8, 2.1 / 4.3 |
 | Tiles, 2,000 sprites | 2,792 | 1.6 / 2.6 | 2,792, 2.8 / 3.7, 5.0 / 7.4 | 2, 1.8 / 2.8, 4.0 / 7.0 |
 | Tiles, 16,000 sprites | 16,792 | 8.7 / 12.4 | 16,792, 16.1 / 21.3, 31.5 / 45.7 | 2, 10.5 / 13.6, 24.8 / 32.8 |
-| 2,000 sprites, atlases alternate | 2,792 | 1.7 / 3.0 | 2,792, 11.8 / 16.4, 12.6 / 17.7 | 1,001, 11.5 / 22.5, 12.5 / 24.3 |
+| 2,000 sprites, every fourth from the other atlas | 2,792 | 1.7 / 3.0 | 2,792, 11.8 / 16.4, 12.6 / 17.7 | 1,001, 11.5 / 22.5, 12.5 / 24.3 |
 | 2,000 sprites, 24 lights, 60 boxes | 2,792 | 47.1 / 51.4 | 2,793, 13.0 / 16.0, 15.8 / 18.8 | 3, 12.5 / 22.0, 15.4 / 26.7 |
 
-The last four scenes are 640 × 360. No picture allocates in any of the three
-after the warmup. The yard has 1,000 samples, the last scene 60 and the others
-300.
+The last four scenes are 640 × 360. After the warmup, the thread that draws
+makes no Blood heap allocation in any of the three. What the driver and its
+threads allocate is not measured. The yard has 1,000 samples, the last scene 60
+and the others 300.
 
 - **Lights and shadows** gain most. They cost work for each pixel, and software
   misses the 16.67 ms of a 60 Hz frame here.
 - **Plain sprites and tiles** need no device at this size. One thread of
   software is faster than llvmpipe.
 - **Batches** cut the CPU time by about a third when sprites share an atlas.
-  Sprites that alternate between two atlases gain nothing. Pack them together.
+  With every fourth sprite from another atlas, 1,001 calls remain and the gain
+  is gone. Pack sprites that mix into one atlas.
 
 ## Check it
 
