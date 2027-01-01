@@ -47,7 +47,8 @@ async function startStudio() {
         get side() { return side }, get tab() { return tab },
         get editable() { return side === "trial" && !player.live }
     }
-    // Both pickers and project navigation supersede earlier asynchronous opens.
+    // A newer picker, project, take or dialog supersedes an asynchronous open,
+    // even if the take or dialog has ended by the time the file is ready.
     let pendingOpen
     function beginOpen() {
         const request = {}
@@ -179,6 +180,7 @@ async function startStudio() {
     }
     function take() {
         if (player.live) return
+        beginOpen()
         player.pause()
         const from = engine.ended(player.run, player.tick, true) ? 0 : player.tick
         const live = engine.live(player.run.doc, from)
@@ -303,6 +305,7 @@ async function startStudio() {
     on("reset", () => apply(project.reset))
     on("pin", () => apply(project.pin))
     on("rename", () => {
+        beginOpen()
         el("nameInput").value = project.name
         el("nameDialog").showModal()
         el("nameInput").select()
@@ -325,6 +328,7 @@ async function startStudio() {
     on("capture", picture)
     setupProfiles(player, beginOpen)
     setupCauses(editor, beginOpen)
+    el("clip").addEventListener("click", beginOpen)
     setupClip(editor, engine, stem, clip => apply(() => project.setClip(clip), player.tick, side))
     on("review", () => {
         try {
@@ -352,10 +356,11 @@ async function startStudio() {
                     status.textContent = "Clipboard unavailable. Download the report to share the summary and both runs."
                 }
             }
+            beginOpen()
             el("reviewDialog").showModal()
         } catch (error) { failure(error) }
     })
-    function help() { player.pause(); el("instructions").showModal() }
+    function help() { player.pause(); beginOpen(); el("instructions").showModal() }
     on("help", help)
     on("mobileHelp", help)
     on("original", () => select("original"))

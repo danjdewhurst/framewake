@@ -103,7 +103,17 @@ function projectInspector(send, pause) {
         // the scene. Leave the inspector showing the last accepted values.
         if (rows.length && !send({Edit: {rows}})) form.reset()
     }
-    return update
+    // Copy the values that are not applied yet. Call the result to put them
+    // back into a rebuilt form for the same subject.
+    function keep() {
+        const values = new Map(drafts?.map(({field, input}) => [field.id, [input.checked, input.value]]))
+        return () => {
+            for (const {field, input} of drafts)
+                if (values.has(field.id)) [input.checked, input.value] = values.get(field.id)
+            dirty()
+        }
+    }
+    return {update, keep}
 }
 
 function projectButtons(scene, mask) {

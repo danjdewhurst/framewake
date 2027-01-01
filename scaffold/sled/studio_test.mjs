@@ -20,14 +20,16 @@ for (const name of ["report", "mixed"])
     assert.throws(() => shelf.failureList(saved(name + "/report.json"), "report.json"), /Game 1000 is not open/)
 
 // Each refusal happens before the list of games changes.
-const broken = sled.slice()
-broken[broken.length - 200] ^= 255
 function renamed(from, to) {
     const copy = Buffer.from(sled), at = copy.indexOf(from)
     assert(at > 0 && from.length === to.length)
     copy.write(to, at)
     return new Uint8Array(copy)
 }
+// Export a global under the name of a required function.
+const swapped = sled.slice(), entry = Buffer.from(sled).indexOf("\x0fproject_command\0") + 16
+assert(entry > 16 && swapped[entry + 1] > 127 && swapped[entry + 2] < 128)
+swapped.set([3, 128, 0], entry)
 const imports = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 2, 7, 1, 1, 97, 1, 98, 0, 0])
 for (const [data, reason] of [
     [new Uint8Array(), /up to 16 MiB/], [new Uint8Array(GAME_MODULE_LIMIT + 1), /up to 16 MiB/],
@@ -36,6 +38,8 @@ for (const [data, reason] of [
     [renamed("project_abi", "project_abx"), /Missing project_abi/],
     // The game still starts, but Studio cannot draw this scene or its panels.
     [renamed('"groups"', '"grouqs"'), /Cannot record and reopen Sled/],
+    [renamed('"min"', '"mim"'), /Cannot record and reopen Sled/],
+    [swapped, /Missing project_command/],
     [new Uint8Array(studio), /Game 1 is already open as Mote/]
 ]) {
     await assert.rejects(shelf.install(data), error => reason.test(error.message) && /unchanged/.test(error.message))
@@ -47,6 +51,7 @@ await assert.rejects((await createShelf(sled)).install(new Uint8Array(studio)), 
 // A host can take a game out again if it cannot show it.
 const undo = (await shelf.install(sled))()
 assert.deepEqual(names(), ["Mote", "Crossing", "Sled"])
+undo.remove()
 undo.remove()
 assert.deepEqual(names(), ["Mote", "Crossing"])
 assert.throws(() => shelf.open(1000), /Game 1000 is not open/)

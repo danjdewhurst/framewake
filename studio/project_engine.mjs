@@ -257,7 +257,18 @@ export async function createProjects(wasm) {
 
 const clash = (a, b) => a.id === b.id || a.game.toLowerCase() === b.game.toLowerCase()
 
-// Check the parts of a scene and its first state that Studio's panels read.
+// The inspector builds one control per field from its kind and its value.
+function checkValue(kind, value) {
+    const [type, {0: now}] = Object.entries(value)[0]
+    const {min, max} = kind[type] ?? {}
+    const whole = (...items) => items.every(Number.isSafeInteger)
+    if (!(type === "Bool" ? kind === type && typeof now === "boolean" :
+        type === "Asset" ? whole(now.project, now.id, now.revision) && kind.Asset :
+        (type === "I32" || type === "U32") && whole(min, now, max) && min <= now && now <= max))
+        throw new Error("Unexpected value.")
+}
+
+// Check the parts of a scene and the state that Studio's panels read.
 // The module checks the same things in Blood. Do not rely on that here.
 function checkProject({scene, state}, item) {
     const expect = ok => { if (!ok) throw new Error("Unexpected scene.") }
@@ -276,7 +287,8 @@ function checkProject({scene, state}, item) {
             fields.set(key(subject.id), list(subject.fields))
             for (const field of subject.fields) {
                 expect([field.name, field.component].every(text) && typeof field.unit === "string")
-                expect(list(state.rows).some(row => key(row.entity) === key(subject.id) && row.field === field.id))
+                const row = list(state.rows).find(row => key(row.entity) === key(subject.id) && row.field === field.id)
+                checkValue(field.kind, row.value)
             }
         }
     }
@@ -297,7 +309,8 @@ async function readGameModule(data, known) {
     try { module = await WebAssembly.compile(data) }
     catch { refuse("This file is not a complete WebAssembly module.") }
     if (WebAssembly.Module.imports(module).length) refuse("A game module cannot import host functions.")
-    const names = new Set(WebAssembly.Module.exports(module).map(item => item.name))
+    const names = new Set(WebAssembly.Module.exports(module)
+        .filter(item => item.kind === (item.name === "memory" ? "memory" : "function")).map(item => item.name))
     const required = ["memory", "__wasm_call_ctors", "blood_alloc", ...["abi", "file_game", "list", "open", "close",
         "query", "command", "paint", "clock", "suite_new", "suite_add", "suite_report", "suite_close", "suite_valid",
         "failure"].map(name => "project_" + name)]
@@ -323,7 +336,13 @@ async function readGameModule(data, known) {
             const demo = engine.open(item.id)
             opened.push(demo)
             checkProject(demo, item)
-            demo.paint(new Uint8ClampedArray(demo.scene.width * demo.scene.height * 4))
+            // Visit both ends, the way a person does with the slider.
+            for (const boundary of [demo.state.end, 0]) {
+                demo.send({Seek: {boundary}})
+                checkProject(demo, item)
+                demo.paint(new Uint8ClampedArray(demo.scene.width * demo.scene.height * 4))
+                if (demo.state.at.boundary !== boundary) throw new Error("Different boundary.")
+            }
             const bytes = demo.recording(), copy = engine.open(bytes)
             opened.push(copy)
             checkProject(copy, item)
@@ -365,6 +384,7 @@ export async function createShelf(wasm) {
                 return {
                     games: engine.games,
                     remove() {
+                        if (!modules.includes(engine)) return
                         modules.splice(modules.indexOf(engine), 1)
                         games.splice(0, games.length, ...games.filter(item => !engine.games.includes(item)))
                     }

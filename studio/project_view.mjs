@@ -284,7 +284,7 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
         el("deskAt").value = el("deskScrub").value = at
         el("deskLength").textContent = "/ " + end
         el("deskOutcome").textContent = state.status
-        inspector(subjects.get(key), state, scene, rebuild)
+        inspector.update(subjects.get(key), state, scene, rebuild)
         showInput(state)
         showStop(state)
         showExplanation(!explanation.hidden)
@@ -302,11 +302,17 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
         pause()
         const previous = project, title = document.title, known = sessions.get(key)
         const candidate = known ?? engine.open(Number(key))
+        const restore = inspector.keep(), explained = !explanation.hidden, top = desk.scrollTop
         try { present(candidate, key) }
         catch (error) {
             if (!known) candidate.close()
             project = previous
-            if (previous) present(previous, [...sessions].find(([, item]) => item === previous)[0])
+            if (previous) {
+                present(previous, [...sessions].find(([, item]) => item === previous)[0])
+                restore()
+                showExplanation(explained)
+                desk.scrollTop = top
+            }
             document.title = title
             throw error
         }
@@ -351,6 +357,7 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
             suite?.opened.delete(index)
             sessions.delete(key)
             choice.remove()
+            --fileCount
             candidate.close()
             throw error
         }

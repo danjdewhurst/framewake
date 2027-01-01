@@ -79,6 +79,8 @@ def studio(page, out, press, capture, small):
     # A game that passes every check can still fail to draw. Studio then
     # removes it and returns to the open project.
     title = page.title()
+    radius = find("#deskField11")
+    radius.fill("13")
     page.evaluate("""() => {
         const draw = CanvasRenderingContext2D.prototype.putImageData
         CanvasRenderingContext2D.prototype.putImageData = function () {
@@ -88,6 +90,10 @@ def studio(page, out, press, capture, small):
     }""")
     refuse(out / "sled.wasm", "Studio cannot show Sled")
     assert page.title() == title and "Mote" in title
+    expect(radius).to_have_value("13")
+    expect(find("#deskApply")).to_be_enabled()
+    press("#deskReset")
+    expect(radius).to_have_value("8")
     expect(find("#deskName")).not_to_have_text("Night run")
 
     choose("#deskOpen", out / "sled.wasm")
@@ -149,6 +155,18 @@ def toolbar(page, out):
     # The editor's own Open button takes the same module.
     page.goto((ROOT / "target/framewake.html").as_uri())
     expect(page.locator("#tick")).to_have_value("38")
+    page.evaluate("""() => {
+        const {compile} = WebAssembly
+        window.compiled = 0
+        WebAssembly.compile = data => { ++window.compiled; return compile.call(WebAssembly, data) }
+    }""")
+    with page.expect_file_chooser() as chooser:
+        page.click("#open")
+    chooser.value.set_files({"name": "sled.fwrn", "mimeType": "application/octet-stream",
+                             "buffer": (out / "sled.wasm").read_bytes()})
+    expect(page.locator("#notice")).to_contain_text("Incompatible or damaged project")
+    expect(page.locator("#projectDesk")).to_be_hidden()
+    assert page.evaluate("window.compiled") == 0
     for name in ("sled.wasm", "slick.fwtrial"):
         with page.expect_file_chooser() as chooser:
             page.click("#open")
@@ -162,13 +180,20 @@ def toolbar(page, out):
 
 
 def delayed(page, out):
-    # A module check that ends after a take or a dialog starts changes nothing.
-    for begin in ("#take", "#help"):
+    # A module check changes nothing if a take or a dialog starts before it
+    # ends, even when that take or dialog is over again.
+    for begin, end in (("#take", None), ("#help", None), ("#take", "#discard"), ("#help", "#instructions button")):
         page.goto((ROOT / "target/framewake.html").as_uri())
         expect(page.locator("#tick")).to_have_value("38")
         title = page.title()
         page.evaluate("""() => {
-            const compile = WebAssembly.compile
+            const {compile, instantiate} = WebAssembly
+            window.loaded = 0
+            WebAssembly.instantiate = async (...args) => {
+                const result = await instantiate.apply(WebAssembly, args)
+                ++window.loaded
+                return result
+            }
             WebAssembly.compile = async data => {
                 window.waiting = true
                 await new Promise(done => { window.release = done })
@@ -180,8 +205,14 @@ def delayed(page, out):
         chooser.value.set_files(out / "sled.wasm")
         page.wait_for_function("() => window.waiting")
         page.click(begin)
+        if end:
+            page.locator(end).first.click()
+        before = page.evaluate("window.loaded")
         page.evaluate("window.release()")
-        page.wait_for_timeout(1500)
+        # The check loads the module twice. No timer or I/O follows that, so
+        # a later task runs after the import has finished or stopped.
+        page.wait_for_function("n => window.loaded === n + 2", arg=before)
+        page.evaluate("() => new Promise(done => setTimeout(done, 0))")
         expect(page.locator("#projectDesk")).to_be_hidden()
         expect(page.locator("#deskGames option")).to_have_count(2)
         assert page.title() == title
@@ -234,7 +265,8 @@ def frames(browser, out):
             return [queue.size, document.getElementById("at").textContent]
         }""", rate))
         page.close()
-    assert counts[0][0] == 1 and all(item == counts[0] for item in counts), counts
+    # Half a second is exactly 30 ticks.
+    assert all(item[0] == 1 and item[1].startswith("Live · 30 /") for item in counts), counts
 
 
 def player(page, out, press, capture, small):
