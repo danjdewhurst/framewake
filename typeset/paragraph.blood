@@ -166,27 +166,43 @@ priv fn Fonts.paragraph(f: Fonts, text: str, chars: [u32], offsets: [u64], wraps
         let before = over
         let whole = true
         // A line holds at least one cluster, however wide.
-        let least = cluster(text, offsets, from, from+1)
+        let least = absorb(chars, cluster(text, offsets, from, from+1))
         for tries in 0u32..40 {
             // The rest of the text, if it fits. Otherwise prefer a place
             // between words. After eight of them, cut a word.
             let chance: Option<u64> = if tries == 0 && over == n { .Some(n) } else if whole && tries < 8 { last_chance(wraps, from, before) } else { .None }
             if whole && chance is .None { whole = false; before = std.num.min(over, n-1) }
-            to = chance ?? cluster(text, offsets, from, before)
+            let cut = chance ?? cluster(text, offsets, from, before)
+            to = if whole { cut } else { absorb(chars, cut) }
+            let hyphen = whole && to != n && chars[to-1] == 0xad
             let (marks, cells, lines) = (out.marks.len(), out.cells.len(), out.lines.len())
-            let ink = f.line(chars, offsets, level, forms, items, base, from, to, whole && to != n && chars[to-1] == 0xad, style, mut out)
+            let ink = f.line(chars, offsets, level, forms, items, base, from, to, hyphen, style, mut out)
             // A hyphen takes room. A break can also undo kerning or a ligature
             // that made the letters narrower. End such a line earlier.
-            if limit == 0 || ink <= limit || to <= least { break }
+            if limit == 0 || ink <= limit || (!hyphen && line_end(chars, from, to) <= least) || tries == 39 { break }
             out.marks.truncate(marks)
             out.cells.truncate(cells)
             out.lines.truncate(lines)
             // Halve a cut that stays too long, so that it ends in time.
-            before = if whole || tries < 16 { to-1 } else { from+(to-from)/2 }
+            before = if whole || tries < 16 { cut-1 } else { from+(cut-from)/2 }
         }
         if !whole { out.split += 1 }
         from = to
     }
+}
+
+// Characters that draw nothing stay with the text before a cut.
+priv fn absorb(chars: [u32], from: u64) -> u64 {
+    let to = from
+    while to < chars.len && hidden(chars[to]) { to += 1 }
+    to
+}
+
+// Where a line ends without its trailing spaces.
+priv fn line_end(chars: [u32], from: u64, to: u64) -> u64 {
+    let end = to
+    while end > from && (lookup(LINES, chars[end-1])&127 == 5 || separator(chars[end-1])) { end -= 1 }
+    end
 }
 
 // The last place from `from` up to `before` where a line can end.
@@ -263,8 +279,7 @@ priv struct Piece { from: u64, to: u64, item: Item }
 
 priv fn Fonts.line(f: Fonts, chars: [u32], offsets: [u64], level: [u8], forms: [Form], items: [Item], base: u8,
                    from: u64, to: u64, hyphen: bool, style: Style, mut out: Paragraph) -> i64 {
-    let end = to
-    while end > from && (lookup(LINES, chars[end-1])&127 == 5 || separator(chars[end-1])) { end -= 1 }
+    let end = line_end(chars, from, to)
     let index = out.lines.len().to_u32()
     let pieces: Vec<Piece> = []
     for i in from..end {

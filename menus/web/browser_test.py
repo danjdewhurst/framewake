@@ -23,8 +23,11 @@ const instantiate = WebAssembly.instantiate
 WebAssembly.instantiate = async (...args) => {
     const {instance} = await instantiate(...args), api = {...instance.exports}
     api.lamp_advance = (id, ms) => {
-        passed[api.lamp_playing(id) ? "play" : "menu"] += ms
-        return instance.exports.lamp_advance(id, ms)
+        const play = api.lamp_playing(id)
+        passed[play ? "play" : "menu"] += ms
+        const changed = instance.exports.lamp_advance(id, ms)
+        if (play && !api.lamp_playing(id)) window.opened?.()
+        return changed
     }
     return {instance: {exports: api}}
 }
@@ -231,17 +234,53 @@ def controller(browser):
                   "pad.buttons[9].pressed = pad.buttons[13].pressed = false }")
     game.focused("Continue")
     # The page stalls for a second. A button then closes the menu. That second
-    # belongs to the menu, whichever device closes it.
+    # never reaches the game, whichever device closes the menu.
     stall = ("async act => { const end = performance.now() + 1000; passed.play = passed.menu = 0; while (performance.now() < end); "
              "act === 'pad' ? pad.buttons[1].pressed = true : document.activeElement.dispatchEvent("
              "new KeyboardEvent('keydown', {code: 'Escape', bubbles: true})); "
              "await new Promise(r => setTimeout(r, 100)); pad.buttons[1].pressed = false; return passed }")
     for act in ("pad", "key"):
         passed = page.evaluate(stall, act)
-        assert passed["menu"] >= 1000 and passed["play"] < 500, passed
+        assert passed["play"] < 500, passed
         game.focused("Lamp pond")
         game.press(9)
         game.focused("Continue")
+    # A button goes down in the frame that opens a dialogue, before anyone can
+    # have seen it. It waits for the next press.
+    game.press(1)
+    page.evaluate("opened = () => { pad.buttons[1].pressed = true }; pad.axes[0] = .6")
+    page.keyboard.down("ArrowUp")
+    expect(role("dialog", "Oona, lamp keeper")).to_be_visible()
+    page.keyboard.up("ArrowUp")
+    page.wait_for_timeout(600)
+    expect(role("dialog", "Oona, lamp keeper")).to_be_visible()
+    page.evaluate("opened = null; pad.axes[0] = 0; pad.buttons[1].pressed = false")
+    game.pixels()
+    game.press(1)
+    game.focused("Lamp pond")
+    game.close()
+
+
+def moving(browser):
+    """A press during a scroll reaches the control that the picture shows."""
+    game = Game(browser, 390, 400, locale="en-GB")
+    page, role = game.page, game.role
+    page.keyboard.press("Escape")
+    game.focused("Continue")
+    role("button", "Settings").evaluate("node => node.click()")
+    expect(role("dialog", "Settings")).to_be_visible()
+    page.wait_for_timeout(400)
+    role("button", "Back").evaluate("""node => {
+        node.focus({preventScroll: true})
+        const canvas = document.querySelector("#view"), box = document.querySelector("[aria-label=Language]").getBoundingClientRect()
+        canvas.setPointerCapture = () => {}
+        const end = performance.now() + 100
+        while (performance.now() < end);
+        const at = {clientX: box.right - 30, clientY: box.bottom - 30, pointerId: 1, pointerType: "touch", isPrimary: true, bubbles: true}
+        canvas.dispatchEvent(new PointerEvent("pointerdown", at))
+        canvas.dispatchEvent(new PointerEvent("pointerup", at))
+    }""")
+    expect(role("dialog", "Einstellungen")).to_be_visible()
     game.close()
 
 
@@ -338,6 +377,7 @@ if __name__ == "__main__":
         keyboard(chrome, folder)
         play(chrome, folder)
         controller(chrome)
+        moving(chrome)
         tiny(chrome)
         for w, h in ((390, 844), (320, 568), (568, 320)):
             finger(chrome, folder, w, h)

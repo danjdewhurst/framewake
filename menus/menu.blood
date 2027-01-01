@@ -173,6 +173,7 @@ fn Menu.lift(m: Menu) -> i32 { m.look.px(20)*m.opening*m.opening/(OPENING*OPENIN
 /// Move the presentation on by some milliseconds. Returns whether the picture
 /// changed. Simulation ticks never depend on this.
 pub fn Menu.advance(mut m: Menu, ms: u32) -> bool {
+    if ms == 0 { return false }
     let step = std.num.min(ms, 100).to_i32()
     let before = m.opening
     // Everything waits under a finger, so that a tap ends where it began.

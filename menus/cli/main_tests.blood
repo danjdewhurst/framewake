@@ -308,6 +308,15 @@ test "the widest slider, the longest page and the narrowest list stay in range" 
         for _ in 0u32..3 { deep.close() }
         assert deep.valid() && !m.show(set, move deep, menus.Look {}, 176, 300) && m.report().screen == 5
         // Every control in a list either has room to work or refuses the view.
+        for flow in [false, true] {
+            let s = menus.Screen.new(20, "Group")
+            if flow { s.flow() } else { s.row() }
+            for id in 1u32..4 { s.list(10+id, "List"); s.button(id, "+"); s.close() }
+            s.close()
+            let fresh = menus.Menu.new()
+            for width in [160i32, 240, 300, 960] { assert s.valid() && fresh.show(set, s.clone(), menus.Look {}, width, 1200) }
+            assert fresh.report().items.all { i => i.width >= menus.TARGET } && !fresh.advance(0) && fresh.advance(16)
+        }
         for kind in 0u64..5 {
             let shown = 0u32
             for lists in 1u32..5 {

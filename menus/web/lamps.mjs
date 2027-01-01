@@ -83,7 +83,7 @@ function start(api) {
         sync()
     }
 
-    let state = null, shown = "", writing = false, composing = null
+    let state = null, shown = "", writing = false, composing = null, caret = 0
     const caretOf = node => encoder.encode(node.value.slice(0, node.selectionStart)).length
     const nodes = new Map()
     const tags = {Heading: "h2", Label: "p", List: "div", Slider: "input", Choice: "input", Field: "input"}
@@ -180,11 +180,15 @@ function start(api) {
             }
             // An unfinished composition belongs to the browser.
             if (item.kind === "Field" && node !== composing) {
+                // The browser's own caret can be ahead of the menu's. Leave it
+                // alone unless the menu changed something.
+                const moved = menu.caret !== caret || node.value !== item.value
                 if (node.value !== item.value) node.value = item.value
-                if (document.activeElement === node) place(node, menu.caret)
+                if (moved && document.activeElement === node) place(node, menu.caret)
             }
         })
         for (const [key, node] of nodes) if (!keep.has(key)) { node.remove(); nodes.delete(key) }
+        caret = menu.caret
         if (fresh) set(mirror, "aria-describedby", menu.items.map((item, i) => item.kind === "Label" ? "lampText" + i : "").join(" ").trim())
     }
     function sync() {
@@ -204,12 +208,18 @@ function start(api) {
             if (target.type === "text") place(target, state.menu.caret)
         }
     }
-    let previous = null
-    // Time up to an input belongs to what was open before it.
-    function pass(time) {
+    // `painted` is the screen that the player last saw.
+    let previous = null, owed = 0, painted = ""
+    // Time up to an input belongs to what was open before it. A menu keeps it
+    // until the next frame, so that a press lands where the picture shows it.
+    function pass(time, frame = false) {
         const ms = previous === null ? 0 : Math.max(0, Math.round(time - previous))
         previous = previous === null ? time : previous + ms
-        if (!api.lamp_advance(id, ms)) return
+        owed = state.playing ? ms : owed + ms
+        if (!state.playing && !frame) return
+        const due = owed
+        owed = 0
+        if (!api.lamp_advance(id, due)) return
         dirty = true
         // A lamp can open a dialogue. A moving menu moves its controls.
         // Play alone leaves the page and its focus as they are.
@@ -342,7 +352,9 @@ function start(api) {
             if (code >= 12) api.lamp_hold(id, [2, 3, 0, 1][code - 12], false)
         }
         const fresh = new Set([...now].filter(code => !held.has(code))), before = shown
-        for (const code of fresh) held.set(code, time + 400)
+        // A press before the first picture of a screen was not meant for it.
+        for (const code of fresh) held.set(code, shown === painted ? time + 400 : Infinity)
+        if (shown !== painted) return
         for (const code of now) {
             // One button can open a screen. The others belong to the old one.
             if (shown !== before) return
@@ -360,12 +372,13 @@ function start(api) {
 
     function frame(time) {
         try {
-            pass(time)
+            pass(time, true)
             pollPads(time)
             if (dirty && width) {
                 if (!api.lamp_paint(id, pixels, width * height)) throw Error("Cannot paint")
                 context.putImageData(new ImageData(new Uint8ClampedArray(api.memory.buffer, pixels, width * height * 4), width, height), 0, 0)
                 dirty = false
+                painted = shown
             }
             requestAnimationFrame(frame)
         } catch (error) { failure(); throw error }
