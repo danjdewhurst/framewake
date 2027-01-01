@@ -1,0 +1,6 @@
+Package {
+    name: "savegame"
+    entry: "savegame.main"
+    deps: [Dep { name: "saves" }]
+    caps: [.Env, .Fs, .Stdio]
+}

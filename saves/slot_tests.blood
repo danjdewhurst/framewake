@@ -1,0 +1,65 @@
+namespace saves
+
+priv fn fixture(n: u64, payload: [u8]) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bytes.push_bytes(b"FWPS")
+    bytes.push_u64_le(n)
+    bytes.push_bytes(payload)
+    let crc = std.hash.crc32(bytes.view_of())
+    bytes.push_u32_le(crc)
+    move bytes
+}
+
+test "migrate the original quay and tower without changing their bytes" {
+    let old = fixture(6, [76,65,77,80,1,1,10,1,1,6])
+    let copy = old.clone()
+    let .Some(world) = load(old, []) else { assert false; return }
+    assert world == play(start())
+    let .Some(w) = save(old, [], play(world)) else { assert false; return }
+    assert w.bank == 1 && old == copy && w.bytes[16] == 2
+    assert load(old, w.bytes) == .Some(play(world))
+    assert load([], fixture(7, [76,65,77,80,1,1,20,2,0,4])) == .Some(play(world))
+}
+
+test "preserve incompatible or ambiguous saves even when a fallback can load" {
+    let old = fixture(6, [76,65,77,80,1,1,10,1,1,6])
+    for n in [5u64, 7] {
+        let bad = fixture(n, [76,65,77,80,1,1,10,1,1,5])
+        assert load(bad, []) is .None && load(old, bad) == .Some(play(start()))
+        assert save(old, bad, start()) is .None && save(bad, old, start()) is .None
+    }
+    assert load(old, old) is .None && save(old, old, start()) is .None
+    let last = fixture(LAST, [76,65,77,80,1,1,10,1,1,6])
+    assert save(old, last, start()) is .None
+}
+
+test "game identity, schema, content, scene, checkpoint, inventory and progress have independent checks" {
+    let data: Vec<u8> = [76,65,77,80,2,3,1,1,4,12,1]
+    let world = World { checkpoint: 1, keys: 4, oil: 12, beacon_lit: true }
+    let .Some(w) = save([], [], world) else { assert false; return }
+    assert w.bytes == fixture(1, data) && load(w.bytes, []) == .Some(world)
+    for i in 0u64..data.len() {
+        let bad = data.clone()
+        bad[i] = 255
+        assert load(fixture(1, bad), []) is .None
+    }
+    assert save([], [], World { scene: 2 }) is .None
+    assert save([], [], World { checkpoint: 256 }) is .None
+    assert save([], [], World { oil: 13 }) is .None
+}
+
+test "a torn write or byte corruption keeps the last usable bank" {
+    let .Some(a) = save([], [], start()) else { assert false; return }
+    let .Some(b) = save(a.bytes, [], play(start())) else { assert false; return }
+    for i in 0u64..b.bytes.len() {
+        let torn = b.bytes[..i].to_vec()
+        assert load(a.bytes, torn) == .Some(start())
+        let bad = b.bytes.clone()
+        bad[i] ^= 1
+        assert load(bad, a.bytes) == .Some(start())
+        assert save(bad, [], start()) is .None
+        let .Some(repair) = save(a.bytes, bad, play(start())) else { assert false; return }
+        assert repair.bank == 1 && repair.bytes == b.bytes
+    }
+    assert load(fixture(1, Vec.filled(113, 1u8)), []) is .None
+}

@@ -1,0 +1,75 @@
+namespace saveweb
+
+priv struct Session {
+    live: saves.World
+    a: Vec<u8> = []
+    b: Vec<u8> = []
+    output: Vec<u8> = []
+}
+
+@export("slot_reset")
+pub fn reset() -> u64 {
+    std.hot.box_new(Session { live: saves.start() })
+}
+
+@export("slot_drop_session")
+pub fn drop_session(id: u64) { std.hot.box_drop<Session>(id) }
+
+@export("slot_play")
+pub fn play(id: u64) {
+    std.hot.with_box_mut<Session, ()>(id) { s => s.live = saves.play(s.live) }
+}
+
+@export("slot_status")
+pub fn status(id: u64) -> i32 {
+    std.hot.with_box_mut<Session, i32>(id) { s => s.live.checkpoint }
+}
+
+@export("slot_put")
+pub fn put(id: u64, bank: i32, index: i32, value: i32) {
+    if index < 0 || index >= saves.LIMIT.to_i32() || value < 0 || value > 255 { return }
+    std.hot.with_box_mut<Session, ()>(id) { s =>
+        if bank == 0 && index.to_u64() == s.a.len() { s.a.push(value.to_u8()) }
+        if bank == 1 && index.to_u64() == s.b.len() { s.b.push(value.to_u8()) }
+    }
+}
+
+priv fn finish(mut bytes: Vec<u8>, length: i32) {
+    if length != bytes.len().to_i32() { bytes.clear(); bytes.push(0) }
+}
+
+priv fn transfer(id: u64, a: i32, b: i32, writing: bool) -> i32 {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    finish(mut s.a, a)
+    finish(mut s.b, b)
+    defer s.a.clear()
+    defer s.b.clear()
+    s.output.clear()
+    if writing {
+        let .Some(w) = saves.save(s.a, s.b, s.live) else { return -1 }
+        s.output = move w.bytes
+        return w.bank
+    }
+    let .Some(selected) = saves.open_slot(s.a, s.b) else { return -1 }
+    s.live = selected.world
+    if selected.recovered { 1 } else { 0 }
+}
+
+@export("slot_load")
+pub fn load(id: u64, a: i32, b: i32) -> i32 { transfer(id, a, b, false) }
+
+@export("slot_save")
+pub fn save(id: u64, a: i32, b: i32) -> i32 { transfer(id, a, b, true) }
+
+@export("slot_size")
+pub fn size(id: u64) -> i32 {
+    std.hot.with_box_mut<Session, i32>(id) { s => s.output.len().to_i32() }
+}
+
+@export("slot_byte_at")
+pub fn byte_at(id: u64, index: i32) -> i32 {
+    std.hot.with_box_mut<Session, i32>(id) { s =>
+        if index >= 0 && index.to_u64() < s.output.len() { s.output[index.to_u64()].to_i32() } else { -1 }
+    }
+}

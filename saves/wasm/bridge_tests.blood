@@ -1,0 +1,16 @@
+namespace saveweb
+
+test "a rejected load keeps the played world and clears staged bytes" {
+    let id = reset()
+    defer drop_session(id)
+    assert save(id, 0, 0) == 0
+    let n = size(id)
+    assert n > 0 && n <= 128
+    let data: Vec<u8> = []
+    for i in 0i32..n { data.push(byte_at(id, i).to_u8()) }
+    play(id)
+    put(id, 0, 0, 0)
+    assert load(id, n, 0) == -1 && status(id) == 1
+    for i in 0i32..n { put(id, 0, i, data[i.to_u64()].to_i32()) }
+    assert load(id, n, -1) == 1 && status(id) == 0
+}

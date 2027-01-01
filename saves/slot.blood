@@ -1,0 +1,56 @@
+namespace saves
+
+/// The host writes only this bank. Keep the other bank until the next save.
+pub struct Write { pub bank: i32, pub bytes: Vec<u8> }
+
+@derive(Copy)
+pub struct Selection { pub bank: i32, pub generation: u64, pub recovered: bool }
+
+pub const LIMIT: u64 = 128
+priv const LAST: u64 = 18446744073709551615
+
+// FWPS, monotonically increasing generation, game payload, CRC32.
+priv fn generation(bytes: [u8]) -> u64 {
+    if bytes.len < 17 || bytes.len > LIMIT || bytes[..4] != b"FWPS" { return 0 }
+    let end = bytes.len-4
+    if std.hash.crc32(bytes[..end]) != std.bytes.load_u32_le(bytes, end) { return 0 }
+    std.bytes.load_u64_le(bytes, 4)
+}
+
+/// Validate the game payload, including migrations, before choosing a bank.
+pub fn select(a: [u8], b: [u8], accepts: ([u8]) -> bool) -> Option<Selection> {
+    let x = generation(a)
+    let y = generation(b)
+    if x != 0 && !accepts(a[12..a.len-4]) { x = 0 }
+    if y != 0 && !accepts(b[12..b.len-4]) { y = 0 }
+    if x == y { return .None }
+    if x > y { return .Some(Selection { bank: 0, generation: x, recovered: y == 0 && b.len != 0 }) }
+    .Some(Selection { bank: 1, generation: y, recovered: x == 0 && a.len != 0 })
+}
+
+/// Refuse to overwrite a checksummed save from an unsupported game version.
+/// Empty inputs denote missing banks. Represent unreadable data as an error
+/// in the host, and a present but malformed bank as nonempty invalid bytes.
+pub fn prepare(a: [u8], b: [u8], payload: [u8], accepts: ([u8]) -> bool) -> Option<Write> {
+    if payload.len == 0 || payload.len > LIMIT-16 || !accepts(payload) { return .None }
+    let bank = 0i32
+    let next = 1u64
+    if a.len != 0 || b.len != 0 {
+        let current = select(a, b, accepts)?
+        if current.generation == LAST { return .None }
+        bank = 1-current.bank
+        let other = if bank == 0 { generation(a) } else { generation(b) }
+        if other != 0 {
+            if bank == 0 && !accepts(a[12..a.len-4]) { return .None }
+            if bank == 1 && !accepts(b[12..b.len-4]) { return .None }
+        }
+        next = current.generation+1
+    }
+    let bytes: Vec<u8> = Vec.with_capacity(LIMIT)
+    bytes.push_bytes(b"FWPS")
+    bytes.push_u64_le(next)
+    bytes.push_bytes(payload)
+    let crc = std.hash.crc32(bytes.view_of())
+    bytes.push_u32_le(crc)
+    .Some(Write { bank, bytes: move bytes })
+}

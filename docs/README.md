@@ -13,6 +13,8 @@ Use the same Blood simulation in a browser, an SDL window or a test without a di
 [Start from a blank project](../scaffold/latch/README.md). Find out why a
 parcel went through a closed gate, try a rule change and save a regression test.
 
+[Save player progress](../saves/README.md) in named slots on desktop and offline web. Try a migration and recover a damaged slot.
+
 ## Try Framewake Studio
 
 [Compare the two jumps](play.md#try-framewake-studio) that ship with Studio. Jump grace changes how long the player can still jump after leaving a platform. Adjust it, take control of the trial and discard it to return to the recording.

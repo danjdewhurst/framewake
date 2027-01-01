@@ -1,5 +1,7 @@
 # Recordings
 
+For a player resuming a game, use [player saves](../saves/README.md). They keep progress independently of the recording formats below.
+
 A Crossing document stores a starting scene, one movement rule set and the raw buttons for every tick. A Framewake timeline stores an initial world and resolved velocity changes. Keep the document if you want to change a rule and try the same jump.
 
 ## Tile movement recording version 1
