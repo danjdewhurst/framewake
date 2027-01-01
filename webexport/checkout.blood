@@ -82,7 +82,7 @@ priv fn studio(work: str, paths: [str])
             "engine", "effects", "runtime", "project", "tracks", "movement", "inspector", "scene", "inputs", "clip",
             "frames", "project_engine", "project_inspector", "project_view",
             "causes/engine", "causes/panel", "level_store", "level_input",
-            "level_templates", "level_takes", "level_view", "profiles/panel", "editor"
+            "level_templates", "level_takes", "level_checks", "level_view", "profiles/panel", "editor"
         ])?
         let page = fill(fill(editor, "ENGINE", wasm)?, "TEMPLATE", std.enc.base64_str(template, .Standard))?
         publish(prepare(work, "framewake", fill(page, "SCRIPT", code)?, [])?)?

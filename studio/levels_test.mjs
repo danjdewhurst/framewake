@@ -187,6 +187,33 @@ else {
     for (const instance of [editor,other,second,fork,flat]) assert(instance.close() && !instance.close())
     // Even fully occupied projects with long multibyte names can be
     // downloaded, parsed and re-emitted inside the same transfer limit.
+    // Compare a kept playtest with a later draft and keep both revisions.
+    const pier = levels.create("Pier")
+    const put = (kind, x, y) => pier.edit({Add: {kind, x, y, parent: 0}}).selected
+    put("Player", 16, 40)
+    const deck = put("Wall", 96, 64)
+    put("Gate", 200, 32)
+    pier.send("Play")
+    while (pier.advance(16666667, 2).status.mode !== "Won");
+    const win = pier.recording()
+    assert.throws(() => pier.review([{name: "pier", data: win}]), /Stop the playtest/)
+    pier.send("Stop")
+    const clean = pier.review([{name: "pier", data: win}])
+    assert.equal(clean.report.checks[0].verdict, "Unaffected")
+    assert(clean.close() && !clean.close())
+    assert.throws(() => pier.review([{name: "bad", data: win.slice(0, -4)}]), /Cannot check/)
+    pier.edit({Transform: {id: deck, rect: {...pier.state.nodes.find(n => n.id === deck).rect, y: 48}}})
+    const trial = pier.review([{name: "pier", data: win}], true)
+    const [hit] = trial.report.checks
+    assert.deepEqual([hit.verdict, hit.contact.before.x, hit.contact.after.x], ["Failed", [], [deck]])
+    assert.equal(trial.accepted("pier"), null)
+    assert.equal(trial.trial("another"), null)
+    const blocked = levels.replay(trial.trial("pier")), kept = levels.replay(win)
+    const view = new Uint8ClampedArray(pixels.length), end = kept.seek(0, view).end
+    assert.notEqual(blocked.seek(end, view).status.mode, "Won")
+    assert.equal(kept.seek(end, view).status.mode, "Won")
+    assert(blocked.close() && kept.close() && trial.close() && pier.close())
+
     const name = "木".repeat(40)
     const entities = i => Array.from({length:128}, (_, j) => ({
         id:17+i*128+j, parent:0, name, kind:"Tree", rect:{x:0, y:0, width:24, height:32}

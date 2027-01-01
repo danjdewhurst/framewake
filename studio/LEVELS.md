@@ -69,6 +69,38 @@ Use Studio’s **Open** button or **Open playtest** in Scene builder. Both check
 
 ![After — previous win above the current locked door](../docs/studio-doors-replay-after.png)
 
+## Check edits before you save them
+
+1. Win a scene or pause it, then choose **Keep with project**. **Save here** stores the playtest with the project in this browser. A project can keep 32.
+2. Stop and edit any scene or template. Open **Playtest checks** and choose **Check edits**. Studio replays each recording of an edited scene on the new version.
+3. Read the first changed contact. **Before** and **After** open the two runs at that boundary.
+4. Choose **Accept & save**, or **Revert to saved** to drop every edit at once. Undo brings the edits back.
+
+![After — a lowered wall stops a run that used to win](../docs/studio-levels-checks-after.png)
+
+| Result | Meaning |
+| --- | --- |
+| Not affected | The recording already used this version of the scene. Studio checks the file but has no edit to compare. |
+| Pass | Every boundary and contact match. |
+| Pass · changed | The path or a contact differs, but the result holds. A winning run still wins without extra resets. A run saved without a win still ends the same way. |
+| Fails | A winning run loses its win or resets more often. A run saved without a win ends differently. The player cannot start. |
+| Unknown | The scene, the player or the recording is missing. |
+
+A recording holds its whole scene, so that scene is its full list of dependencies. Studio finds linked copies through the saved and edited projects. It names edited scenes that no playtest covers, and edited colliders that no playtest touches. A pass says nothing about those. **Replay every playtest** ignores this selection and runs them all.
+
+Accept saves the project and its playtests in one transaction. A passing playtest moves to the new scene and keeps one **Earlier** recording with the original content. A failing playtest stays as it was. Studio asks first if a playtest fails or an edited scene has none. If another tab saved first, nothing changes. Project downloads leave playtests out. Use **Download** beside each one.
+
+The same check runs without a browser. Exit status 0 means a pass, 1 a failure and 2 a missing answer or an error. `accept` writes a new directory with the edited project, its playtests, the report and the previous revision under `before`. It writes nothing unless the check exits with 0. Add `--anyway` to keep a failure or an uncovered scene. The directory appears once it is complete. Choose a name that does not exist. A file, link or directory with files in it is never replaced. Your sources stay unchanged.
+
+```sh
+wake level example saved.fwproject.json
+wake level record saved.fwproject.json walk.json playtests/ruins.fwrn
+wake level check saved.fwproject.json edited.fwproject.json playtests
+wake level accept saved.fwproject.json edited.fwproject.json playtests revision-2
+```
+
+`walk.json` holds `{"version":1,"scene":SCENE_ID,"inputs":[2,2,2]}` with one mask for each tick. Studio's playtest files work too.
+
 ## Keep only the fields you choose
 
 **Play** makes a separate copy. The inspector follows the player. The playtest panel shows the tick, crystals, resets and gate. Choose **Pause** or select an object to inspect it. A pause on focus loss clears held controls. Click **Step** to run one tick without movement, or focus the scene and use an arrow to move for one tick.
@@ -110,7 +142,7 @@ The [levels package](levels/package.blood) has no platform capabilities. Start w
 
 The [tree operations](levels/tree.blood) use stable IDs and contiguous branches. Duplication and scene import share one ID remapping pass. These are independent copies. The [file schema](levels/files.blood) stores all template definitions in the same project. There are no external scene dependencies. The [template tests](levels/templates_tests.blood) show how to publish a branch, instantiate it twice, transfer fields and refuse a cycle. Use `inheritance()` for the selected object's source, local values and impacts. A failed edit preserves the whole project.
 
-`save_take()` returns the recording while `can_save_take()` is true. [Take.open](levels/takes.blood) replays and checks every boundary. Use `seek`, `status` and `paint` on that separate handle. The recorded game is 6, build 1, schema 3. The scene snapshot supplies the content revision. Each recording has one root, independent of the editor instance.
+`save_take()` returns the recording while `can_save_take()` is true. [Take.open](levels/takes.blood) replays and checks every boundary. Use `seek`, `status` and `paint` on that separate handle. [Review](levels/impact.blood) compares such recordings with the saved and edited projects. The recorded game is 6, build 1, schema 3. The scene snapshot supplies the content revision. Each recording has one root, independent of the editor instance.
 
 Read `project()` for the authored data. Use `scene()`, `status()` and `report()` for the current view. Use `advance(nanos, held, pressed)` during play. Masks use 1 for left, 2 for right, 4 for up and 8 for down. The 60 Hz clock serves up to eight ticks per call and retains debt. `frame()` returns the current stamp, play status and bounds of the player's ancestor groups. When the pickup count changes, read `pickups()` for all collected crystal IDs. `paint` fills a 384 × 216 RGBA8 buffer without advancing time.
 
@@ -129,6 +161,7 @@ blood build projects --release --frozen --emit cdylib -o target/projects.so
 python3 -IB studio/levels_compare.py target/projects.so
 python3 studio/levels_test.py
 python3 studio/templates_test.py
+python3 studio/checks_test.py
 ```
 
 The comparison reads the packaged Wasm and a native library. It checks the example project, the full reports, all recording bytes and every live and replay RGBA pixel from boundary 0 through 193 of **Moonlit ruins**. It also checks the live view against each full report. The browser test follows a moving group, collects a crystal, drags the player underneath it and checks that snapping an unchanged position preserves redo. It also creates a level from scratch, wins, reopens a save, races two tabs, aborts an issued write, tries a damaged import, migrates a flat project and tests restricted storage.
