@@ -30,3 +30,27 @@ test "pause keeps earned ticks and a new timeline starts with an empty clock" {
     }
     assert close(id)
 }
+
+test "a level transition settles one owed tick and a cancelled one settles none" {
+    let id = open_session(CROSSING, 1, [])
+    assert id != 0
+    for (path, owed) in [(0u64, 5i32), (1, 5), (2, 6), (3, 5)] {
+        // Leave through the open door, or restart after falling in the gap.
+        assert seek(id, if path == 3 { 0 } else { departure(CROSSING).to_u32() }) && branch(id, path+2)
+        if path == 3 { for _ in 0u64..39 { assert action(id, 2) } }
+        assert clock(id, 100_000_001) == 6
+        match path {
+            0 => { assert action(id, 16) }
+            3 => { assert action(id, 17) }
+            _ => {
+                let art = [0u32; 5]
+                let ticket = load(id, departure(CROSSING).to_u32(), false, mut art)
+                assert ticket != 0 && complete(id, ticket, art[0], art[1], art[2])
+                assert complete(id, ticket, art[0], art[3], art[4])
+                assert clock(id, 0) == 6 && finish(id, ticket, path == 1)
+            }
+        }
+        assert clock(id, 0) == owed && action(id, 20)
+    }
+    assert close(id)
+}

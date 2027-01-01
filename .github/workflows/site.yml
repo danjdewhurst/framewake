@@ -17,9 +17,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     # A new push replaces a pull request's older build. Production builds
-    # finish, so a later event cannot interrupt a deployment.
+    # finish, so a later event cannot interrupt a deployment. A manual run
+    # on another branch publishes nothing, so it must not displace one.
     concurrency:
-      group: framewake-site-${{ github.event.pull_request.number || 'production' }}
+      group: framewake-site-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.run_id) || 'production' }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     defaults:
       run:
