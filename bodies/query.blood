@@ -27,7 +27,7 @@ pub fn World.at(w: World, p: Point, mask: u32 = 0xffffffff) -> Vec<Body> {
 // by no more than `slack`.
 priv fn Slot.holds(s: Slot, d: Point, slack: i64) -> bool {
     if d.x.abs() > s.outline.reach+slack || d.y.abs() > s.outline.reach+slack { return false }
-    if s.outline.round != 0 { return length(d) <= s.outline.round+slack }
+    if s.outline.round != 0 { let most = s.outline.round+slack; return d.x*d.x+d.y*d.y <= most*most }
     let local = unrotate(s.facing, d)
     for i in 0u64..s.outline.count {
         if dot(s.outline.normals[i], local.minus(s.outline.corners[i])) > slack { return false }
@@ -94,40 +94,82 @@ priv fn World.struck(w: World, i: u64, from: Point, way: Point, mask: u32) -> Op
 @inline
 priv fn part_of(way: Point, part: i64) -> Point { Point { x: scale(way.x, part, 30), y: scale(way.y, part, 30) } }
 
-// Every shape answers through `holds`. Find a part well inside the shape, then
-// search back for the way in. A ray that only grazes the shape meets it there.
+// The part of the ray where it enters the shape.
 priv fn Slot.cast(s: Slot, d: Point, way: Point) -> Option<i64> {
-    if s.holds(d, 0) { return .Some(0i64) }
-    let high = s.middle(d, way)?
-    if !s.holds(d.plus(part_of(way, high)), EDGE) { return .None }
-    if !s.holds(d.plus(part_of(way, high)), 0) { return .Some(high) }
+    if s.holds(d, 0) { .Some(0i64) } else if s.outline.round != 0 { ring(d, way, s.outline.round) } else { s.sides(d, way) }
+}
+
+// Clip the ray to each side of a polygon. Each side counts as a little
+// further out than it is, so that rounding loses no ray that only touches a
+// corner or runs along a side. The way in comes from the true sides.
+priv fn Slot.sides(s: Slot, d: Point, way: Point) -> Option<i64> {
+    let start = unrotate(s.facing, d)
+    let along = unrotate(s.facing, way)
+    let (enter, soon, late) = (0i64, 0i64, ONE)
+    for i in 0u64..s.outline.count {
+        let n = s.outline.normals[i]
+        let above = dot(n, start.minus(s.outline.corners[i]))
+        let fall = dot(n, along)
+        if fall == 0 { if above > EDGE/2 { return .None }; continue }
+        let part = ratio(EDGE/2-above, fall)
+        if fall < 0 { enter = std.num.max(enter, ratio(-above, fall)); soon = std.num.max(soon, part) } else { late = std.num.min(late, part) }
+    }
+    if soon > late { return .None }
+    // A shallow side can put its way in too late for a corner.
+    enter = std.num.min(enter, ONE)
+    .Some(if s.holds(d.plus(part_of(way, enter)), EDGE) { enter } else { soon+(late-soon)/2 })
+}
+
+// The way into a circle, exact to one part. Every step before the closest
+// point comes nearer, so halve the way to it.
+priv fn ring(d: Point, way: Point, round: i64) -> Option<i64> {
+    let ahead = -(d.x*way.x+d.y*way.y)
+    if ahead < 0 { return .None }
+    let high = share_of(ahead, way.x*way.x+way.y*way.y)
+    // Rounding the closest part itself moves a tangent out by less than 2^10.
+    if !near(d, way, high, (round << 30)+1024) { return .None }
+    let most = round << 30
+    if !near(d, way, high, most) { return .Some(high) }
     let low = 0i64
     while high-low > 1 {
         let part = (low+high)/2
-        if s.holds(d.plus(part_of(way, part)), 0) { high = part } else { low = part }
+        if near(d, way, part, most) { high = part } else { low = part }
     }
     .Some(high)
 }
 
-// The middle of the ray's way through a shape.
-priv fn Slot.middle(s: Slot, d: Point, way: Point) -> Option<i64> {
-    // The closest that the ray comes to a circle's centre.
-    if s.outline.round != 0 { return .Some(std.num.clamp(ratio(-dot(direction(way), d), length(way)), 0, ONE)) }
-    let start = unrotate(s.facing, d)
-    let along = unrotate(s.facing, way)
-    let enter = 0i64
-    let leave = ONE
-    for i in 0u64..s.outline.count {
-        let n = s.outline.normals[i]
-        // Half of the edge's thickness is for errors here. The other half is
-        // for errors in the point that comes of it.
-        let above = dot(n, start.minus(s.outline.corners[i]))-EDGE/2
-        let fall = dot(n, along)
-        if fall == 0 { if above > 0 { return .None }; continue }
-        let part = ratio(-above, fall)
-        if fall < 0 { enter = std.num.max(enter, part) } else { leave = std.num.min(leave, part) }
+// a/b to the nearest part, up to one. Long division keeps every digit of
+// numbers that leave no room for 30 more.
+priv fn share_of(a: i64, b: i64) -> i64 {
+    if a >= b { return ONE }
+    let (left, out) = (a, 0i64)
+    for _ in 0u32..30 {
+        left *= 2
+        out *= 2
+        if left >= b { left -= b; out += 1 }
     }
-    if enter > leave { .None } else { .Some(enter+(leave-enter)/2) }
+    if left*2 >= b { out+1 } else { out }
+}
+
+// Whether a point of the ray is no further than `most` from the centre. That
+// has 30 more places than a position.
+priv fn near(d: Point, way: Point, part: i64, most: i64) -> bool {
+    let (x, y) = ((d.x << 30)+way.x*part, (d.y << 30)+way.y*part)
+    if x.abs() > most || y.abs() > most { return false }
+    let (a, b) = (square(x), square(y))
+    let low = a.1.wrapping_add(b.1)
+    let high = a.0+b.0+(if low < a.1 { 1 } else { 0 })
+    let r = square(most)
+    high < r.0 || (high == r.0 && low <= r.1)
+}
+
+// The high and low halves of a square.
+priv fn square(x: i64) -> (u64, u64) {
+    let n = x.abs().to_u64()
+    let (h, l) = (n >> 32, n & 0xffffffff)
+    let (mid, low) = (h*l, l*l)
+    let sum = low.wrapping_add(mid << 33)
+    (h*h+(mid >> 31)+(if sum < low { 1 } else { 0 }), sum)
 }
 
 // The direction out of the edge that the ray came in through. That edge faces

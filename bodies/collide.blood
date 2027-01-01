@@ -127,6 +127,65 @@ priv fn balls(ra: i64, rb: i64, d: Point, mut out: Meeting) {
     out.count = 1
 }
 
+// Whether two parted shapes can touch while `b` moves past `a` in a straight
+// line. `room` covers what turning adds.
+fn sweep(a: Outline, ta: Turned, b: Outline, tb: Turned, d: Point, way: Point, room: i64) -> bool {
+    if a.round != 0 && b.round != 0 { return length(closest(d, way)) <= a.round+b.round }
+    if b.round != 0 { return passes(a, ta, b.round+room, d, way) }
+    if a.round != 0 { return passes(b, tb, a.round+room, d.negative(), way.negative()) }
+    // Outlines without dents touch when no side of either keeps them apart.
+    let when = (0i64, ONE)
+    for i in 0u64..a.count { when = until(when, dot(ta.normals[i], d.minus(ta.corners[i]))+lowest(b, tb, ta.normals[i])-room, dot(ta.normals[i], way)) }
+    for i in 0u64..b.count { when = until(when, lowest(a, ta, tb.normals[i])-dot(tb.normals[i], d.plus(tb.corners[i]))-room, -dot(tb.normals[i], way)) }
+    when.0 <= when.1
+}
+
+priv fn lowest(o: Outline, t: Turned, n: Point) -> i64 {
+    let least = std.i64.MAX
+    for k in 0u64..o.count { least = std.num.min(least, dot(n, t.corners[k])) }
+    least
+}
+
+// Shorten a time to where a gap that changes by `rate` is closed.
+priv fn until(when: (i64, i64), gap: i64, rate: i64) -> (i64, i64) {
+    if rate == 0 { return if gap > 0 { (ONE, 0i64) } else { when } }
+    let at = limit((-gap << 30)/rate, 2*ONE)
+    if rate < 0 { (std.num.max(when.0, at), when.1) } else { (when.0, std.num.min(when.1, at)) }
+}
+
+// The point closest to zero on the way from `d` to `d+way`.
+priv fn closest(d: Point, way: Point) -> Point {
+    let (x, y) = (way.x >> 4, way.y >> 4)
+    let whole = x*x+y*y
+    if whole == 0 { return d }
+    let part = std.num.clamp(-((d.x >> 4)*x+(d.y >> 4)*y), 0, whole)
+    let share = (part << 20)/whole
+    Point { x: d.x+((way.x*share) >> 20), y: d.y+((way.y*share) >> 20) }
+}
+
+// Whether a circle on its way from `d` to `d+way` can touch a polygon.
+priv fn passes(o: Outline, t: Turned, r: i64, d: Point, way: Point) -> bool {
+    let (near, inner) = ((0i64, ONE), (0i64, ONE))
+    for i in 0u64..o.count {
+        let (gap, rate) = (dot(t.normals[i], d.minus(t.corners[i])), dot(t.normals[i], way))
+        near = until(near, gap-r, rate)
+        inner = until(inner, gap, rate)
+    }
+    if near.0 > near.1 { return false }
+    if inner.0 <= inner.1 { return true }
+    // Beside a side at either end, or past a corner on the way.
+    for i in 0u64..o.count {
+        let (v1, v2) = (t.corners[i], t.corners[(i+1)%o.count])
+        if length(closest(d.minus(v1), way)) <= r { return true }
+        let along = t.normals[i].across()
+        for p in [d, d.plus(way)] {
+            let gap = dot(t.normals[i], p.minus(v1))
+            if gap >= 0 && gap <= r && dot(along, p.minus(v1)) >= 0 && dot(along, v2.minus(p)) >= 0 { return true }
+        }
+    }
+    false
+}
+
 fn meet(a: Outline, ta: Turned, b: Outline, tb: Turned, d: Point) -> Meeting {
     let out = Meeting {}
     let most = a.reach+b.reach+NEAR

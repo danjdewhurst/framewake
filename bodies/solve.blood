@@ -114,7 +114,7 @@ priv fn World.advance(mut w: World) -> bool {
             if w.state.slots[i].live && w.state.slots[i].motion == .Free { w.state.slots[i].fall(w.state.gravity, steps) }
         }
         if (step == 0 || w.escaped()) && !w.neighbours() { return false }
-        w.contact()
+        w.contact(steps)
         w.scratch.braces.clear()
         for b in w.state.bonds { w.scratch.braces.push(brace(b, w.state.slots[b.a.to_u64()], w.state.slots[b.b.to_u64()])) }
         w.warm()
@@ -293,12 +293,36 @@ priv fn lever(s: Slot, n: Point, p: Point, q: Point) -> i64 {
 priv fn shared(s: Slot, t: Slot, n: Point, one: Part, two: Part) -> Inverse {
     let xx = give(s, one.ra, n)+give(t, one.rb, n)
     let yy = give(s, two.ra, n)+give(t, two.rb, n)
-    // Two points too close together to tell apart are solved one by one.
-    invert(xx, lever(s, n, one.ra, two.ra)+lever(t, n, one.rb, two.rb), yy, 12)
+    let xy = lever(s, n, one.ra, two.ra)+lever(t, n, one.rb, two.rb)
+    let k = invert(xx, xy, yy, 12)
+    if k.xx != 0 { return k }
+    // Two points too close together to tell apart. Push halfway between them,
+    // with half at each.
+    let half = effective((xx+yy+2*xy)/4)/4
+    Inverse { xx: half, xy: half, yy: half, shift: 2 }
 }
 
+// Whether the two points still need their turn one by one.
+priv fn Inverse.halved(k: Inverse) -> bool { k.xx == k.xy }
+
+// A contact ahead of a pair keeps them from passing through each other. Drop
+// one that would push now although the pair goes by without touching.
+priv fn World.misses(w: World, a: u64, b: u64, d: Point, m: Meeting, steps: i64) -> bool {
+    if m.one.gap <= 0 || (m.count > 1 && m.two.gap <= 0) { return false }
+    let s = w.state.slots[a]
+    let t = w.state.slots[b]
+    let closing = dot(m.normal, speed(t, m.one.at.minus(d)).minus(speed(s, m.one.at)))+m.one.gap*steps
+    if m.count > 1 { closing = std.num.min(closing, dot(m.normal, speed(t, m.two.at.minus(d)).minus(speed(s, m.two.at)))+m.two.gap*steps) }
+    if closing >= 0 { return false }
+    let way = t.pace(steps).minus(s.pace(steps))
+    !sweep(s.outline, w.scratch.turned[a], t.outline, w.scratch.turned[b], d, Point { x: way.x/steps, y: way.y/steps }, std.num.min((s.reeling()+t.reeling())/steps, NEAR))
+}
+
+// How far a turn moves the furthest corner in a tick. A circle stays the same.
+priv fn Slot.reeling(s: Slot) -> i64 { if s.outline.round != 0 { 0 } else { (s.spin.abs()*(s.outline.reach >> 4)) >> 26 } }
+
 // Find where each pair touches now.
-priv fn World.contact(mut w: World) {
+priv fn World.contact(mut w: World, steps: i64) {
     w.scratch.contacts.clear()
     for i in 0u64..w.state.pairs.len() {
         if w.scratch.over[i] { continue }
@@ -308,6 +332,7 @@ priv fn World.contact(mut w: World) {
         let t = w.state.slots[b]
         let d = t.at.minus(s.at)
         let m = meet(s.outline, w.scratch.turned[a], t.outline, w.scratch.turned[b], d)
+        if m.count != 0 && w.misses(a, b, d, m, steps) { m.count = 0 }
         if m.count != 0 {
             let one = part(s, t, m.one, d, m.normal, p)
             let two = if m.count > 1 { part(s, t, m.two, d, m.normal, p) } else { Part {} }
@@ -450,10 +475,10 @@ priv fn demand(closing: i64, gap: i64, steps: i64, bias: Option<Spring>, rest: i
 }
 
 // Push both points at once, so that neither side of a flat landing comes
-// first. Let go of both at once in the same way. Returns false, and changes
-// nothing, if only one point pushes.
+// first. Let go of both at once in the same way. Returns false if the points
+// still need a turn one by one. That is so when only one of them pushes, which
+// changes nothing here, and when they lie too close together.
 priv fn World.both(mut w: World, a: u64, b: u64, n: Point, mut one: Part, mut two: Part, k: Inverse, steps: i64, bias: Option<Spring>) -> bool {
-    if k.xx == 0 { return false }
     let (x, mx, kx) = demand(w.closing(a, b, n, one), one.gap, steps, bias, REST)
     let (y, my, ky) = demand(w.closing(a, b, n, two), two.gap, steps, bias, REST)
     let p = k.solve(Point { x, y })
@@ -475,7 +500,7 @@ priv fn World.both(mut w: World, a: u64, b: u64, n: Point, mut one: Part, mut tw
     w.exchange_both(a, b, one, two, along(n, first-one.push), along(n, second-two.push))
     one.push = first
     two.push = second
-    true
+    !k.halved()
 }
 
 priv fn World.going(w: World, i: u64) -> (Point, i64) { (w.state.slots[i].velocity, w.state.slots[i].spin) }
@@ -497,11 +522,13 @@ priv fn World.rebound(mut w: World) {
         let y = w.closing(a, b, n, two)+((two.closing*bounce) >> 16)
         let p = pair.solve(Point { x, y })
         let (left, right) = (one.push+p.x, two.push+p.y)
-        if first && second && pair.xx != 0 && left >= 0 && right >= 0 && left <= MOST_PUSH && right <= MOST_PUSH {
+        let together = first && second && left >= 0 && right >= 0 && left <= MOST_PUSH && right <= MOST_PUSH
+        if together {
             w.exchange_both(a, b, one, two, along(n, p.x), along(n, p.y))
             one.push = left
             two.push = right
-        } else {
+        }
+        if !together || pair.halved() {
             if first { w.kick(a, b, n, bounce, mut one) }
             if second { w.kick(a, b, n, bounce, mut two) }
         }
@@ -522,15 +549,19 @@ priv fn World.kick(mut w: World, a: u64, b: u64, n: Point, bounce: i64, mut p: P
 @inline
 priv fn share(v: i64, step: i64, steps: i64) -> i64 { v*(step+1)/steps-v*step/steps }
 
+// The movement of a whole tick. A push can outrun the steps of this tick. The
+// speed stays, and the next tick takes more steps.
+priv fn Slot.pace(s: Slot, steps: i64) -> Point {
+    let v = s.velocity
+    let fast = std.num.max(v.x.abs(), v.y.abs())
+    if fast > steps*UNIT { Point { x: v.x*steps/(fast >> 20), y: v.y*steps/(fast >> 20) } } else { v }
+}
+
 // Move every body by one step.
 priv fn World.shift(mut w: World, step: i64, steps: i64) -> bool {
     for i in 0u64..w.state.slots.len() {
         if !w.state.slots[i].live || w.state.slots[i].motion == .Fixed { continue }
-        let v = w.state.slots[i].velocity
-        let fast = std.num.max(v.x.abs(), v.y.abs())
-        // A push can outrun the steps of this tick. The speed stays, and the
-        // next tick takes more steps.
-        if fast > steps*UNIT { v = Point { x: v.x*steps/(fast >> 20), y: v.y*steps/(fast >> 20) } }
+        let v = w.state.slots[i].pace(steps)
         let at = w.state.slots[i].at.plus(Point { x: share(v.x, step, steps), y: share(v.y, step, steps) })
         if !inside(at) { return false }
         w.state.slots[i].at = at

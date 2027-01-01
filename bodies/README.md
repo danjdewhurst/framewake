@@ -132,17 +132,24 @@ splinters off at first for people who prefer reduced motion.
 | Bodies and joints | 1,024 each |
 | Pairs near each other | 8,192 |
 | Distance from the origin | 16,384 units on each axis |
-| Box and circle | 1 to 1,024 units wide and high, or a radius of 1 to 512 units |
+| Box and circle | 2 to 1,024 units wide and high, or a radius of 1 to 512 units |
+| Rectangle for `over` | 1 to 1,024 units wide and high |
 | Polygon | Three to eight corners with coordinates from -1,024 to 1,024 |
 | Speed | 64 units per tick on each axis |
 | Spin | One radian per tick, or less where the furthest edge would pass 64 units per tick |
-| Free body | Mass from 0.25 to 131,072 and at most 192 units from its centre to its edge |
+| Free body | Mass from 0.25 to 131,072, at least one unit from its centre to each side and at most 192 units to its furthest edge |
 | Ray | 1,024 units on each axis |
 
 A tick has 4 to 64 steps. The fastest body sets the number, so that
 bodies move about a unit or less in each step. At the very highest speeds a
 body that also spins can move a corner by up to 2.5 units. Fast projectiles therefore do not
 pass through thin walls, but one fast body makes the whole tick cost more.
+
+A contact acts in the step that reaches it, up to about a unit before the
+shapes meet, and uses the direction between them at that moment. A fast and
+small body can therefore leave at a slightly different angle than an exact
+hit would give. A body that passes by is not pushed. If it also spins, the
+turn of its corners counts as part of its path.
 
 Contacts are slightly soft. A resting body sinks in by about an eighth of a
 unit. A hard hit with no bounce still parts at about 5% of its speed. A hinge

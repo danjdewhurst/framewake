@@ -585,7 +585,7 @@ test "a ray through a shared corner meets the lower slot from any side" {
 }
 
 test "a flat landing bounces straight back up" {
-    for bounce in [250i32, 500, 800, 1000] { for speed in [2i32, 4, 7, 15, 23, 40, 64] { for (width, height) in [(16i32, 16i32), (40, 10), (8, 60)] {
+    for bounce in [250i32, 500, 800, 1000] { for speed in [2i32, 4, 7, 15, 23, 40, 64] { for (width, height) in [(16i32, 16i32), (40, 10), (8, 60), (2, 380), (3, 300)] {
         let w = empty(64, 512, v(0, 0))?
         let _ = add(mut w, Spec { shape: .Box { width: 800, height: 40 }, at: v(0, 220), motion: .Fixed, material: Material { friction: 0 } })
         let body = add(mut w, Spec { shape: .Box { width, height }, at: v(0, 199-height/2), material: Material { friction: 0, bounce } })
@@ -596,4 +596,160 @@ test "a flat landing bounces straight back up" {
         assert (up-wanted).abs() <= 2+wanted/100
         assert (w.spin(body) ?? ONE).abs() < ONE/10000
     } } }
+}
+
+// A box or a circle that the exact rules below can judge, in whole units.
+@derive(Copy)
+priv struct Plain { x: i64, y: i64, wide: i64, high: i64, round: i64 }
+
+priv fn plain(r: u64, round: bool) -> Plain {
+    if round { Plain { x: 0, y: 0, wide: 0, high: 0, round: 5*(1+(r%6).to_i64()) } }
+    else { Plain { x: 0, y: 0, wide: 1+(r%9).to_i64(), high: 1+((r >> 8)%9).to_i64(), round: 0 } }
+}
+
+priv fn Plain.spec(p: Plain, motion: Motion, bounce: i32 = 0) -> Spec {
+    let at = v(p.x.to_i32(), p.y.to_i32())
+    let material = Material { friction: 0, bounce }
+    if p.round != 0 { Spec { shape: .Circle { radius: p.round.to_i32() }, at, motion, material } }
+    else { Spec { shape: .Box { width: (2*p.wide).to_i32(), height: (2*p.high).to_i32() }, at, motion, material } }
+}
+
+// Move a shape so that the origin lies on its edge.
+priv fn Plain.touching(p: Plain, r: u64) -> Plain {
+    let (x, y) = if p.round != 0 {
+        let k = p.round/5
+        [(5*k, 0i64), (3*k, 4*k), (4*k, 3*k), (0, 5*k)][r%4]
+    } else { [(p.wide, p.high), (p.wide, 0i64), (0, p.high), (p.wide, p.high)][r%4] }
+    Plain { x: if r >> 4 & 1 == 0 { x } else { -x }, y: if r >> 5 & 1 == 0 { y } else { -y }, ..p }
+}
+
+// Whether a ray with this direction is outside until it reaches the origin.
+priv fn Plain.first(p: Plain, wx: i64, wy: i64) -> bool {
+    if p.round != 0 { return wx*p.x+wy*p.y >= 0 }
+    (p.x == p.wide && wx > 0) || (p.x == -p.wide && wx < 0) || (p.y == p.high && wy > 0) || (p.y == -p.high && wy < 0)
+}
+
+test "shapes that share a ray's first point go to the lowest slot" {
+    let r = framewake.Random.new(403)
+    let tried = 0u32
+    while tried < 4000 {
+        let (wx, wy) = ((r.next()%601).to_i64()-300, (r.next()%601).to_i64()-300)
+        if wx == 0 && wy == 0 { continue }
+        let w = empty(64, 512, v(0, 0))?
+        let count = 0u64
+        for _ in 0u32..4 {
+            let p = plain(r.next(), r.next()%2 == 0).touching(r.next())
+            if p.first(wx, wy) { count += 1; let _ = add(mut w, p.spec(.Fixed)) }
+        }
+        if count < 2 { continue }
+        tried += 1
+        let (before, after) = ((1+r.next()%2).to_i64(), (r.next()%2).to_i64())
+        let .Some(h) = w.ray(Point { x: -wx*UNIT*before, y: -wy*UNIT*before }, Point { x: wx*UNIT*after, y: wy*UNIT*after }) else { assert false; return }
+        assert h.body.slot == 0 && h.at.x.abs() <= 2 && h.at.y.abs() <= 2
+    }
+    assert tried == 4000
+}
+
+// The least distance between two shapes while one moves past the other.
+priv fn clearance(a: Plain, b: Plain, x: i64, y: i64, vx: i64, vy: i64) -> i64 {
+    let least = std.i64.MAX
+    let (wide, high, round) = (a.wide+b.wide, a.high+b.high, a.round+b.round)
+    for k in 0i64..=2048 {
+        let dx = std.num.max((x+vx*k/2048).abs()-wide*UNIT, 0)
+        let dy = std.num.max((y+vy*k/2048).abs()-high*UNIT, 0)
+        least = std.num.min(least, root(dx*dx+dy*dy)-round*UNIT)
+    }
+    least
+}
+
+@timeout(ms: 120000)
+test "a fast body bounces off what it meets and nothing else" {
+    let r = framewake.Random.new(64)
+    let (hits, misses) = (0u32, 0u32)
+    while hits < 1500 || misses < 1500 {
+        let (a, b) = (plain(r.next(), r.next()%2 == 0), plain(r.next(), r.next()%2 == 0))
+        b.x = (r.next()%81).to_i64()-40
+        b.y = (r.next()%81).to_i64()-40
+        let (vx, vy) = ((r.next()%129).to_i64()-64, (r.next()%129).to_i64()-64)
+        let (x, y) = (b.x*UNIT, b.y*UNIT)
+        if clearance(a, b, x, y, 0, 0) < UNIT/8 { continue }
+        let least = clearance(a, b, x, y, vx*UNIT, vy*UNIT)
+        // Leave out what rounding decides.
+        if least > -UNIT/16 && least < UNIT/64 { continue }
+        let w = empty(64, 512, v(0, 0))?
+        let _ = add(mut w, a.spec(.Fixed))
+        let shot = add(mut w, b.spec(.Free, 1000))
+        let speed = point(vx.to_i32(), vy.to_i32())
+        assert w.set_motion(shot, speed, 0)
+        run(mut w, 1)
+        if least > 0 { misses += 1; assert w.touches().is_empty() && going(w, shot) == speed && w.spin(shot) == .Some(0i64) }
+        else { hits += 1; assert w.touches().len == 1 && going(w, shot) != speed }
+    }
+    assert hits >= 1500 && misses >= 1500
+}
+
+test "flat landings of any size leave every wall straight" {
+    let r = framewake.Random.new(5)
+    for _ in 0u32..600 {
+        let (long, short) = ((2+r.next()%190).to_i32()*2, (1+r.next()%20).to_i32()*2)
+        let (width, height) = if r.next()%2 == 0 { (long, short) } else { (short, long) }
+        let (bounce, speed) = ((r.next()%1001).to_i32(), (4+r.next()%61).to_i32())
+        let (wx, wy) = [(0i32, 1i32), (0, -1), (1, 0), (-1, 0)][r.next()%4]
+        let w = empty(64, 512, v(0, 0))?
+        let wall = if wx == 0 { Shape.Box { width: 800, height: 40 } } else { Shape.Box { width: 40, height: 800 } }
+        let _ = add(mut w, Spec { shape: move wall, at: v(wx*(21+width/2), wy*(21+height/2)), motion: .Fixed, material: Material { friction: 0 } })
+        let density = (100+r.next()%3000).to_i32()
+        let .Some(body) = w.add(Spec { shape: .Box { width, height }, at: v(0, 0), material: Material { friction: 0, bounce, density } }) else { continue }
+        assert w.set_motion(body, point(wx*speed, wy*speed), 0)
+        run(mut w, 1)
+        let back = milli(-going(w, body).x)*wx.to_i64()+milli(-going(w, body).y)*wy.to_i64()
+        let wanted = (speed*bounce).to_i64()
+        // A landing without bounce keeps a little of its speed.
+        assert back >= wanted-wanted/100-2 && back <= std.num.max(wanted+wanted/100, (speed*60).to_i64())+2
+        assert (w.spin(body) ?? ONE).abs() < ONE/10000
+    }
+}
+
+test "crashes keep their momentum and make no energy" {
+    let r = framewake.Random.new(8)
+    let kept = 0u32
+    while kept < 1000 {
+        let w = empty(64, 512, v(0, 0))?
+        let bounce = [0i32, 300, 1000][r.next()%3]
+        let friction = [0i32, 600][r.next()%2]
+        for side in [-1i32, 1] {
+            let size = (4+r.next()%20).to_i32()
+            let shape = match r.next()%3 { 0 => Shape.Circle { radius: size }, 1 => Shape.Box { width: 2*size, height: 2*(4+r.next()%20).to_i32() }, _ => Shape.Polygon { corners: [v(0, -size), v(size, size), v(-size, size)] } }
+            let b = add(mut w, Spec { shape: move shape, at: v(side*40, (r.next()%21).to_i32()-10), angle: (r.next()%360).to_i32(), material: Material { friction, bounce } })
+            assert w.set_motion(b, point(-side*(5+r.next()%12).to_i32(), (r.next()%11).to_i32()-5), (r.next()%64).to_i64()*ONE/256-ONE/8)
+        }
+        let (px, py, energy) = total(w)
+        let capped = false
+        for _ in 0u32..8 {
+            run(mut w, 1)
+            for s in w.state.slots { capped = capped || s.velocity.x.abs() == SPEED || s.velocity.y.abs() == SPEED || s.spin.abs() == s.outline.whirl() }
+        }
+        // A body at the fastest speed has lost what was above it.
+        if capped { continue }
+        kept += 1
+        let (qx, qy, after) = total(w)
+        let size = px.abs()+py.abs()+energy*16+1000
+        assert (px-qx).abs() <= size/1000
+        assert (py-qy).abs() <= size/1000
+        assert after <= energy+energy/50+1000
+    }
+}
+
+// Momentum and energy, with mass in 1/256 units.
+priv fn total(w: World) -> (i64, i64, i64) {
+    let (x, y, energy) = (0i64, 0i64, 0i64)
+    for s in w.state.slots {
+        let (mass, inertia) = ((1i64 << 40)/s.light, (1i64 << 42)/s.loose)
+        let (vx, vy, spin) = (s.velocity.x >> 8, s.velocity.y >> 8, s.spin >> 18)
+        x += mass*vx
+        y += mass*vy
+        energy += (mass*((vx*vx+vy*vy) >> 8)) >> 17
+        energy += (inertia*((spin*spin) >> 8)) >> 9
+    }
+    (x, y, energy)
 }
