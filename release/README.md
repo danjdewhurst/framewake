@@ -206,8 +206,9 @@ The [experiments check](test_experiments.py) copies the packages under
 It checks, lints and tests them. It finds packages from Git and prints
 each exclusion with its reason. The [Node suites](test_node.sh) need
 Node.js 24 and `wasm-ld`. The script builds the browser modules and
-native tools in a temporary copy, then runs the suites that need no
-browser. It lists every command that failed. Both scripts read tracked
+native tools in a temporary copy, then runs their suites without a
+browser. Suites that need an experiment's own Wasm stay in its build
+script. It lists every command that failed. Both scripts read tracked
 files, including uncommitted edits. Keep `TMPDIR` outside the checkout.
 When you add a Node suite, add it to the script.
 

@@ -3,13 +3,16 @@ namespace doors
 test "pause keeps earned ticks and a new timeline starts with an empty clock" {
     let id = open_session(CROSSING, 1, [])
     assert id != 0 && branch(id, 2)
-    // Part of a tick survives a pause.
+    // Part of a tick survives a pause. A played tick is no longer owed.
     assert clock(id, 16_666_666) == 0 && clock(id, -1) == 0 && clock(id, 1) == 1
+    assert action(id, 0) && clock(id, 0) == 0
 
-    // One slow frame earns 60 ticks and serves at most eight. Pause and a
-    // refused change keep the other 52. A new timeline owes none of them.
-    for (change, owed) in [(0u64, 52i32), (1, 52), (2, 0), (3, 0), (4, 0)] {
+    // A slow frame can earn more than the eight ticks it offers. The host
+    // can stop after any of them. Pause and a refused change keep the rest.
+    // A new timeline owes none. After a discard the original plays at 15 Hz.
+    for (change, owed) in [(0u64, 57u64), (1, 57), (2, 0), (3, 0), (4, 0)] {
         assert clock(id, 1_000_000_000) == 8
+        for _ in 0u64..3 { assert action(id, if change < 3 { 0 } else { 18 }) }
         match change {
             0 => { assert clock(id, -1) == 0 }
             1 => { assert !branch(id, 4) && !seek(id, 0) }
@@ -17,9 +20,13 @@ test "pause keeps earned ticks and a new timeline starts with an empty clock" {
             3 => { assert seek(id, 0) }
             _ => { assert branch(id, 3) }
         }
-        let total = 0i32
-        for _ in 0u64..20 { total += clock(id, 0) }
-        assert total == owed
+        let played = 0u64
+        loop {
+            let due = clock(id, 0)
+            if due == 0 { break }
+            for _ in 0i32..due { assert action(id, 0); played += 1 }
+        }
+        assert played == owed
     }
     assert close(id)
 }

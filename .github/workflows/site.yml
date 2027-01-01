@@ -16,7 +16,11 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    concurrency: framewake-site-${{ github.event.pull_request.number || 'production' }}
+    # A new push replaces a pull request's older build. Production builds
+    # finish, so a later event cannot interrupt a deployment.
+    concurrency:
+      group: framewake-site-${{ github.event.pull_request.number || 'production' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     defaults:
       run:
         working-directory: site
@@ -49,6 +53,9 @@ jobs:
               ./build/sitegen && exit 0
               sleep "$delay"
             done
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # The next step reuses these inputs.
+            exec ./build/sitegen --cache "$RUNNER_TEMP/site-inputs"
           fi
           ./build/sitegen
         env:
@@ -58,10 +65,9 @@ jobs:
       - name: Build this pull request's guides as the next release
         if: github.event_name == 'pull_request'
         run: |
-          git tag -f "$(gh release view --json tagName --jq .tagName)" HEAD
-          ./build/sitegen
-        env:
-          GH_TOKEN: ${{ github.token }}
+          release="$RUNNER_TEMP/site-inputs/latest.json"
+          git tag -f "$(jq -er .tag_name "$release")" HEAD
+          ./build/sitegen "$release"
       - name: Publish to Cloudflare Pages
         if: github.event_name != 'pull_request' && (github.event_name == 'release' || github.ref == 'refs/heads/main') && vars.CLOUDFLARE_ACCOUNT_ID != ''
         env:

@@ -345,6 +345,38 @@ def play_clock(browser):
     }""")
     page.close()
     assert states == [40, 40, 41, 41, 42, 1], states
+    door_pause(browser)
+
+
+def door_pause(browser):
+    # One slow frame earns six ticks. Reaching a door on the first of them
+    # pauses the trial. The other five are still owed after resuming.
+    page = browser.new_page(offline=True)
+    page.goto(URL)
+    expect(page.locator("main")).to_be_visible()
+    page.locator("#seek").fill("35")
+    states = page.evaluate("""() => {
+        const frames = []
+        window.requestAnimationFrame = fn => frames.push(fn)
+        window.cancelAnimationFrame = () => {}
+        const at = () => +document.querySelector("#at").textContent
+        const play = document.querySelector("#play")
+        const key = (type, name) => window.dispatchEvent(new KeyboardEvent(type, {key: name, code: name, bubbles: true, cancelable: true}))
+        document.querySelector("#branchAction").click()
+        const seen = [at()]
+        performance.now = () => 100
+        key("keydown", "ArrowRight")
+        key("keydown", "ArrowDown")
+        frames.shift()(201)
+        seen.push(at(), document.querySelector("#enter").disabled)
+        performance.now = () => 300
+        play.click()
+        frames.shift()(300)
+        seen.push(at())
+        return seen
+    }""")
+    page.close()
+    assert states == [35, 36, False, 41], states
 
 
 if __name__ == "__main__":

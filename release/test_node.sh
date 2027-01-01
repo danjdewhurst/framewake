@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build the browser modules and command line tools, then run every Node
-# suite that needs no browser. Work in a temporary copy of the tracked
+# Build the browser modules and command line tools, then run their Node
+# suites. The build scripts under experiments run the suites that need an
+# experiment's own Wasm. Work in a temporary copy of the tracked
 # files, so uncommitted edits count and an existing target stays untouched.
 set -euo pipefail
 [[ $# == 0 ]] || { echo "usage: bash release/test_node.sh" >&2; exit 2; }
@@ -104,5 +105,7 @@ node tidewatch-web/test.mjs target/logbook
 node tidewatch-web/assets_test.mjs target/logbook
 node tidewatch-web/build_test.mjs
 node recording/level_changes.mjs
+node experiments/bloodrush/frames_test.mjs
+node experiments/gantry/bench/display_timer_test.mjs
 SUITES
-echo 'Every Node suite passed.'
+echo 'The listed Node suites passed.'
