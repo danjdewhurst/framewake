@@ -1,0 +1,245 @@
+namespace canvas2d
+
+// Small numbers from a seed, for pictures that nobody chose.
+@derive(Copy)
+priv struct Dice { state: u64 }
+priv fn Dice.roll(mut d: Dice, low: i32, high: i32) -> i32 {
+    d.state = d.state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    low+((d.state >> 33)%((high-low+1).to_u64())).to_i32()
+}
+priv fn Dice.colour(mut d: Dice, clear: bool) -> u32 {
+    let a = if !clear { 255 } else { match d.roll(0, 3) { 0 => 0, 1 => 255, _ => d.roll(1, 254) } }
+    draw.rgba(d.roll(0, 255).to_u8(), d.roll(0, 255).to_u8(), d.roll(0, 255).to_u8(), a.to_u8())
+}
+
+priv fn noise(mut d: Dice, n: i32, clear: bool) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for _ in 0..n { out.push(d.colour(clear)) }
+    move out
+}
+
+priv fn at(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+priv fn box(x: i32, y: i32, width: i32, height: i32) -> draw.Rect { draw.Rect { x, y, width, height } }
+
+test "unlit sprites, solids and tiles are those of the draw package" {
+    let d = Dice { state: 402 }
+    let art = Art.new()
+    let pixels = noise(mut d, 64*48, true)
+    let atlas = art.atlas(64, 48, pixels.clone()) ?? 9
+    let .Some(c) = Canvas.new(70, 50, 4096) else { assert false; return }
+    let .Some(map) = framewake.TileMap.new(9, 7, at(8, 8), at(-5, 3), 48) else { assert false; return }
+    for y in 0i32..7 { for x in 0i32..9 { let _ = map.set(at(x, y), framewake.Tile { frame: d.roll(0, 48).to_u16() }) } }
+    let p = Painter.new(c)
+    let sheet = draw.Sheet { width: 64, height: 48, frame_width: 8, frame_height: 8 }
+    for round in 0u32..60 {
+        let back = d.colour(false)
+        let view = draw.View { width: 70, height: 50, camera: at(d.roll(-40, 40), d.roll(-40, 40)) }
+        let (mine, other) = (Vec.filled(3500u64, 7u32), Vec.filled(3500u64, 0u32))
+        assert c.begin(Scene { background: back }) && view.clear(mut other, back)
+        c.look(view.camera)
+        if round%2 == 0 { assert c.tiles(art, atlas, sheet, map) && view.tiles(mut other, pixels, sheet, map) }
+        for _ in 0u32..30 {
+            let (w, h) = (d.roll(1, 40), d.roll(1, 40))
+            let source = box(d.roll(0, 64-w), d.roll(0, 48-h), w, h)
+            let (to, flip_x) = (at(d.roll(-60, 110), d.roll(-60, 90)), d.roll(0, 1) == 1)
+            assert c.sprite(art, Sprite { atlas, source, at: to, flip_x }) && view.sprite(mut other, pixels, 64, 48, source, to, flip_x)
+            let (rect, colour) = (box(d.roll(-60, 110), d.roll(-60, 90), d.roll(1, 30), d.roll(1, 30)), d.colour(true))
+            assert c.fill(rect, colour) && view.fill(mut other, rect, colour)
+        }
+        assert p.paint(c, art, mut mine) && mine == other
+    }
+}
+
+test "a clip keeps the outside and moves nothing inside" {
+    let d = Dice { state: 5 }
+    let art = Art.new()
+    let atlas = art.atlas(32, 32, noise(mut d, 1024, true)) ?? 9
+    let .Some(c) = Canvas.new(60, 40, 256) else { assert false; return }
+    let p = Painter.new(c)
+    for _ in 0u32..40 {
+        let (area, to, flip_x) = (box(d.roll(-20, 60), d.roll(-20, 40), d.roll(0, 50), d.roll(0, 50)), at(d.roll(-20, 50), d.roll(-20, 30)), d.roll(0, 1) == 1)
+        let (whole, part) = (Vec.filled(2400u64, 0u32), Vec.filled(2400u64, 0u32))
+        for cut in [false, true] {
+            let _ = c.begin(Scene { background: 0xff102030 })
+            if cut { c.clip(.Some(area)) }
+            assert c.sprite(art, Sprite { atlas, source: box(0, 0, 32, 32), at: to, flip_x })
+            c.clip(.None)
+            if cut { let _ = p.paint(c, art, mut part) } else { let _ = p.paint(c, art, mut whole) }
+        }
+        for y in 0i32..40 { for x in 0i32..60 {
+            let inside = x >= area.x && y >= area.y && x < area.x+area.width && y < area.y+area.height
+            let i = (y*60+x).to_u64()
+            assert part[i] == if inside { whole[i] } else { 0xff102030 }
+        } }
+    }
+}
+
+priv fn red(out: [u32], x: i32, y: i32) -> u32 { out[(y*101+x).to_u64()] & 255 }
+
+test "light falls off, adds up and stops at a box" {
+    let art = Art.new()
+    let .Some(c) = Canvas.new(101, 101, 16) else { assert false; return }
+    let p = Painter.new(c)
+    let out = Vec.filled(10201u64, 0u32)
+    let lamp = Light { at: at(50, 50), radius: 40, colour: draw.rgba(128, 64, 0, 255) }
+    assert c.begin(Scene { ambient: 0xff000000 }) && c.fill(box(0, 0, 101, 101), 0xffffffff) && c.light(lamp)
+    assert p.paint(c, art, mut out)
+    // Full light at the centre, half of it in green, none past the radius.
+    assert red(out, 50, 50) >= 250 && (out[50*101+50] >> 8) & 255 >= 124 && (out[50*101+50] >> 16) & 255 == 0
+    assert red(out, 60, 50) > red(out, 70, 50) && red(out, 70, 50) > red(out, 85, 50) && red(out, 91, 50) == 0 && red(out, 50, 9) == 0
+    let before = red(out, 70, 50)
+    // A box on the right throws a shadow away from the lamp and keeps its face.
+    assert c.occlude(box(65, 45, 6, 10)) && p.paint(c, art, mut out)
+    assert red(out, 68, 50) != 0 && red(out, 75, 50) == 0 && red(out, 60, 50) != 0 && red(out, 70, 30) != 0 && red(out, 35, 50) != 0 && red(out, 70, 50) == before
+    // A soft lamp has pixels between light and shadow.
+    let _ = c.begin(Scene { ambient: 0xff000000 })
+    assert c.fill(box(0, 0, 101, 101), 0xffffffff) && c.light(Light { size: 6, ..lamp }) && c.occlude(box(65, 45, 6, 10)) && c.occlude(box(48, 48, 4, 4))
+    assert p.paint(c, art, mut out) && red(out, 75, 50) == 0
+    let steps = 0u32
+    for y in 30i32..51 { if red(out, 80, y) != red(out, 80, y-1) { steps += 1 } }
+    assert steps >= 3
+    // An unlit solid ignores all of it.
+    assert c.fill(box(75, 50, 1, 1), 0xff336699, false) && p.paint(c, art, mut out) && out[50*101+75] == 0xff336699
+}
+
+// Whether a line from the lamp to a pixel enters a box, with fractions and not
+// with the rule of the renderer.
+priv fn crosses(x: i32, y: i32, b: Blocker) -> bool {
+    let (low, high) = (0.0f64, 1.0f64)
+    for (d, a, z) in [(x, b.x0, b.x1), (y, b.y0, b.y1)] {
+        let (d, a, z) = (d.to_f64(), a.to_f64(), z.to_f64())
+        if d == 0.0 { if a >= 0.0 || z <= 0.0 { return false }; continue }
+        let (s, t) = if d > 0.0 { (a/d, z/d) } else { (z/d, a/d) }
+        if s > low { low = s }
+        if t < high { high = t }
+    }
+    high-low > 0.0000001
+}
+
+test "the shadow rule agrees with the crossing of a line and a box" {
+    let d = Dice { state: 77 }
+    let (dark, bright) = (0u32, 0u32)
+    for _ in 0u32..60000 {
+        let (x0, y0) = (2*d.roll(-60, 60), 2*d.roll(-60, 60))
+        let b = Blocker { x0, y0, x1: x0+2*d.roll(1, 30), y1: y0+2*d.roll(1, 30) }
+        let (x, y) = (2*d.roll(-60, 60)+1, 2*d.roll(-60, 60)+1)
+        let inside = x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1
+        let blocked = !open([b], 0, 0, x, y)
+        assert blocked == (!inside && crosses(x, y, b))
+        if blocked { dark += 1 } else { bright += 1 }
+    }
+    assert dark > 3000 && bright > 5000
+}
+
+priv fn show(mut c: Canvas, mut p: Painter, mut art: Art, effect: Effect, tick: u64, mut out: [u32]) -> bool {
+    art.set(1, Material { effect }) && c.begin(Scene { tick }) && c.sprite(art, Sprite { atlas: 0, source: box(0, 0, 20, 20), at: at(0, 0), material: 1 }) && p.paint(c, art, mut out)
+}
+
+test "each effect changes what it says and nothing at zero" {
+    let art = Art.new()
+    // A white disc of 16 texels with a clear edge.
+    let disc: Vec<u32> = []
+    for y in 0i32..20 { for x in 0i32..20 { disc.push(if (2*x-19)*(2*x-19)+(2*y-19)*(2*y-19) < 256 { 0xffffffff } else { 0 }) } }
+    let atlas = art.atlas(20, 20, move disc) ?? 9
+    let m = art.material(Material {}) ?? 9
+    let .Some(c) = Canvas.new(20, 20, 4) else { assert false; return }
+    let p = Painter.new(c)
+    let (plain, out) = (Vec.filled(400u64, 0u32), Vec.filled(400u64, 0u32))
+    assert atlas == 0 && m == 1
+    assert show(mut c, mut p, mut art, .Plain, 0, mut plain)
+    let same: Vec<Effect> = [.Flash { amount: 0, colour: 0xff0000ff }, .Wave { reach: 0, length: 8, period: 60 }, .Dissolve { amount: 0, cell: 2, colour: 0xff00ffff }]
+    for e in same { assert show(mut c, mut p, mut art, e, 9, mut out) && out == plain }
+    assert show(mut c, mut p, mut art, .Flash { amount: 256, colour: 0xff0000ff }, 0, mut out)
+    assert out[210] == 0xff0000ff && out[0] == plain[0]
+    assert show(mut c, mut p, mut art, .Dissolve { amount: 256, cell: 2, colour: 0xff00ffff }, 0, mut out)
+    for x in out { assert x == 0xff000000 }
+    assert show(mut c, mut p, mut art, .Outline { colour: 0xff00ff00 }, 0, mut out)
+    let edge = 0u32
+    for i in 0u64..400 { if out[i] == 0xff00ff00 { edge += 1; assert plain[i] == 0xff000000 } else { assert out[i] == plain[i] } }
+    assert edge > 30
+    // The wave comes round again after its period and not before.
+    assert show(mut c, mut p, mut art, .Wave { reach: 4, length: 16, period: 40 }, 3, mut plain)
+    assert show(mut c, mut p, mut art, .Wave { reach: 4, length: 16, period: 40 }, 43, mut out)
+    assert out == plain
+    assert show(mut c, mut p, mut art, .Wave { reach: 4, length: 16, period: 40 }, 23, mut out)
+    assert out != plain
+}
+
+test "a grade turns colour to grey and darkens the corners" {
+    let art = Art.new()
+    let .Some(c) = Canvas.new(64, 36, 4) else { assert false; return }
+    let p = Painter.new(c)
+    let out = Vec.filled(2304u64, 0u32)
+    assert c.begin(Scene { background: 0xff2080f0, post: Post { saturation: 0 } }) && p.paint(c, art, mut out)
+    for x in out { assert x & 255 == (x >> 8) & 255 && x & 255 == (x >> 16) & 255 && x >> 24 == 255 }
+    assert c.begin(Scene { background: 0xffffffff, post: Post { vignette: 256 } }) && p.paint(c, art, mut out)
+    assert out[18*64+32] & 255 >= 254 && out[0] & 255 < 30 && out[63] == out[0] && out[2303] == out[0]
+    assert !c.begin(Scene { post: Post { vignette: 257 } }) && !c.begin(Scene { background: 0x80ffffff })
+}
+
+priv fn put(mut c: Canvas, art: Art, atlas: u32, material: u32) { let _ = c.sprite(art, Sprite { atlas, material, source: box(0, 0, 8, 8), at: at(5, 6) }) }
+
+test "a plan batches neighbours and keeps the order" {
+    let d = Dice { state: 9 }
+    let art = Art.new()
+    let (a, b) = (art.atlas(16, 16, noise(mut d, 256, true)) ?? 9, art.atlas(8, 8, noise(mut d, 64, true)) ?? 9)
+    let custom = art.material(Material { shader: "ivec4 shade(ivec4 texel, ivec2 at, ivec2 size) { return texel.bgra; }" }) ?? 9
+    let wave = art.material(Material { effect: .Wave { reach: 2, length: 8, period: 60 } }) ?? 9
+    let .Some(c) = Canvas.new(64, 64, 100) else { assert false; return }
+    let plan = Plan.new(c)
+    let _ = c.begin(Scene {})
+    // Solids join either side. An effect needs no batch, a shader does.
+    assert c.fill(box(0, 0, 9, 9), 0xffffffff)
+    for _ in 0u32..3 { put(mut c, art, a, 0); put(mut c, art, a, wave) }
+    assert c.fill(box(0, 0, 9, 9), 0xffffffff)
+    put(mut c, art, b, 0)
+    put(mut c, art, b, custom)
+    assert c.fill(box(0, 0, 9, 9), 0xffffffff)
+    put(mut c, art, a, 0)
+    plan.fill(c, art)
+    let w = plan.words()
+    assert w[0] == MAGIC && w[8] == 12 && plan.batches() == 4 && w[13] == 0 && w[12] == 3
+    assert w[16..32] == [a, 0, 0, 8, b, 0, 8, 1, b, custom, 9, 2, a, 0, 11, 1]
+    plan.fill(c, art, false)
+    assert plan.batches() == 12
+    // Each quad is where the canvas put it, whatever the batches.
+    let q = plan.words()[(HEADER+12*BATCH+QUAD)..(HEADER+12*BATCH+2*QUAD)]
+    assert q[0] == 5 | 6 << 16 && q[1] == 8 | 8 << 16 && q[5] == 0xffffffff && q[6] == LIT
+}
+
+test "limits hold and a warm frame allocates nothing" {
+    let d = Dice { state: 3 }
+    let art = Art.new()
+    let atlas = art.atlas(16, 16, noise(mut d, 256, true)) ?? 9
+    let .Some(c) = Canvas.new(320, 180, 500) else { assert false; return }
+    let (p, plan) = (Painter.new(c), Plan.new(c))
+    let out = Vec.filled(57600u64, 0u32)
+    for round in 0u32..3 {
+        let before = std.perf.heap_allocs()
+        let _ = c.begin(Scene { ambient: 0xff202020, post: Post { vignette: 100 } })
+        let kept = 0u64
+        for _ in 0u64..600 { if c.sprite(art, Sprite { atlas, source: box(0, 0, 16, 16), at: at(d.roll(0, 300), d.roll(0, 160)) }) { kept += 1 } }
+        for _ in 0u64..MAX_LIGHTS+1 { let _ = c.light(Light { at: at(160, 90), radius: 30, colour: 0x010101 }) }
+        for _ in 0u64..MAX_OCCLUDERS+1 { let _ = c.occlude(box(150, 80, 4, 4)) }
+        assert kept == 500 && c.dropped() == 102
+        plan.fill(c, art)
+        assert p.paint(c, art, mut out)
+        assert p.lost() == MAX_LIGHTS*(MAX_OCCLUDERS-LIGHT_OCCLUDERS) && plan.lost() == p.lost()
+        if round != 0 { assert std.perf.heap_allocs() == before }
+    }
+    let bad: Vec<Sprite> = [
+        Sprite { atlas: 1, source: box(0, 0, 1, 1), at: at(0, 0) }, Sprite { atlas, source: box(1, 0, 16, 1), at: at(0, 0) }
+        Sprite { atlas, source: box(0, 0, 0, 1), at: at(0, 0) }, Sprite { atlas, source: box(0, 0, 1, 1), at: at(0, 0), material: 1 }
+    ]
+    for s in bad { assert !c.sprite(art, s) }
+    assert !c.light(Light { at: at(0, 0), radius: 0, colour: 1 }) && !c.light(Light { at: at(0, 0), radius: MAX_RADIUS+1, colour: 1 }) && !c.occlude(box(0, 0, 0, 1))
+    // The far ends of the world are far away and nothing worse.
+    let _ = c.begin(Scene { ambient: 0xff000000 })
+    for end in [std.i32.MIN, std.i32.MAX] {
+        c.look(at(end, 0-std.num.max(end, -std.i32.MAX)))
+        assert c.fill(box(std.i32.MAX, std.i32.MIN, std.i32.MAX, std.i32.MAX), 0xffffffff) && c.light(Light { at: at(end, end), radius: 9, colour: 255 }) && c.occlude(box(std.i32.MIN, 0, std.i32.MAX, 1))
+        c.clip(.Some(box(end, end, std.i32.MAX, std.i32.MAX)))
+    }
+    assert p.paint(c, art, mut out)
+    assert Canvas.new(0, 1, 1) is .None && Canvas.new(MAX_SIZE+1, 1, 1) is .None && Canvas.new(1, 1, MAX_QUADS+1) is .None
+}

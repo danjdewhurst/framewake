@@ -1,0 +1,6 @@
+Package {
+    name: "nightweb"
+    deps: [Dep { name: "canvas2d" }, Dep { name: "nightwatch" }, Dep { name: "framewake" }]
+    caps: []
+    ffi: Ffi { symbols: ["night_*"] }
+}
