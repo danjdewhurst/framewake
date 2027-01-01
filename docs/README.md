@@ -24,6 +24,11 @@ Start with Sled, keep a failure as a test and export one offline page.
 parallax layers and seeded particles. Edit them in Studio, then turn every
 effect off and compare the two runs.
 
+## Knock down a tower of crates
+
+[Fire a cannon in the scrapyard](../bodies/README.md). Stop the recording at
+any tick, play on from there and find the first tick that differs.
+
 ## Try Framewake Studio
 
 [Compare the two jumps](play.md#try-framewake-studio) that ship with Studio. Jump grace changes how long the player can still jump after leaving a platform. Adjust it, take control of the trial and discard it to return to the recording.

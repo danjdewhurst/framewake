@@ -101,6 +101,7 @@ def desktop(browser, yard, work, shots):
     expect(game.button("Fire")).to_be_disabled()
     if shots:
         game.seek(168)
+        page.evaluate("scrollTo(0, 0)")
         page.screenshot(path=shots / "yard.png")
     # Play on from a tick. The first run stays, and the page names the split.
     game.seek(40)
