@@ -217,6 +217,13 @@ def files(browser, tool, work, shots):
         page.get_by_role("slider", name="Tick").fill("4")
         expect(page.locator("#position")).to_have_text(f"Tick 4: {here}")
         assert label in plot.get_attribute("aria-label"), plot.get_attribute("aria-label")
+    # Two runs that lack the same ticks lack each tick once.
+    lens.open(work / "lost.fwtc")
+    lens.run("Run B")
+    lens.open(work / "lost.fwtc")
+    lens.run("Compare")
+    expect(plot).to_have_attribute("aria-label", re.compile("No tick has a measured value. 10 ticks"))
+    lens.run("Run A")
     lens.open(work / "gaps.fwtc")
     page.get_by_role("slider", name="Tick").fill("9")
     expect(page.locator("#position")).to_have_text("Tick 9: 5.0 µs")
@@ -343,7 +350,8 @@ def device(browser):
     """A clock on the device gives late times, and a break leaves gaps."""
     lens = Lens(browser, 1000, 800, TIMER)
     lens.capture("Drawing at tick 300")
-    assert any(text.startswith("Drawing / paint at tick 300") for text in lens.spikes())
+    # A frame has at most eight ticks and carries the last of them.
+    assert any(re.match("Drawing / paint at tick 30[0-7]", text) for text in lens.spikes()), lens.spikes()
     samples, median = lens.work("GPU / present")[:2]
     missing = int(samples.split(", ")[1].split()[0])
     assert 1 <= missing <= 4 and median.startswith("250."), (samples, median)

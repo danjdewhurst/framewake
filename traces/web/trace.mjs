@@ -408,9 +408,10 @@ function start(api, build) {
             ctx.strokeStyle = ctx.fillStyle = hue
             ctx.lineWidth = 2
             ctx.lineJoin = "round"
-            // A line never bridges ticks without a sample, except for memory,
-            // which is read now and then. It never bridges one without a
-            // value. A point with no neighbour is a dot.
+            // A frame can hold several ticks and has its sample at the last, so
+            // a line joins samples up to eight ticks apart. Memory is read now
+            // and then and has no such limit. A line never crosses a tick with
+            // an unknown value. A point with no neighbour is a dot.
             const ticks = [...s.points.keys(), ...s.unknown].sort((a, b) => a - b)
             const joined = n => n > 0 && n < ticks.length && s.points.has(ticks[n - 1]) && s.points.has(ticks[n]) && (ticks[n] - ticks[n - 1] <= 8 || s.bytes)
             ctx.beginPath()
@@ -432,7 +433,7 @@ function start(api, build) {
         const values = all.map((s, n) => (view === 2 ? ["A ", "B "][n] : "") + (s.points.has(tick) ? format(s.points.get(tick)) : s.unknown.has(tick) ? s.missing : "no sample"))
         update(item("position"), "Tick " + tick + ": " + values.join(", "))
         item("tick").setAttribute("aria-valuetext", "Tick " + tick + ", " + values.join(", "))
-        const unknown = all.reduce((n, s) => n + s.unknown.size, 0)
+        const unknown = new Set(all.flatMap(s => [...s.unknown])).size
         item("plot").setAttribute("aria-label", kind + " from tick " + gone + " to " + last + ". " + (longest < 0 ? "No tick has a measured value. " : (format === size ? "The largest is " : "The longest is ") + format(longest) + ". ") +
             (unknown ? unknown + " ticks have a sample without a time. " : "") + "Use the slider to read each tick.")
         plotted = {x, gone, last, all, format, left, right}

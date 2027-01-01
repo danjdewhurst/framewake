@@ -84,7 +84,8 @@ priv struct Near { total: u64, samples: Vec<traces.Sample> }
 
 /// The samples around a tick in the order of their start, and how many there
 /// are. With too many, it keeps the one at `focus`, then the longest of that
-/// tick and its frames, then the longest of the others.
+/// tick and its frames, then the longest of the others. One without a tick
+/// has the one that `Trace.ticks` gives it.
 pub fn Lens.around(mut l: Lens, second: bool, tick: u32, focus: u32) -> bool {
     let .Some(t) = l.run(second) else { return false }
     let all = t.around(tick, 1)
@@ -100,8 +101,12 @@ pub fn Lens.around(mut l: Lens, second: bool, tick: u32, focus: u32) -> bool {
     let chosen: Vec<u64> = []
     for r in ranked[..std.num.min(ranked.len(), NEAR)] { chosen.push(r.2) }
     chosen.sort()
+    let ticks = t.ticks()
     let out: Vec<traces.Sample> = []
-    for n in chosen { if t.at(all[n]) is .Some(s) { out.push(s) } }
+    for n in chosen {
+        let s = t.at(all[n]) ?? break
+        out.push(traces.Sample { tick: ticks[all[n]], ..s })
+    }
     let text = std.json.encode(Near { total: all.len(), samples: move out })
     l.say(text)
 }

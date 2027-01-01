@@ -90,5 +90,9 @@ test "memory has a place on the timeline" {
     l.put(false, .Some(move t))
     assert l.series(false, 1, 1) && std.text.from_utf8_lossy(l.text()).starts_with("[[1,1000],[3,1000],")
     assert l.series(false, 2, 0) && l.text() == b"[[4,-1]]"
+    // The list of samples agrees with the timeline.
+    assert l.around(false, 3, 0)
+    let near = std.text.from_utf8_lossy(l.text())
+    assert near.starts_with("{\"total\":7,") && near.contains("\"lane\":1,\"name\":1,\"tick\":3,") && !near.contains("\"tick\":${traces.NONE}")
     assert l.overview(false) && std.text.from_utf8_lossy(l.text()).contains("\"tick\":13,\"cause\":\"Memory\"")
 }
