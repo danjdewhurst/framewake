@@ -7,7 +7,7 @@ priv const LIMITS: recording.Limits = recording.Limits {
     ticks: TAKE_TICKS, data: 131072 + TAKE_TICKS, facts: 1, fields: 5*(TAKE_TICKS+1)
 }
 
-priv fn recorded_scene(scene: Scene, controls: [u8], live: [PlaySample], mut game: Play) -> Option<Vec<u8>> {
+fn recorded_scene(scene: Scene, controls: [u8], live: [PlaySample], mut game: Play) -> Option<Vec<u8>> {
     if live.len() != 0 && live.len() != controls.len() { return .None }
     let file = scene.encode()?
     let version = inspection.Version {
@@ -66,10 +66,13 @@ pub fn Editor.save_take(s: Editor) -> Option<Vec<u8>> {
 }
 
 pub struct Take {
-    priv source: Scene
-    priv controls: Vec<u8>
+    source: Scene
+    controls: Vec<u8>
     priv revision: u32
     priv game: Play
+    priv result: Status
+    // The objects that the complete run touched.
+    touched: Vec<u32>
 }
 
 pub fn Take.open(bytes: [u8]) -> Option<Take> {
@@ -88,11 +91,17 @@ pub fn Take.open(bytes: [u8]) -> Option<Take> {
     let game = Play.start(scene)?
     let expected = recorded_scene(scene,controls.view_of(),[],mut game)?
     if bytes != expected.view_of() { return .None }
+    let touched = game.touches()
     .Some(Take { source: move scene, controls: move controls,
-                 revision: tape.header().version.content, game: move game })
+                 revision: tape.header().version.content, result: game.status, game: move game, touched: move touched })
 }
 
+/// The scene stored in the file. It never follows later project edits.
+pub fn Take.scene(t: Take) -> view Scene { t.source }
+
 pub fn Take.end(t: Take) -> u64 { t.controls.len() }
+/// The last recorded boundary, wherever the replay stands.
+fn Take.final_status(t: Take) -> Status { t.result }
 pub fn Take.status(t: Take) -> Status { t.game.status }
 
 pub fn Take.seek(mut t: Take, at: u64) -> bool {

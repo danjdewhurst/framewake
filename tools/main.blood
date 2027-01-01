@@ -4,6 +4,7 @@ priv fn help() -> str {
     r#"Usage
   wake studio help                  List offline game project operations as versioned JSON
   wake suite help                   Save and run offline regression cases for game projects
+  wake level help                   Check scene builder playtests against an edited project
   wake demo                         Write the harbour scene as JSON
   wake inspect SCENE [BOUNDARY]     Report the run and selected position as JSON
   wake observe SCENE [BOUNDARY]     Report controls, goal, entities and rules as JSON
@@ -217,8 +218,9 @@ priv fn command(args: [str]) -> Output needs { std.sys.Fs } fails { Problem } {
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
-    if !args.is_empty() && (args[0] == "studio" || args[0] == "suite") {
-        let reply = if args[0] == "studio" { studio(args[1..]) } else { suite(args[1..]) }
+    if !args.is_empty() && (args[0] == "studio" || args[0] == "suite" || args[0] == "level") {
+        let reply = if args[0] == "studio" { studio(args[1..]) } else if args[0] == "suite" { suite(args[1..]) }
+                    else { level(args[1..]) }
         std.sys.Stdio.write_out("${reply.json}\n") ?? return 2
         return reply.status
     }

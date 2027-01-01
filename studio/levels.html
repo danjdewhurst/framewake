@@ -104,6 +104,7 @@
                 <p>Pause to try a transform. Stop discards the live copy.</p>
                 <div class="bar" id="lvArchive">
                     <button id="lvSaveTake"><svg><use href="#export"/></svg>Save playtest</button>
+                    <button id="lvKeepTake" title="Check later edits against this playtest"><svg><use href="#plus"/></svg>Keep with project</button>
                     <span id="lvTakeNote"></span>
                 </div>
             </section>
@@ -168,6 +169,21 @@
                     </div>
                 </div>
             </details>
+            <details class="lvPanel" id="lvChecks">
+                <summary>Playtest checks <span id="lvCheckCount"></span></summary>
+                <div id="lvCheckBody">
+                    <p id="lvCheckNote">Keep a playtest with this project. Studio replays it against your edits before you save them.</p>
+                    <div id="lvCheckList"></div>
+                    <button class="flat" id="lvAddCheck"><svg><use href="#plus"/></svg>Add playtest files</button>
+                    <label id="lvCheckScope"><input type="checkbox" id="lvCheckAll">Replay every playtest</label>
+                    <button id="lvReview">Check edits</button>
+                    <div id="lvImpactReport" aria-live="polite" hidden></div>
+                    <div class="bar" id="lvDecide">
+                        <button id="lvAccept" class="mintButton" hidden>Accept &amp; save</button>
+                        <button id="lvDiscardEdits" hidden>Revert to saved</button>
+                    </div>
+                </div>
+            </details>
             <section class="lvPanel" id="lvKeep" tabindex="-1" aria-labelledby="lvKeepTitle" hidden>
                 <div class="bar lvHeading"><h2 id="lvKeepTitle"><svg><use href="#branch"/></svg>Live changes</h2></div>
                 <p id="lvKeepHint"></p>
@@ -185,6 +201,7 @@
     </div>
     <div id="lvNotice" role="status" hidden></div>
     <input type="file" id="lvFile" accept=".json,application/json" hidden>
+    <input type="file" id="lvCheckFile" accept=".fwrn,application/octet-stream" multiple hidden>
     <input type="file" id="lvTakeFile" accept=".fwrn,application/octet-stream" hidden>
 </dialog>
 <dialog id="lvReplay" aria-labelledby="lvReplayTitle">

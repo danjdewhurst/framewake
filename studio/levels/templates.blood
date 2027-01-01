@@ -58,7 +58,7 @@ fn Property.supported(key: Property, k: Kind) -> bool {
     }
 }
 
-priv fn Property.same(key: Property, a: Entity, b: Entity) -> bool {
+fn Property.same(key: Property, a: Entity, b: Entity) -> bool {
     match key {
         .Name => a.name == b.name
         .X => a.rect.x == b.rect.x

@@ -39,6 +39,12 @@ pub struct Project {
     pub library: Library = Library {}
 }
 
+// Retired IDs stay out of this comparison. Undo and revert never reissue them.
+fn Project.same(a: Project, b: Project) -> bool {
+    a.framewake_project == b.framewake_project && a.name == b.name && a.start == b.start &&
+        a.scenes == b.scenes && a.library == b.library
+}
+
 // Ordinary levels keep their version 2 wire format, including after a
 // round trip through the template-aware editor.
 @derive(std.Json)

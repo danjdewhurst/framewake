@@ -16,6 +16,23 @@ function setupLevels(player, beginOpen, projectsEngine) {
         blocked: () => saving})
     const templates = levelTemplates({get: () => editor, selected, send, edit, flush, ask, beginOpen, tell, pending: () => draft})
     const takes = levelTakes({get: () => editor, engine: () => engine, beginOpen, warn, tell})
+    const checks = levelChecks({get: () => editor, takes, beginOpen, flush, tell, warn,
+        // A recording is not an edit. Leave the inspector and its draft alone.
+        edited: () => {
+            beginOpen()
+            savedBadge()
+            checks.render()
+        },
+        accept: async (items, failing, uncovered) => {
+            beginOpen()
+            if ((failing || uncovered) && await ask(failing ? "Accept with failing playtests?" : "Accept without a playtest?",
+                "Studio saves the edits." + (failing ? " It keeps " + (failing === 1 ? "the failing recording" :
+                    "the " + failing + " failing recordings") + " unchanged." : "") +
+                (uncovered ? " No playtest covers " + uncovered + "." : ""), "Accept & save") === null) return
+            await save(false, items)
+        },
+        revert: () => { if (send("Revert")) tell("Back to the saved project. Undo restores your edits.") }})
+    const unsaved = () => state().dirty || checks.dirty
     function tell(text, error = false) {
         const box = el("lvNotice")
         clearTimeout(timer)
@@ -39,8 +56,20 @@ function setupLevels(player, beginOpen, projectsEngine) {
             return true
         } catch (error) { warn(error); return false }
     }
-    function send(action) { return dispatch(() => editor.send(action)) }
-    function edit(op, at) { return dispatch(() => editor.edit(op, at)) }
+    // Only these commands change the project that a check answered for.
+    const rewrites = action => ["Undo", "Redo", "Revert"].includes(action) || Boolean(action.Apply)
+    function send(action) {
+        return dispatch(() => {
+            editor.send(action)
+            if (rewrites(action)) checks.clear()
+        })
+    }
+    function edit(op, at) {
+        return dispatch(() => {
+            editor.edit(op, at)
+            if (editing()) checks.clear()
+        })
+    }
     function symbol(name) {
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg")
         const use = document.createElementNS(svg.namespaceURI, "use")
@@ -308,13 +337,16 @@ function setupLevels(player, beginOpen, projectsEngine) {
         if (s.mode === "Won") el("lvTime").textContent =
             s.tick + (s.tick === 1 ? " tick · " : " ticks · ") + s.collected + crystals
     }
+    function savedBadge() {
+        el("lvSaved").textContent = unsaved() ? "Unsaved" : state().stored ? "Saved here" : "In memory"
+        el("lvSaved").dataset.dirty = unsaved()
+    }
     function render() {
         const s = state(), mode = s.status.mode, author = editing(), playing = mode === "Playing"
         desk.dataset.live = !author
         document.title = s.name + " · Scene builder · Framewake Studio"
         el("lvName").textContent = el("lvName").title = s.name
-        el("lvSaved").textContent = s.dirty ? "Unsaved" : s.stored ? "Saved here" : "In memory"
-        el("lvSaved").dataset.dirty = s.dirty
+        savedBadge()
         el("lvScene").textContent = el("lvScene").title = label(scene(), s.files)
         el("lvMode").textContent = mode
         el("lvGrid").value = s.grid
@@ -339,6 +371,7 @@ function setupLevels(player, beginOpen, projectsEngine) {
         inspect()
         templates.render()
         takes.render()
+        checks.render()
         keep()
         frameUpdate()
         input.show()
@@ -367,9 +400,10 @@ function setupLevels(player, beginOpen, projectsEngine) {
         })
     }
     on("lvPromptCancel", () => prompt.close())
-    function install(candidate) {
+    function install(candidate, kept) {
         const old = editor
         editor = candidate
+        checks.reset(kept)
         folded.clear()
         for (const n of state().nodes) if (n.kind === "Group") folded.add(n.id)
         buildPalette()
@@ -384,13 +418,13 @@ function setupLevels(player, beginOpen, projectsEngine) {
         desk.scrollTop = 0
         frame.focus({preventScroll: true})
     }
-    async function replace(candidate, current) {
+    async function replace(candidate, current, kept) {
         try {
             if (!current() || !desk.open) return
-            if ((state().dirty || draft) && await ask("Replace this project?",
+            if ((unsaved() || draft) && await ask("Replace this project?",
                 "Unsaved edits to “" + state().name + "” will be lost. The saved files will stay unchanged.", "Replace") === null) return
             if (!current() || !desk.open) return
-            install(candidate)
+            install(candidate, kept)
         } finally {
             if (candidate !== editor) candidate.close()
         }
@@ -431,7 +465,7 @@ function setupLevels(player, beginOpen, projectsEngine) {
     on("menuLevels", () => show())
     on("lvBack", close)
     window.addEventListener("beforeunload", event => {
-        if (!editor || (!state().dirty && !draft)) return
+        if (!editor || (!unsaved() && !draft)) return
         event.preventDefault()
         event.returnValue = true
     })
@@ -442,7 +476,7 @@ function setupLevels(player, beginOpen, projectsEngine) {
         if (!name) return
         try { await replace(engine.create(name), current) } catch (error) { warn(error) }
     })
-    async function save(copy = false) {
+    async function save(copy = false, accepted) {
         if (saving || !editing() || !flush()) return
         beginOpen()
         let candidate = editor
@@ -457,9 +491,14 @@ function setupLevels(player, beginOpen, projectsEngine) {
         saving = true
         for (const part of desk.querySelectorAll("header, #lvLayout")) part.inert = true
         try {
-            await store.save(candidate)
-            if (candidate !== editor) install(candidate)
-            else render()
+            const record = checks.record()
+            const items = accepted ?? record.items
+            const version = await store.save(candidate, {items, version: copy ? 0 : record.version}, copy)
+            if (candidate !== editor) install(candidate, {items, version})
+            else {
+                checks.saved(items, version)
+                render()
+            }
             tell("Saved in this browser. Download a copy for source control.")
         } catch (error) {
             if (candidate !== editor) candidate.close()
@@ -536,7 +575,7 @@ function setupLevels(player, beginOpen, projectsEngine) {
         picker.close()
         const current = beginOpen()
         try {
-            const file = await store.read(name)
+            const {file, kept} = await store.read(name)
             if (!current() || !desk.open) return
             if (typeof file !== "string") throw new Error("That save is no longer available.")
             const candidate = engine.open(file, true)
@@ -544,7 +583,7 @@ function setupLevels(player, beginOpen, projectsEngine) {
                 candidate.close()
                 throw new Error("The project name does not match this save.")
             }
-            await replace(candidate, current)
+            await replace(candidate, current, kept)
         } catch (error) { if (current()) warn(error) }
     }
     on("lvOpen", async () => {
