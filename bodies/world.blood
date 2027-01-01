@@ -111,7 +111,8 @@ const LAST_TICK: u64 = 1u64 << 62
 /// The largest number of bodies, joints and touching pairs.
 pub const MAX_BODIES: u64 = 1024
 pub const MAX_PAIRS: u64 = 8192
-/// The fastest speed in world units per tick. A faster body slows to this.
+/// The fastest speed on each axis in world units per tick. A faster body slows
+/// to this.
 pub const MAX_SPEED: i32 = 64
 /// Bodies stay within this distance of zero. One that leaves stops a tick.
 pub const MAX_PLACE: i32 = 16384
@@ -299,11 +300,17 @@ pub fn World.push(mut w: World, b: Body, impulse: framewake.Vec2, at: Point) -> 
 
 // Add an impulse at offset `r` from the centre.
 @inline
-fn Slot.shove(mut s: Slot, r: Point, p: Point) {
+fn Slot.shove(mut s: Slot, r: Point, p: Point) { s.hit(p, moment(r, p)) }
+
+@inline
+fn moment(r: Point, p: Point) -> i64 { scale(p.y, r.x, 20)-scale(p.x, r.y, 20) }
+
+@inline
+fn Slot.hit(mut s: Slot, p: Point, moment: i64) {
     if s.light == 0 { return }
     s.velocity.x = limit(s.velocity.x+scale(p.x, s.light, 28), 512*UNIT)
     s.velocity.y = limit(s.velocity.y+scale(p.y, s.light, 28), 512*UNIT)
-    s.spin = limit(s.spin+scale(scale(p.y, r.x, 20)-scale(p.x, r.y, 20), s.loose, 28), 2*ONE)
+    s.spin = limit(s.spin+scale(moment, s.loose, 28), 2*ONE)
 }
 
 fn Slot.calm(mut s: Slot) {

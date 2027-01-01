@@ -137,8 +137,9 @@ priv fn World.get_pair(w: World, mut src: std.bytes.Reader) -> Option<Pair> {
     .Some(Pair { a, b, count: count.to_u32(), one, two, touched, before, impulse, at, normal })
 }
 
-/// Read a saved world. Returns none for a damaged file, an unknown version or
-/// more bodies and pairs than the caller allows.
+/// Read a saved world. Returns none for an unknown version, an incomplete
+/// world, a number outside the limits or more bodies and pairs than the caller
+/// allows. There is no checksum: a changed number inside the limits passes.
 pub fn World.decode(bytes: [u8], most: u64, pairs: u64) -> Option<World> {
     let src = std.bytes.Reader.new(bytes)
     if src.take(4)? != b"FWBD" || src.u32_le()? != 1 { return .None }

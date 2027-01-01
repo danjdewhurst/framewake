@@ -555,3 +555,45 @@ test "drag takes its share of the speed once in every tick" {
         assert ((w.spin(body) ?? -ONE)-spin).abs() <= 4
     } }
 }
+
+test "a ray through a shared corner meets the lower slot from any side" {
+    let shape = Shape.Box { width: 2, height: 2 }
+    for low_first in [true, false] {
+        let w = empty(64, 512, v(0, 0))?
+        let first = add(mut w, Spec { shape: shape.clone(), at: v(0, if low_first { 0 } else { 2 }), motion: .Fixed })
+        let second = add(mut w, Spec { shape: shape.clone(), at: v(0, if low_first { 2 } else { 0 }), motion: .Fixed })
+        for (from, to) in [(point(141, -139), point(-559, 561)), (point(3, -1), point(0, 2))] {
+            let .Some(h) = w.ray(from, to) else { assert false; return }
+            assert h.body == first
+        }
+        // Each box alone is met at its corner too.
+        assert w.remove(first)
+        let .Some(h) = w.ray(point(141, -139), point(-559, 561)) else { assert false; return }
+        assert h.body == second && milli(h.at.x-point(1, 1).x).abs() < 2 && milli(h.at.y-point(1, 1).y).abs() < 2
+    }
+    // Rays that only graze a corner, from many sides and distances.
+    let w = empty(64, 512, v(0, 0))?
+    let box = add(mut w, Spec { shape: shape.clone(), at: v(0, 0), motion: .Fixed })
+    let r = framewake.Random.new(77)
+    for _ in 0u32..4000 {
+        // Down and to the right past the corner (1, -1).
+        let way = v((1+r.next()%250).to_i32(), (1+r.next()%250).to_i32())
+        let (before, after) = ((1+r.next()%2).to_i32(), (1+r.next()%2).to_i32())
+        let .Some(h) = w.ray(point(1-way.x*before, -1-way.y*before), point(1+way.x*after, -1+way.y*after)) else { assert false; return }
+        assert h.body == box && milli(h.at.x-UNIT).abs() < 2 && milli(h.at.y+UNIT).abs() < 2
+    }
+}
+
+test "a flat landing bounces straight back up" {
+    for bounce in [250i32, 500, 800, 1000] { for speed in [2i32, 4, 7, 15, 23, 40, 64] { for (width, height) in [(16i32, 16i32), (40, 10), (8, 60)] {
+        let w = empty(64, 512, v(0, 0))?
+        let _ = add(mut w, Spec { shape: .Box { width: 800, height: 40 }, at: v(0, 220), motion: .Fixed, material: Material { friction: 0 } })
+        let body = add(mut w, Spec { shape: .Box { width, height }, at: v(0, 199-height/2), material: Material { friction: 0, bounce } })
+        assert w.set_motion(body, point(0, speed), 0)
+        run(mut w, 1)
+        let up = milli(-going(w, body).y)
+        let wanted = (speed*bounce).to_i64()
+        assert (up-wanted).abs() <= 2+wanted/100
+        assert (w.spin(body) ?? ONE).abs() < ONE/10000
+    } } }
+}

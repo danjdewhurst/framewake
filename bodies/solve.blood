@@ -82,7 +82,8 @@ pub fn World.step(mut w: World) -> bool {
     false
 }
 
-// How many steps keep every body to one unit of movement in each.
+// How many steps keep every body to one unit of movement in each, up to the
+// most that a tick takes.
 priv fn World.steps(w: World) -> i64 {
     let fastest = 0i64
     for s in w.state.slots {
@@ -327,6 +328,14 @@ priv fn World.exchange(mut w: World, a: u64, b: u64, ra: Point, rb: Point, p: Po
     w.state.slots[b].shove(rb, p)
 }
 
+// Two pushes at once. The first alone could spin a body past the limit, which
+// would then cut it off and leave the second one unbalanced.
+@inline
+priv fn World.exchange_both(mut w: World, a: u64, b: u64, one: Part, two: Part, p: Point, q: Point) {
+    w.state.slots[a].hit(p.plus(q).negative(), -moment(one.ra, p)-moment(two.ra, q))
+    w.state.slots[b].hit(p.plus(q), moment(one.rb, p)+moment(two.rb, q))
+}
+
 @inline
 priv fn along(n: Point, size: i64) -> Point { Point { x: scale(size, n.x, 30), y: scale(size, n.y, 30) } }
 
@@ -342,8 +351,8 @@ priv fn World.warm(mut w: World) {
     for i in 0u64..w.scratch.contacts.len() {
         let c = w.scratch.contacts.get_view(i) ?? continue
         let (a, b, n, one, two, count) = (c.a, c.b, c.normal, c.one.clone(), c.two.clone(), c.count)
-        w.exchange(a, b, one.ra, one.rb, along(n, one.push).plus(along(n.across(), one.drag)))
-        if count > 1 { w.exchange(a, b, two.ra, two.rb, along(n, two.push).plus(along(n.across(), two.drag))) }
+        let p = along(n, one.push).plus(along(n.across(), one.drag))
+        if count > 1 { w.exchange_both(a, b, one, two, p, along(n, two.push).plus(along(n.across(), two.drag))) } else { w.exchange(a, b, one.ra, one.rb, p) }
     }
 }
 
@@ -441,7 +450,8 @@ priv fn demand(closing: i64, gap: i64, steps: i64, bias: Option<Spring>, rest: i
 }
 
 // Push both points at once, so that neither side of a flat landing comes
-// first. Returns false, and changes nothing, if either point would pull.
+// first. Let go of both at once in the same way. Returns false, and changes
+// nothing, if only one point pushes.
 priv fn World.both(mut w: World, a: u64, b: u64, n: Point, mut one: Part, mut two: Part, k: Inverse, steps: i64, bias: Option<Spring>) -> bool {
     if k.xx == 0 { return false }
     let (x, mx, kx) = demand(w.closing(a, b, n, one), one.gap, steps, bias, REST)
@@ -449,30 +459,63 @@ priv fn World.both(mut w: World, a: u64, b: u64, n: Point, mut one: Part, mut tw
     let p = k.solve(Point { x, y })
     let first = one.push+scale(p.x, mx, 30)-scale(one.push, kx, 30)
     let second = two.push+scale(p.y, my, 30)-scale(two.push, ky, 30)
-    if first < 0 || second < 0 || first > MOST_PUSH || second > MOST_PUSH { return false }
-    w.exchange(a, b, one.ra, one.rb, along(n, first-one.push))
-    w.exchange(a, b, two.ra, two.rb, along(n, second-two.push))
+    if first > MOST_PUSH || second > MOST_PUSH { return false }
+    if first < 0 || second < 0 {
+        let (s, t) = (w.going(a), w.going(b))
+        w.exchange_both(a, b, one, two, along(n, -one.push), along(n, -two.push))
+        if demand(w.closing(a, b, n, one), one.gap, steps, bias, REST).0 >= 0 && demand(w.closing(a, b, n, two), two.gap, steps, bias, REST).0 >= 0 {
+            one.push = 0
+            two.push = 0
+            return true
+        }
+        w.go(a, s)
+        w.go(b, t)
+        return false
+    }
+    w.exchange_both(a, b, one, two, along(n, first-one.push), along(n, second-two.push))
     one.push = first
     two.push = second
     true
 }
 
+priv fn World.going(w: World, i: u64) -> (Point, i64) { (w.state.slots[i].velocity, w.state.slots[i].spin) }
+priv fn World.go(mut w: World, i: u64, to: (Point, i64)) {
+    w.state.slots[i].velocity = to.0
+    w.state.slots[i].spin = to.1
+}
+
 // Give back the bounce of a fast impact after the step has stopped it.
 priv fn World.rebound(mut w: World) {
     for i in 0u64..w.scratch.contacts.len() {
-        for second in [false, true] {
-            let c = w.scratch.contacts.get_view(i) ?? continue
-            let p = if second { c.two } else { c.one }
-            if c.bounce == 0 || (second && c.count < 2) || p.push == 0 || p.closing > -BOUNCE { continue }
-            let (a, b, n) = (c.a, c.b, c.normal)
-            let wanted = -((p.closing*c.bounce) >> 16)
-            let closing = dot(n, speed(w.state.slots[b], p.rb).minus(speed(w.state.slots[a], p.ra)))
-            let push = std.num.clamp(p.push-scale(closing-wanted, p.hold, 32), 0, MOST_PUSH)
-            w.exchange(a, b, p.ra, p.rb, along(n, push-p.push))
-            p.push = push
-            if second { w.scratch.contacts[i].two = p } else { w.scratch.contacts[i].one = p }
+        let c = w.scratch.contacts.get_view(i) ?? continue
+        if c.bounce == 0 { continue }
+        let (a, b, n, bounce, pair) = (c.a, c.b, c.normal, c.bounce, c.both)
+        let (one, two) = (c.one.clone(), c.two.clone())
+        let (first, second) = (one.bounces(), two.bounces())
+        // Both points of a flat landing leave together, or it would tip.
+        let x = w.closing(a, b, n, one)+((one.closing*bounce) >> 16)
+        let y = w.closing(a, b, n, two)+((two.closing*bounce) >> 16)
+        let p = pair.solve(Point { x, y })
+        let (left, right) = (one.push+p.x, two.push+p.y)
+        if first && second && pair.xx != 0 && left >= 0 && right >= 0 && left <= MOST_PUSH && right <= MOST_PUSH {
+            w.exchange_both(a, b, one, two, along(n, p.x), along(n, p.y))
+            one.push = left
+            two.push = right
+        } else {
+            if first { w.kick(a, b, n, bounce, mut one) }
+            if second { w.kick(a, b, n, bounce, mut two) }
         }
+        w.scratch.contacts[i].one = one
+        w.scratch.contacts[i].two = two
     }
+}
+
+priv fn Part.bounces(p: Part) -> bool { p.push != 0 && p.closing <= -BOUNCE }
+
+priv fn World.kick(mut w: World, a: u64, b: u64, n: Point, bounce: i64, mut p: Part) {
+    let push = std.num.clamp(p.push-scale(w.closing(a, b, n, p)+((p.closing*bounce) >> 16), p.hold, 32), 0, MOST_PUSH)
+    w.exchange(a, b, p.ra, p.rb, along(n, push-p.push))
+    p.push = push
 }
 
 // One step's share of a tick's movement. The shares add up to all of it.

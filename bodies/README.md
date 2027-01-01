@@ -86,13 +86,17 @@ Nothing pushes the character back.
 
 `World.encode` writes every value that a later tick reads, including the
 pushes that the next tick starts from. Equal bytes mean equal futures. `fork`
-copies a world for a branch. `decode` refuses damaged bytes.
+copies a world for a branch. `decode` refuses a file that is cut short, has
+parts that do not fit together or has a number outside the limits. It has no
+checksum, so a changed byte can still give a valid but different world. Put the
+bytes in a recording, as the scrapyard does, or add your own check. A
+recording has a checksum, and a verified replay also compares every tick.
 
 - **Order.** Slots give the order. `add` takes the lowest free slot. Each
   step solves joints in the order that they were made, then contacts by lower
-  and higher slot. `touches`, `at` and `over` use slot order. A ray that
-  meets two bodies at the same point, in 1/1048576 of a unit, reports the
-  lower slot. Add bodies in
+  and higher slot. `touches`, `at` and `over` use slot order. A ray
+  treats bodies within 1/16384 of a unit of the first hit as equally far, and
+  reports the lowest slot of them. An edge counts as part of its body. Add bodies in
   a fixed order, because another order can give another result.
 - **Numbers.** There is no floating point. Products that need more than 64
   bits are scaled first, and values outside the limits below are refused or
@@ -128,14 +132,16 @@ splinters off at first for people who prefer reduced motion.
 | Bodies and joints | 1,024 each |
 | Pairs near each other | 8,192 |
 | Distance from the origin | 16,384 units on each axis |
-| Shape | 1,024 units wide and high, or a radius of 512 units |
-| Speed | 64 units per tick |
+| Box and circle | 1 to 1,024 units wide and high, or a radius of 1 to 512 units |
+| Polygon | Three to eight corners with coordinates from -1,024 to 1,024 |
+| Speed | 64 units per tick on each axis |
 | Spin | One radian per tick, or less where the furthest edge would pass 64 units per tick |
 | Free body | Mass from 0.25 to 131,072 and at most 192 units from its centre to its edge |
-| Ray | 1,024 units |
+| Ray | 1,024 units on each axis |
 
-A tick has 4 to 64 steps. The fastest body sets the number, so that nothing
-moves more than about a unit in one step. Fast projectiles therefore do not
+A tick has 4 to 64 steps. The fastest body sets the number, so that
+bodies move about a unit or less in each step. At the very highest speeds a
+body that also spins can move a corner by up to 2.5 units. Fast projectiles therefore do not
 pass through thin walls, but one fast body makes the whole tick cost more.
 
 Contacts are slightly soft. A resting body sinks in by about an eighth of a

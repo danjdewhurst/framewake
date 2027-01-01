@@ -1,30 +1,36 @@
 namespace bodies
 
 /// Where a ray first meets a body. `part` is how far along the ray, from 0 to
-/// `ONE`. `at` is the first of the ray's points that the body covers, in
-/// 1/1048576 of a unit. `normal` points out of the body, or is zero when the
+/// `ONE`. `normal` points out of the body, or is zero when the
 /// ray starts inside.
 @derive(Copy, Eq, Show)
 pub struct RayHit { pub body: Body, pub part: i64, pub at: Point, pub normal: Point }
 
-/// The bodies that cover a point, in slot order. Only layers in `mask` count.
+// Rounding can move a point across an edge, so an edge has this thickness.
+priv const EDGE: i64 = 8
+// Two hits this close together are at the same distance.
+priv const SAME: i64 = 64
+
+/// The bodies that cover a point, in slot order. Edges count, and reach
+/// 1/131072 of a unit further, so that rounding loses no point on them. Only layers in `mask` count.
 pub fn World.at(w: World, p: Point, mask: u32 = 0xffffffff) -> Vec<Body> {
     let out: Vec<Body> = []
     if !inside(p) { return out }
     for i in 0u64..w.state.slots.len() {
         let s = w.state.slots[i]
-        if s.live && s.filter.layer & mask != 0 && s.holds(p.minus(s.at)) { out.push(w.handle(i)) }
+        if s.live && s.filter.layer & mask != 0 && s.holds(p.minus(s.at), EDGE) { out.push(w.handle(i)) }
     }
     out
 }
 
-// Whether a body covers the point at an offset from its centre.
-priv fn Slot.holds(s: Slot, d: Point) -> bool {
-    if d.x.abs() > s.outline.reach || d.y.abs() > s.outline.reach { return false }
-    if s.outline.round != 0 { return length(d) <= s.outline.round }
+// Whether a body covers the point at an offset from its centre, or misses it
+// by no more than `slack`.
+priv fn Slot.holds(s: Slot, d: Point, slack: i64) -> bool {
+    if d.x.abs() > s.outline.reach+slack || d.y.abs() > s.outline.reach+slack { return false }
+    if s.outline.round != 0 { return length(d) <= s.outline.round+slack }
     let local = unrotate(s.facing, d)
     for i in 0u64..s.outline.count {
-        if dot(s.outline.normals[i], local.minus(s.outline.corners[i])) > 0 { return false }
+        if dot(s.outline.normals[i], local.minus(s.outline.corners[i])) > slack { return false }
     }
     true
 }
@@ -49,83 +55,96 @@ pub fn World.over(w: World, area: framewake.Solid, mask: u32 = 0xffffffff) -> Ve
     out
 }
 
-/// The first body on the way from one point to another. Bodies that it meets at
-/// the same point go to the lower slot. Both points stay within 1,024 units of each other.
+/// The first body on the way from one point to another. Bodies within 1/16384
+/// of a unit of the first one count as equally far, and the lowest slot wins.
+/// The two points can be 1,024 units apart on each axis.
 pub fn World.ray(w: World, from: Point, to: Point, mask: u32 = 0xffffffff) -> Option<RayHit> {
     if !inside(from) || !inside(to) { return .None }
     let way = to.minus(from)
     if way.x.abs() > 1024*UNIT || way.y.abs() > 1024*UNIT { return .None }
-    let best: Option<RayHit> = .None
+    // Find how far the ray gets, and then who stands there first.
+    let most = -1i64
     for i in 0u64..w.state.slots.len() {
-        let s = w.state.slots[i]
-        if !s.live || s.filter.layer & mask == 0 { continue }
-        // Skip a body that the ray cannot reach.
-        let d = from.minus(s.at)
-        let reach = s.outline.reach
-        if (d.x > reach && d.x+way.x > reach) || (d.x < -reach && d.x+way.x < -reach) ||
-            (d.y > reach && d.y+way.y > reach) || (d.y < -reach && d.y+way.y < -reach) { continue }
-        let .Some(h) = s.cast(d, way) else { continue }
-        if best is .Some(b) && b.part <= h.0 { continue }
-        best = .Some(RayHit { body: w.handle(i), part: h.0, at: from.plus(part_of(way, h.0)), normal: h.1 })
+        if w.struck(i, from, way, mask) is .Some(part) && (most < 0 || part < most) { most = part }
     }
-    best
+    if most < 0 { return .None }
+    most += ratio(SAME, length(way))
+    for i in 0u64..w.state.slots.len() {
+        let part = w.struck(i, from, way, mask) ?? continue
+        if part > most { continue }
+        let s = w.state.slots[i]
+        let at = from.plus(part_of(way, part))
+        let normal = if s.holds(from.minus(s.at), 0) { Point {} } else { s.out(at.minus(s.at), way) }
+        return .Some(RayHit { body: w.handle(i), part, at, normal })
+    }
+    .None
+}
+
+priv fn World.struck(w: World, i: u64, from: Point, way: Point, mask: u32) -> Option<i64> {
+    let s = w.state.slots[i]
+    if !s.live || s.filter.layer & mask == 0 { return .None }
+    // Skip a body that the ray cannot reach.
+    let d = from.minus(s.at)
+    let reach = s.outline.reach+EDGE
+    if (d.x > reach && d.x+way.x > reach) || (d.x < -reach && d.x+way.x < -reach) ||
+        (d.y > reach && d.y+way.y > reach) || (d.y < -reach && d.y+way.y < -reach) { return .None }
+    s.cast(d, way)
 }
 
 @inline
 priv fn part_of(way: Point, part: i64) -> Point { Point { x: scale(way.x, part, 30), y: scale(way.y, part, 30) } }
 
-// Every shape answers through `holds`, so that two of them on one point of
-// the ray give the same part. Find a part inside the shape, then search back
-// for the first one. A shape has no holes or dents, so there is one way in.
-priv fn Slot.cast(s: Slot, d: Point, way: Point) -> Option<(i64, Point)> {
-    if s.holds(d) { return .Some((0i64, Point {})) }
-    let high = s.middle(d, way)
-    if !s.holds(d.plus(part_of(way, high))) {
-        // Rounding can lose a ray that only just arrives.
-        high = ONE
-        if !s.holds(d.plus(way)) { return .None }
-    }
+// Every shape answers through `holds`. Find a part well inside the shape, then
+// search back for the way in. A ray that only grazes the shape meets it there.
+priv fn Slot.cast(s: Slot, d: Point, way: Point) -> Option<i64> {
+    if s.holds(d, 0) { return .Some(0i64) }
+    let high = s.middle(d, way)?
+    if !s.holds(d.plus(part_of(way, high)), EDGE) { return .None }
+    if !s.holds(d.plus(part_of(way, high)), 0) { return .Some(high) }
     let low = 0i64
     while high-low > 1 {
         let part = (low+high)/2
-        if s.holds(d.plus(part_of(way, part))) { high = part } else { low = part }
+        if s.holds(d.plus(part_of(way, part)), 0) { high = part } else { low = part }
     }
-    .Some((high, s.out(d.plus(part_of(way, high)), way)))
+    .Some(high)
 }
 
-// A part of the ray that is inside, if any is.
-priv fn Slot.middle(s: Slot, d: Point, way: Point) -> i64 {
+// The middle of the ray's way through a shape.
+priv fn Slot.middle(s: Slot, d: Point, way: Point) -> Option<i64> {
     // The closest that the ray comes to a circle's centre.
-    if s.outline.round != 0 { return std.num.clamp(ratio(-dot(direction(way), d), length(way)), 0, ONE) }
+    if s.outline.round != 0 { return .Some(std.num.clamp(ratio(-dot(direction(way), d), length(way)), 0, ONE)) }
     let start = unrotate(s.facing, d)
     let along = unrotate(s.facing, way)
     let enter = 0i64
     let leave = ONE
     for i in 0u64..s.outline.count {
         let n = s.outline.normals[i]
-        let above = dot(n, start.minus(s.outline.corners[i]))
+        // Half of the edge's thickness is for errors here. The other half is
+        // for errors in the point that comes of it.
+        let above = dot(n, start.minus(s.outline.corners[i]))-EDGE/2
         let fall = dot(n, along)
-        if fall == 0 { continue }
+        if fall == 0 { if above > 0 { return .None }; continue }
         let part = ratio(-above, fall)
         if fall < 0 { enter = std.num.max(enter, part) } else { leave = std.num.min(leave, part) }
     }
-    std.num.clamp((enter+leave)/2, 0, ONE)
+    if enter > leave { .None } else { .Some(enter+(leave-enter)/2) }
 }
 
-// The direction out of the edge that the ray came in through.
+// The direction out of the edge that the ray came in through. That edge faces
+// the ray, unless the ray starts on an edge and leaves.
 priv fn Slot.out(s: Slot, p: Point, way: Point) -> Point {
     if s.outline.round != 0 { return direction(p) }
     let local = unrotate(s.facing, p)
     let along = unrotate(s.facing, way)
-    let best: Option<(i64, u64)> = .None
+    let best: Option<(bool, i64, u64)> = .None
     for i in 0u64..s.outline.count {
         let n = s.outline.normals[i]
-        if dot(n, along) >= 0 { continue }
+        let faces = dot(n, along) < 0
         let above = dot(n, local.minus(s.outline.corners[i]))
-        if best is .Some(b) && b.0 >= above { continue }
-        best = .Some((above, i))
+        if best is .Some(b) && (if b.0 == faces { b.1 >= above } else { b.0 }) { continue }
+        best = .Some((faces, above, i))
     }
-    if best is .Some(b) { rotate(s.facing, s.outline.normals[b.1]) } else { direction(way.negative()) }
+    if best is .Some(b) { rotate(s.facing, s.outline.normals[b.2]) } else { Point {} }
 }
 
 // a/b with 30 places, kept a little outside 0 to 1.
