@@ -75,7 +75,7 @@ async function startLamplighter({wasm,vert,frag,walker}) {
         for (let i=0;i<Math.min(state[32],5);i++) {
             const [at,kind,lamp] = state.subarray(33+3*i,36+3*i)
             const row = document.createElement("li"), when = document.createElement("span")
-            row.append((KINDS[kind] || "Mark "+kind)+(lamp ? ", lamp "+lamp : ""))
+            row.append((KINDS[kind] || "Mark "+kind)+(lamp ? ", lamp "+lamp : "")+" ")
             when.textContent = at
             if (at === (clip<0 ? tick : age)) row.className = "now"
             row.append(when)
