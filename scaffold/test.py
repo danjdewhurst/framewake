@@ -15,7 +15,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 TWO_D = __name__ == "__main__" and sys.argv[1:2] == ["--2d"]
 PROFILE = "commands_2d.txt" if TWO_D else "commands_full.txt"
-TEMPLATES = ("windpost.txt", "minimal.txt", "blank.txt") + (() if TWO_D else ("skyhook.txt",))
+TEMPLATES = ("windpost.txt", "minimal.txt", "blank.txt", "studio.txt") + (() if TWO_D else ("skyhook.txt",))
 COMMON_COMMANDS = "file cli/assets.blood\n"
 PROFILE_COMMANDS = "file workspace.blood\nfile cli/package.blood\n"
 
@@ -74,6 +74,32 @@ class SourceInventory(unittest.TestCase):
                          for p in (root / package).glob("*.blood") if not p.name.endswith("_tests.blood"))
         self.assertCountEqual([tuple(line.split()) for line in (HERE / "blank.txt").read_text().splitlines()],
                               blank)
+
+        # A Studio project takes the shared tools unchanged. Its registry and
+        # package files name the game, so they live with the sample. Leave
+        # out the adapters for Mote, Crossing and the scene builder.
+        studio = [pair for pair in blank if not pair[0].startswith("scaffold/")]
+        swap = {"registry.blood", "package.blood", "games.blood", "harbour.blood", "levels.blood", "pond.blood"}
+        studio.extend((f"studio/projects/{p.name}", f"vendor/projects/{p.name}")
+                      for p in (root / "studio/projects").glob("*.blood")
+                      if p.name not in swap and not p.name.endswith("_tests.blood"))
+        studio.extend((f"tools/{name}.blood", f"vendor/wake/{name}.blood")
+                      for name in ("studio", "studio_export", "suite"))
+        studio.extend((f"profiles/{name}.blood", f"vendor/profiles/{name}.blood")
+                      for name in ("kit", "manifest", "pack", "project"))
+        studio.append(("profiles/cli/commands.blood", "vendor/parcel/commands.blood"))
+        moved = {"registry.blood": "vendor/projects/registry.blood", "wake.blood": "vendor/wake/main.blood",
+                 "parcel.blood": "vendor/parcel/main.blood", "projects.in": "vendor/projects/package.blood",
+                 "workspace.in": "workspace.blood"}
+        moved |= {f"{name}.in": f"vendor/{name}/package.blood" for name in ("wake", "parcel", "profiles")}
+        moved |= {f"{name}.in": f"{name}/package.blood" for name in ("game", "player", "play")}
+        checks = {"check.sh", "studio_test.mjs", "browser_test.py"}
+        for source in (HERE / "sled").rglob("*"):
+            name = source.relative_to(HERE / "sled").as_posix()
+            if source.is_file() and name not in checks:
+                studio.append((f"scaffold/sled/{name}", moved.get(name, name)))
+        self.assertCountEqual([tuple(line.split()) for line in (HERE / "studio.txt").read_text().splitlines()],
+                              studio)
 
         common = dict(line.split() for line in (HERE / "commands.txt").read_text().splitlines())
         self.assertEqual(common.get("scaffold/assets.blood"), "cli/assets.blood")
@@ -334,11 +360,11 @@ printf '%s\\n' "$@"
             usage = cli(*args, ok=True)
             self.assertIn(b"framewake new DEST", usage)
             if TWO_D:
-                self.assertIn(b"--template firefly|windpost|minimal|blank]", usage)
+                self.assertIn(b"--template firefly|windpost|minimal|blank|studio]", usage)
                 self.assertNotIn(b"skyhook", usage.lower())
                 self.assertNotIn(b"glb", usage.lower())
             else:
-                self.assertIn(b"--template firefly|windpost|minimal|blank|skyhook", usage)
+                self.assertIn(b"--template firefly|windpost|minimal|blank|studio|skyhook", usage)
         if TWO_D:
             self.assertNotIn(b"glb", cli("assets", "--help", ok=True).lower())
             cli("new", "excluded", "--template", "skyhook")
@@ -372,7 +398,7 @@ printf '%s\\n' "$@"
         (run_dir / "dangling").symlink_to("missing")
         for dest in ("file", "empty", "link", "dangling"):
             cli("new", dest)
-            for template in ("windpost", "minimal", "blank", "skyhook"):
+            for template in ("windpost", "minimal", "blank", "studio", "skyhook"):
                 cli("new", dest, "--template", template)
         self.assertEqual(file.read_bytes(), b"keep")
         self.assertEqual(list(empty.iterdir()), [])
@@ -477,6 +503,16 @@ printf '%s\\n' "$@"
         cli("new", blank.name, "--template", "blank")
         check_files(blank, expected)
         self.verify_project(blank, "blank")
+
+        sled = run_dir / "Sled 夜"
+        message = cli("new", sled.name, "--template", "studio", ok=True)
+        self.assertIn(b"blood build wake.main --release -o target/wake", message)
+        if os.name == "posix":
+            self.assertEqual(sled.stat().st_mode & 0o077, 0)
+        expected = vendor | inventory("studio.txt")
+        check_files(sled, expected)
+        cli("new", sled.name, "--template", "studio")
+        check_files(sled, expected)
 
         if not TWO_D:
             skyhook = run_dir / "Skyhook 夜"

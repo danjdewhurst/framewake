@@ -41,6 +41,39 @@ and run `target/framewake new ../my-depot --template blank` from the
 repository root. [Build Latch](../scaffold/latch/README.md) in a blank
 project, trace a parcel through a closed gate and keep the fix as a test.
 
+### Open your own game in Studio
+
+Use a generator and Studio built from this checkout. They must come from
+the same source. Install LLVM's `wasm-ld` too. Run these from the
+repository root.
+
+```sh
+export BLOOD_OFFLINE=1
+export BLOOD_WASM_LD="$(command -v wasm-ld)"
+mkdir -p target
+blood build studio --target wasm32-unknown-unknown --emit cdylib --release -o target/studio.wasm
+blood run webexport.main -- studio
+target/framewake new ../my-sled --template studio
+cd ../my-sled
+mkdir target
+blood build projects --target wasm32-unknown-unknown --emit cdylib --release -o target/sled.wasm
+```
+
+1. Open `target/framewake.html` from the checkout in a browser.
+2. Choose **Game projects**, then **Open**. Select `target/sled.wasm`
+   from your project. **Sled** opens next to Mote and Crossing.
+3. Set **Glide** to 20 and choose **Apply changes**. The same pushes now
+   carry the sled past the shelter and over the edge.
+4. Choose **Save trial**. Keep the file as a test with the project's own
+   `wake suite`, or **Discard** the trial to return to the original run.
+
+![After, Sled from a generated project paused at its first failed assertion](studio-module-sled.png)
+
+The [project guide](../scaffold/sled/README.md) is also the `README.md` of
+your project. It saves a failure, runs the suite, exports a Linux player
+and one HTML file, then shows how to replace Sled with your own rules.
+You never edit Framewake's source.
+
 Try the experimental **Skyhook** 3D game from the extracted Linux package. The first command runs without a compiler. The others create and run an editable Blood project.
 
 ```sh

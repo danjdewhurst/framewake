@@ -6,6 +6,15 @@ priv fn copy(data: [u8], mut out: [u8]) -> i32 {
     data.len().to_i32()
 }
 
+/// Studio checks this before it uses any other function of a game module.
+/// Raise it when an existing project_* function changes its meaning.
+@export("project_abi")
+pub fn abi() -> u32 { 1 }
+
+/// Return the game of a recording or pair, or zero for any other file.
+@export("project_file_game")
+pub fn file_game(data: [u8]) -> u32 { workbench.file_game(data) ?? 0 }
+
 @export("project_list")
 pub fn list(mut out: [u8]) -> i32 { copy(catalogue(), mut out) }
 

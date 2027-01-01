@@ -19,6 +19,11 @@ bytes before accepting a file. Neither tool requires an account, model
 or network. For the earlier Crossing editor's JSON files, use
 [review](#review-a-studio-problem-report).
 
+This `wake` knows Mote and Crossing. A project from
+[`framewake new --template studio`](getting-started.md#open-your-own-game-in-studio)
+builds its own `wake` with the same commands. Each tool refuses the other
+game's files and names the game they belong to.
+
 In Studio, open [**Compare runs**](../studio/PROJECTS.md#explain-a-tick-and-export-evidence).
 Choose **Explain tick** to see the recorded step on each available side.
 **Export evidence** downloads the version 1 JSON report at the selected

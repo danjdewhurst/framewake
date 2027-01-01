@@ -1,0 +1,124 @@
+namespace game
+
+// This file connects the rules to Studio, wake and the exported players.
+// Change GAME and NAME for your own game. Studio refuses two games with the
+// same number or name. It uses 1 and 2 for Mote and Crossing.
+pub const GAME: u32 = 1000
+pub const NAME: str = "Sled"
+// Raise BUILD when a rule changes what an old recording would do. Raise
+// CONTENT when the built-in level changes. Raise SCHEMA with the fields.
+pub const BUILD: u32 = 1
+pub const SCHEMA: u32 = 1
+pub const CONTENT: u32 = 1
+
+const SLED: inspection.Entity = inspection.Entity { birth_run: 1, serial: 1 }
+const HUT: inspection.Entity = inspection.Entity { birth_run: 1, serial: 2 }
+const X: u32 = 1
+const SPEED: u32 = 2
+const COAST: u32 = 3
+const GLIDE_RULE: u32 = 11
+const LEFT: u32 = 1
+const ARRIVED: u32 = 1
+const FELL: u32 = 2
+
+priv fn field(id: u32, component: str, name: str, unit: str, kind: inspection.Kind, editable: bool) -> inspection.Field {
+    inspection.Field { id, component: component.clone(), name: name.clone(), unit: unit.clone(), kind, editable }
+}
+
+/// Keep entity and field numbers stable. Recordings refer to them.
+pub fn scene() -> workbench.Scene {
+    let sled = inspection.Subject { id: SLED, name: "Sled", fields: [
+        field(X, "Transform", "Position X", "px", .I32 { min: 0, max: WIDTH }, false)
+        field(SPEED, "Motion", "Speed", "px/tick", .I32 { min: 0, max: MAX_SPEED }, false)
+        field(COAST, "Motion", "Coast left", "ticks", .U32 { min: 0, max: 60 }, false)
+        field(GLIDE_RULE, "Rules", "Glide", "ticks", .U32 { min: 1, max: 60 }, true)
+    ] }
+    let hut = inspection.Subject { id: HUT, name: "Shelter", fields: [
+        field(LEFT, "Level", "Left edge", "px", .I32 { min: 60, max: EDGE-SHELTER_WIDTH }, true)
+    ] }
+    workbench.Scene {
+        version: inspection.Version { game: GAME, build: BUILD, schema: SCHEMA, content: CONTENT }
+        game: NAME.clone(), name: "Night run", width: WIDTH.to_u32(), height: HEIGHT.to_u32()
+        buttons: ["Push", "Brake"], events: ["Home", "Over the edge"]
+        groups: [
+            workbench.Group { name: "Player", subjects: [move sled], hint: "More glide means slicker ice." }
+            workbench.Group { name: "Level", subjects: [move hut], hint: "The sled must stop inside the shelter." }
+        ]
+    }
+}
+
+pub fn settings(rules: Rules) -> Vec<inspection.Row> {
+    [inspection.Row { entity: SLED, field: GLIDE_RULE, value: .U32(rules.glide) },
+     inspection.Row { entity: HUT, field: LEFT, value: .I32(rules.shelter) }]
+}
+
+/// The recording that Studio, wake and the exported players start with.
+/// Push for five ticks, then coast home.
+pub fn demo() -> workbench.Source {
+    let inputs = Vec.filled<u8>(200, 0)
+    for tick in 0u64..5 { inputs[tick] = PUSH }
+    workbench.Source { settings: settings(Rules {}), inputs: move inputs }
+}
+
+/// Built-in level data that no setting covers. A saved case refuses to run
+/// after this text changes.
+pub fn level() -> str { "$WIDTH/$HEIGHT/$START/$EDGE/$SHELTER_WIDTH" }
+
+/// Every finished state, so Studio can show any boundary without a replay.
+pub struct World { priv rules: Rules, priv poses: Vec<State> }
+
+priv fn latest(w: World) -> State { w.poses[w.poses.len()-1] }
+
+impl workbench.Game for World {
+    fn start(source: workbench.Source) -> Option<Self> {
+        let .U32(glide) = source.get(SLED, GLIDE_RULE)? else { return .None }
+        let .I32(shelter) = source.get(HUT, LEFT)? else { return .None }
+        let poses: Vec<State> = Vec.with_capacity(source.inputs.len()+1)
+        poses.push(State {})
+        .Some(World { rules: Rules { glide, shelter }, poses: move poses })
+    }
+
+    fn step(mut w: Self, mask: u8, mut events: Vec<recording.Fact>) -> bool {
+        let after = latest(w).step(mask, w.rules).after
+        let kind = match after.outcome { .Sliding => 0u32, .Home => ARRIVED, .Lost => FELL }
+        if kind != 0 { events.push(.Event { kind, entity: .Some(SLED), value: 1 }) }
+        w.poses.push(after)
+        true
+    }
+
+    fn ended(w: Self) -> bool { latest(w).outcome != .Sliding }
+
+    fn read(w: Self, entity: inspection.Entity, field: u32) -> Option<inspection.Value> {
+        if entity != SLED { return .None }
+        let s = latest(w)
+        match field {
+            X => .Some(.I32(s.x))
+            SPEED => .Some(.I32(s.speed))
+            COAST => .Some(.U32(s.coast))
+            _ => .None
+        }
+    }
+
+    fn bounds(w: Self, at: u64, entity: inspection.Entity) -> Option<workbench.Rect> {
+        if entity == SLED { return .Some(sled_rect(w.poses[at])) }
+        if entity == HUT { return .Some(shelter_rect(w.rules)) }
+        .None
+    }
+
+    fn paint(w: Self, at: u64, mut pixels: [u32]) -> bool { paint(w.poses[at], w.rules, mut pixels) }
+
+    fn status(w: Self, at: u64, mut out: str) {
+        out.push(match w.poses[at].outcome { .Sliding => "Sliding", .Home => "Home", .Lost => "Over the edge" })
+    }
+}
+
+// Studio and wake show this under "Explain tick". Run the real step again
+// and refuse to explain it if the result differs from the recording.
+impl workbench.Trace for World {
+    fn decision(w: Self, tick: u64, mask: u8) -> Option<str> {
+        if tick >= w.poses.len()-1 { return .None }
+        let step = w.poses[tick].step(mask, w.rules)
+        if step.after != w.poses[tick+1] { return .None }
+        .Some(std.json.encode(step))
+    }
+}

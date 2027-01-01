@@ -29,6 +29,14 @@ test "all Studio failures use the versioned reply and validate before writing" {
         refused(["export", "/take", "125", "/new"], "boundary")
         refused(["record", "crossing", "/take"], "create", 2)
         assert std.sys.Fs.read("/take")? == original && !std.sys.Fs.exists("/new")?
+
+        // Name the other project instead of calling its file damaged.
+        let foreign = original.clone()
+        foreign[8] = 232
+        foreign[9] = 3
+        std.sys.Fs.write("/foreign", foreign)?
+        refused(["inspect", "/foreign"], "game")
+        assert studio(["inspect", "/foreign"]).json.contains("belongs to game 1000")
     }
 }
 

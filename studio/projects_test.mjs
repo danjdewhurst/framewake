@@ -3,6 +3,7 @@
 import assert from "node:assert/strict"
 import {execFileSync} from "node:child_process"
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs"
+import {createHash} from "node:crypto"
 import {crc32} from "node:zlib"
 import {createProjects, PROJECT_FILE_LIMIT} from "./project_engine.mjs"
 import {createInspector} from "../inspector/engine.mjs"
@@ -20,6 +21,14 @@ assert.throws(() => other.send({Stage: {mask: 1}}, first.state.at), /Selection c
 assert.deepEqual(other.query(), original)
 assert(first.close() && other.close())
 assert.deepEqual(projects.games.map(g => g.game), ["Mote", "Crossing"])
+// Saved recordings depend on these exact bytes. Update a digest only with a
+// deliberate change to that game's rules, content or recording format.
+for (const [id, digest] of [[1, "3d768854dd0c13f6ed22067ed95c950fe01a243a164c29c84a68246121b0e2ee"],
+                            [2, "1d795f152aebc53d250fe72ceee74b28cf14968250c2fd1db8ed0feb9b86b111"]]) {
+    const project = open(id)
+    assert.equal(createHash("sha256").update(project.recording()).digest("hex"), digest)
+    assert(project.close())
+}
 assert.throws(() => open(0))
 for (const file of [new Uint8Array(), new Uint8Array(PROJECT_FILE_LIMIT+1), Buffer.from("FWRN")])
     assert.throws(() => open(file))

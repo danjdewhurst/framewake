@@ -1,0 +1,70 @@
+namespace player
+
+// The page gives this module bytes, time and button changes. It gets back
+// pixels and text. Only Blood code steps the game.
+priv fn put(text: str, mut out: [u8]) -> u32 {
+    if text.len() > out.len() { return 0 }
+    std.slice.copy_from(mut out[..text.len()], text).to_u32()
+}
+
+@derive(std.Json)
+priv struct About { width: i32, height: i32, buttons: Vec<str>, keys: Vec<str> }
+
+@export("play_about")
+pub fn about(mut out: [u8]) -> u32 {
+    let codes: Vec<str> = []
+    for key in keys() { codes.push(key.code.clone()) }
+    put(std.json.encode(About {
+        width: game.WIDTH, height: game.HEIGHT, buttons: game.scene().buttons.clone(), keys: move codes
+    }), mut out)
+}
+
+@export("play_open")
+pub fn open(manifest: [u8], recording: [u8]) -> u64 {
+    let .Some(p) = Player.new(manifest, "html", recording) else { return 0 }
+    std.hot.box_new(move p)
+}
+
+/// 0 rewinds to the recording. 1 takes control. 2 releases every button.
+/// 3 plays one tick.
+@export("play_command")
+pub fn command(id: u64, kind: u32) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return false }
+    defer std.hot.box_put(id, move p)
+    match kind {
+        0 => p.rewind()
+        1 => p.take_control()
+        2 => { p.release(); true }
+        3 => p.advance()
+        _ => false
+    }
+}
+
+@export("play_press")
+pub fn press(id: u64, button: u32, down: bool) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return false }
+    defer std.hot.box_put(id, move p)
+    p.press(button, down)
+}
+
+@export("play_due")
+pub fn due(id: u64, elapsed_ns: u64, limit: u32) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return 0 }
+    defer std.hot.box_put(id, move p)
+    p.due(elapsed_ns, limit.to_u64()).to_u32()
+}
+
+@export("play_paint")
+pub fn paint(id: u64, mut pixels: [u32]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return false }
+    defer std.hot.box_put(id, move p)
+    p.paint(mut pixels)
+}
+
+@export("play_status")
+pub fn status(id: u64, trace: bool, mut out: [u8]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return 0 }
+    defer std.hot.box_put(id, move p)
+    if trace { return put(p.trace() ?? "", mut out) }
+    put(p.status(), mut out)
+}

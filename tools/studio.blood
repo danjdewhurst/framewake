@@ -7,11 +7,11 @@ pub struct StudioOperation { pub name: str, pub usage: str, pub description: str
 pub fn studio_operations() -> Vec<StudioOperation> {
     [
         StudioOperation { name: "wake studio record", usage: "GAME NEW_FILE [INPUTS_JSON]",
-            description: "Record the Mote or Crossing demo or play custom button masks into a new .fwrn." },
+            description: "Record a game's demo or play custom button masks into a new .fwrn." },
         StudioOperation { name: "wake studio inspect", usage: "FILE [BOUNDARY [original|trial]]",
             description: "Verify a recording or trial and inspect its scene, fields, events and next input." },
         StudioOperation { name: "wake studio explain", usage: "FILE TICK [original|trial]",
-            description: "Explain a played tick, including lantern distances in Mote or jump support in Crossing." },
+            description: "Explain a played tick from the game's own rules, such as lantern distances in Mote or jump support in Crossing." },
         StudioOperation { name: "wake studio edit", usage: "FILE PATCH_JSON NEW_TRIAL [original|trial]",
             description: "Edit an input or a batch of rule and level fields on a branch. Save a new .fwtrial." },
         StudioOperation { name: "wake studio compare", usage: "TRIAL | ORIGINAL_RECORDING OTHER_RECORDING",
@@ -46,6 +46,9 @@ priv fn number(text: str) -> u64 fails { StudioProblem } {
 priv fn read_project(path: str, instance: u64) -> projects.Project needs { std.sys.Fs } fails { StudioProblem } {
     let bytes = std.sys.Fs.read_regular_bounded(path, workbench.MAX_FILE) ?? fail StudioProblem {
         code: "read", message: "Choose a readable regular project file up to 4 MiB."
+    }
+    if projects.foreign_game(bytes) is .Some(game) {
+        fail StudioProblem { code: "game", message: "This file belongs to game $game. Use the wake tool from that game's project." }
     }
     projects.Project.open(bytes.view_of(), instance) ?? fail StudioProblem {
         code: "incompatible", message: "Incompatible or damaged Studio recording or trial."

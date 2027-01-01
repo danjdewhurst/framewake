@@ -1,0 +1,49 @@
+namespace projects
+
+// The tools in vendor/ reach your game only through this file. It expects
+// World, scene(), demo() and level() from the game package.
+pub struct Project { priv s: workbench.Session<game.World> }
+
+fn scenes() -> Vec<workbench.Scene> { [game.scene()] }
+
+fn id(serial: u64) -> inspection.Entity { inspection.Entity { birth_run: 1, serial } }
+
+fn assets(key: u32, source: workbench.Source) -> Option<u32> {
+    if key != game.GAME { return .None }
+    .Some(std.hash.crc32("${std.json.encode(source.settings)}/${game.level()}"))
+}
+
+pub fn Project.new(key: u32, instance: u64, inputs: Option<Vec<u8>> = .None) -> Option<Project> {
+    if key != game.GAME { return .None }
+    begin(game.scene(), game.demo(), 0, instance, inputs)
+}
+
+fn Project.start(move scene: workbench.Scene, move data: workbench.Source,
+                 at: workbench.Selection, instance: u64) -> Option<Project> {
+    .Some(Project { s: workbench.Session.new<game.World>(move scene, move data, at, instance)? })
+}
+
+pub fn Project.open(bytes: [u8], instance: u64) -> Option<Project> {
+    if workbench.file_game(bytes)? != game.GAME { return .None }
+    .Some(Project { s: workbench.Session.open<game.World>(game.scene(), bytes, instance)? })
+}
+
+pub fn Project.dimensions(p: Project) -> (u32, u32) { (p.s.scene().width, p.s.scene().height) }
+pub fn Project.describe(p: Project) -> str { p.s.describe() }
+pub fn Project.stamp(p: Project) -> inspection.Stamp { p.s.stamp() }
+pub fn Project.selection(p: Project) -> workbench.Selection { p.s.selection() }
+pub fn Project.end(p: Project, trial: bool) -> Option<u64> { .Some(p.s.run(trial)?.end()) }
+pub fn Project.comparison(p: Project) -> Option<workbench.Summary> { p.s.comparison().to_owned() }
+pub fn Project.compare_originals(p: Project, other: Project) -> Option<workbench.Summary> {
+    p.s.compare_originals(other.s)
+}
+pub fn Project.report(p: Project) -> Option<str> { p.s.report() }
+pub fn Project.explain(p: Project) -> Option<str> { p.s.explain() }
+pub fn Project.evidence(p: Project, at: u64) -> Option<workbench.Evidence> { p.s.evidence(at) }
+pub fn Project.paint(p: Project, mut pixels: [u32]) -> bool { p.s.paint(mut pixels) }
+pub fn Project.apply(mut p: Project, command: workbench.Command) -> Option<workbench.Error> { p.s.apply(command) }
+pub fn Project.recording(p: Project, trial: bool) -> Option<Vec<u8>> { .Some(p.s.run(trial)?.encode()) }
+pub fn Project.save_trial(p: Project) -> Option<Vec<u8>> { p.s.save_trial() }
+
+fn Project.record_case(p: Project, plan: Option<Observations>) -> Option<Case> { capture(p.s, plan) }
+fn Project.check(p: Project, c: Case, mut result: Outcome) { scan(c, p.s.active(), mut result) }

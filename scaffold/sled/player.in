@@ -1,0 +1,9 @@
+Package {
+    name: "player"
+    deps: [
+        Dep { name: "game" }, Dep { name: "framewake" }, Dep { name: "inspection" }
+        Dep { name: "recording" }, Dep { name: "workbench" }, Dep { name: "profiles" }
+    ]
+    caps: []
+    ffi: Ffi { symbols: ["play_*"] }
+}

@@ -5,13 +5,15 @@ in Mote and Crossing. The [CLI](cli/main.blood) and [Studio](../studio/profiles/
 use the same Blood [project reader](project.blood) and [packer](pack.blood).
 Choose a preset by name. Asset order sets the first game to play.
 
-| Preset | Output | Level sets | Symbols | Optional features |
+| Preset | Output | Games | Symbols | Optional features |
 | --- | --- | --- | --- | --- |
 | `check` | Headless Linux TAR | Mote, Crossing | Off | Boundary trace |
 | `window` | Linux TAR with an SDL2 player | Crossing | Off | Live controls |
 | `pocket` | One self-contained HTML file | Mote, Crossing | Wasm names | Live controls and boundary trace |
 
-These presets package the two level sets from this checkout. They keep
+These presets package the two games from this checkout. To package your
+own, start a [Studio project](../docs/getting-started.md#open-your-own-game-in-studio).
+It has its own `parcel` and presets. They keep
 the current Crossing editor scene separate. To share an edited Crossing
 recording, use **Export → Playable game** as before. The
 [asset importer](../assettool/README.md) still builds the Windpost and
@@ -98,8 +100,8 @@ blood run webexport.main -- studio
 
 ![After · Studio packages a named HTML preset](../docs/profiles-presets-desktop-after.png)
 
-With both level sets selected, use **First game** to choose which opens
-first. Clearing a level set leaves the other game first. Select the
+With both games selected, use **First game** to choose which opens
+first. Clearing a game leaves the other game first. Select the
 same box again to restore the preset's choice. The saved `assets` list
 contains only the selected games, in play order. Linux and HTML use
 that same order.
@@ -108,7 +110,7 @@ that same order.
 settings without a kit. A kit contains the project and the compiler
 products needed by the presets at preparation time. Opening one keeps
 a project you opened or edited. If a new choice needs another target,
-symbol setting or level set, save the settings and run `prepare` again
+symbol setting or game, save the settings and run `prepare` again
 with that JSON and a new destination. Reopen the kit and retry the export.
 A missing member fails the export. Studio never substitutes another host.
 
@@ -131,15 +133,19 @@ features, missing credits and invalid budgets fail validation.
   `symbols` adds Blood's `--symbols`. Wasm then includes a name section.
   Native debug information includes the checkout path. Keep those builds
   local. Changing the checkout path can change their hashes.
-- `assets` selects one or both of `mote` and `crossing`. Each includes
-  both full levels, their artwork and one FWRN round trip.
+- `assets` names one or more games. This checkout builds `mote` and
+  `crossing`. Each includes both full levels, their artwork and one FWRN
+  round trip. Another project names its own game and supplies at least
+  its `NAME.fwrn`. Use lowercase ASCII letters, digits or hyphens.
 - `notices` selects extra credits by name. Framewake, Blood 0.0.25,
   its third-party and Unicode notices, and the credits for every
-  included level set always ship.
+  built-in game always ship.
 - `features` accepts `trace` and `controls`. Live controls need a desktop
   or browser player. An empty list leaves recorded playback available.
 - `budget` is the level payload reservation limit in bytes, from 22,432
-  to 67,108,864. The sample uses 24,576.
+  to 67,108,864. The sample uses 24,576. A game without level files uses it
+  as the limit for its `NAME.fwrn`, up to 4 MiB. An export fails with the
+  file size when the recording is larger.
 
 ## Try a replacement and a rollback
 

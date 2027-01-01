@@ -1,7 +1,7 @@
 namespace scaffold
 
 priv fn usage() -> str {
-    r#"Usage: framewake new DEST [--template firefly|windpost|minimal|blank]
+    r#"Usage: framewake new DEST [--template firefly|windpost|minimal|blank|studio]
        framewake assets PROFILE COMMAND
 Create an offline Blood project in a new directory. The default is firefly.
 Choose an unused name under an existing, trusted directory.

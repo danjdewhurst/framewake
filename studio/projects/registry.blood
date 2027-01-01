@@ -1,47 +1,58 @@
 namespace projects
 
-// This is the only dispatch point for the built-in games. Hosts deal in
+// This is the only file in the package that names a game. Hosts deal in
 // projects, typed requests, observations and frames. They never step a game.
+// A project from "framewake new" compiles the other files against its own
+// registry. See scaffold/sled/registry.blood.
 pub enum Project {
     Mote(workbench.Session<Pond>)
     Crossing(workbench.Session<Harbour>)
 }
 
-@derive(std.Json)
-priv struct Item { id: u32, game: str, name: str }
+fn scenes() -> Vec<workbench.Scene> { [pond_scene(), harbour_scene()] }
 
-priv fn item(move scene: workbench.Scene) -> Item {
-    Item { id: scene.version.game, game: move scene.game, name: move scene.name }
-}
-
-priv fn items() -> Vec<Item> { [item(pond_scene()), item(harbour_scene())] }
-
-pub fn catalogue() -> str { std.json.encode(items()) }
-
-pub fn game_id(name: str) -> Option<u32> {
-    let key = std.text.ascii_lower_str(name)
-    for entry in items() {
-        if std.text.ascii_lower_str(entry.game) == key { return .Some(entry.id) }
+// These projects have built-in level data. Guard the installed geometry
+// (including spawn) as well as the recorded overrides. Do not include demo
+// inputs, presentation or movement code in this compatibility check.
+fn assets(game: u32, source: workbench.Source) -> Option<u32> {
+    let data = std.json.encode(source.settings)
+    match game {
+        1 => {
+            let start = mote.start().position
+            data.push("/${mote.WIDTH}/${mote.HEIGHT}/${start.x}/${start.y}")
+            for i in 0u64..mote.LAMPS {
+                let lamp = mote.lamp(i)?
+                data.push("/${lamp.x}/${lamp.y}")
+            }
+        }
+        2 => {
+            let c = crossing.Course.harbour()
+            data.push("/${c.spawn.x}/${c.spawn.y}/${c.size.x}/${c.size.y}/${c.fall_y}")
+            data.push("/${c.beacon.x}/${c.beacon.y}")
+            for pier in c.solids {
+                data.push("/${pier.position.x}/${pier.position.y}/${pier.size.x}/${pier.size.y}")
+            }
+        }
+        _ => return .None
     }
-    .None
-}
-
-priv fn start<G: workbench.Game>(move scene: workbench.Scene, move data: workbench.Source,
-                                 bookmark: u64, instance: u64, inputs: Option<Vec<u8>>) -> Option<workbench.Session<G>> {
-    let selection = workbench.Selection { entity: id(1), boundary: bookmark }
-    if inputs is .Some(masks) {
-        data.inputs = masks.clone()
-        selection.boundary = 0
-    }
-    workbench.Session.new<G>(move scene, move data, selection, instance)
+    .Some(std.hash.crc32(data))
 }
 
 /// Allocate a fresh, increasing instance number for every open session,
 /// including another copy of a previously closed file.
 pub fn Project.new(game: u32, instance: u64, inputs: Option<Vec<u8>> = .None) -> Option<Project> {
     match game {
-        1 => .Some(.Mote(start<Pond>(pond_scene(), pond_source()?, 18, instance, inputs)?))
-        2 => .Some(.Crossing(start<Harbour>(harbour_scene(), harbour_source()?, 27, instance, inputs)?))
+        1 => begin(pond_scene(), pond_source()?, 18, instance, inputs)
+        2 => begin(harbour_scene(), harbour_source()?, 27, instance, inputs)
+        _ => .None
+    }
+}
+
+fn Project.start(move scene: workbench.Scene, move data: workbench.Source,
+                 at: workbench.Selection, instance: u64) -> Option<Project> {
+    match scene.version.game {
+        1 => .Some(.Mote(workbench.Session.new<Pond>(move scene, move data, at, instance)?))
+        2 => .Some(.Crossing(workbench.Session.new<Harbour>(move scene, move data, at, instance)?))
         _ => .None
     }
 }
@@ -131,4 +142,15 @@ pub fn Project.recording(p: Project, trial: bool) -> Option<Vec<u8>> {
 
 pub fn Project.save_trial(p: Project) -> Option<Vec<u8>> {
     match p { .Mote(s) => s.save_trial(), .Crossing(s) => s.save_trial() }
+}
+
+fn Project.record_case(p: Project, plan: Option<Observations>) -> Option<Case> {
+    match p { .Mote(s) => capture(s, plan), .Crossing(s) => capture(s, plan) }
+}
+
+fn Project.check(p: Project, c: Case, mut result: Outcome) {
+    match p {
+        .Mote(s) => scan(c, s.active(), mut result)
+        .Crossing(s) => scan(c, s.active(), mut result)
+    }
 }

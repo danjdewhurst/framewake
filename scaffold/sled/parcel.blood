@@ -1,0 +1,48 @@
+namespace parcel
+
+// The export commands reach your game only through this file.
+priv const PLAYER: str = "player"
+
+priv fn entry(target: str) -> str {
+    match target { "html" => "player", "desktop" => "play.main", _ => "play.headless.main" }
+}
+
+priv fn content(mut kit: profiles.Kit, name: str) fails { profiles.Problem } {
+    if name != player.asset() {
+        fail profiles.Problem { message: "Unknown game: $name. This project builds ${player.asset()}." }
+    }
+    let demo = projects.Project.new(game.GAME, 1) ?? fail profiles.Problem { message: "Cannot record the demo." }
+    let data = demo.recording(false) ?? fail profiles.Problem { message: "Cannot record the demo." }
+    kit.add("$name.fwrn", move data)?
+}
+
+// Every export carries the licences of the engine and the compiler. Read
+// them from the local copies, next to the Blood compiler on your PATH.
+priv fn notices() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let compiler = std.sys.which("blood", .BinaryOnly) ?? return .None
+    let dir = std.path.parent(std.sys.Fs.resolve(compiler) ?? return .None) ?? return .None
+    let text = "Framewake\n"
+    text.push(document("vendor/LICENSE")?)
+    text.push("\nBlood 0.0.25")
+    for name in ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"] {
+        text.push("\n")
+        text.push(document("$dir/$name")?)
+    }
+    if std.text.ascii_lower_str(text).contains("</script") { return .None }
+    .Some(move text)
+}
+
+priv fn document(path: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, 1048576) ?? return .None
+    let text = bytes.to_str() ?? return .None
+    if text.is_empty() { return .None }
+    .Some(move text)
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    try { run(std.os.args())? } catch {
+        profiles.Problem { message } => { std.sys.Stdio.eprintln("parcel: $message"); return 1 }
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("parcel: $kind at $path"); return 2 }
+    }
+    0
+}

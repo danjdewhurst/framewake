@@ -1,0 +1,93 @@
+namespace play
+
+pub const HELP: str = "Run ./play from the export directory. Use --smoke to check the recording."
+
+priv fn show(p: player.Player, mut pixels: [u32], trace: bool) -> bool needs { desktop.Host, std.sys.Stdio } {
+    if !pixels.is_empty() && (!p.paint(mut pixels) || desktop.Host.present(pixels) != 0) { return false }
+    if !trace { return true }
+    let .Some(line) = p.trace() else { return false }
+    std.sys.Stdio.write_out("$line\n") ?? return false
+    true
+}
+
+// Play every recorded boundary once, without a clock.
+priv fn batch(mut p: player.Player, mut pixels: [u32], trace: bool) -> bool needs { desktop.Host, std.sys.Stdio } {
+    if !show(p, mut pixels, trace) { return false }
+    while !p.finished() { if !p.advance() || !show(p, mut pixels, trace) { return false } }
+    if !trace { std.sys.Stdio.write_out("Verified boundaries 0–${p.boundary()} of ${player.asset()}\n") ?? return false }
+    true
+}
+
+priv fn caption(p: player.Player, running: bool) needs { desktop.Host } {
+    if p.live() { desktop.Host.title(c"Live | Space pause | R recording | Esc quit") }
+    else if p.feature("controls") { desktop.Host.title(c"Recording | T take control | Space pause | R restart | Esc quit") }
+    else if running { desktop.Host.title(c"Recording | Space pause | R restart | Esc quit") }
+    else { desktop.Host.title(c"Recording | Space play | R restart | Esc quit") }
+}
+
+priv fn window(mut p: player.Player, mut pixels: [u32]) -> bool needs { desktop.Host, std.sys.Stdio } {
+    let codes = player.keys()
+    let running = true
+    let last = desktop.Host.now()
+    caption(p, running)
+    if !show(p, mut pixels, false) { return false }
+    loop {
+        let redraw = false
+        loop {
+            let scan = desktop.Host.poll_game()
+            if scan == 0 { break }
+            match scan {
+                // Escape or a closed window.
+                41 | 514 => return true
+                // The window needs a repaint.
+                515 => redraw = true
+                // Lost focus. Keep owed ticks for the resume, never a held key.
+                513 => { running = false; p.release() }
+                // Space.
+                44 => { running = !running; p.release() }
+                // R.
+                21 => { if !p.rewind() { return false }; running = true; redraw = true }
+                // T.
+                23 => if p.take_control() { running = true; redraw = true }
+                _ => for i in 0u64..codes.len() {
+                    if std.i32.abs(scan) == codes[i].scan { let _ = p.press(i.to_u32(), scan > 0) }
+                }
+            }
+            caption(p, running)
+        }
+        let now = desktop.Host.now()
+        let due = if running && !p.finished() { p.due((now-last)*1000000, 4) } else { 0 }
+        last = now
+        for _ in 0..due { if !p.finished() && !p.advance() { return false } }
+        if (due > 0 || redraw) && !show(p, mut pixels, false) { return false }
+        desktop.Host.delay(2)
+    }
+}
+
+pub fn run(target: str, args: [str]) -> bool needs { std.sys.Fs, desktop.Host, std.sys.Stdio } {
+    let mode = if args.is_empty() { "" } else { args[0].clone() }
+    if args.len() > 1 || (mode != "" && mode != "--smoke" && mode != "--trace") { return false }
+    let manifest = std.sys.Fs.read_regular_bounded_nofollow("manifest.json", profiles.MAX_MANIFEST) ?? return false
+    let .Some(m) = profiles.Manifest.decode(manifest, target) else { return false }
+    let credits = std.sys.Fs.read_regular_bounded_nofollow("NOTICES.txt", 1048576) ?? return false
+    let .Some(entry) = m.find("NOTICES.txt") else { return false }
+    if !entry.matches(credits) { return false }
+    let data = std.sys.Fs.read_regular_bounded_nofollow("${player.asset()}.fwrn", player.MAX_RECORDING) ?? return false
+    let .Some(p) = player.Player.new(manifest, target, data) else { return false }
+    let drawn = target == "desktop"
+    if drawn && desktop.Host.open(c"Framewake", game.WIDTH, game.HEIGHT) < 0 { return false }
+    defer { if drawn { desktop.Host.close() } }
+    let pixels = Vec.filled<u32>(if drawn { (game.WIDTH*game.HEIGHT).to_u64() } else { 0 }, 0)
+    if drawn && mode == "" { return window(mut p, mut pixels) }
+    batch(mut p, mut pixels, mode == "--trace")
+}
+
+pub fn main() -> u8 {
+    provide { std.Unsafe } {
+        provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemFs, desktop.Live } {
+            if run("desktop", std.os.args()) { return 0 }
+            std.sys.Stdio.eprintln(HELP)
+            1
+        }
+    }
+}

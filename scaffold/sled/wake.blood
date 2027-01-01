@@ -1,0 +1,19 @@
+namespace wake
+
+priv fn help() -> str {
+    r#"Usage
+  wake studio help      List the offline investigation commands as JSON
+  wake suite help       Save failures and replay them as JSON
+"#
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.is_empty() || (args[0] != "studio" && args[0] != "suite") {
+        std.sys.Stdio.eprintln(help())
+        return 1
+    }
+    let reply = if args[0] == "studio" { studio(args[1..]) } else { suite(args[1..]) }
+    std.sys.Stdio.write_out("${reply.json}\n") ?? return 2
+    reply.status
+}

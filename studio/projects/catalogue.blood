@@ -1,0 +1,51 @@
+namespace projects
+
+@derive(std.Json)
+priv struct Item { id: u32, game: str, name: str }
+
+pub fn catalogue() -> str {
+    let items: Vec<Item> = []
+    for scene in scenes() {
+        items.push(Item { id: scene.version.game, game: scene.game.clone(), name: scene.name.clone() })
+    }
+    std.json.encode(items)
+}
+
+/// Find a game by its catalogue name. Case does not matter.
+pub fn game_id(name: str) -> Option<u32> {
+    let key = std.text.ascii_lower_str(name)
+    for scene in scenes() {
+        if std.text.ascii_lower_str(scene.game) == key { return .Some(scene.version.game) }
+    }
+    .None
+}
+
+/// Tell a file from another game apart from a damaged one. The header is
+/// only a hint. Project.open still checks the complete file.
+pub fn foreign_game(bytes: [u8]) -> Option<u32> {
+    let game = workbench.file_game(bytes)?
+    if game_scene(game) is .Some { return .None }
+    .Some(game)
+}
+
+fn game_scene(game: u32) -> Option<workbench.Scene> {
+    for scene in scenes() { if scene.version.game == game { return .Some(scene.clone()) } }
+    .None
+}
+
+// The scene lists its main subject first. Layout.new has checked that the
+// first group is not empty before a session can use this selection.
+fn lead(scene: workbench.Scene) -> inspection.Entity {
+    if scene.groups.is_empty() || scene.groups[0].subjects.is_empty() { return id(0) }
+    scene.groups[0].subjects[0].id
+}
+
+fn begin(move scene: workbench.Scene, move data: workbench.Source,
+         bookmark: u64, instance: u64, inputs: Option<Vec<u8>>) -> Option<Project> {
+    let at = workbench.Selection { entity: lead(scene), boundary: bookmark }
+    if inputs is .Some(masks) {
+        data.inputs = masks.clone()
+        at.boundary = 0
+    }
+    Project.start(move scene, move data, at, instance)
+}

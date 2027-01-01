@@ -41,22 +41,12 @@ pub struct Suite {
 
 priv struct Missing { reason: str }
 
-priv fn suite_scene(game: u32) -> Option<workbench.Scene> {
-    let scene = match game {
-        1 => pond_scene()
-        2 => harbour_scene()
-        _ => return .None
-    }
-    if game != scene.version.game { return .None }
-    .Some(move scene)
-}
-
 // Start from the recorded settings and masks with this build's production
 // game. Never replace the saved expectations with reconstructed observations.
 priv fn replay(c: Case, instance: u64) -> Project fails { Missing } {
     let game = c.target.game
     if c.version != 1 { fail Missing { reason: "incompatible_case" } }
-    let scene = suite_scene(game) ?? fail Missing { reason: "incompatible_game" }
+    let scene = game_scene(game) ?? fail Missing { reason: "incompatible_game" }
     if c.target.schema != scene.version.schema { fail Missing { reason: "incompatible_schema" } }
     if c.target.build != scene.version.build { fail Missing { reason: "incompatible_build" } }
     if c.target.content != scene.version.content || assets(game, c.recording) != .Some(c.assets) {
@@ -67,12 +57,8 @@ priv fn replay(c: Case, instance: u64) -> Project fails { Missing } {
         fail Missing { reason: "changed_input" }
     }
     if !c.valid(scene) { fail Missing { reason: "invalid_expectations" } }
-    let at = workbench.Selection { entity: id(1), boundary: 0 }
-    let bad = Missing { reason: "invalid_recording" }
-    if game == 1 {
-        return .Mote(workbench.Session.new<Pond>(move scene, c.recording.clone(), at, instance) ?? fail bad)
-    }
-    .Crossing(workbench.Session.new<Harbour>(move scene, c.recording.clone(), at, instance) ?? fail bad)
+    let at = workbench.Selection { entity: lead(scene), boundary: 0 }
+    Project.start(move scene, c.recording.clone(), at, instance) ?? fail Missing { reason: "invalid_recording" }
 }
 
 priv fn count(mut domain: recording.Counts, at: u64, changed: bool) {
@@ -88,7 +74,7 @@ priv fn remember(mut result: Outcome, at: u64, move difference: Difference) {
     result.first = .Some(Failure { tick, boundary: at, difference: move difference })
 }
 
-priv fn scan(c: Case, run: recording.Run, mut result: Outcome) {
+fn scan(c: Case, run: recording.Run, mut result: Outcome) {
     let o = c.observe
     result.end = .Some(run.end())
     for at in o.first..=o.through {
@@ -130,13 +116,6 @@ priv fn scan(c: Case, run: recording.Run, mut result: Outcome) {
                 remember(mut result, at, .Events { expected: sample.events.clone(), actual: actual.to_vec() })
             }
         }
-    }
-}
-
-priv fn Project.check(p: Project, c: Case, mut result: Outcome) {
-    match p {
-        .Mote(s) => scan(c, s.active(), mut result)
-        .Crossing(s) => scan(c, s.active(), mut result)
     }
 }
 
@@ -258,7 +237,7 @@ priv fn consistent(item: Outcome) -> bool {
     }
     let .Some(o) = item.observe else { return unavailable(item) }
     let .Some(target) = item.target else { return false }
-    let .Some(scene) = suite_scene(target.game) else { return false }
+    let .Some(scene) = game_scene(target.game) else { return false }
     let .Some(kinds) = o.kinds(scene) else { return false }
     let .Some(end) = item.end else { return false }
     if end > workbench.MAX_TICKS || target.build == 0 || target.schema == 0 || target.content == 0 { return false }
@@ -337,7 +316,7 @@ fn open_failure(bytes: [u8], instance: u64) -> Option<Project> {
     let result = Outcome { name: "" }
     project.check(c, mut result)
     if result.first != item.first { return .None }
-    let subject = id(1)
+    let subject = project.selection().entity
     match first.difference {
         .Field { expected, .. } => subject = expected.entity
         .Events { expected, actual } => {

@@ -103,7 +103,17 @@ function projectInspector(send, pause) {
         // the scene. Leave the inspector showing the last accepted values.
         if (rows.length && !send({Edit: {rows}})) form.reset()
     }
-    return update
+    // Copy the values that are not applied yet. Call the result to put them
+    // back into a rebuilt form for the same subject.
+    function keep() {
+        const values = new Map(drafts?.map(({field, input}) => [field.id, [input.checked, input.value]]))
+        return () => {
+            for (const {field, input} of drafts)
+                if (values.has(field.id)) [input.checked, input.value] = values.get(field.id)
+            dirty()
+        }
+    }
+    return {update, keep}
 }
 
 function projectButtons(scene, mask) {
@@ -115,6 +125,24 @@ function projectEvents(scene, subjects, events) {
         const who = entity ? " · " + subjects.get(entityKey(entity)).name : ""
         return scene.events[kind-1] + who + (value === 1 ? "" : " (" + value + ")")
     }).join(", ") || "None"
+}
+
+// Show at most 32 values so a large decision cannot hide the result below it.
+function decisionValues(decision) {
+    const values = new Map()
+    function visit(value, path) {
+        if (values.size === 32) return
+        if (value !== null && typeof value === "object") {
+            for (const [key, item] of Object.entries(value))
+                visit(item, [...path, Array.isArray(value) ? String(Number(key) + 1) : key.replaceAll("_", " ") || "(no name)"])
+        } else if (path.length) {
+            const name = path.join(" · ")
+            values.set(name[0].toUpperCase() + name.slice(1),
+                typeof value === "boolean" ? (value ? "Yes" : "No") : String(value ?? "None"))
+        }
+    }
+    visit(decision, [])
+    return values
 }
 
 // Each column describes one played transition. Leave unplayed steps out
@@ -155,7 +183,9 @@ function projectExplanation({scene, boundary, selection, original, trial, change
     const vector = v => "(" + v.x + ", " + v.y + ") px"
     row("Played input", (_, step) => projectButtons(scene, step.input))
     const decision = current.explanation.decision
-    if (decision.lamps) {
+    // Only the built-in games have their own layout. Another game can use the
+    // same key for something else.
+    if (scene.version.game === 1) {
         const unit = body.insertRow().insertCell()
         unit.colSpan = columns.length + 1
         unit.textContent = "Lighting · squared distance / squared limit (px²)"
@@ -168,13 +198,18 @@ function projectExplanation({scene, boundary, selection, original, trial, change
         }
         row("Requested motion", d => vector(d.requested))
         row("After bounds", d => vector(d.clamped))
-    } else if (decision.support) {
+    } else if (scene.version.game === 2) {
         row("Jump support", d => ({ground: "Ground", grace: "Grace", unsupported: "Unsupported"})[d.support])
         row("Jump", d => ({press: "On press", buffer: "From buffer", none: "No jump"})[d.jump])
         row("Grace (ticks)", d => d.before.grace + " → " + d.after.grace)
         row("Buffer (ticks)", d => d.before.buffer + " → " + d.after.buffer)
         row("Requested motion", d => vector(d.requested))
         row("Resolved motion", d => vector(d.resolved))
+    } else {
+        // Another game can return any JSON. Name each value by its keys.
+        const steps = columns.map(({explanation}) => decisionValues(explanation.decision))
+        for (const name of new Set(steps.flatMap(step => [...step.keys()])))
+            row(name, decision => decisionValues(decision).get(name) ?? "None")
     }
     row("Events", (_, step) => projectEvents(scene, subjects, step.events))
     row("Result", (_, step) => step.status)

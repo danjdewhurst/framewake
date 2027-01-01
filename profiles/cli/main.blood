@@ -1,28 +1,18 @@
 namespace parcel
 
-priv fn host(p: profiles.Preset, dir: str) -> Vec<u8>
-    needs { std.sys.Process, std.sys.Fs } fails { profiles.Problem, std.sys.IoError } {
-    let web = p.target == "html"
-    let entry = if web { "tour" } else if p.target == "desktop" { "tourlinux.main" } else { "tourlinux.headless.main" }
-    let path = "$dir/${p.host()}"
-    let cmd = std.sys.command("env")
-    cmd.args = if web { ["-u", "BLOOD_CPU"] } else { ["BLOOD_CPU=generic"] }
-    for word in ["BLOOD_OFFLINE=1", "blood", "build", entry.clone(), "--release", "-o", path.clone()] {
-        cmd.args.push(word.clone())
-    }
-    if p.symbols { cmd.args.push("--symbols") }
-    if web {
-        for word in ["--target", "wasm32-unknown-unknown", "--emit", "cdylib"] { cmd.args.push(word.clone()) }
-    }
-    cmd.stderr = .Inherit
-    cmd.timeout_ns = 180000000000
-    let result = std.sys.Process.run_status(cmd)?
-    if result.status != (.Code { code: 0 }) { fail profiles.Problem { message: "Cannot build $entry." } }
-    std.sys.Fs.read_regular_bounded_nofollow(path, profiles.MAX_ARTIFACT)?.into_vec()
+// Everything here is specific to the two built-in level sets. A project from
+// "framewake new" supplies its own copy. See scaffold/sled/parcel.blood.
+priv const PLAYER: str = "profiles/player"
+
+priv fn entry(target: str) -> str {
+    match target { "html" => "tour", "desktop" => "tourlinux.main", _ => "tourlinux.headless.main" }
 }
+
+priv fn notices() -> Option<str> needs { std.sys.Fs, std.sys.Env } { webexport.project_notices() }
 
 priv fn content(mut kit: profiles.Kit, name: str) fails { profiles.Problem } {
     let id = profiles.game(name)
+    if id == 0 { fail profiles.Problem { message: "Unknown level set: $name" } }
     let run = doors.demo(id, false) ?? fail profiles.Problem { message: "Cannot record $name." }
     kit.add("$name.fwrn", run.encode())?
     for level in 1u64..=2 {
@@ -31,72 +21,9 @@ priv fn content(mut kit: profiles.Kit, name: str) fails { profiles.Problem } {
     }
 }
 
-priv fn prepare(project: profiles.Project, selected: str) -> profiles.Kit
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { profiles.Problem, std.sys.IoError } {
-    let kit = profiles.Kit.new()
-    let notices = webexport.project_notices() ?? fail profiles.Problem { message: "Missing compiler or licence files." }
-    kit.add("project.json", std.bytes.of_str(std.json.encode(project)))?
-    kit.add("NOTICES.txt", std.bytes.of_str(notices))?
-    std.sys.Fs.make_dir_all("target")?
-    let dir = std.r#test.TempDir.new_in(std.sys.Fs.resolve("target")?, "parcel")?
-    defer { dir.close_quiet() }
-    for p in project.presets {
-        if !selected.is_empty() && p.name != selected { continue }
-        if !kit.has(p.host()) { kit.add(p.host(), host(p, dir.path())?)? }
-        if p.target == "html" && !kit.has("player.html") {
-            let page = std.sys.Fs.read_regular_bounded_nofollow("profiles/player/index.html", 262144)?
-            let html = page.to_str() ?? fail profiles.Problem { message: "Invalid player template." }
-            let js = std.sys.Fs.read_regular_bounded_nofollow("profiles/player/player.mjs", 262144)?.to_str()
-                ?? fail profiles.Problem { message: "Invalid player script." }
-            if html.split("@@SCRIPT@@").len() != 2 || std.text.ascii_lower_str(js).contains("</script") {
-                fail profiles.Problem { message: "Invalid player marker." }
-            }
-            kit.add("player.html", std.bytes.of_str(html.replace("@@SCRIPT@@", js)))?
-        }
-        for name in p.assets {
-            if !kit.has("$name.fwrn") { content(mut kit, name)? }
-        }
-    }
-    move kit
-}
-
-priv fn publish(path: str, data: [u8]) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    // Publish a complete file, even when the destination already exists or
-    // the write runs out of space. Linking fails atomically on a name race.
-    let parent = std.sys.Fs.resolve(std.path.parent(path) ?? ".")?
-    let temp = std.r#test.TempDir.new_in(parent, "parcel")?
-    defer { temp.close_quiet() }
-    let staged = "${temp.path()}/output"
-    let file = std.sys.Fs.open(staged, .CreateNew)?
-    let written = try std.sys.Fs.write_all(file, data)
-    std.sys.Fs.close(move file)?
-    if written is .Err(e) { fail e }
-    std.sys.Fs.link_os(std.path.OsPath.from_str(staged), std.path.OsPath.from_str(path))?
-    std.sys.Stdio.write_out("${std.enc.hex_32(std.crypto.sha256(data))}  $path\n")?
-}
-
-priv fn run(args: [str]) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process }
-    fails { profiles.Problem, std.sys.IoError } {
-    let n = args.len()
-    if n == 2 && args[0] == "measure" { return measure(args[1])? }
-    if n == 4 && args[0] == "export" {
-        let kit = profiles.Kit.decode(std.sys.Fs.read_regular_bounded_nofollow(args[1], profiles.MAX_KIT)?)?
-        let project = profiles.Project.decode(kit.read("project.json")?)?
-        return publish(args[3], kit.export(project, args[2])?)?
-    }
-    if (n == 2 && args[0] == "list") || (n == 3 && args[0] == "prepare") || (n == 4 && args[0] == "build") {
-        let project = profiles.Project.decode(std.sys.Fs.read_regular_bounded_nofollow(args[1], profiles.MAX_PROJECT)?)?
-        if n == 2 { return std.sys.Stdio.write_out("${std.json.encode(project)}\n")? }
-        if n == 3 { return publish(args[2], prepare(project, "")?.encode()?)? }
-        let preset = project.select(args[2])?
-        let kit = prepare(project, preset.name)?
-        return publish(args[3], kit.export(project, preset.name)?)?
-    }
-    fail profiles.Problem { message: "Usage: parcel list PROJECT | prepare PROJECT NEW_KIT | build PROJECT PRESET NEW_FILE | export KIT PRESET NEW_FILE | measure HEADLESS_DIR" }
-}
-
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
-    try { run(std.os.args())? } catch {
+    let args = std.os.args()
+    try { if args.len() == 2 && args[0] == "measure" { measure(args[1])? } else { run(args)? } } catch {
         profiles.Problem { message } => { std.sys.Stdio.eprintln("parcel: $message"); return 1 }
         std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("parcel: $kind at $path"); return 2 }
     }

@@ -13,6 +13,9 @@ Use the same Blood simulation in a browser, an SDL window or a test without a di
 [Start from a blank project](../scaffold/latch/README.md). Find out why a
 parcel went through a closed gate, try a rule change and save a regression test.
 
+[Open your own game in Studio](getting-started.md#open-your-own-game-in-studio).
+Start with Sled, keep a failure as a test and export one offline page.
+
 [Save player progress](../saves/README.md) in named slots on desktop and offline web. Try a migration and recover a damaged slot.
 
 ## Try Framewake Studio

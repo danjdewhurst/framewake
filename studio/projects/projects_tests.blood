@@ -202,3 +202,16 @@ test "custom recordings accept zero through 1024 valid inputs and reject mixed g
     assert Project.new(1, 4, .Some(Vec.filled<u8>(1025, 0))) is .None
     assert Project.new(1, 5, .Some([16])) is .None && Project.new(2, 6, .Some([8])) is .None
 }
+
+test "each built-in game has its own number and name below the range for other projects" {
+    let numbers = Set.new<u32>()
+    let names = Set.new<str>()
+    for scene in scenes() {
+        assert scene.version.game > 0 && scene.version.game < 1000
+        assert numbers.insert(scene.version.game) && names.insert(std.text.ascii_lower_str(scene.game))
+        let .Some(p) = Project.new(scene.version.game, 1) else { assert false; return }
+        let .Some(bytes) = p.recording(false) else { assert false; return }
+        assert foreign_game(bytes) is .None
+    }
+    assert foreign_game([]) is .None && foreign_game(b"FWRN") is .None
+}

@@ -136,6 +136,10 @@ test "$status" -eq 1
 diff -r "$out/native" "$out/wasm"
 ```
 
+For a [project of your own](../scaffold/sled/README.md), use its `wake`
+and pass its game module, for example `target/sled.wasm`, in place of
+`target/framewake.html`. Open the module in Studio before the report.
+
 [The native and Wasm test](../tools/suite_test.mjs) compares both output
 directories and the checked-in example. [The changed-build test](../tools/suite_builds.py)
 temporarily changes Mote for one boundary and moves a Crossing pier in a
@@ -157,7 +161,7 @@ observations in compact JSON. `expected[0]` corresponds to `observe.first`.
 Values follow the selected field order. Events exclude initial entity births.
 Keep the generated encoding. The reader rejects changed key order,
 duplicate keys and extra data in case files. Studio also reads reports
-whose JSON keys were reordered by a build tool. Cases use the fixed Mote and Crossing rosters.
+whose JSON keys were reordered by a build tool. Each case uses the fixed roster of its game.
 The [runner](../studio/projects/suite.blood) checks the content version
 and a CRC32 of built-in simulation level data and recorded settings.
 A separate length and CRC32 check the input. In both saved and reduced

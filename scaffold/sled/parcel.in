@@ -1,0 +1,9 @@
+Package {
+    name: "parcel"
+    entry: "parcel.main"
+    deps: [
+        Dep { name: "profiles" }, Dep { name: "projects" }, Dep { name: "game" }
+        Dep { name: "player" }
+    ]
+    caps: [.Env, .Fs, .Process, .Stdio]
+}

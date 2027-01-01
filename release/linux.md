@@ -15,6 +15,7 @@ Run one of the following commands.
 ./framewake new ../my-platformer --template windpost
 ./framewake new ../my-pond --template minimal
 ./framewake new ../my-depot --template blank
+./framewake new ../my-sled --template studio
 ```
 
 The first command creates Firefly. The second creates Windpost with the
@@ -23,6 +24,9 @@ lighting lanterns. Each game includes rules, tests, a guide and engine packages.
 The fourth command creates a blank project with local engine packages,
 recording and inspection tools, a clock test and a guide. Add your own
 Blood files to `../my-depot/game`.
+The fifth command creates Sled. Its guide shows how to open your own game
+in a local Framewake Studio build, keep a failure as a test and share one
+offline page.
 The generator refuses existing paths. If a
 write fails, inspect the partial directory and use a fresh name.
 

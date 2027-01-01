@@ -66,3 +66,33 @@ test "project settings and kit errors have the same result at the Studio boundar
     assert pack(json, b"broken", b"check", mut out) < 0
     assert pack(json, [], [], mut out[..1]) == 0
 }
+
+test "a game without level files ships its recording alone and keeps its own copyright" {
+    let p = sample()
+    p.presets[0].assets[0] = "sled"
+    let k = Kit.new()
+    k.add("headless", b"\x7fELFdemo")?
+    k.add("NOTICES.txt", b"Framewake\nBlood 0.0.25")?
+    assert (try k.export(p, "check")) is .Err(_)
+    k.add("sled.fwrn", b"route")?
+    let text = std.text.from_utf8_lossy(k.export(p, "check")?)
+    assert text.contains("sled.fwrn") && text.contains("Local record")
+    assert !text.contains("level layouts") && !text.contains("sled-1.fwlb")
+}
+
+test "a long recording needs a budget that holds it and stops at 4 MiB" {
+    let p = sample()
+    p.presets[0].assets[0] = "sled"
+    for (size, budget, fits) in [(22432u64, 22432u64, true), (22433, 22432, false), (300000, 262144, false),
+                                 (300000, 300000, true), (MAX_RUN, 67108864, true), (MAX_RUN+1, 67108864, false)] {
+        p.presets[0].budget = budget
+        let k = Kit.new()
+        k.add("headless", b"\x7fELFdemo")?
+        k.add("NOTICES.txt", b"Framewake\nBlood 0.0.25")?
+        k.add("sled.fwrn", Vec.filled<u8>(size, 7))?
+        match try k.export(p, "check") {
+            .Ok(_) => { assert fits }
+            .Err(e) => { assert !fits && e.message.contains("sled.fwrn holds $size bytes") }
+        }
+    }
+}

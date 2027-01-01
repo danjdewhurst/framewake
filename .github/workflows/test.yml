@@ -209,3 +209,7 @@ jobs:
         env:
           BLOOD_THREADS: "4"
         run: bash release/test_node.sh
+      - name: Open a generated game in Studio and export it
+        env:
+          BLOOD_THREADS: "4"
+        run: bash scaffold/sled/check.sh

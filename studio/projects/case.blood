@@ -55,33 +55,6 @@ fn Case.new(target: inspection.Version, assets: u32, move recording: workbench.S
     }
 }
 
-// These projects have built-in level data. Guard the installed geometry
-// (including spawn) as well as the recorded overrides. Do not include demo
-// inputs, presentation or movement code in this compatibility check.
-fn assets(game: u32, source: workbench.Source) -> Option<u32> {
-    let data = std.json.encode(source.settings)
-    match game {
-        1 => {
-            let start = mote.start().position
-            data.push("/${mote.WIDTH}/${mote.HEIGHT}/${start.x}/${start.y}")
-            for i in 0u64..mote.LAMPS {
-                let lamp = mote.lamp(i)?
-                data.push("/${lamp.x}/${lamp.y}")
-            }
-        }
-        2 => {
-            let c = crossing.Course.harbour()
-            data.push("/${c.spawn.x}/${c.spawn.y}/${c.size.x}/${c.size.y}/${c.fall_y}")
-            data.push("/${c.beacon.x}/${c.beacon.y}")
-            for pier in c.solids {
-                data.push("/${pier.position.x}/${pier.position.y}/${pier.size.x}/${pier.size.y}")
-            }
-        }
-        _ => return .None
-    }
-    .Some(std.hash.crc32(data))
-}
-
 priv fn subject_in(scene: workbench.Scene, entity: inspection.Entity) -> Option<view inspection.Subject> {
     for group in scene.groups {
         for item in group.subjects { if item.id == entity { return .Some(item) } }
@@ -134,7 +107,7 @@ fn events_at(observed: recording.Observation, at: u64) -> [recording.Fact] {
     observed.facts
 }
 
-priv fn capture<G>(session: workbench.Session<G>, plan: Option<Observations>) -> Option<Case> {
+fn capture<G>(session: workbench.Session<G>, plan: Option<Observations>) -> Option<Case> {
     let original = session.run(false)?
     let source = session.source(session.has_trial())?
     let scene = session.scene()
@@ -162,11 +135,7 @@ priv fn capture<G>(session: workbench.Session<G>, plan: Option<Observations>) ->
 /// Use Original as the expectation. With a pair, replay Trial regardless
 /// of the viewed side or uncommitted buttons in the saved bookmarks.
 pub fn Project.save_case(p: Project, plan: Option<Observations> = .None) -> Option<str> {
-    let c = match p {
-        .Mote(s) => capture(s, plan)?
-        .Crossing(s) => capture(s, plan)?
-    }
-    let text = std.json.encode(c)
+    let text = std.json.encode(p.record_case(plan)?)
     if text.len() > MAX_CASE_BYTES { return .None }
     .Some(move text)
 }

@@ -1,0 +1,12 @@
+namespace play.headless
+
+// The same batch check without a window. SDL2 is never opened here.
+pub fn main() -> u8 {
+    provide { std.Unsafe } {
+        provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemFs, desktop.Live } {
+            if play.run("headless", std.os.args()) { return 0 }
+            std.sys.Stdio.eprintln(play.HELP)
+            1
+        }
+    }
+}
