@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#14162a">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Nightwatch · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<header>
+  <strong>
+    <svg viewBox="-63 -72 126 144" aria-hidden="true">
+      <path d="M0-72 63-36 0 0-63-36Z" fill="#ffa58a"/>
+      <path d="M-63-36 0 0V72L-63 36Z" fill="#ff665c"/>
+      <path d="M63-36 0 0V72L63 36Z" fill="#bd3244"/>
+    </svg>
+    Framewake
+  </strong>
+  <h1>Nightwatch</h1>
+  <button id="play" type="button" class="primary">Play</button>
+  <button id="demo" type="button">Watch the demo</button>
+</header>
+<main>
+  <p id="boot" role="alert">Opening…</p>
+  <div id="stage">
+    <canvas id="device" width="320" height="180" role="img" aria-label="A dark yard with walls, pillars and five braziers"></canvas>
+    <canvas id="soft" width="320" height="180" role="img" aria-label="A dark yard with walls, pillars and five braziers" hidden></canvas>
+  </div>
+  <div id="pad" aria-label="Controls" role="group">
+    <button type="button" data-key="1" aria-label="Left">◀</button>
+    <button type="button" data-key="4" aria-label="Up">▲</button>
+    <button type="button" data-key="8" aria-label="Down">▼</button>
+    <button type="button" data-key="2" aria-label="Right">▶</button>
+    <button type="button" data-key="16" class="primary">Light</button>
+  </div>
+  <p id="goal" role="status"></p>
+  <div class="panels">
+    <section aria-labelledby="drawn">
+      <h2 id="drawn">Drawing</h2>
+      <div id="by" role="radiogroup" aria-label="Drawn by">
+        <label><input type="radio" name="by" value="device"><span>WebGL 2</span></label>
+        <label><input type="radio" name="by" value="soft"><span>Software</span></label>
+      </div>
+      <div class="checks">
+        <label><input type="checkbox" id="batch" checked> Batch sprites</label>
+        <label><input type="checkbox" id="lights" checked> Lights</label>
+        <label><input type="checkbox" id="shadows" checked> Shadows</label>
+        <label><input type="checkbox" id="grade" checked> Colour grade</label>
+      </div>
+      <label class="slide">Shadow softness <input type="range" id="softness" min="0" max="12" value="3"></label>
+      <dl id="facts"></dl>
+      <div class="actions">
+        <button id="compare" type="button">Compare with software</button>
+        <button id="lose" type="button">Lose the device</button>
+      </div>
+      <p id="notice" role="status"></p>
+    </section>
+    <section aria-labelledby="flames">
+      <h2 id="flames">Flame material</h2>
+      <label class="slide">Flicker <input type="range" id="lean" min="0" max="512" value="160"></label>
+      <label class="slide">Speed <input type="range" id="speed" min="1" max="200" value="60"></label>
+      <label class="slide">Blue <input type="range" id="blue" min="0" max="256" value="0"></label>
+      <label for="code">Shader</label>
+      <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" rows="14"></textarea>
+      <div class="actions">
+        <button id="apply" type="button">Apply shader</button>
+        <button id="reset" type="button">Reset</button>
+      </div>
+      <pre id="fault" role="status"></pre>
+    </section>
+  </div>
+</main>
+<footer>
+  <p>This page works offline. Nothing is uploaded.</p>
+  <details>
+    <summary>Licences and notices</summary>
+    <pre id="credits" tabindex="0"></pre>
+  </details>
+</footer>
+<script id="module" type="application/octet-stream">@@WASM@@</script>
+<script id="notices" type="text/plain">@@NOTICES@@</script>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>

@@ -1,0 +1,204 @@
+namespace canvas2dgl
+
+// These need libEGL and OpenGL 3.3, and no display:
+//     blood test canvas2dgl --engine native --release --tag gl
+
+@derive(Copy)
+priv struct Dice { state: u64 }
+priv fn Dice.roll(mut d: Dice, low: i32, high: i32) -> i32 {
+    d.state = d.state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    low+((d.state >> 33)%((high-low+1).to_u64())).to_i32()
+}
+priv fn Dice.colour(mut d: Dice, clear: bool) -> u32 {
+    let a = if !clear { 255 } else { match d.roll(0, 3) { 0 => 0, 1 => 255, _ => d.roll(1, 254) } }
+    draw.rgba(d.roll(0, 255).to_u8(), d.roll(0, 255).to_u8(), d.roll(0, 255).to_u8(), a.to_u8())
+}
+priv fn at(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+priv fn box(x: i32, y: i32, width: i32, height: i32) -> draw.Rect { draw.Rect { x, y, width, height } }
+
+const WIDTH: i32 = 200
+const HEIGHT: i32 = 140
+
+// Two atlases and one material of each kind.
+priv fn kit(mut d: Dice, clear: bool) -> canvas2d.Art {
+    let art = canvas2d.Art.new()
+    for (w, h) in [(64i32, 48i32), (33, 57)] {
+        let pixels: Vec<u32> = []
+        for _ in 0..w*h { pixels.push(if d.roll(0, 2) == 0 { 0 } else { d.colour(clear) }) }
+        let _ = art.atlas(w, h, move pixels)
+    }
+    let effects: Vec<canvas2d.Effect> = [
+        .Flash { amount: 100, colour: 0xff30c0f0 }, .Wave { reach: 5, length: 12, period: 50 }
+        .Dissolve { amount: 90, cell: 3, colour: 0xff00ffff }, .Outline { colour: 0xff20ff40 }
+    ]
+    for effect in effects { let _ = art.material(canvas2d.Material { effect }) }
+    move art
+}
+
+priv fn scatter(mut d: Dice, mut c: canvas2d.Canvas, art: canvas2d.Art, round: u32, clear: bool) {
+    let post = if round%3 == 0 { canvas2d.Post {} } else { canvas2d.Post { saturation: d.roll(0, 512), vignette: d.roll(0, 256) } }
+    let ambient = if round%4 == 0 { 0xff808080 } else { d.colour(false) & 0xff3f3f3f }
+    let _ = c.begin(canvas2d.Scene { background: d.colour(false), ambient, post, tick: d.roll(0, 5000).to_u64() })
+    c.look(at(d.roll(-50, 50), d.roll(-50, 50)))
+    for i in 0u32..90 {
+        if i%20 == 5 { c.clip(.Some(box(d.roll(-20, 100), d.roll(-20, 80), d.roll(0, 180), d.roll(0, 140)))) }
+        if i%20 == 15 { c.clip(.None) }
+        if d.roll(0, 4) == 0 { let _ = c.fill(box(d.roll(-60, 220), d.roll(-60, 160), d.roll(1, 60), d.roll(1, 60)), d.colour(clear), d.roll(0, 1) == 1); continue }
+        let atlas = d.roll(0, 1).to_u32()
+        let size = art.size(atlas) ?? break
+        let (w, h) = (d.roll(1, size.x), d.roll(1, size.y))
+        let _ = c.sprite(art, canvas2d.Sprite {
+            atlas, source: box(d.roll(0, size.x-w), d.roll(0, size.y-h), w, h), at: at(d.roll(-90, 230), d.roll(-80, 170))
+            flip_x: d.roll(0, 1) == 1, tint: if d.roll(0, 2) == 0 { d.colour(clear) } else { 0xffffffff }
+            material: d.roll(0, 4).to_u32(), lit: d.roll(0, 3) != 0
+        })
+    }
+    if round%4 == 0 { return }
+    for _ in 0u32..8 { let _ = c.light(canvas2d.Light { at: at(d.roll(-60, 250), d.roll(-60, 190)), radius: d.roll(10, 150), colour: d.colour(false), size: d.roll(0, 2)*4 }) }
+    for _ in 0u32..30 { let _ = c.occlude(box(d.roll(-60, 250), d.roll(-60, 190), d.roll(1, 40), d.roll(1, 40))) }
+}
+
+// The largest difference of a channel, and how many pixels differ.
+priv fn apart(a: [u32], b: [u32]) -> (i32, u64) {
+    let (most, count) = (0i32, 0u64)
+    for i in 0u64..a.len() {
+        if a[i] == b[i] { continue }
+        count += 1
+        for k in 0u32..4 { most = std.num.max(most, (((a[i] >> (8*k)) & 255).to_i32()-((b[i] >> (8*k)) & 255).to_i32()).abs()) }
+    }
+    (most, count)
+}
+
+priv const WARP: str = "ivec4 shade(ivec4 texel, ivec2 at, ivec2 size) { return texel_at(size - 1 - at).bgra + ivec4(params.x, 0, 0, 0); }"
+
+// Draw in software and on the device, and compare.
+priv fn both(mut p: canvas2d.Painter, mut plan: canvas2d.Plan, mut d: Device, c: canvas2d.Canvas, art: canvas2d.Art) -> Option<(i32, u64)> needs { GL } {
+    let n = c.size().x.to_u64()*c.size().y.to_u64()
+    let (mine, theirs, single) = (Vec.filled(n, 0u32), Vec.filled(n, 0u32), Vec.filled(n, 0u32))
+    plan.fill(c, art, false)
+    if !p.paint(c, art, mut mine) || !d.draw(plan) || !d.read(mut single) { return .None }
+    let calls = d.calls()
+    plan.fill(c, art)
+    // Batches change the number of calls and no pixel.
+    if !d.draw(plan) || !d.read(mut theirs) || theirs != single || d.calls() > calls { return .None }
+    .Some(apart(mine, theirs))
+}
+
+@tag("gl")
+test "the device draws what the painter paints" {
+    provide { std.Unsafe } { provide { Live } {
+        for clear in [false, true] {
+            let d = Dice { state: 402 }
+            let art = kit(mut d, clear)
+            let .Some(c) = canvas2d.Canvas.new(WIDTH, HEIGHT, 200) else { assert false; return }
+            let refused: Vec<str> = []
+            let device = Device.open(c.size(), art, mut refused) catch { Problem { .. } => { assert false; return } }
+            assert refused.is_empty()
+            let (p, plan) = (canvas2d.Painter.new(c), canvas2d.Plan.new(c))
+            for round in 0u32..60 {
+                scatter(mut d, mut c, art, round, clear)
+                let .Some((most, _)) = both(mut p, mut plan, mut device, c, art) else { assert false; return }
+                // The device rounds each translucent layer in its own way, by
+                // at most 1, and the grade can double what has added up.
+                assert most <= if clear { 8 } else { 0 }
+            }
+            device.close()
+        }
+    } }
+}
+
+@tag("gl")
+test "one translucent layer is at most one step away" {
+    provide { std.Unsafe } { provide { Live } {
+        let d = Dice { state: 8 }
+        let .Some(c) = canvas2d.Canvas.new(256, 256, 256) else { assert false; return }
+        let (art, refused) = (canvas2d.Art.new(), Vec.new<str>())
+        let device = Device.open(c.size(), art, mut refused) catch { Problem { .. } => { assert false; return } }
+        let (p, plan) = (canvas2d.Painter.new(c), canvas2d.Plan.new(c))
+        for _ in 0u32..8 {
+            assert c.begin(canvas2d.Scene { background: d.colour(false) })
+            for i in 1i32..256 { assert c.fill(box(i, 0, 1, 256), (d.colour(false) & 0xffffff) | i.to_u32() << 24) }
+            let .Some((most, _)) = both(mut p, mut plan, mut device, c, art) else { assert false; return }
+            assert most <= 1
+        }
+        device.close()
+    } }
+}
+
+@tag("gl")
+test "a refused shader leaves its effect, and a later one that works takes over" {
+    provide { std.Unsafe } { provide { Live } {
+        let d = Dice { state: 31 }
+        let (art, swapped) = (canvas2d.Art.new(), canvas2d.Art.new())
+        // The second art holds the picture that the shader should make.
+        let (pixels, turned): (Vec<u32>, Vec<u32>) = ([], [])
+        for _ in 0u32..1024 { pixels.push(d.colour(false) & 0xff7f7f7f) }
+        for i in 0u64..1024 { let c = pixels[1023-i]; turned.push(c & 0xff00ff00 | (((c >> 16) & 255)+7) | (c & 255) << 16) }
+        assert art.atlas(32, 32, move pixels) is .Some(_) && swapped.atlas(32, 32, move turned) is .Some(_)
+        let flash: canvas2d.Effect = .Flash { amount: 128, colour: 0xffffffff }
+        let bad = "\nivec4 shade(ivec4 texel, ivec2 at, ivec2 size) { return wrong; }"
+        assert art.material(canvas2d.Material { effect: flash, shader: bad }) is .Some(_) && swapped.material(canvas2d.Material {}) is .Some(_)
+        let .Some(c) = canvas2d.Canvas.new(40, 40, 8) else { assert false; return }
+        let refused: Vec<str> = []
+        let device = Device.open(c.size(), art, mut refused) catch { Problem { .. } => { assert false; return } }
+        // The message names the material and the author's line.
+        assert refused.len() == 1 && refused[0].starts_with("Material 1: ") && refused[0].contains("wrong") && refused[0].contains("2")
+        let (p, plan) = (canvas2d.Painter.new(c), canvas2d.Plan.new(c))
+        let sprite = canvas2d.Sprite { atlas: 0, source: box(0, 0, 32, 32), at: at(3, 2), material: 1 }
+        assert c.begin(canvas2d.Scene {}) && c.sprite(art, sprite) && both(mut p, mut plan, mut device, c, art) == .Some((0, 0))
+        // Now one that works.
+        assert art.set(1, canvas2d.Material { effect: flash, shader: WARP, params: [7, 0, 0, 0] })
+        let worked = try { device.load(art, 1)?; true } catch { Problem { .. } => false }
+        let (out, want) = (Vec.filled(1600u64, 0u32), Vec.filled(1600u64, 0u32))
+        plan.fill(c, art)
+        assert worked && device.draw(plan) && device.read(mut out) && p.paint(c, swapped, mut want) && out == want
+        // A bad edit says so and changes nothing on the screen.
+        assert art.set(1, canvas2d.Material { effect: flash, shader: "nonsense", params: [7, 0, 0, 0] })
+        let failed = try { device.load(art, 1)?; false } catch { Problem { message } => !message.is_empty() }
+        plan.fill(c, art)
+        assert failed && device.draw(plan) && device.read(mut out) && out == want
+        // Without a shader the effect is back, as it is on a new device.
+        assert art.set(1, canvas2d.Material { effect: flash })
+        assert (try { device.load(art, 1)?; true } catch { Problem { .. } => false }) && both(mut p, mut plan, mut device, c, art) == .Some((0, 0))
+        assert !(try { device.load(art, 2)?; true } catch { Problem { .. } => false })
+        device.close()
+        device = Device.open(c.size(), art, mut refused) catch { Problem { .. } => { assert false; return } }
+        assert refused.len() == 1 && both(mut p, mut plan, mut device, c, art) == .Some((0, 0))
+        // A plan of another size is no plan for this device.
+        let .Some(other) = canvas2d.Canvas.new(41, 40, 8) else { assert false; return }
+        assert other.begin(canvas2d.Scene {})
+        plan.fill(other, art)
+        assert !device.draw(plan) && !device.read(mut out[1..])
+        // Nor is one with a picture that the device never saw.
+        plan.fill(c, art)
+        assert device.draw(plan) && art.atlas(1, 1, [7]) is .Some(_)
+        plan.fill(c, art)
+        assert !device.draw(plan)
+        device.close()
+    } }
+}
+
+@tag("gl")
+test "full lights and blockers match, and a warm frame allocates nothing" {
+    provide { std.Unsafe } { provide { Live } {
+        let d = Dice { state: 64 }
+        let art = kit(mut d, false)
+        let .Some(c) = canvas2d.Canvas.new(WIDTH, HEIGHT, 200) else { assert false; return }
+        let refused: Vec<str> = []
+        let device = Device.open(c.size(), art, mut refused) catch { Problem { .. } => { assert false; return } }
+        let (p, plan) = (canvas2d.Painter.new(c), canvas2d.Plan.new(c))
+        for round in 0u32..3 {
+            scatter(mut d, mut c, art, 1, false)
+            for _ in 0u64..canvas2d.MAX_LIGHTS { let _ = c.light(canvas2d.Light { at: at(d.roll(0, 150), d.roll(0, 90)), radius: 400, colour: 0x040302, size: 3 }) }
+            for _ in 0u32..100 { let _ = c.occlude(box(d.roll(-60, 250), d.roll(-60, 190), d.roll(1, 9), d.roll(1, 9))) }
+            let .Some((most, _)) = both(mut p, mut plan, mut device, c, art) else { assert false; return }
+            // Four rows of the blocker texture are almost full.
+            assert most == 0 && plan.words()[11] > 3500 && plan.lost() > 0
+            let before = std.perf.heap_allocs()
+            plan.fill(c, art)
+            let fine = device.draw(plan)
+            if round != 0 { assert fine && std.perf.heap_allocs() == before }
+        }
+        device.close()
+    } }
+}

@@ -1,0 +1,10 @@
+Package {
+    name: "canvas2dgl"
+    version: "0.1.0"
+    deps: [Dep { name: "canvas2d" }]
+    caps: []
+    ffi: Ffi {
+        symbols: ["dlopen", "dlsym", "@indirect"]
+        linux: Link { libs: ["dl"] }
+    }
+}

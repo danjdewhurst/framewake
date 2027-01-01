@@ -1,0 +1,82 @@
+namespace canvas2dgl
+
+// EGL and OpenGL 3.3 on little-endian Linux, found when a device opens. The
+// first argument of an indirect call is the function's address. Every enum and
+// count is 32 bits wide, so one shape serves many functions.
+pub extern service GL {
+    fn load(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen";
+    fn symbol(lib: u64, name: std.ffi.CStr) -> u64 = "dlsym";
+    @indirect fn find(f: u64, name: std.ffi.CStr) -> u64;
+    @indirect fn display(f: u64, platform: u32, native: u64, list: u64) -> u64;
+    @indirect fn start(f: u64, display: u64, major: u64, minor: u64) -> u32;
+    @indirect fn config(f: u64, display: u64, @ptr list: [i32], @ptr mut out: [u64], most: i32, mut got: i32) -> u32;
+    @indirect fn context(f: u64, display: u64, config: u64, share: u64, @ptr list: [i32]) -> u64;
+    @indirect fn current(f: u64, display: u64, draw: u64, read: u64, context: u64) -> u32;
+    @indirect fn drop(f: u64, display: u64, context: u64) -> u32;
+    @indirect fn zero(f: u64) -> u32;
+    @indirect fn wait(f: u64);
+    @indirect fn find_display(f: u64, native: u64) -> u64;
+    @indirect fn one(f: u64, a: u32) -> u32;
+    @indirect fn act(f: u64, a: u32);
+    @indirect fn two(f: u64, a: u32, b: u32);
+    @indirect fn three(f: u64, a: u32, b: u32, c: u32);
+    @indirect fn four(f: u64, a: u32, b: u32, c: u32, d: u32);
+    @indirect fn set(f: u64, location: i32, a: i32);
+    @indirect fn set_two(f: u64, location: i32, a: i32, b: i32);
+    @indirect fn colour(f: u64, r: f32, g: f32, b: f32, a: f32);
+    @indirect fn text(f: u64, a: u32) -> Option<std.ffi.CStr>;
+    @indirect fn make(f: u64, count: i32, mut name: u32);
+    @indirect fn source(f: u64, shader: u32, count: i32, @ptr text: [u64], lengths: u64);
+    @indirect fn ask(f: u64, object: u32, what: u32, mut out: i32);
+    @indirect fn log(f: u64, object: u32, room: i32, mut got: i32, @ptr mut out: [u8]);
+    @indirect fn place(f: u64, program: u32, name: std.ffi.CStr) -> i32;
+    @indirect fn numbers(f: u64, location: i32, count: i32, @ptr words: [u32]);
+    @indirect fn image(f: u64, target: u32, level: i32, internal: i32, width: i32, height: i32, border: i32, format: u32, kind: u32, @ptr pixels: Option<[u32]>);
+    @indirect fn patch(f: u64, target: u32, level: i32, x: i32, y: i32, width: i32, height: i32, format: u32, kind: u32, @ptr pixels: [u32]);
+    @indirect fn attach(f: u64, target: u32, slot: u32, kind: u32, texture: u32, level: i32);
+    @indirect fn fill(f: u64, target: u32, bytes: i64, @ptr words: [u32], usage: u32);
+    @indirect fn input(f: u64, index: u32, size: i32, kind: u32, stride: i32, offset: u64);
+    @indirect fn read(f: u64, x: i32, y: i32, width: i32, height: i32, format: u32, kind: u32, @ptr mut pixels: [u32]);
+}
+
+/// Provide this around the code that opens and uses a device.
+pub bundle Live = { GL }
+
+// The addresses, in one place.
+struct Calls {
+    create_shader: u64, shader_source: u64, compile_shader: u64, shader_value: u64, shader_log: u64, delete_shader: u64
+    create_program: u64, attach_shader: u64, link_program: u64, program_value: u64, program_log: u64, delete_program: u64, use_program: u64
+    uniform_location: u64, uniform_1: u64, uniform_2: u64, uniform_4v: u64
+    gen_textures: u64, bind_texture: u64, active_texture: u64, tex_image: u64, tex_sub_image: u64, tex_parameter: u64
+    gen_framebuffers: u64, bind_framebuffer: u64, framebuffer_texture: u64, framebuffer_status: u64
+    gen_arrays: u64, bind_array: u64
+    gen_buffers: u64, bind_buffer: u64, buffer_data: u64, attrib_pointer: u64, enable_attrib: u64, attrib_divisor: u64
+    viewport: u64, clear_colour: u64, clear: u64, enable: u64, disable: u64, blend: u64
+    draw_arrays: u64, draw_instanced: u64, read_pixels: u64, get_error: u64, get_string: u64, finish: u64
+}
+
+priv fn named(find: u64, name: std.ffi.CStr) -> u64 needs { GL } fails { Problem } {
+    let f = GL.find(find, name)
+    if f == 0 { fail Problem { message: "OpenGL has no ${name.to_str() ?? "function"}." } }
+    f
+}
+
+fn calls(f: u64) -> Calls needs { GL } fails { Problem } {
+    Calls {
+        create_shader: named(f, c"glCreateShader")?, shader_source: named(f, c"glShaderSource")?, compile_shader: named(f, c"glCompileShader")?
+        shader_value: named(f, c"glGetShaderiv")?, shader_log: named(f, c"glGetShaderInfoLog")?, delete_shader: named(f, c"glDeleteShader")?
+        create_program: named(f, c"glCreateProgram")?, attach_shader: named(f, c"glAttachShader")?, link_program: named(f, c"glLinkProgram")?
+        program_value: named(f, c"glGetProgramiv")?, program_log: named(f, c"glGetProgramInfoLog")?, delete_program: named(f, c"glDeleteProgram")?, use_program: named(f, c"glUseProgram")?
+        uniform_location: named(f, c"glGetUniformLocation")?, uniform_1: named(f, c"glUniform1i")?, uniform_2: named(f, c"glUniform2i")?, uniform_4v: named(f, c"glUniform4iv")?
+        gen_textures: named(f, c"glGenTextures")?, bind_texture: named(f, c"glBindTexture")?, active_texture: named(f, c"glActiveTexture")?, tex_image: named(f, c"glTexImage2D")?
+        tex_sub_image: named(f, c"glTexSubImage2D")?, tex_parameter: named(f, c"glTexParameteri")?
+        gen_framebuffers: named(f, c"glGenFramebuffers")?, bind_framebuffer: named(f, c"glBindFramebuffer")?, framebuffer_texture: named(f, c"glFramebufferTexture2D")?
+        framebuffer_status: named(f, c"glCheckFramebufferStatus")?
+        gen_arrays: named(f, c"glGenVertexArrays")?, bind_array: named(f, c"glBindVertexArray")?
+        gen_buffers: named(f, c"glGenBuffers")?, bind_buffer: named(f, c"glBindBuffer")?, buffer_data: named(f, c"glBufferData")?, attrib_pointer: named(f, c"glVertexAttribIPointer")?
+        enable_attrib: named(f, c"glEnableVertexAttribArray")?, attrib_divisor: named(f, c"glVertexAttribDivisor")?
+        viewport: named(f, c"glViewport")?, clear_colour: named(f, c"glClearColor")?, clear: named(f, c"glClear")?, enable: named(f, c"glEnable")?, disable: named(f, c"glDisable")?
+        blend: named(f, c"glBlendFuncSeparate")?, draw_arrays: named(f, c"glDrawArrays")?, draw_instanced: named(f, c"glDrawArraysInstanced")?
+        read_pixels: named(f, c"glReadPixels")?, get_error: named(f, c"glGetError")?, get_string: named(f, c"glGetString")?, finish: named(f, c"glFinish")?
+    }
+}

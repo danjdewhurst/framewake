@@ -1,0 +1,107 @@
+namespace canvas2d
+
+/// A frame as whole numbers for a GPU host. The host uploads the parts and
+/// makes one call for each batch. It decides nothing, so every host draws the
+/// same picture.
+///
+/// The words are a header of `HEADER`, then `BATCH` for each batch, `QUAD` for
+/// each quad, `LAMP` for each light, `BLOCKER` for each blocker and `MATERIAL`
+/// for each material.
+pub struct Plan { words: Vec<u32>, lost: u64 = 0, blockers: Vec<Blocker> }
+
+/// The header holds `MAGIC`, width, height, tick, background, ambient,
+/// saturation, vignette, then the number of quads, batches, lights, blockers
+/// and materials, 1 if the light pass is needed, and the number of atlases.
+pub const HEADER: u64 = 16
+pub const MAGIC: u32 = 0x31503243
+/// Atlas, program, first quad, number of quads. Program 0 is the built-in one.
+/// Any other is that material's own shader.
+pub const BATCH: u64 = 4
+/// Corner, size, place in the sprite, size of the sprite, place in the atlas,
+/// tint, flags and a spare. Pairs have x in the low half.
+pub const QUAD: u64 = 8
+/// Centre x and y, radius, colour, size, first blocker, number of blockers and
+/// a spare.
+pub const LAMP: u64 = 8
+/// Four signed halves: left, top, right and bottom in half pixels from the
+/// centre of the light.
+pub const BLOCKER: u64 = 2
+/// Effect and its three numbers, then the material's parameters.
+pub const MATERIAL: u64 = 8
+
+pub fn Plan.new(c: Canvas) -> Plan {
+    let most = HEADER+c.most*(BATCH+QUAD)+MAX_LIGHTS*(LAMP+LIGHT_OCCLUDERS*BLOCKER)+MAX_MATERIALS*MATERIAL
+    Plan { words: Vec.with_capacity(most), blockers: Vec.with_capacity(MAX_LIGHTS*LIGHT_OCCLUDERS) }
+}
+
+pub fn Plan.words(p: Plan) -> [u32] from { p } { p.words.view_of() }
+pub fn Plan.batches(p: Plan) -> u64 { if p.words.len() < HEADER { 0 } else { p.words[9].to_u64() } }
+/// Occluders that the plan left out, because one light had too many.
+pub fn Plan.lost(p: Plan) -> u64 { p.lost }
+
+priv fn pair(x: i32, y: i32) -> u32 { (x.to_u32() & 0xffff) | y.to_u32() << 16 }
+priv fn half(n: i32) -> u32 { n.cast_unsigned() & 0xffff }
+
+/// Plan a canvas. Neighbours that share an atlas and a shader share a batch.
+/// With `together` off, each quad is a batch of its own, to compare the cost.
+pub fn Plan.fill(mut p: Plan, c: Canvas, art: Art, together: bool = true) {
+    p.words.clear()
+    for n in [MAGIC, c.width.to_u32(), c.height.to_u32(), wrapped(c.scene.tick).to_u32(), c.scene.background, c.scene.ambient, c.scene.post.saturation.to_u32(), c.scene.post.vignette.to_u32()] { p.words.push(n) }
+    for _ in 8u64..HEADER { p.words.push(0) }
+    let (batches, quads) = (0u32, 0u32)
+    let (atlas, program, count) = (0u32, 0u32, 0u32)
+    // A solid has no atlas and every shader can draw it, so it joins any batch.
+    let open = false
+    for q in c.quads {
+        if !q.fits(art) { continue }
+        let solid = q.flags & SOLID != 0
+        let material = q.flags >> 8
+        let wanted = if solid || art.materials()[material.to_u64()].shader.is_empty() { 0 } else { material }
+        if count != 0 && (!together || (!solid && !open && (q.atlas != atlas || wanted != program))) {
+            p.batch(atlas, program, quads-count, count)
+            batches += 1
+            count = 0
+        }
+        if count == 0 { open = solid; atlas = if solid { 0 } else { q.atlas }; program = wanted }
+        else if open && !solid { open = false; atlas = q.atlas; program = wanted }
+        count += 1
+        quads += 1
+    }
+    if count != 0 { p.batch(atlas, program, quads-count, count); batches += 1 }
+    for q in c.quads {
+        if !q.fits(art) { continue }
+        for n in [pair(q.x, q.y), pair(q.width, q.height), pair(q.u, q.v), pair(q.full_width, q.full_height), pair(q.source_x, q.source_y), q.tint, q.flags, 0] { p.words.push(n) }
+    }
+    p.lost = 0
+    p.blockers.clear()
+    for l in c.lights {
+        let first = p.blockers.len()
+        p.lost += c.blockers(l, mut p.blockers)
+        for n in [l.at.x.cast_unsigned(), l.at.y.cast_unsigned(), l.radius.to_u32(), l.colour, l.size.to_u32(), first.to_u32(), (p.blockers.len()-first).to_u32(), 0] { p.words.push(n) }
+    }
+    for i in 0u64..p.blockers.len() {
+        let b = p.blockers[i]
+        p.words.push(half(b.x0) | half(b.y0) << 16)
+        p.words.push(half(b.x1) | half(b.y1) << 16)
+    }
+    for m in art.materials() {
+        let (kind, a, b, d) = match m.effect {
+            .Plain => (0u32, 0u32, 0u32, 0u32)
+            .Flash { amount, colour } => (1u32, amount.to_u32(), colour, 0u32)
+            .Wave { reach, length, period } => (2u32, reach.to_u32(), length.to_u32(), period.to_u32())
+            .Dissolve { amount, cell, colour } => (3u32, amount.to_u32(), cell.to_u32(), colour)
+            .Outline { colour } => (4u32, colour, 0u32, 0u32)
+        }
+        for n in [kind, a, b, d] { p.words.push(n) }
+        for n in m.params { p.words.push(n.cast_unsigned()) }
+    }
+    p.words[8] = quads
+    p.words[9] = batches
+    p.words[10] = c.lights.len().to_u32()
+    p.words[11] = p.blockers.len().to_u32()
+    p.words[12] = art.materials().len.to_u32()
+    p.words[13] = if c.shaded() { 1 } else { 0 }
+    p.words[14] = art.atlases().to_u32()
+}
+
+priv fn Plan.batch(mut p: Plan, atlas: u32, program: u32, first: u32, count: u32) { for n in [atlas, program, first, count] { p.words.push(n) } }

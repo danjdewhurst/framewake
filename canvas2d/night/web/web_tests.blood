@@ -1,0 +1,25 @@
+namespace nightweb
+
+test "the page's session plays, plans and paints, and refuses bad sizes" {
+    let id = new()
+    let pixels = Vec.filled((nightwatch.WIDTH*nightwatch.HEIGHT).to_u64(), 0u32)
+    let ran = 0u32
+    for _ in 0u32..600 { ran += pass(id, 16667, 0) }
+    assert ran == 600 && state(id, 0) == 600 && state(id, 2) >= 2
+    let n = show(id, 15, 3)
+    let words = Vec.filled(n.to_u64(), 0u32)
+    assert plan(id, mut words) && words[0] == canvas2d.MAGIC && words[9] == state(id, 7) && !plan(id, mut words[1..])
+    assert paint(id, mut pixels) && !paint(id, mut pixels[1..])
+    // One call for each piece changes the plan and nothing else.
+    let _ = show(id, 7, 3)
+    assert state(id, 7) == state(id, 6) && state(id, 0) == 600
+    // Shaders come out as the host compiles them.
+    for what in 0u32..8 { let bytes = Vec.filled(text(id, what).to_u64(), 0u8); assert !bytes.is_empty() && take(id, mut bytes) }
+    assert text(id, 32) == 0 && text(id, 32+nightwatch.FIRE) > text(id, 1) && text(id, 99) == 0
+    assert atlas(id, 0) == 112 | 16 << 16 && atlas(id, 2) == 0
+    let digest = state(id, 1)
+    assert shader(id, b"ivec4 shade(ivec4 texel, ivec2 at, ivec2 size) { return texel; }") && !shader(id, [0xff]) && tune(id, 0, 1, 256)
+    assert state(id, 1) == digest
+    restart(id, false)
+    assert pass(id, 33334, nightwatch.LEFT) == 2 && state(id, 0) == 2
+}

@@ -1,0 +1,150 @@
+namespace nightweb
+
+priv struct Session {
+    night: nightwatch.Night
+    pilot: nightwatch.Pilot
+    clock: framewake.Clock = framewake.Clock {}
+    demo: bool = true
+    map: framewake.TileMap
+    art: canvas2d.Art
+    canvas: canvas2d.Canvas
+    painter: canvas2d.Painter
+    plan: canvas2d.Plan
+    text: str = ""
+}
+
+priv fn build() -> Option<Session> {
+    let canvas = canvas2d.Canvas.new(nightwatch.WIDTH, nightwatch.HEIGHT, nightwatch.QUADS)?
+    let (painter, plan) = (canvas2d.Painter.new(canvas), canvas2d.Plan.new(canvas))
+    .Some(Session { night: nightwatch.Night.new(), pilot: nightwatch.Pilot.new()?, map: nightwatch.yard()?, art: nightwatch.art(), canvas: move canvas, painter: move painter, plan: move plan })
+}
+
+// Only the page carries the session's number. It keeps one for its whole life.
+@export("night_new")
+pub fn new() -> u64 { if build() is .Some(s) { std.hot.box_new(move s) } else { 0 } }
+
+/// Start the watch again. `demo` lets the pilot hold the buttons.
+@export("night_restart")
+pub fn restart(id: u64, demo: bool) { std.hot.with_box_mut<Session, ()>(id) { s => s.night = nightwatch.Night.new(); s.clock = framewake.Clock {}; s.demo = demo } }
+
+/// Let time pass. Returns the ticks that ran.
+@export("night_pass")
+pub fn pass(id: u64, microseconds: u32, buttons: u32) -> u32 {
+    std.hot.with_box_mut<Session, u32>(id) { s =>
+        let ticks = s.clock.advance(microseconds.to_u64()*1000, 8)
+        for _ in 0u64..ticks { s.night.step(if s.demo { s.pilot.press(s.night) } else { buttons }) }
+        ticks.to_u32()
+    }
+}
+
+/// Fill the canvas for the current tick, and the plan. Bits of `look` are 1 for
+/// lights, 2 for shadows, 4 for the grade and 8 for batches. Returns the
+/// number of words in the plan, or 0.
+@export("night_show")
+pub fn show(id: u64, look: u32, soft: i32) -> u32 {
+    std.hot.with_box_mut<Session, u32>(id) { s =>
+        let wanted = nightwatch.Look { lights: look & 1 != 0, shadows: look & 2 != 0, grade: look & 4 != 0, soft: std.num.clamp(soft, 0, 24) }
+        if !s.night.show(wanted, s.map, mut s.art, mut s.canvas) { return 0 }
+        s.plan.fill(s.canvas, s.art, look & 8 != 0)
+        s.plan.words().len().to_u32()
+    }
+}
+
+/// Copy the plan that `night_show` made.
+@export("night_plan")
+pub fn plan(id: u64, mut out: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    copy(s.plan.words(), mut out)
+}
+
+/// Paint the canvas of `night_show` in software.
+@export("night_paint")
+pub fn paint(id: u64, mut out: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    s.painter.paint(s.canvas, s.art, mut out)
+}
+
+priv fn copy(from: [u32], mut out: [u32]) -> bool {
+    if from.len() != out.len() { return false }
+    for i in 0u64..out.len() { out[i] = from[i] }
+    true
+}
+
+/// Tick, digest, burning braziers, ticks until the lantern burns, whether the
+/// night is over, a brazier in reach, pieces and batches, in that order.
+@export("night_state")
+pub fn state(id: u64, what: u32) -> u32 {
+    std.hot.with_box_mut<Session, u32>(id) { s => match what {
+        0 => s.night.tick, 1 => s.night.digest(), 2 => s.night.count(), 3 => s.night.dark
+        4 => if s.night.dawn() is .Some(_) { 1 } else { 0 }
+        5 => if s.night.near() is .Some(_) { 1 } else { 0 }
+        6 => s.canvas.quads().to_u32(), 7 => s.plan.batches().to_u32(), _ => 0
+    } }
+}
+
+/// The size of an atlas with x in the low half, or 0.
+@export("night_atlas")
+pub fn atlas(id: u64, number: u32) -> u32 { std.hot.with_box_mut<Session, u32>(id) { s => if s.art.size(number) is .Some(v) { v.x.to_u32() | v.y.to_u32() << 16 } else { 0 } } }
+
+@export("night_pixels")
+pub fn pixels(id: u64, number: u32, mut out: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    copy(s.art.pixels(number), mut out)
+}
+
+/// Prepare a shader and return its size in bytes. 0 to 6 are the quad's two
+/// shaders, the light's two, the whole target's vertex shader, the grade and
+/// the copy to the window. From 32, it is the quad shader of material n-32 and
+/// empty if that has none. 7 is what the author wrote for the flames.
+@export("night_text")
+pub fn text(id: u64, what: u32) -> u32 {
+    std.hot.with_box_mut<Session, u32>(id) { s =>
+        s.text = match what {
+            0 => canvas2d.quad_vertex(), 1 => canvas2d.quad_fragment(""), 2 => canvas2d.light_vertex(), 3 => canvas2d.light_fragment()
+            4 => canvas2d.whole_vertex(), 5 => canvas2d.post_fragment(), 6 => canvas2d.show_fragment(), 7 => nightwatch.FLAME_SHADER.clone()
+            _ => own(s.art.materials(), what)
+        }
+        s.text.len().to_u32()
+    }
+}
+
+priv fn own(list: [canvas2d.Material], what: u32) -> str {
+    let n = what.to_u64()
+    if n < 32 || n-32 >= list.len() || list[n-32].shader.is_empty() { return "" }
+    canvas2d.quad_fragment(list[n-32].shader)
+}
+
+@export("night_take")
+pub fn take(id: u64, mut out: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    if out.len() != s.text.len() { return false }
+    for i in 0u64..out.len() { out[i] = s.text.byte(i) }
+    true
+}
+
+/// Change the flames' shader. The simulation never sees it.
+@export("night_shader")
+pub fn shader(id: u64, code: [u8]) -> bool {
+    let .Ok(said) = try std.text.from_utf8_slice(code) else { return false }
+    let shader = said.clone()
+    std.hot.with_box_mut<Session, bool>(id) { s =>
+        let old = s.art.materials()[nightwatch.FIRE.to_u64()]
+        let next = canvas2d.Material { effect: old.effect, shader: shader.clone(), params: old.params }
+        s.art.set(nightwatch.FIRE, move next)
+    }
+}
+
+/// Change the flames' flicker, speed and blue.
+@export("night_tune")
+pub fn tune(id: u64, lean: i32, speed: i32, blue: i32) -> bool {
+    std.hot.with_box_mut<Session, bool>(id) { s =>
+        // The effect that stands in for the shader sways as far.
+        let reach = std.num.clamp(lean/64, 0, 64)
+        let period = std.num.clamp(2400/std.num.max(speed, 1), 4, 3600)
+        s.art.tune(nightwatch.FIRE, .Wave { reach, length: 16, period }, [lean, speed, blue, 0])
+    }
+}

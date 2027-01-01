@@ -33,6 +33,16 @@ priv fn render(work: str, game: str, paths: [str])
             let html = fill(fill(page, "WASM", wasm)?, "SCRIPT", scripts(dir, ["trace"])?)?
             publish(prepare(work, game, html, paths)?)?
         }
+        "night" => {
+            let wasm = module(work, game, "nightweb")?
+            let dir = "canvas2d/night/web"
+            let page = shell(dir, ("index", "night"), notices(".")?)?
+            let code = scripts("canvas2d/web", ["device"])?
+            code.push("\n")
+            code.push(scripts(dir, ["night"])?)
+            let html = fill(fill(page, "WASM", wasm)?, "SCRIPT", code)?
+            publish(prepare(work, game, html, paths)?)?
+        }
         "terrain" => {
             let wasm = module(work, game, game)?
             let dir = "studio/terrain"

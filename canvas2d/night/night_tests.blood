@@ -1,0 +1,47 @@
+namespace nightwatch
+
+priv fn fly(mut n: Night, mut p: Pilot, ticks: u32) { for _ in 0u32..ticks { n.step(p.press(n)) } }
+
+test "the pilot lights every brazier and the ghosts fade" {
+    let .Some(p) = Pilot.new() else { assert false; return }
+    let n = Night.new()
+    let struck = 0u32
+    while n.dawn() is .None && n.tick < 6000 { n.step(p.press(n)); if n.dark == 150 { struck += 1 } }
+    assert n.count() == 5 && n.tick < 3000 && struck >= 1
+    fly(mut n, mut p, 400)
+    for i in 0u64..BRAZIERS { assert n.lit[i] != 0 }
+}
+
+test "walls, pillars and cold iron stop the keeper" {
+    for press in [LEFT, RIGHT, UP, DOWN, LEFT|UP, RIGHT|DOWN] {
+        let n = Night.new()
+        for t in 0u32..900 {
+            n.step(if t%200 < 150 { press } else { press ^ 15 })
+            assert !blocked(n.keeper.x/CELL, n.keeper.y/CELL)
+        }
+    }
+    // A press away from a brazier does nothing.
+    let n = Night.new()
+    n.step(LIGHT)
+    assert n.count() == 0 && n.near() is .None
+}
+
+test "a picture changes no tick, and every look draws the same night" {
+    let (Option.Some(p), Option.Some(map), Option.Some(c)) = (Pilot.new(), yard(), canvas2d.Canvas.new(WIDTH, HEIGHT, QUADS)) else { assert false; return }
+    let store = art()
+    assert store.materials().len() == 8 && store.atlases() == 2
+    let painter = canvas2d.Painter.new(c)
+    let pixels = Vec.filled((WIDTH*HEIGHT).to_u64(), 0u32)
+    let (bare, seen) = (Night.new(), Night.new())
+    let looks = [Look {}, Look { lights: false }, Look { shadows: false, soft: 0 }, Look { grade: false }]
+    for t in 0u32..1500 {
+        let press = p.press(bare)
+        bare.step(press)
+        seen.step(press)
+        if t%50 == 0 {
+            assert seen.show(looks[(t/50%4).to_u64()], map, mut store, mut c) && painter.paint(c, store, mut pixels)
+            assert c.dropped() == 0 && painter.lost() == 0 && c.quads() > 200
+        }
+        assert seen == bare && seen.digest() == bare.digest()
+    }
+}
