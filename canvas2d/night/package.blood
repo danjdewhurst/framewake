@@ -1,0 +1,6 @@
+Package {
+    name: "nightwatch"
+    version: "0.1.0"
+    deps: [Dep { name: "canvas2d" }, Dep { name: "draw" }, Dep { name: "framewake" }]
+    caps: []
+}

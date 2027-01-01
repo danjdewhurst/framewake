@@ -1,0 +1,8 @@
+Package {
+    name: "nightcli"
+    version: "0.1.0"
+    entry: "nightcli.main"
+    deps: [Dep { name: "canvas2d" }, Dep { name: "canvas2dgl", allow_ffi: true }, Dep { name: "nightwatch" }, Dep { name: "draw" }, Dep { name: "framewake" }]
+    caps: [.Env, .Fs, .Stdio]
+    ffi: Ffi {}
+}

@@ -1,0 +1,82 @@
+namespace nightcli
+
+struct Problem { message: str }
+
+priv const USAGE: str = """
+Draw the Nightwatch yard in software or on the graphics device.
+
+Usage: night frame TICK FILE.png [--gpu]
+       night compare
+       night cost
+"""
+
+fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$text\n")? }
+
+/// The yard, its art and room for one picture.
+struct Scene { night: nightwatch.Night, pilot: nightwatch.Pilot, map: framewake.TileMap, art: canvas2d.Art, canvas: canvas2d.Canvas }
+
+fn Scene.new() -> Scene fails { Problem } {
+    let none = "Cannot make the yard."
+    Scene {
+        night: nightwatch.Night.new(), pilot: nightwatch.Pilot.new() ?? fail Problem { message: none.clone() }
+        map: nightwatch.yard() ?? fail Problem { message: none.clone() }, art: nightwatch.art()
+        canvas: canvas2d.Canvas.new(nightwatch.WIDTH, nightwatch.HEIGHT, nightwatch.QUADS) ?? fail Problem { message: none }
+    }
+}
+
+fn Scene.step(mut s: Scene) { s.night.step(s.pilot.press(s.night)) }
+
+fn open(size: framewake.Vec2, art: canvas2d.Art) -> canvas2dgl.Device needs { canvas2dgl.GL } fails { Problem } {
+    let refused: Vec<str> = []
+    let device = canvas2dgl.Device.open(size, art, mut refused) catch { canvas2dgl.Problem { message } => fail Problem { message: move message } }
+    if !refused.is_empty() { device.close(); fail Problem { message: refused[0].clone() } }
+    move device
+}
+
+priv fn frame(tick: u32, path: str, gpu: bool) needs { std.sys.Fs, std.sys.Stdio, canvas2dgl.GL } fails { Problem, std.sys.IoError } {
+    let s = Scene.new()?
+    for _ in 0u32..tick { s.step() }
+    if !s.night.show(nightwatch.Look {}, s.map, mut s.art, mut s.canvas) { fail Problem { message: "Cannot draw this tick." } }
+    let size = s.canvas.size()
+    let pixels = Vec.filled(size.x.to_u64()*size.y.to_u64(), 0u32)
+    let by = "software"
+    if gpu {
+        let device = open(size, s.art)?
+        defer device.close()
+        let plan = canvas2d.Plan.new(s.canvas)
+        plan.fill(s.canvas, s.art)
+        if !device.draw(plan) || !device.read(mut pixels) { fail Problem { message: "The device failed." } }
+        by = device.name()
+    } else {
+        let painter = canvas2d.Painter.new(s.canvas)
+        let _ = painter.paint(s.canvas, s.art, mut pixels)
+    }
+    let png = draw.encode_png(size.x, size.y, pixels) ?? fail Problem { message: "Cannot encode this picture." }
+    std.sys.Fs.write(path, png)?
+    say("Tick $tick, ${s.canvas.quads()} quads, drawn by $by.")?
+}
+
+priv fn number(text: str) -> u32 fails { Problem } {
+    let parsed: Option<u64> = try std.num.parse_u64(text)
+    let .Some(n) = parsed else { fail Problem { message: "$text is not a number." } }
+    if n > 100000 { fail Problem { message: "Use a tick up to 100000." } }
+    n.to_u32()
+}
+
+priv fn run(args: [str]) needs { std.sys.Fs, std.sys.Stdio, canvas2dgl.GL } fails { Problem, std.sys.IoError } {
+    let n = args.len()
+    if (n == 3 || (n == 4 && args[3] == "--gpu")) && args[0] == "frame" { frame(number(args[1])?, args[2], n == 4)? }
+    else if n == 1 && args[0] == "compare" { compare()? }
+    else if n == 1 && args[0] == "cost" { cost()? }
+    else { fail Problem { message: USAGE.trim() } }
+}
+
+pub fn main() -> u8 {
+    provide { std.Unsafe } { provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, canvas2dgl.Live } {
+        try { run(std.os.args())? } catch {
+            Problem { message } => { std.sys.Stdio.eprintln("night: $message"); return 1 }
+            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("night: $kind at $path"); return 2 }
+        }
+    } }
+    0
+}

@@ -1,0 +1,152 @@
+namespace nightcli
+
+// The largest difference of a channel, and how many pixels differ.
+priv fn apart(a: [u32], b: [u32]) -> (i32, u64) {
+    let (most, count) = (0i32, 0u64)
+    for i in 0u64..a.len() {
+        if a[i] == b[i] { continue }
+        count += 1
+        for k in 0u32..4 { most = std.num.max(most, (((a[i] >> (8*k)) & 255).to_i32()-((b[i] >> (8*k)) & 255).to_i32()).abs()) }
+    }
+    (most, count)
+}
+
+// A device rounds each translucent layer by at most 1, and the grade of the
+// yard can add a little. More than this is a fault.
+priv const MOST: i32 = 4
+
+/// Play the whole watch. Draw every fifth tick in software, with one call for
+/// each quad and in batches, and compare the pixels. A second watch that draws
+/// nothing must reach the same state.
+fn compare() needs { std.sys.Stdio, canvas2dgl.GL } fails { Problem, std.sys.IoError } {
+    let (s, bare) = (Scene.new()?, Scene.new()?)
+    let size = s.canvas.size()
+    let device = open(size, s.art)?
+    defer device.close()
+    let (painter, plan) = (canvas2d.Painter.new(s.canvas), canvas2d.Plan.new(s.canvas))
+    let n = size.x.to_u64()*size.y.to_u64()
+    let (soft, one, many) = (Vec.filled(n, 0u32), Vec.filled(n, 0u32), Vec.filled(n, 0u32))
+    // The flames' shader has no twin in software, so this keeps their effect.
+    let _ = s.art.set(nightwatch.FIRE, canvas2d.Material { effect: s.art.materials()[nightwatch.FIRE.to_u64()].effect })
+    device.load(s.art, nightwatch.FIRE) catch { canvas2dgl.Problem { message } => fail Problem { message: move message } }
+    let (frames, most, differ) = (0u64, 0i32, 0u64)
+    for tick in 1u32..1201 {
+        s.step()
+        bare.step()
+        if s.night != bare.night { fail Problem { message: "Drawing changed tick $tick." } }
+        if tick%5 != 0 { continue }
+        if !s.night.show(nightwatch.Look {}, s.map, mut s.art, mut s.canvas) || !painter.paint(s.canvas, s.art, mut soft) { fail Problem { message: "Cannot draw tick $tick." } }
+        plan.fill(s.canvas, s.art, false)
+        let fine = device.draw(plan) && device.read(mut one)
+        plan.fill(s.canvas, s.art)
+        if !fine || !device.draw(plan) || !device.read(mut many) { fail Problem { message: "The device failed at tick $tick." } }
+        if one != many { fail Problem { message: "Batches changed tick $tick." } }
+        let (worst, count) = apart(soft, many)
+        if worst > MOST {
+            for i in 0u64..n {
+                let (worst, _) = apart([soft[i]], [many[i]])
+                if worst > MOST { fail Problem { message: "Tick $tick differs by $worst at pixel ${i%size.x.to_u64()}, ${i/size.x.to_u64()}." } }
+            }
+        }
+        frames += 1
+        most = std.num.max(most, worst)
+        differ += count
+    }
+    say("Device: ${device.name()}")?
+    say("$frames pictures of ${size.x} by ${size.y}. Batches change no pixel.")?
+    say("Against software, $differ of ${frames*n} pixels differ, by at most $most of 255.")?
+    say("1200 ticks have the same state with and without drawing. Digest ${s.night.digest()}.")?
+}
+
+// The median, the 99th percentile and the maximum, in microseconds.
+priv fn spread(mut times: Vec<u64>) -> str {
+    times.sort()
+    let n = times.len()
+    "${times[n/2]/1000} / ${times[n*99/100]/1000} / ${times[n-1]/1000} us"
+}
+
+priv fn pick(mut r: framewake.Random, limit: u32) -> i32 { (r.below(limit) ?? 0).to_i32() }
+
+// A crowd of sprites over tiles, on a canvas of 640 by 360. Every fourth
+// sprite comes from the other atlas when `mixed` is on.
+@derive(Copy)
+priv struct Crowd { sprites: u32, lights: u32, boxes: u32, mixed: bool }
+
+priv fn Crowd.show(w: Crowd, map: framewake.TileMap, art: canvas2d.Art, mut c: canvas2d.Canvas) -> bool {
+    let r = framewake.Random.new(402)
+    let _ = c.begin(canvas2d.Scene { ambient: if w.lights == 0 { 0xff808080 } else { 0xff202028 } })
+    let fine = c.tiles(art, 0, draw.Sheet { width: 112, height: 16, frame_width: 16, frame_height: 16 }, map)
+    for i in 0u32..w.sprites {
+        let atlas = if w.mixed && i%4 == 3 { 0u32 } else { 1 }
+        let at = framewake.Vec2 { x: pick(mut r, 640)-6, y: pick(mut r, 360)-8 }
+        fine = c.sprite(art, canvas2d.Sprite { atlas, source: draw.Rect { x: 0, y: 0, width: 12, height: 16 }, at }) && fine
+    }
+    for _ in 0u32..w.lights { fine = c.light(canvas2d.Light { at: framewake.Vec2 { x: pick(mut r, 640), y: pick(mut r, 360) }, radius: 90, colour: 0xff406080, size: 3 }) && fine }
+    for _ in 0u32..w.boxes { fine = c.occlude(draw.Rect { x: pick(mut r, 640), y: pick(mut r, 360), width: 14, height: 14 }) && fine }
+    fine
+}
+
+priv const WARM: u64 = 20
+
+// Time the same canvas in three ways. The first time of a device covers the
+// plan and the calls, and the second also the wait until it has drawn. Neither
+// has the copy back or a window. The allocations are those of this thread, so
+// they leave out the threads of the driver. Software has one time for the whole picture.
+priv fn measure(name: str, c: canvas2d.Canvas, art: canvas2d.Art, samples: u64) needs { std.sys.Stdio, canvas2dgl.GL } fails { Problem, std.sys.IoError } {
+    let size = c.size()
+    let device = open(size, art)?
+    defer device.close()
+    let (painter, plan) = (canvas2d.Painter.new(c), canvas2d.Plan.new(c))
+    let n = size.x.to_u64()*size.y.to_u64()
+    let (soft, one, many) = (Vec.filled(n, 0u32), Vec.filled(n, 0u32), Vec.filled(n, 0u32))
+    say("$name, ${c.quads()} quads, ${size.x} by ${size.y}, $samples pictures after $WARM")?
+    for way in 0u32..3 {
+        let (times, asked): (Vec<u64>, Vec<u64>) = (Vec.with_capacity(samples), Vec.with_capacity(samples))
+        let allocations = 0u64
+        for i in 0u64..samples+WARM {
+            let heap = std.perf.heap_allocs()
+            let start = std.perf.now_ns()
+            let called = 0u64
+            let fine = if way == 0 { painter.paint(c, art, mut soft) } else {
+                plan.fill(c, art, way == 2)
+                let ok = device.draw(plan)
+                called = std.perf.now_ns()-start
+                device.finish()
+                ok
+            }
+            let took = std.perf.now_ns()-start
+            if !fine { fail Problem { message: "A picture failed." } }
+            if i >= WARM { times.push(took); asked.push(called); allocations += std.perf.heap_allocs()-heap }
+        }
+        if way == 1 && !device.read(mut one) || way == 2 && !device.read(mut many) { fail Problem { message: "The device failed." } }
+if way == 0 { say("  Software: ${spread(mut times)}, $allocations allocations")? }
+        else { say("  ${if way == 1 { "One call each" } else { "Batched" }}: ${device.calls()} draw calls, CPU ${spread(mut asked)}, drawn ${spread(mut times)}, $allocations allocations")? }
+    }
+    if one != many { fail Problem { message: "Batches changed a picture." } }
+    let (most, count) = apart(soft, many)
+    say("  Batches change no pixel. Software differs in $count pixels, by at most $most.")?
+}
+
+fn cost() needs { std.sys.Stdio, canvas2dgl.GL } fails { Problem, std.sys.IoError } {
+    let s = Scene.new()?
+    let _ = s.art.set(nightwatch.FIRE, canvas2d.Material { effect: s.art.materials()[nightwatch.FIRE.to_u64()].effect })
+    {
+        let device = open(s.canvas.size(), s.art)?
+        say("Device: ${device.name()}. Each time is a median, a 99th percentile and a maximum.")?
+        device.close()
+    }
+    for _ in 0u32..560 { s.step() }
+    if !s.night.show(nightwatch.Look {}, s.map, mut s.art, mut s.canvas) { fail Problem { message: "Cannot draw the yard." } }
+    measure("The yard at tick 560", s.canvas, s.art, 1000)?
+    let c = canvas2d.Canvas.new(640, 360, 20000) ?? fail Problem { message: "Cannot reserve a canvas." }
+    let list: [(str, Crowd); 4] = [
+        ("Tiles and 2,000 sprites, one atlas each", Crowd { sprites: 2000, lights: 0, boxes: 0, mixed: false })
+        ("Tiles and 16,000 sprites", Crowd { sprites: 16000, lights: 0, boxes: 0, mixed: false })
+        ("Tiles and 2,000 sprites, every fourth from the other atlas", Crowd { sprites: 2000, lights: 0, boxes: 0, mixed: true })
+        ("Tiles, 2,000 sprites, 24 lights and 60 boxes", Crowd { sprites: 2000, lights: 24, boxes: 60, mixed: false })
+    ]
+    for (name, w) in list {
+        if !w.show(s.map, s.art, mut c) { fail Problem { message: "A crowd does not fit." } }
+        measure(name, c, s.art, if w.lights == 0 { 300 } else { 60 })?
+    }
+}

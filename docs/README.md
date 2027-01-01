@@ -36,6 +36,12 @@ with a clean one.
 Read the report it leaves on your computer, find the line and the tick, and
 repeat the failure in a debugger.
 
+## Light a dark yard
+
+[Play Nightwatch](../canvas2d/README.md) with lights, shadows and a flame shader
+that you can edit. Turn the lights off or lose the graphics device, and the same
+ticks still give the same state.
+
 ## Try Framewake Studio
 
 [Compare the two jumps](play.md#try-framewake-studio) that ship with Studio. Jump grace changes how long the player can still jump after leaving a platform. Adjust it, take control of the trial and discard it to return to the recording.

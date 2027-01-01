@@ -1,0 +1,169 @@
+namespace canvas2d
+
+// GLSL for OpenGL 3.3 and WebGL 2. A host adds its `#version` line and, on
+// WebGL, the precision lines. Row 0 of each target is the top of the picture,
+// so no shader turns a picture over before `show`.
+
+/// One instance of a quad: `place` holds the first four words and `look` the
+/// others.
+pub fn quad_vertex() -> str { r#"layout(location = 0) in uvec4 place;
+layout(location = 1) in uvec4 look;
+uniform ivec2 canvas;
+flat out ivec4 corner;
+flat out ivec4 origin;
+flat out uvec2 style;
+ivec2 pair(uint n) { return ivec2(int(n & 65535u), int(n >> 16)); }
+void main() {
+    ivec2 at = pair(place.x), size = pair(place.y);
+    corner = ivec4(at, pair(place.z));
+    origin = ivec4(pair(look.x), pair(place.w));
+    style = look.yz;
+    ivec2 edge = at + size * ivec2(gl_VertexID & 1, gl_VertexID >> 1);
+    gl_Position = vec4(vec2(edge) / vec2(canvas) * 2.0 - 1.0, 0.0, 1.0);
+}
+"# }
+
+priv const QUAD_TOP: str = r#"flat in ivec4 corner;
+flat in ivec4 origin;
+flat in uvec2 style;
+uniform sampler2D atlas;
+uniform sampler2D light;
+uniform int lit;
+uniform int tick;
+uniform ivec4 materials[64];
+out vec4 pixel;
+#define params materials[int(style.y >> 8) * 2 + 1]
+ivec4 unpack(int c) { return ivec4(c & 255, (c >> 8) & 255, (c >> 16) & 255, (c >> 24) & 255); }
+ivec4 bytes(vec4 c) { return ivec4(c * 255.0 + 0.5); }
+ivec4 texel_at(ivec2 at) {
+    if (at.x < 0 || at.y < 0 || at.x >= origin.z || at.y >= origin.w) return ivec4(0);
+    return bytes(texelFetch(atlas, origin.xy + at, 0));
+}
+ivec4 mixed(ivec4 c, ivec4 to, int amount) { return ivec4((c.rgb * (256 - amount) + to.rgb * amount + 128) >> 8, c.a); }
+ivec4 built_in(ivec4 texel, ivec2 at) {
+    ivec4 m = materials[int(style.y >> 8) * 2];
+    if (m.x == 1) return mixed(texel, unpack(m.z), m.y);
+    if (m.x == 2) {
+        int phase = (at.y * 64 / m.z + tick % m.w * 64 / m.w) & 63;
+        int side = phase < 32 ? phase - 16 : 48 - phase;
+        return texel_at(at + ivec2((side * m.y + 8) >> 4, 0));
+    }
+    if (m.x == 3) {
+        uint h = uint(at.x / m.z) * 374761393u + uint(at.y / m.z) * 668265263u;
+        int n = int((((h ^ (h >> 13)) * 1274126177u) >> 16) & 255u);
+        if (n < m.y) return ivec4(0);
+        return n < m.y + 24 && m.y > 0 ? mixed(texel, unpack(m.w), 256) : texel;
+    }
+    if (m.x == 4 && texel.a == 0) {
+        bool edge = texel_at(at + ivec2(1, 0)).a != 0 || texel_at(at - ivec2(1, 0)).a != 0 ||
+            texel_at(at + ivec2(0, 1)).a != 0 || texel_at(at - ivec2(0, 1)).a != 0;
+        return edge ? unpack(m.y) : ivec4(0);
+    }
+    return texel;
+}
+"#
+
+priv const QUAD_MAIN: str = r#"
+void main() {
+    ivec2 here = ivec2(gl_FragCoord.xy);
+    ivec4 c = ivec4(255);
+    if ((style.y & 4u) == 0u) {
+        ivec2 at = here - corner.xy + corner.zw;
+        if ((style.y & 1u) != 0u) at.x = origin.z - 1 - at.x;
+        c = clamp(shade(texel_at(at), at, origin.zw), 0, 255);
+    }
+    if (c.a == 0) discard;
+    c = (c * unpack(int(style.x)) + 127) / 255;
+    if (lit != 0 && (style.y & 2u) != 0u) c.rgb = min((c.rgb * bytes(texelFetch(light, here, 0)).rgb + 64) >> 7, 255);
+    pixel = vec4(c) / 255.0;
+}
+"#
+
+/// The fragment shader of a quad, with the built-in effects or with the
+/// `shade` of a material.
+pub fn quad_fragment(shade: str) -> str {
+    let own = if shade.is_empty() { "ivec4 shade(ivec4 texel, ivec2 at, ivec2 size) { return built_in(texel, at); }" } else { shade }
+    // Errors count lines from the author's first one.
+    "$QUAD_TOP\n#line 1\n$own\n#line 10000\n$QUAD_MAIN"
+}
+
+/// One instance of a light: `place` holds its first four words and `look` the
+/// others.
+pub fn light_vertex() -> str { r#"layout(location = 0) in uvec4 place;
+layout(location = 1) in uvec4 look;
+uniform ivec2 canvas;
+flat out ivec4 lamp;
+flat out ivec3 shape;
+void main() {
+    lamp = ivec4(place);
+    shape = ivec3(look.xyz);
+    ivec2 edge = lamp.xy + lamp.z * (2 * ivec2(gl_VertexID & 1, gl_VertexID >> 1) - 1);
+    gl_Position = vec4(vec2(edge) / vec2(canvas) * 2.0 - 1.0, 0.0, 1.0);
+}
+"# }
+
+/// The blockers lie in rows of 1,024 in an RGBA16I texture.
+pub fn light_fragment() -> str { r#"flat in ivec4 lamp;
+flat in ivec3 shape;
+uniform highp isampler2D blockers;
+out vec4 pixel;
+bool open(ivec2 a, ivec2 p) {
+    ivec2 d = p - a;
+    for (int i = shape.y; i < shape.y + shape.z; i++) {
+        ivec4 b = texelFetch(blockers, ivec2(i & 1023, i >> 10), 0);
+        if (p.x > b.x && p.x < b.z && p.y > b.y && p.y < b.w) continue;
+        if (min(a.x, p.x) >= b.z || max(a.x, p.x) <= b.x || min(a.y, p.y) >= b.w || max(a.y, p.y) <= b.y) continue;
+        int side = d.x * (b.y + b.w - 2 * a.y) - d.y * (b.x + b.z - 2 * a.x);
+        if (abs(side) < abs(d.x) * (b.w - b.y) + abs(d.y) * (b.z - b.x)) return false;
+    }
+    return true;
+}
+int seen(ivec2 p) {
+    if (shape.z == 0) return 4;
+    if (shape.x == 0) return open(ivec2(0), p) ? 4 : 0;
+    int s = 2 * shape.x;
+    return int(open(ivec2(s, 0), p)) + int(open(ivec2(-s, 0), p)) + int(open(ivec2(0, s), p)) + int(open(ivec2(0, -s), p));
+}
+void main() {
+    ivec2 p = 2 * (ivec2(gl_FragCoord.xy) - lamp.xy) + 1;
+    int whole = 4 * lamp.z * lamp.z, d = p.x * p.x + p.y * p.y;
+    if (d >= whole) discard;
+    int near = (whole - d) * 256 / whole;
+    int fall = (near * near + 128) >> 8;
+    ivec3 colour = ivec3(lamp.w & 255, (lamp.w >> 8) & 255, (lamp.w >> 16) & 255);
+    pixel = vec4(vec3((colour * fall * seen(p) + 512) >> 10) / 255.0, 0.0);
+}
+"# }
+
+/// A triangle over the whole target, for the last two steps.
+pub fn whole_vertex() -> str { r#"void main() {
+    gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0);
+}
+"# }
+
+/// Grade the picture. `grade` holds saturation and vignette.
+pub fn post_fragment() -> str { r#"uniform sampler2D picture;
+uniform ivec2 canvas;
+uniform ivec2 grade;
+out vec4 pixel;
+void main() {
+    ivec2 here = ivec2(gl_FragCoord.xy), d = 2 * here + 1 - canvas;
+    ivec3 c = ivec3(texelFetch(picture, here, 0).rgb * 255.0 + 0.5);
+    ivec2 part = d * d * 256 / (canvas * canvas);
+    int far = (part.x + part.y) >> 1;
+    int keep = 65536 - far * far * grade.y / 256;
+    int grey = (77 * c.r + 150 * c.g + 29 * c.b) >> 8;
+    c = clamp(grey + (((c - grey) * grade.x) >> 8), 0, 255);
+    pixel = vec4(vec3((c * keep + 32768) >> 16) / 255.0, 1.0);
+}
+"# }
+
+/// Copy the picture to the window and turn it the right way up.
+pub fn show_fragment() -> str { r#"uniform sampler2D picture;
+uniform ivec2 canvas;
+out vec4 pixel;
+void main() {
+    ivec2 here = ivec2(gl_FragCoord.xy);
+    pixel = vec4(texelFetch(picture, ivec2(here.x, canvas.y - 1 - here.y), 0).rgb, 1.0);
+}
+"# }
