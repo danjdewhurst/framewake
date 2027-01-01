@@ -334,7 +334,7 @@ test "queries agree with the outlines and prefer the lower slot" {
     assert w.at(point(0, 0), 2).is_empty()
     assert w.over(framewake.Solid { position: v(9, -2), size: v(4, 4) }) == [ball, twin] && w.over(framewake.Solid { position: v(8, 8), size: v(4, 4) }).is_empty()
     let .Some(h) = w.ray(point(-50, 0), point(50, 0)) else { assert false; return }
-    assert h.body == ball && (h.part-ONE*4/10).abs() < 64 && milli(h.at.x) == -10000 && (h.normal.x+ONE).abs() < 8
+    assert h.body == ball && (h.part-ONE*4/10).abs() < 64 && w.at(h.at) == [ball, twin] && milli(h.at.x) == -10000 && (h.normal.x+ONE).abs() < 8
     let .Some(t) = w.ray(point(60, -100), point(60, 100), 2) else { assert false; return }
     assert t.body == tilted && (milli(t.at.y)+7071).abs() < 2 && t.normal.y < 0
     let .Some(inside) = w.ray(point(1, 1), point(99, 1)) else { assert false; return }
@@ -345,6 +345,7 @@ test "queries agree with the outlines and prefer the lower slot" {
     for _ in 0u32..500 {
         let (from, to) = (point(pick(r.next()), pick(r.next())), point(pick(r.next()), pick(r.next())))
         let hit = w.ray(from, to)
+        if hit is .Some(h) { assert w.at(h.at).contains(h.body) }
         for k in 0i64..=20 {
             let p = between(from, to, k, 20)
             let covered = !w.at(p).is_empty()
@@ -494,4 +495,63 @@ test "a world at the last tick refuses to go on" {
     assert w.step() && w.tick() == LAST_TICK
     let bytes = w.encode()
     assert World.decode(bytes, 64, 512) is .Some(_) && !w.step() && w.encode() == bytes
+}
+
+test "a ray that stops on a circle's edge meets it wherever it comes from" {
+    let w = empty(64, 512, v(0, 0))?
+    let ball = add(mut w, Spec { shape: .Circle { radius: 5 }, at: v(0, 0), motion: .Fixed })
+    let edge = point(3, 4)
+    for back in [v(-40000, 30002), v(-40000, 30000), v(-1, 1), v(-3, 2), v(400000, 1), v(-7, 90000), v(1, 0), v(4000001, -2999999)] {
+        let .Some(h) = w.ray(edge.plus(Point { x: back.x.to_i64(), y: back.y.to_i64() }), edge) else { assert false; return }
+        assert h.body == ball && h.part <= ONE && w.at(h.at) == [ball]
+    }
+}
+
+test "shapes that meet a ray at the same point tie to the lower slot" {
+    for circle_first in [true, false] {
+        let w = empty(64, 512, v(0, 0))?
+        let round = Spec { shape: .Circle { radius: 1 }, at: v(0, 0), motion: .Fixed }
+        let square = Spec { shape: .Box { width: 2, height: 2 }, at: v(0, 0), motion: .Fixed }
+        let first = add(mut w, if circle_first { round } else { square })
+        let _ = add(mut w, if circle_first { square } else { round })
+        for (from, to) in [(point(2, 1), point(0, -1)), (point(2, 1), point(1, 0)), (point(-3, 0), point(3, 0)), (point(0, 9), point(0, -5))] {
+            let .Some(h) = w.ray(from, to) else { assert false; return }
+            assert h.body == first && w.at(h.at).len() == 2
+        }
+    }
+}
+
+test "a spin never outruns what a tick can turn" {
+    for (shape, reach) in [(Shape.Box { width: 1024, height: 2 }, 512i64), (Shape.Circle { radius: 300 }, 300), (Shape.Box { width: 20, height: 20 }, 14)] {
+        let w = empty(64, 512, v(0, 0))?
+        let body = add(mut w, Spec { shape: shape.clone(), at: v(0, 0), motion: .Moving })
+        assert w.set_motion(body, Point {}, ONE)
+        let spin = w.spin(body) ?? 0
+        assert spin > 0 && spin <= ONE && (spin >> 10)*reach <= 64*(ONE >> 10)
+        run(mut w, 1)
+        // The sine of a small angle, to its third power.
+        let small = spin/1024
+        let sine = spin-(small*small/1024)*small/UNIT/6
+        let turn = w.facing(body) ?? Point {}
+        assert reach < 64 || (turn.y-sine).abs() < ONE/1000
+    }
+    // A rider near the middle of a long plank moves with the plank.
+    let w = empty(64, 512, v(0, 0))?
+    let plank = add(mut w, Spec { shape: .Box { width: 1024, height: 2 }, at: v(0, 0), motion: .Moving })
+    let rider = crate(mut w, 100, 11)
+    assert w.set_motion(plank, Point {}, ONE)
+    run(mut w, 1)
+    assert milli(going(w, rider).y) > 5000 && milli(going(w, rider).y) < 16000
+}
+
+test "drag takes its share of the speed once in every tick" {
+    for drag in [0i32, 1, 10, 500, 1000] { for fast in [1i32, 3, 20, 60] {
+        let w = empty(64, 512, v(0, 0))?
+        let body = add(mut w, Spec { shape: .Box { width: 20, height: 20 }, at: v(0, 0), drag })
+        assert w.set_motion(body, point(fast, -fast), ONE/8)
+        let (speed, spin) = ((fast*(1000-drag)).to_i64(), ONE/8*(1000-drag).to_i64()/1000)
+        run(mut w, 1)
+        assert (milli(going(w, body).x)-speed).abs() <= 1 && (milli(going(w, body).y)+speed).abs() <= 1
+        assert ((w.spin(body) ?? -ONE)-spin).abs() <= 4
+    } }
 }

@@ -28,6 +28,9 @@ struct Outline {
     moment: i64 = 0
 }
 
+// The fastest spin. No edge moves further in a tick than the fastest body.
+fn Outline.whirl(o: Outline) -> i64 { std.num.min(SPIN, (SPEED << 20)/(o.reach >> 10)) }
+
 priv fn blank() -> Outline { Outline { corners: [Point {}; 8], normals: [Point {}; 8] } }
 
 priv fn circle(radius: i64) -> Outline {

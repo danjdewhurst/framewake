@@ -1,7 +1,9 @@
 namespace bodies
 
 /// Where a ray first meets a body. `part` is how far along the ray, from 0 to
-/// `ONE`. `normal` points out of the body, or is zero when the ray starts inside.
+/// `ONE`. `at` is the first of the ray's points that the body covers, in
+/// 1/1048576 of a unit. `normal` points out of the body, or is zero when the
+/// ray starts inside.
 @derive(Copy, Eq, Show)
 pub struct RayHit { pub body: Body, pub part: i64, pub at: Point, pub normal: Point }
 
@@ -11,13 +13,13 @@ pub fn World.at(w: World, p: Point, mask: u32 = 0xffffffff) -> Vec<Body> {
     if !inside(p) { return out }
     for i in 0u64..w.state.slots.len() {
         let s = w.state.slots[i]
-        if s.live && s.filter.layer & mask != 0 && s.covers(p) { out.push(w.handle(i)) }
+        if s.live && s.filter.layer & mask != 0 && s.holds(p.minus(s.at)) { out.push(w.handle(i)) }
     }
     out
 }
 
-priv fn Slot.covers(s: Slot, p: Point) -> bool {
-    let d = p.minus(s.at)
+// Whether a body covers the point at an offset from its centre.
+priv fn Slot.holds(s: Slot, d: Point) -> bool {
     if d.x.abs() > s.outline.reach || d.y.abs() > s.outline.reach { return false }
     if s.outline.round != 0 { return length(d) <= s.outline.round }
     let local = unrotate(s.facing, d)
@@ -47,8 +49,8 @@ pub fn World.over(w: World, area: framewake.Solid, mask: u32 = 0xffffffff) -> Ve
     out
 }
 
-/// The first body on the way from one point to another. Equal distances go to
-/// the lower slot. Both points stay within 1,024 units of each other.
+/// The first body on the way from one point to another. Bodies that it meets at
+/// the same point go to the lower slot. Both points stay within 1,024 units of each other.
 pub fn World.ray(w: World, from: Point, to: Point, mask: u32 = 0xffffffff) -> Option<RayHit> {
     if !inside(from) || !inside(to) { return .None }
     let way = to.minus(from)
@@ -64,56 +66,73 @@ pub fn World.ray(w: World, from: Point, to: Point, mask: u32 = 0xffffffff) -> Op
             (d.y > reach && d.y+way.y > reach) || (d.y < -reach && d.y+way.y < -reach) { continue }
         let .Some(h) = s.cast(d, way) else { continue }
         if best is .Some(b) && b.part <= h.0 { continue }
-        let at = Point { x: from.x+scale(way.x, h.0, 30), y: from.y+scale(way.y, h.0, 30) }
-        best = .Some(RayHit { body: w.handle(i), part: h.0, at, normal: h.1 })
+        best = .Some(RayHit { body: w.handle(i), part: h.0, at: from.plus(part_of(way, h.0)), normal: h.1 })
     }
     best
 }
 
+@inline
+priv fn part_of(way: Point, part: i64) -> Point { Point { x: scale(way.x, part, 30), y: scale(way.y, part, 30) } }
+
+// Every shape answers through `holds`, so that two of them on one point of
+// the ray give the same part. Find a part inside the shape, then search back
+// for the first one. A shape has no holes or dents, so there is one way in.
 priv fn Slot.cast(s: Slot, d: Point, way: Point) -> Option<(i64, Point)> {
-    if s.outline.round != 0 { return ring(d, way, s.outline.round) }
+    if s.holds(d) { return .Some((0i64, Point {})) }
+    let high = s.middle(d, way)
+    if !s.holds(d.plus(part_of(way, high))) {
+        // Rounding can lose a ray that only just arrives.
+        high = ONE
+        if !s.holds(d.plus(way)) { return .None }
+    }
+    let low = 0i64
+    while high-low > 1 {
+        let part = (low+high)/2
+        if s.holds(d.plus(part_of(way, part))) { high = part } else { low = part }
+    }
+    .Some((high, s.out(d.plus(part_of(way, high)), way)))
+}
+
+// A part of the ray that is inside, if any is.
+priv fn Slot.middle(s: Slot, d: Point, way: Point) -> i64 {
+    // The closest that the ray comes to a circle's centre.
+    if s.outline.round != 0 { return std.num.clamp(ratio(-dot(direction(way), d), length(way)), 0, ONE) }
     let start = unrotate(s.facing, d)
     let along = unrotate(s.facing, way)
     let enter = 0i64
     let leave = ONE
-    let side: Option<u64> = .None
     for i in 0u64..s.outline.count {
         let n = s.outline.normals[i]
         let above = dot(n, start.minus(s.outline.corners[i]))
         let fall = dot(n, along)
-        if fall == 0 { if above > 0 { return .None }; continue }
+        if fall == 0 { continue }
         let part = ratio(-above, fall)
-        if fall < 0 { if part > enter { enter = part; side = .Some(i) } } else { leave = std.num.min(leave, part) }
-        if enter > leave { return .None }
+        if fall < 0 { enter = std.num.max(enter, part) } else { leave = std.num.min(leave, part) }
     }
-    let normal = if side is .Some(i) { rotate(s.facing, s.outline.normals[i]) } else { Point {} }
-    .Some((enter, normal))
+    std.num.clamp((enter+leave)/2, 0, ONE)
+}
+
+// The direction out of the edge that the ray came in through.
+priv fn Slot.out(s: Slot, p: Point, way: Point) -> Point {
+    if s.outline.round != 0 { return direction(p) }
+    let local = unrotate(s.facing, p)
+    let along = unrotate(s.facing, way)
+    let best: Option<(i64, u64)> = .None
+    for i in 0u64..s.outline.count {
+        let n = s.outline.normals[i]
+        if dot(n, along) >= 0 { continue }
+        let above = dot(n, local.minus(s.outline.corners[i]))
+        if best is .Some(b) && b.0 >= above { continue }
+        best = .Some((above, i))
+    }
+    if best is .Some(b) { rotate(s.facing, s.outline.normals[b.1]) } else { direction(way.negative()) }
 }
 
 // a/b with 30 places, kept a little outside 0 to 1.
 priv fn ratio(a: i64, b: i64) -> i64 {
+    if b == 0 { return 0 }
     let (x, y) = if b < 0 { (-a, -b) } else { (a, b) }
     if x >= y*2 { return 2*ONE }
     if x < 0 { return -1 }
     (x << 30)/y
-}
-
-priv fn ring(d: Point, way: Point, round: i64) -> Option<(i64, Point)> {
-    if length(d) <= round { return .Some((0i64, Point {})) }
-    let far = length(way)
-    if far == 0 { return .None }
-    let u = direction(way)
-    // The closest approach, then back to the edge.
-    let ahead = -dot(u, d)
-    let side = cross(d, u)
-    if ahead < 0 || side.abs() > round { return .None }
-    let back = root(round*round-side*side)
-    let reach = ahead-back
-    // Rounding can put the edge just past the end of a ray that stops on it.
-    if reach > far {
-        if length(d.plus(way)) > round { return .None }
-        reach = far
-    }
-    let at = d.plus(Point { x: scale(u.x, reach, 30), y: scale(u.y, reach, 30) })
-    .Some((ratio(std.num.max(reach, 0), far), direction(at)))
 }

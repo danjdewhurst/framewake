@@ -66,6 +66,8 @@ let moved = w.step()
 - **Motion.** `Fixed` bodies stay. `Moving` ones follow `set_motion` and
   nothing pushes them, which suits lifts. `Free` ones answer to gravity,
   contacts, joints and `push`.
+- **Drag.** Each tick starts by removing `drag` thousandths of the velocity
+  and spin. Gravity acts after that.
 - **Filters.** Two bodies meet if each one's mask has a bit of the other's
   layer.
 - **Joints.** A `Hinge` turns about one point and `drive` gives it a motor. A
@@ -89,7 +91,8 @@ copies a world for a branch. `decode` refuses damaged bytes.
 - **Order.** Slots give the order. `add` takes the lowest free slot. Each
   step solves joints in the order that they were made, then contacts by lower
   and higher slot. `touches`, `at` and `over` use slot order. A ray that
-  meets two bodies at the same distance reports the lower slot. Add bodies in
+  meets two bodies at the same point, in 1/1048576 of a unit, reports the
+  lower slot. Add bodies in
   a fixed order, because another order can give another result.
 - **Numbers.** There is no floating point. Products that need more than 64
   bits are scaled first, and values outside the limits below are refused or
@@ -126,7 +129,8 @@ splinters off at first for people who prefer reduced motion.
 | Pairs near each other | 8,192 |
 | Distance from the origin | 16,384 units on each axis |
 | Shape | 1,024 units wide and high, or a radius of 512 units |
-| Speed and spin | 64 units and one radian per tick |
+| Speed | 64 units per tick |
+| Spin | One radian per tick, or less where the furthest edge would pass 64 units per tick |
 | Free body | Mass from 0.25 to 131,072 and at most 192 units from its centre to its edge |
 | Ray | 1,024 units |
 

@@ -20,8 +20,8 @@ pub struct Material { pub friction: i32 = 600, pub bounce: i32 = 0, pub density:
 @derive(Copy, Eq, Show)
 pub struct Filter { pub layer: u32 = 1, pub mask: u32 = 0xffffffff }
 
-/// A body to add. `angle` is in degrees, from x towards y. `drag` removes
-/// that many thousandths of the velocity and spin each tick.
+/// A body to add. `angle` is in degrees, from x towards y. Each tick starts
+/// by removing `drag` thousandths of a free body's velocity and spin.
 @derive(Eq)
 pub struct Spec {
     pub shape: Shape
@@ -273,12 +273,14 @@ pub fn World.corners(w: World, b: Body) -> Vec<Point> {
     move out
 }
 
-/// Set the velocity of a moving or free body. Speeds stop at the limits.
+/// Set the velocity of a moving or free body. Speeds stop at `MAX_SPEED` and
+/// spins at `ONE`. A larger body stops where a spin takes its furthest edge
+/// to `MAX_SPEED`.
 pub fn World.set_motion(mut w: World, b: Body, velocity: Point, spin: i64) -> bool {
     let .Some(i) = w.index(b) else { return false }
     if w.state.slots[i].motion == .Fixed { return false }
     w.state.slots[i].velocity = Point { x: limit(velocity.x, SPEED), y: limit(velocity.y, SPEED) }
-    w.state.slots[i].spin = limit(spin, SPIN)
+    w.state.slots[i].spin = limit(spin, w.state.slots[i].outline.whirl())
     true
 }
 
@@ -307,7 +309,7 @@ fn Slot.shove(mut s: Slot, r: Point, p: Point) {
 fn Slot.calm(mut s: Slot) {
     s.velocity.x = limit(s.velocity.x, SPEED)
     s.velocity.y = limit(s.velocity.y, SPEED)
-    s.spin = limit(s.spin, SPIN)
+    s.spin = limit(s.spin, s.outline.whirl())
 }
 
 /// The pairs that touched during the last tick, in slot order. A pair that

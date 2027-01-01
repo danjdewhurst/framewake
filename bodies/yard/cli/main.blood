@@ -50,7 +50,7 @@ priv fn frame(path: str, at: u64, out: str) needs { std.sys.Fs, std.sys.Stdio } 
 priv fn compare(left: str, right: str) needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
     let (a, b) = (checked(left)?, checked(right)?)
     let c = a.run().compare(b.run()) ?? fail refuse("These recordings come from different versions of the game.")
-    say("Both recordings replay to the same result.")?
+    say("Each recording replays to its own recorded result.")?
     say("Compared boundaries 0 to ${c.common_through}. ${c.unmatched_left} and ${c.unmatched_right} ticks have no partner.")?
     if c.inputs.first is .Some(t) { say("The inputs differ first at tick $t.")? } else { say("The inputs are the same.")? }
     if scrapyard.first_difference(a.run(), b.run()) is .Some(t) { say("The worlds differ first at boundary $t.")? } else { say("The worlds are the same.")? }

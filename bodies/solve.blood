@@ -94,6 +94,7 @@ priv fn World.steps(w: World) -> i64 {
 }
 
 priv fn World.advance(mut w: World) -> bool {
+    for s in mut w.state.slots { if s.live && s.motion == .Free && s.drag != 0 { s.slow() } }
     let steps = w.steps()
     let soft = spring(PI, 20*UNIT, steps)
     let firm = spring(2*PI, 20*UNIT, steps)
@@ -130,14 +131,15 @@ priv fn World.advance(mut w: World) -> bool {
     true
 }
 
+priv fn Slot.slow(mut s: Slot) {
+    s.velocity.x -= s.velocity.x*s.drag/1000
+    s.velocity.y -= s.velocity.y*s.drag/1000
+    s.spin -= s.spin*s.drag/1000
+}
+
 priv fn Slot.fall(mut s: Slot, gravity: Point, steps: i64) {
     s.velocity.x += gravity.x/steps
     s.velocity.y += gravity.y/steps
-    if s.drag != 0 {
-        s.velocity.x -= s.velocity.x*s.drag/(1000*steps)
-        s.velocity.y -= s.velocity.y*s.drag/(1000*steps)
-        s.spin -= s.spin*s.drag/(1000*steps)
-    }
     s.calm()
 }
 
