@@ -12,7 +12,8 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ("engine", "draw", "sound", "inspection", "recording", "crossing", "minimal/game",
-            "minimal/recording", "minimal/scene", "studio/session", "studio/levels", "studio/projects", "tools")
+            "minimal/recording", "minimal/scene", "studio/session", "studio/levels", "studio/projects",
+            "tools", "view2d", "view2d/fernway")
 
 
 def change(path, old, new):

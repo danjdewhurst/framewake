@@ -294,7 +294,7 @@ stamp even when its recording bytes match another session.
 ### Data and limits
 
 - All games use FWRN v1. Mote has game ID 1, Crossing has ID 2 and
-  Fernway has ID 3. Each uses build 1 and content 1. Mote and Crossing
+  Fernway has ID 401. Each uses build 1 and content 1. Mote and Crossing
   use schema 2 and Fernway uses schema 1. Each recording is an
   independent replay from spawn with root run 1 in its own file. The
   fixed roster uses birth run 1. A changed rule can affect the first

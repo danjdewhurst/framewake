@@ -34,7 +34,7 @@ fn assets(game: u32, source: workbench.Source) -> Option<u32> {
                 data.push("/${pier.position.x}/${pier.position.y}/${pier.size.x}/${pier.size.y}")
             }
         }
-        3 => {
+        401 => {
             let world = fernway.World.new(fernway.SPEED, fernway.JUMP)?
             let start = world.start()?.at
             data.push("/${start.x}/${start.y}/${fernway.GATE}")
@@ -51,7 +51,7 @@ pub fn Project.new(game: u32, instance: u64, inputs: Option<Vec<u8>> = .None) ->
     match game {
         1 => begin(pond_scene(), pond_source()?, 18, instance, inputs)
         2 => begin(harbour_scene(), harbour_source()?, 27, instance, inputs)
-        3 => begin(forest_scene(), forest_source()?, 278, instance, inputs)
+        401 => begin(forest_scene(), forest_source()?, 278, instance, inputs)
         _ => .None
     }
 }
@@ -61,7 +61,7 @@ fn Project.start(move scene: workbench.Scene, move data: workbench.Source,
     match scene.version.game {
         1 => .Some(.Mote(workbench.Session.new<Pond>(move scene, move data, at, instance)?))
         2 => .Some(.Crossing(workbench.Session.new<Harbour>(move scene, move data, at, instance)?))
-        3 => .Some(.Fernway(workbench.Session.new<Forest>(move scene, move data, at, instance)?))
+        401 => .Some(.Fernway(workbench.Session.new<Forest>(move scene, move data, at, instance)?))
         _ => .None
     }
 }
@@ -70,7 +70,7 @@ pub fn Project.open(bytes: [u8], instance: u64) -> Option<Project> {
     match workbench.file_game(bytes)? {
         1 => .Some(.Mote(workbench.Session.open<Pond>(pond_scene(), bytes, instance)?))
         2 => .Some(.Crossing(workbench.Session.open<Harbour>(harbour_scene(), bytes, instance)?))
-        3 => .Some(.Fernway(workbench.Session.open<Forest>(forest_scene(), bytes, instance)?))
+        401 => .Some(.Fernway(workbench.Session.open<Forest>(forest_scene(), bytes, instance)?))
         _ => .None
     }
 }

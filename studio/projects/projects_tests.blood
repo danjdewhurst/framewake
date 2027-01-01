@@ -212,12 +212,17 @@ test "each built-in game has its own number and name below the range for other p
         let .Some(p) = Project.new(scene.version.game, 1) else { assert false; return }
         let .Some(bytes) = p.recording(false) else { assert false; return }
         assert foreign_game(bytes) is .None
+        // Watchpost, the level editor, the animation editor, Latch, Beacon Bay
+        // and Patrol write FWRN files too. A shared number misroutes them.
+        for used in [3u32, 6, 7, 391, 398, 404] {
+            assert scene.version.game != used && Project.new(used, 1) is .None
+        }
     }
     assert foreign_game([]) is .None && foreign_game(b"FWRN") is .None
 }
 
 test "Fernway's camera, layers and particles never change a recorded observation" {
-    let .Some(p) = Project.new(3, 1) else { assert false; return }
+    let .Some(p) = Project.new(401, 1) else { assert false; return }
     let original = p.recording(false)
     let frame = Vec.filled(480*270, 0u32)
     let edited = Vec.filled(480*270, 0u32)

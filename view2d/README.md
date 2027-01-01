@@ -52,17 +52,20 @@ settings and its [stage](fernway/paint.blood) paints a boundary.
   0 cuts.
 - **Bounds and displays.** `Pose.frame(design, output, bounds)` fits the whole
   design area into any output and shows more of the world along the longer
-  side. It stays inside the bounds and centres a level that is too small.
+  side. It stays inside the bounds and centres a level that is too small. The
+  corner sits on a whole world pixel, so layers never jitter against each
+  other. `Frame.locate` gives the output pixels that a world rectangle
+  covers, or nothing when it lies outside the display.
 - **Shake.** `Pose.shaken(shakes, boundary, amount)` offsets one frame and
-  leaves the camera alone. Pass 0 for players who turn shake off. Offer
-  that choice in your game.
+  leaves the camera alone. Keep the list in boundary order. Pass 0 for
+  players who turn shake off. Offer that choice in your game.
 - **Layers.** `Screen.layer` gives the coordinates for each `Layer`. Depth 1000
   moves with the world, smaller depths lie further back and larger depths
   pass in front. `paint_order` sorts by `order` and keeps the list order
   for equal values. Paint copies -1 to `Layer.copies` of a repeated image.
-- **Particles.** `Pool.fill(emitters, cues, boundary, since)` replaces the pool
-  with the particles at a boundary. Keep `last` and `since` as defaults
-  until you need them. Take cues from game events, such as a landing.
+- **Particles.** `Pool.fill(emitters, cues, boundary, seek)` replaces the pool
+  with the particles at a boundary. Add a cue for each game event, such as
+  a landing, with `Cues.push`. Call `Pool.clear` while effects are off.
 
 Keep poses, cues, pools and looks out of saved game state. A replay builds
 them again from the recorded ticks.
@@ -78,14 +81,18 @@ warm-up. Choose what the viewer sees after one.
 | `Rebuild` | The same particles as uninterrupted play |
 | `Restart` | Empty at first. It matches uninterrupted play again after the longest life |
 
-Pass the boundary of the last seek as `since`. Only `Restart` uses it.
+Pass `.Some(boundary)` of the last seek, or `.None` before the first one. Only
+`Restart` uses it. It leaves out every particle born at or before the seek.
 
 ## Limits and cost
 
 A pool holds up to 4,096 particles and a life lasts up to 600 ticks. `fill`
 refuses emitters whose steady births could exceed the pool, before it
-writes anything. Cues share the remaining room. The newest cues win and
-`Pool.dropped` counts what did not fit. Zoom ranges from 25% to 800%.
+writes anything. Cues share the remaining room. Each cue reserves its whole
+burst, newest first. `Pool.dropped` counts the particles that did not fit.
+`Cues.push` refuses a cue that is out of order and more than 4,096 cues within
+600 ticks. Shake uses the newest 64 impacts within 600 ticks. Zoom ranges
+from 25% to 800%.
 
 Measured with `target/hollow cost` at 480 × 270. The release build used one
 thread of a virtual machine on an AMD Ryzen 7 3800X. The machine was busy
@@ -95,15 +102,18 @@ three consecutive runs.
 
 | Work | Median | 99th percentile | Slowest |
 | --- | --- | --- | --- |
-| Fill 4,096 particles | 0.24 ms | 0.29 ms | 2.05 ms |
-| Frame without effects | 0.15 ms | 0.32 ms | 4.82 ms |
-| Frame with Fernway's effects | 0.49 ms | 0.83 ms | 1.24 ms |
-| Frame with 4,096 particles | 0.79 ms | 1.19 ms | 2.10 ms |
+| Fill 4,096 steady particles | 0.25 ms | 0.30 ms | 0.61 ms |
+| Fill from 4,096 cues | 0.26 ms | 0.30 ms | 0.75 ms |
+| Frame without effects | 0.15 ms | 0.31 ms | 0.56 ms |
+| Frame with Fernway's effects | 0.61 ms | 0.90 ms | 1.62 ms |
+| Frame with 4,096 particles | 0.90 ms | 1.31 ms | 2.09 ms |
 
-The times cover painting into memory and exclude presentation. The
-measuring thread made no heap allocation or buffer copy. A full pool
-reserves 128 KiB. Studio reserves a new stage for each frame it shows, so
-measure the game itself for its budget.
+The times cover painting into memory and exclude presentation. Outside the
+timer, the program compares every frame with one from a new stage. The
+measuring thread made no heap allocation and no managed buffer copy. That
+count leaves out pixels: scaling a frame writes repeated rows with a plain
+memory copy. A full pool reserves 128 KiB. Studio reserves a new stage for
+each frame it shows, so measure the game itself for its budget.
 
 Run `blood test view2d fernway --engine native --release` for the checks.
 They compare direct seeks with uninterrupted play, keep the walker in view

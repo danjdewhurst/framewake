@@ -14,16 +14,10 @@ pub struct Screen {
     priv columns: Vec<u32>
 }
 
-priv fn floor_div(n: i64, d: i64) -> i64 {
-    let q = n/d
-    if n%d < 0 { q-1 } else { q }
-}
-
 /// Reserve for every zoom from min_zoom up. A smaller minimum needs more memory.
 pub fn Screen.new(design: framewake.Vec2, output: framewake.Vec2, min_zoom: i32) -> Option<Screen> {
     let frame = (Pose { x: 0, y: 0, zoom: min_zoom }).frame(design, output, .None)?
-    // A fractional origin can expose one more pixel at each edge.
-    let count = (frame.width/UNIT+2).to_u64()*(frame.height/UNIT+2).to_u64()
+    let count = pixels(frame.width).to_u64()*pixels(frame.height).to_u64()
     if count > MAX_PIXELS { return .None }
     .Some(Screen {
         design, output, frame, size: framewake.Vec2 { x: 1, y: 1 }
@@ -34,13 +28,16 @@ pub fn Screen.new(design: framewake.Vec2, output: framewake.Vec2, min_zoom: i32)
 /// Choose the visible area. Returns false for a zoom below the reserved minimum.
 pub fn Screen.begin(mut s: Screen, pose: Pose, bounds: Option<draw.Rect>) -> bool {
     let .Some(f) = pose.frame(s.design, s.output, bounds) else { return false }
-    let w = floor_div(f.left+f.width-1, UNIT)-floor_div(f.left, UNIT)+1
-    let h = floor_div(f.top+f.height-1, UNIT)-floor_div(f.top, UNIT)+1
+    let w = pixels(f.width)
+    let h = pixels(f.height)
     if w.to_u64()*h.to_u64() > s.pixels.len() { return false }
     s.frame = f
     s.size = framewake.Vec2 { x: w.to_i32(), y: h.to_i32() }
     true
 }
+
+// A frame starts on a whole pixel and can end inside one.
+priv fn pixels(extent: i64) -> i64 { (extent+UNIT-1)/UNIT }
 
 pub fn Screen.frame(s: Screen) -> Frame { s.frame }
 
@@ -53,12 +50,12 @@ pub fn Screen.present(mut s: Screen, mut out: [u32]) -> bool {
     if out.len() != w*s.output.y.to_u64() { return false }
     let stage = s.size.x.to_u64()
     for i in 0..w {
-        s.columns[i] = sample(s.frame.left, s.frame.width, i.to_i64(), s.output.x.to_i64(), s.size.x)
+        s.columns[i] = sample(s.frame.width, i.to_i64(), s.output.x.to_i64(), s.size.x)
     }
     // At one world pixel per output pixel every row is one contiguous copy.
     let plain = s.frame.width == s.output.x.to_i64()*UNIT
     for y in 0..s.output.y.to_u64() {
-        let row = sample(s.frame.top, s.frame.height, y.to_i64(), s.output.y.to_i64(), s.size.y).to_u64()*stage
+        let row = sample(s.frame.height, y.to_i64(), s.output.y.to_i64(), s.size.y).to_u64()*stage
         let start = y*w
         if plain {
             let first = row+s.columns[0].to_u64()
@@ -68,21 +65,30 @@ pub fn Screen.present(mut s: Screen, mut out: [u32]) -> bool {
     true
 }
 
-priv fn sample(start: i64, extent: i64, i: i64, count: i64, limit: i32) -> u32 {
-    let at = floor_div(start+(2*i+1)*extent/(2*count), UNIT)-floor_div(start, UNIT)
-    std.num.clamp(at, 0, limit.to_i64()-1).to_u32()
+priv fn sample(extent: i64, i: i64, count: i64, limit: i32) -> u32 {
+    std.num.min((2*i+1)*extent/(2*count)/UNIT, limit.to_i64()-1).to_u32()
 }
 
-/// Convert a world rectangle to output pixels for picking and labels.
-pub fn Frame.locate(f: Frame, output: framewake.Vec2, r: draw.Rect) -> draw.Rect {
-    let x = floor_div((r.x.to_i64()*UNIT-f.left)*output.x.to_i64(), f.width)
-    let y = floor_div((r.y.to_i64()*UNIT-f.top)*output.y.to_i64(), f.height)
-    let right = floor_div(((r.x.to_i64()+r.width.to_i64())*UNIT-f.left)*output.x.to_i64(), f.width)
-    let bottom = floor_div(((r.y.to_i64()+r.height.to_i64())*UNIT-f.top)*output.y.to_i64(), f.height)
-    draw.Rect {
-        x: x.to_i32(), y: y.to_i32()
-        width: std.num.max(right-x, 1).to_i32(), height: std.num.max(bottom-y, 1).to_i32()
-    }
+// The first output pixel whose centre reaches this distance into the frame.
+priv fn reached(distance: i64, extent: i64, count: i64) -> i64 {
+    -floor_div(extent-2*count*distance, 2*extent)
+}
+
+/// Convert a world rectangle to the output pixels that show it, for picking
+/// and labels. Edges clamp one output length beyond the output. A rectangle
+/// that falls between two output pixels still gets one pixel.
+pub fn Frame.locate(f: Frame, output: framewake.Vec2, r: draw.Rect) -> Option<draw.Rect> {
+    if output.x < 1 || output.y < 1 || !within(output, 4096) || r.width < 1 || r.height < 1 { return .None }
+    let (x, width) = span(f.left, f.width, output.x, r.x, r.width)
+    let (y, height) = span(f.top, f.height, output.y, r.y, r.height)
+    .Some(draw.Rect { x, y, width, height })
+}
+
+priv fn span(start: i64, extent: i64, count: i32, at: i32, size: i32) -> (i32, i32) {
+    let n = count.to_i64()
+    let first = std.num.clamp(reached(at.to_i64()*UNIT-start, extent, n), -n, 2*n-1)
+    let end = std.num.clamp(reached((at.to_i64()+size.to_i64())*UNIT-start, extent, n), first+1, 2*n)
+    (first.to_i32(), (end-first).to_i32())
 }
 
 /// One plane of scenery. Depth 1000 moves with the world. Smaller values lie

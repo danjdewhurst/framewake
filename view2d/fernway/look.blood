@@ -28,8 +28,8 @@ pub struct Look {
     pub shake: i32 = 1000
     /// Off leaves the world, the walker and the camera.
     pub effects: bool = true
-    /// The boundary of the last seek, for emitters that restart.
-    pub since: u64 = 0
+    /// The last seek, for emitters that restart. None plays without one.
+    pub seek: Option<u64> = .None
 }
 
 pub fn Look.sample() -> Look {
@@ -85,7 +85,7 @@ fn Look.shot(l: Look, target: framewake.Vec2) -> view2d.Shot {
 pub struct Reel {
     priv camera: view2d.Camera
     priv poses: Vec<view2d.Pose>
-    priv cues: Vec<view2d.Cue>
+    priv cues: view2d.Cues
     priv shakes: Vec<view2d.Shake>
 }
 
@@ -96,7 +96,7 @@ pub fn Reel.new(look: Look, start: Walk, ticks: u64) -> Option<Reel> {
     let camera = view2d.Camera.new(look.shot(target), target)?
     let poses: Vec<view2d.Pose> = Vec.with_capacity(ticks+1)
     poses.push(camera.pose())
-    .Some(Reel { camera, poses: move poses, cues: Vec.with_capacity(ticks), shakes: Vec.with_capacity(ticks) })
+    .Some(Reel { camera, poses: move poses, cues: view2d.Cues.with_capacity(ticks), shakes: Vec.with_capacity(ticks) })
 }
 
 pub fn Reel.end(r: Reel) -> u64 { r.poses.len()-1 }
@@ -109,7 +109,7 @@ pub fn Reel.follow(mut r: Reel, look: Look, before: Walk, after: Walk) -> bool {
     if after.control.motion.landed_from(before.control.motion) {
         let boundary = r.end()
         let foot = framewake.Vec2 { x: after.at.x-2, y: after.at.y+body().y-2 }
-        r.cues.push(view2d.Cue { emitter: DUST.to_u32(), boundary, at: foot })
+        if !r.cues.push(view2d.Cue { emitter: DUST.to_u32(), boundary, at: foot }) { return false }
         let speed = before.control.motion.velocity.y
         if speed >= HEAVY {
             r.shakes.push(view2d.Shake { seed: 404, start: boundary, ticks: 24, strength: speed*400 })

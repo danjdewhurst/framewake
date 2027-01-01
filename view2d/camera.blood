@@ -37,6 +37,12 @@ pub fn Shot.valid(s: Shot) -> bool {
 @derive(Copy, Eq)
 pub struct Pose { pub x: i64, pub y: i64, pub zoom: i32 }
 
+/// Every pose from a camera is valid, with room for shake.
+pub fn Pose.valid(p: Pose) -> bool {
+    let limit = 2*WORLD.to_i64()*UNIT
+    p.zoom >= 250 && p.zoom <= 8000 && p.x >= -limit && p.x <= limit && p.y >= -limit && p.y <= limit
+}
+
 @derive(Eq)
 pub struct Camera {
     priv shot: Shot
@@ -102,10 +108,13 @@ pub fn Camera.step(mut c: Camera, shot: Shot, target: framewake.Vec2) -> bool {
     true
 }
 
-// Independent streams by index. A seek can ask for any index first.
+// Independent streams by index. A seek can ask for any index first. Mix the
+// seed before and after the index, so nested streams never cancel out when
+// two indices swap or agree.
 fn stream(seed: u64, index: u64) -> framewake.Random {
-    let r = framewake.Random.new(index)
-    framewake.Random.new(seed ^ r.next())
+    let outer = framewake.Random.new(seed)
+    let inner = framewake.Random.new(outer.next() ^ index)
+    framewake.Random.new(inner.next())
 }
 
 fn between(mut r: framewake.Random, lo: i32, hi: i32) -> i32 {
@@ -118,14 +127,26 @@ fn between(mut r: framewake.Random, lo: i32, hi: i32) -> i32 {
 @derive(Copy, Eq)
 pub struct Shake { pub seed: u64, pub start: u64, pub ticks: u32, pub strength: i32 }
 
-/// Apply at most 64 pixels of shake. Pass amount 0 for players who turn
-/// shake off and 1000 for the authored strength. Bounds still apply later.
+priv const MAX_SHAKE: u64 = 600
+
+/// Apply at most 64 pixels of shake. Keep shakes sorted by start. The newest
+/// 64 that are still in range count. Pass amount 0 for players who turn shake
+/// off and 1000 for the authored strength. Bounds still apply later.
 pub fn Pose.shaken(p: Pose, shakes: [Shake], boundary: u64, amount: i32) -> Pose {
     let out = p
     let scale = std.num.clamp(amount, 0, 1000).to_i64()
-    if scale == 0 { return out }
-    for s in shakes {
-        if s.ticks == 0 || s.ticks > 600 || boundary < s.start || boundary-s.start >= s.ticks.to_u64() { continue }
+    if scale == 0 || !p.valid() { return out }
+    // Find the shakes that have started without walking a long history.
+    let low = 0u64
+    let end = shakes.len()
+    while low < end {
+        let mid = low+(end-low)/2
+        if shakes[mid].start <= boundary { low = mid+1 } else { end = mid }
+    }
+    for back in 0u64..std.num.min(end, 64) {
+        let s = shakes[end-1-back]
+        if boundary-s.start >= MAX_SHAKE { break }
+        if s.ticks == 0 || s.ticks.to_u64() > MAX_SHAKE || boundary < s.start || boundary-s.start >= s.ticks.to_u64() { continue }
         let left = (s.ticks.to_u64()-(boundary-s.start)).to_i64()
         let span = s.ticks.to_i64()
         let reach = std.num.clamp(s.strength, 0, 64_000).to_i64()*left*left/(span*span)*scale/1000
@@ -139,27 +160,36 @@ pub fn Pose.shaken(p: Pose, shakes: [Shake], boundary: u64, amount: i32) -> Pose
     out
 }
 
-/// The visible part of the world in thousandths of a pixel.
+/// The visible part of the world in thousandths of a pixel. The top left
+/// always lies on a whole pixel. Every layer then meets the output at the
+/// same phase, and slow or fixed layers stay still while the view moves.
 @derive(Copy, Eq)
-pub struct Frame { pub left: i64, pub top: i64, pub width: i64, pub height: i64 }
+pub struct Frame { left: i64, top: i64, width: i64, height: i64 }
+
+fn floor_div(n: i64, d: i64) -> i64 {
+    let q = n/d
+    if n%d < 0 { q-1 } else { q }
+}
+
+fn whole(n: i64) -> i64 { floor_div(n, UNIT)*UNIT }
 
 // Keep the view inside the bounds. Centre a world smaller than the view.
 priv fn confine(centre: i64, extent: i64, start: i64, size: i64) -> i64 {
-    if extent >= size { return start+(size-extent)/2 }
-    std.num.clamp(centre-extent/2, start, start+size-extent)
+    if extent >= size { return whole(start+(size-extent)/2+UNIT/2) }
+    std.num.clamp(whole(centre-extent/2+UNIT/2), start, whole(start+size-extent))
 }
 
 /// Fit the whole design area into any output shape and show more of the
 /// world along the longer side. The pose never depends on the display.
 pub fn Pose.frame(p: Pose, design: framewake.Vec2, output: framewake.Vec2, bounds: Option<draw.Rect>) -> Option<Frame> {
-    if design.x < 1 || design.y < 1 || output.x < 1 || output.y < 1 || p.zoom < 250 || p.zoom > 8000 ||
+    if design.x < 1 || design.y < 1 || output.x < 1 || output.y < 1 || !p.valid() ||
         !within(design, 4096) || !within(output, 4096) { return .None }
     let w = design.x.to_i64()*1_000_000/p.zoom.to_i64()
     let h = design.y.to_i64()*1_000_000/p.zoom.to_i64()
     if output.x.to_i64()*design.y.to_i64() >= output.y.to_i64()*design.x.to_i64() {
         w = h*output.x.to_i64()/output.y.to_i64()
     } else { h = w*output.y.to_i64()/output.x.to_i64() }
-    let f = Frame { left: p.x-w/2, top: p.y-h/2, width: w, height: h }
+    let f = Frame { left: whole(p.x-w/2+UNIT/2), top: whole(p.y-h/2+UNIT/2), width: w, height: h }
     if bounds is .Some(b) {
         if b.width < 1 || b.height < 1 { return .None }
         f.left = confine(p.x, w, b.x.to_i64()*UNIT, b.width.to_i64()*UNIT)

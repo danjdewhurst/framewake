@@ -10,7 +10,16 @@ priv fn summary(mut times: Vec<u64>, allocations: u64, copies: u64) -> Reading {
 }
 
 priv fn line(name: str, r: Reading) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    say("$name: median ${r.median/1000} us, p99 ${r.p99/1000} us, maximum ${r.worst/1000} us, ${r.allocations} allocations, ${r.copies} buffer copies")?
+    say("$name: median ${r.median/1000} us, p99 ${r.p99/1000} us, maximum ${r.worst/1000} us, ${r.allocations} allocations, ${r.copies} managed buffer copies")?
+}
+
+// FNV-1a over whole pixels. Compare it outside the timed region, so a frame
+// that skipped work cannot pass.
+@overflow(wrap)
+priv fn digest(pixels: [u32]) -> u64 {
+    let sum = 0xcbf29ce484222325u64
+    for pixel in pixels { sum = (sum ^ pixel.to_u64())*0x100000001b3u64 }
+    sum
 }
 
 // Steady births of 16 a tick that live exactly 256 ticks hold the pool at
@@ -32,33 +41,35 @@ fn cost() needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
     let pixels = Vec.filled<u32>(output.x.to_u64()*output.y.to_u64(), 0)
     let art = fernway.Art.new()
     say("Release build, one thread, ${output.x}x${output.y}, 2000 samples after 200 warm frames")?
-    let pool = view2d.Pool.new(view2d.MAX_PARTICLES) ?? fail Problem { message: "Cannot reserve the pool." }
-    let times: Vec<u64> = Vec.with_capacity(2000)
-    let allocations = 0u64
-    let copies = 0u64
-    for i in 0u64..2200 {
-        let heap = std.perf.heap_allocs()
-        let copied = std.perf.buffer_copies()
-        let start = std.perf.now_ns()
-        let ok = pool.fill(full.emitters, [], 256+i, 0)
-        let elapsed = std.perf.now_ns()-start
-        if !ok || pool.live().len() != view2d.MAX_PARTICLES { fail Problem { message: "The pool is not full." } }
-        if i >= 200 {
-            times.push(elapsed)
-            allocations += std.perf.heap_allocs()-heap
-            copies += std.perf.buffer_copies()-copied
-        }
+    fill("Fill 4096 steady particles", [crowd()], view2d.Cues.with_capacity(0), 256)?
+    // The worst history a game can push. Every cue is still alive.
+    let storm = view2d.Cues.with_capacity(view2d.MAX_PARTICLES)
+    for i in 0u64..view2d.MAX_PARTICLES {
+        let at = framewake.Vec2 { x: (i%1600).to_i32(), y: 100 }
+        if !storm.push(view2d.Cue { emitter: 0, boundary: i/16, at }) { fail Problem { message: "Cannot queue the cues." } }
     }
-    line("Fill 4096 particles", summary(mut times, allocations, copies))?
+    let puff = crowd()
+    puff.every = 0
+    puff.burst = 64
+    fill("Fill from 4096 cues of 64", [puff], storm, 255)?
     for (name, kind) in [("Frame without effects", 0u32), ("Frame with the sample effects", 1), ("Frame with 4096 particles", 2)] {
         let look = if kind == 2 { full } else { plain.look }
         look.effects = kind > 0
-        let stage = fernway.Stage.new(output, 1000) ?? fail Problem { message: "Cannot reserve the stage." }
-        times.clear()
-        allocations = 0
-        copies = 0
         // Stay after the first 256 boundaries, where the pool is still filling.
         let span = plain.walks.len()-256
+        // A new stage for each boundary gives the reference.
+        let expected: Vec<u64> = Vec.with_capacity(span)
+        for boundary in 256..plain.walks.len() {
+            let fresh = fernway.Stage.new(output, 1000) ?? fail Problem { message: "Cannot reserve the stage." }
+            if !fresh.paint(art, plain.world, look, plain.reel, plain.walks[boundary], boundary, mut pixels) {
+                fail Problem { message: "Cannot paint." }
+            }
+            expected.push(digest(pixels.view_of()))
+        }
+        let stage = fernway.Stage.new(output, 1000) ?? fail Problem { message: "Cannot reserve the stage." }
+        let times: Vec<u64> = Vec.with_capacity(2000)
+        let allocations = 0u64
+        let copies = 0u64
         for i in 0u64..2200 {
             let boundary = 256+i%span
             let heap = std.perf.heap_allocs()
@@ -72,7 +83,32 @@ fn cost() needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
                 allocations += std.perf.heap_allocs()-heap
                 copies += std.perf.buffer_copies()-copied
             }
+            if digest(pixels.view_of()) != expected[i%span] { fail Problem { message: "A timed frame is wrong." } }
         }
         line(name, summary(mut times, allocations, copies))?
     }
+}
+
+priv fn fill(name: str, emitters: [view2d.Emitter], cues: view2d.Cues, from: u64)
+    needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let pool = view2d.Pool.new(view2d.MAX_PARTICLES) ?? fail Problem { message: "Cannot reserve the pool." }
+    let times: Vec<u64> = Vec.with_capacity(2000)
+    let allocations = 0u64
+    let copies = 0u64
+    // A cue history only ages. Stay on its last boundary.
+    let moving = if cues.len() == 0 { 1u64 } else { 0u64 }
+    for i in 0u64..2200 {
+        let heap = std.perf.heap_allocs()
+        let copied = std.perf.buffer_copies()
+        let start = std.perf.now_ns()
+        let ok = pool.fill(emitters, cues, from+i*moving, .None)
+        let elapsed = std.perf.now_ns()-start
+        if !ok || pool.live().len() != view2d.MAX_PARTICLES { fail Problem { message: "The pool is not full." } }
+        if i >= 200 {
+            times.push(elapsed)
+            allocations += std.perf.heap_allocs()-heap
+            copies += std.perf.buffer_copies()-copied
+        }
+    }
+    line(name, summary(mut times, allocations, copies))?
 }

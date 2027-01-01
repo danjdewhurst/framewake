@@ -85,6 +85,7 @@ test "switching effects off keeps the walk and the camera and removes every deco
     let pixels = Vec.filled(480*270, 0u32)
     assert draw_at(mut s, art, off, plain, 281, mut pixels) && s.particles() == 0
     assert draw_at(mut s, art, on, on.look, 281, mut pixels) && s.particles() > 50
+    assert draw_at(mut s, art, off, plain, 281, mut pixels) && s.particles() == 0
 }
 
 test "a look that cannot fit its particles is refused" {

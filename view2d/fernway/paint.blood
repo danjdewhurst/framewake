@@ -69,11 +69,11 @@ pub fn Stage.paint(mut s: Stage, art: Art, world: World, look: Look, reel: Reel,
     if !v.fill(mut s.screen.pixels[..n], deep, ink(0x372d31)) ||
         !art.walker(v, mut s.screen.pixels[..n], walk) { return false }
     if look.effects {
-        // A cue after this boundary waits. Seeking back cannot show it early.
-        let since = if boundary >= look.since { look.since } else { 0 }
-        if !s.pool.fill(look.emitters, reel.cues, boundary, since) { return false }
+        // A seek ahead of this boundary has not happened yet.
+        let seek: Option<u64> = if look.seek is .Some(at) && at <= boundary { look.seek } else { .None }
+        if !s.pool.fill(look.emitters, reel.cues, boundary, seek) { return false }
         for p in s.pool.live() { if !speck(v, mut s.screen.pixels[..n], p) { return false } }
-    }
+    } else { s.pool.clear() }
     while next < count {
         if !s.plates(art, layers[order[next].to_u64()], order[next].to_u64(), boundary) { return false }
         next += 1
@@ -94,5 +94,5 @@ priv fn Stage.plates(mut s: Stage, art: Art, layer: view2d.Layer, index: u64, bo
 pub fn Reel.locate(r: Reel, look: Look, boundary: u64, output: framewake.Vec2, rect: draw.Rect) -> Option<draw.Rect> {
     let pose = r.pose(look, boundary)?
     let frame = pose.frame(framewake.Vec2 { x: WIDTH, y: HEIGHT }, output, look.bounds())?
-    .Some(frame.locate(output, rect))
+    frame.locate(output, rect)
 }

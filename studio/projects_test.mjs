@@ -286,7 +286,7 @@ assert(pond.close() && harbour.close())
 // The camera, scenery and particles are settings. None of them can change
 // an observation, so a trial without them must match at every boundary.
 {
-    const forest = open(3), original = forest.recording(), boundary = forest.state.at.boundary
+    const forest = open(401), original = forest.recording(), boundary = forest.state.at.boundary
     const pixels = frame(forest), last = forest.state.end
     for (const change of [[40, 1, "Bool", false], [10, 1, "I32", 60], [23, 2, "I32", 90], [31, 1, "U32", 7]]) {
         const {summary} = forest.send({Edit: {rows: [row(...change)]}})

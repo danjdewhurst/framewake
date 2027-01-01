@@ -72,7 +72,7 @@ pub fn forest_scene() -> workbench.Scene {
         amount(2, "Seek", "Preview a seek to", "boundary", 0, 1024)
     ])
     workbench.Scene {
-        version: inspection.Version { game: 3, build: 1, schema: 1, content: 1 }
+        version: inspection.Version { game: 401, build: 1, schema: 1, content: 1 }
         game: "Fernway", name: "Mossy hollow", width: fernway.WIDTH.to_u32(), height: fernway.HEIGHT.to_u32()
         buttons: ["Left", "Right", "Jump"], events: ["Jump", "Landing", "Fall", "Arrival"]
         groups: [
@@ -80,7 +80,7 @@ pub fn forest_scene() -> workbench.Scene {
             workbench.Group { name: "Camera", subjects: [move camera, move clearing], hint: "The camera eases between its two shots at the clearing." }
             workbench.Group { name: "Layers", subjects: move plates, hint: "Lower orders paint first. Negative orders stay behind the level. Depth 100% moves with it." }
             workbench.Group { name: "Particles", subjects: move swarms, hint: "Together the emitters can hold 4,096 particles." }
-            workbench.Group { name: "Effects", subjects: [move effects], hint: "Turn all effects off to hide the layers and particles and stop the shake." }
+            workbench.Group { name: "Effects", subjects: [move effects], hint: "Turn all effects off to hide the layers and particles and stop the shake. A seek of 0 previews uninterrupted play." }
         ]
     }
 }
@@ -114,7 +114,7 @@ pub fn forest_source() -> Option<workbench.Source> {
         settings.push(toggle(31+i, 6, e.seek == .Rebuild))
     }
     settings.push(toggle(40, 1, look.effects))
-    settings.push(whole(40, 2, look.since.to_u32()))
+    settings.push(whole(40, 2, 0))
     .Some(workbench.Source { settings: move settings, inputs: fernway.demo()? })
 }
 
@@ -154,7 +154,8 @@ priv fn look(data: workbench.Source) -> Option<fernway.Look> {
         l.emitters[i].seek = if on(data, 31+i, 6)? { .Rebuild } else { .Restart }
     }
     l.effects = on(data, 40, 1)?
-    l.since = natural(data, 40, 2)?.to_u64()
+    let at = natural(data, 40, 2)?
+    l.seek = if at == 0 { .None } else { .Some(at.to_u64()) }
     if !l.valid() { return .None }
     .Some(l)
 }
