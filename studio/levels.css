@@ -216,7 +216,7 @@ html:has(#levelDesk[open]) { overflow: hidden }
     #lvMonitor { order: 1; padding-bottom: 8px; background: var(--bg); z-index: 2; border-bottom: 1px solid var(--line) }
     #lvTray, #lvRun { order: 2 }
     #lvStream { order: 3 }
-    #lvKeep, #lvTemplates { order: 4 }
+    #lvKeep, #lvTemplates, #lvChecks { order: 4 }
     #lvTree { order: 5 }
     #lvFiles { order: 6 }
     #lvTips { order: 7 }
@@ -274,7 +274,7 @@ html:has(#levelDesk[open]) { overflow: hidden }
     #lvCentre, #lvLeft, #lvRight { display: contents }
     #lvMonitor { grid-area: 1 / 1 / 9; position: sticky; top: 3px; align-self: start; min-width: 0 }
     #lvScreen { max-width: min(100%,max(112px,calc((100dvh - 172px)*16 / 9))) }
-    #lvRun, #lvStream, #lvKeep, #lvTemplates, #lvTray, #lvTree, #lvFiles, #lvTips { grid-area: auto / 2; padding: 9px }
+    #lvRun, #lvStream, #lvKeep, #lvTemplates, #lvChecks, #lvTray, #lvTree, #lvFiles, #lvTips { grid-area: auto / 2; padding: 9px }
     #lvMonitor .history button { width: 26px }
     #lvPalette { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px }
     #lvTray .lvHeading { flex-wrap: wrap; gap: 4px }
@@ -322,3 +322,26 @@ html:has(#levelDesk[open]) { overflow: hidden }
 #lvSeek { width: 100%; margin: 7px 0; height: 32px; accent-color: var(--mint) }
 #lvReplayButtons button { font-size: 12px; padding-inline: 10px; min-height: 38px }
 #lvReplayPlay { min-width: 76px }
+#lvCheckCount { color: var(--mint); float: right; font-size: 12px }
+#lvCheckBody { display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; margin-top: 12px }
+#lvCheckBody button { font-size: 12px; padding-inline: 8px }
+#lvCheckBody p { font-size: 12px; overflow-wrap: anywhere }
+#lvCheckList:empty { display: none }
+.lvCheck { padding-block: 9px; border-bottom: 1px solid var(--line) }
+.lvCheck > .bar { flex-wrap: wrap; gap: 6px }
+#lvCheckList .lvCheck > * + * { margin-top: 7px }
+.lvCheck strong { flex: 1; color: var(--ink); font-size: 13px; overflow-wrap: anywhere }
+.lvCheck [data-verdict] { font-size: 11px; font-weight: 600; color: var(--mint) }
+.lvCheck [data-verdict=Unaffected] { color: var(--muted) }
+.lvCheck [data-verdict=Changed], .lvCheck [data-verdict=Unknown], #lvCheckBody .lvWarning { color: #ffd59a }
+.lvCheck [data-verdict=Failed] { color: #ffb3a3 }
+#lvCheckScope { display: flex; align-items: center; gap: 8px; min-height: 30px; font-size: 12px; cursor: pointer }
+#lvCheckScope[hidden] { display: none }
+#lvCheckScope input { width: 17px; height: 17px; accent-color: var(--mint) }
+#lvImpactReport h3 { color: var(--ink); font-size: 14px }
+#lvImpactReport p, #lvImpactReport details { margin-top: 7px }
+#lvImpactReport summary { font-size: 12px }
+#lvImpactReport ul { margin: 7px 0 0; padding-left: 17px; max-height: 30dvh; overflow: auto; font-size: 12px; color: var(--soft) }
+#lvImpactReport li { margin-block: 4px; overflow-wrap: anywhere }
+#lvDecide { flex-wrap: wrap; gap: 6px }
+#lvDecide button { flex: 1 0 auto }

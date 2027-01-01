@@ -1,0 +1,301 @@
+namespace levels
+
+/// How a playtest responds to an edited project. Each recording stores the
+/// scene it was played on, so that scene is its complete list of dependencies.
+@derive(Copy, Eq, std.Json, Show)
+pub enum Verdict { Unaffected, Same, Changed, Failed, Unknown }
+
+@derive(Copy, Eq, std.Json, Show)
+pub enum Reason { Passed, File, Scene, Player, Start, Result }
+
+@derive(Copy, Eq, std.Json, Show)
+pub enum Presence { Edited, Added, Removed, Replaced }
+
+/// `collision` separates an edit that can change play from scenery, names
+/// and layers. `source` is the template object behind a linked copy.
+@derive(Eq, std.Json)
+pub struct ObjectChange {
+    pub scene: u32
+    pub id: u32
+    pub source: u32
+    pub name: str
+    pub kind: Kind
+    pub presence: Presence
+    pub fields: Vec<Property>
+    pub collision: bool
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Outcome { pub won: bool, pub tick: u64, pub x: i32, pub y: i32, pub collected: u32, pub falls: u32 }
+
+@derive(Eq, std.Json)
+pub struct ContactChange { pub boundary: u64, pub before: Contact, pub after: Contact }
+
+@derive(std.Json)
+pub struct Check {
+    pub name: str
+    pub scene: u32
+    pub title: str
+    pub verdict: Verdict
+    pub reason: Reason = .Passed
+    /// The recording does not match the last saved scene either.
+    pub outdated: bool = false
+    /// Edits since this recording, which can predate the last save.
+    pub objects: Vec<u32> = []
+    pub collision: bool = false
+    pub compared: u64 = 0
+    pub unpaired: u64 = 0
+    pub first: Option<u64> = .None
+    pub contact: Option<ContactChange> = .None
+    pub before: Option<Outcome> = .None
+    pub after: Option<Outcome> = .None
+}
+
+@derive(Copy, std.Json)
+pub struct Totals {
+    pub unaffected: u32 = 0
+    pub same: u32 = 0
+    pub changed: u32 = 0
+    pub failed: u32 = 0
+    pub unknown: u32 = 0
+}
+
+@derive(std.Json)
+pub struct Impact {
+    pub version: u32
+    pub project: str
+    /// False without a saved project to compare. `changes` is then empty.
+    pub based: bool
+    pub changes: Vec<ObjectChange>
+    pub checks: Vec<Check>
+    pub totals: Totals
+    /// Scenes with a collision edit and no usable playtest.
+    pub uncovered: Vec<u32>
+    /// Edited colliders that no playtest touched, before or after.
+    pub untouched: Vec<u32>
+}
+
+pub const MAX_CHECKS: u64 = 32
+
+pub struct Review {
+    priv base: Option<Project>
+    priv next: Project
+    priv checks: Vec<Check> = []
+    // The inputs behind each check, in the same order. An answer can only
+    // ever replay the recording it was given.
+    priv runs: Vec<Option<Vec<u8>>> = []
+    priv covered: Set<u32>
+    priv touched: Set<u32>
+}
+
+priv fn Kind.solid(k: Kind) -> bool { k != .Tree && k != .Group }
+
+priv fn Property.moves(key: Property) -> bool { key != .Name }
+
+priv fn change(scene: u32, e: Entity, presence: Presence, move fields: Vec<Property>, collision: bool) -> ObjectChange {
+    ObjectChange { scene, id: e.id, source: 0, name: e.name.clone(), kind: e.kind.base(), presence,
+                   fields: move fields, collision }
+}
+
+// Match objects by ID. A move between groups or layers has no fields.
+// Neither affects play, because the rules ignore the order of objects.
+fn Scene.edits(before: Scene, after: Scene) -> Vec<ObjectChange> {
+    let list: Vec<ObjectChange> = []
+    for e in after.entities {
+        let .Some(i) = before.index(e.id) else {
+            list.push(change(after.id,e,.Added,[],e.kind.solid()))
+            continue
+        }
+        let old = before.entities[i]
+        let fields = [key for key in PROPERTIES if !key.same(old,e)]
+        if old.kind.base() != e.kind.base() {
+            list.push(change(after.id,e,.Replaced,move fields,old.kind.solid() || e.kind.solid()))
+        } else if !fields.is_empty() || old.parent != e.parent {
+            let collision = e.kind.solid() && (fields.any { key => key.moves() })
+            list.push(change(after.id,e,.Edited,move fields,collision))
+        }
+    }
+    for e in before.entities {
+        if after.index(e.id) is .None { list.push(change(before.id,e,.Removed,[],e.kind.solid())) }
+    }
+    move list
+}
+
+priv fn Status.outcome(s: Status) -> Outcome {
+    Outcome { won: s.mode == .Won, tick: s.tick, x: s.position.x, y: s.position.y,
+              collected: s.collected, falls: s.falls }
+}
+
+// A win must stay a win without extra resets. Its route and length can
+// differ. A run saved without a win has no goal, so its end must match.
+priv fn Outcome.kept(before: Outcome, after: Outcome) -> bool {
+    if before.won { return after.won && after.falls <= before.falls }
+    after == before
+}
+
+pub fn Review.new(move base: Option<Project>, move next: Project) -> Review {
+    Review { base: move base, next: move next, covered: Set.new<u32>(), touched: Set.new<u32>() }
+}
+
+priv fn Review.saved(r: Review, scene: Scene) -> bool {
+    let .Some(p) = r.base else { return true }
+    let i = p.index(scene.id) ?? return false
+    p.scenes[i] == scene
+}
+
+priv fn Review.compare(mut r: Review, mut c: Check, t: Take, scene: Scene) {
+    let .Some(old) = Play.start(t.source) else { c.verdict = .Unknown; c.reason = .Start; return }
+    let .Some(new) = Play.start(scene) else { c.verdict = .Failed; c.reason = .Start; return }
+    old.traced = true
+    new.traced = true
+    for i in 0u64..t.end()+1 {
+        if i != 0 {
+            let input = t.controls[i-1]
+            old.step(input)
+            // Inputs after an earlier win have no counterpart.
+            if new.status.mode == .Won { c.unpaired += 1; continue }
+            new.step(input)
+        }
+        c.compared += 1
+        if old.contact != new.contact && c.contact is .None {
+            c.contact = .Some(ContactChange { boundary: i, before: old.contact.clone(), after: new.contact.clone() })
+        }
+        if c.first is .None && (old.status.sample(0) != new.status.sample(0) || old.contact != new.contact) {
+            c.first = .Some(i)
+        }
+    }
+    for id in new.touches() { let _ = r.touched.insert(id) }
+    let after = new.status.outcome()
+    c.after = .Some(after)
+    if !t.final_status().outcome().kept(after) { c.verdict = .Failed; c.reason = .Result }
+    else if c.first is .Some || c.unpaired != 0 { c.verdict = .Changed }
+}
+
+priv fn Review.push(mut r: Review, move c: Check, move run: Option<Vec<u8>>) {
+    r.checks.push(move c)
+    r.runs.push(move run)
+}
+
+/// Add one verified recording under a distinct name. Recordings whose scene
+/// matches the edited project are not replayed unless `all` is set.
+pub fn Review.add(mut r: Review, name: str, t: Take, all: bool) -> bool {
+    if r.checks.len() == MAX_CHECKS || name.is_empty() || (r.checks.any { c => c.name == name }) { return false }
+    let c = Check {
+        name: name.clone(), scene: t.source.id, title: t.source.name.clone(), verdict: .Same
+        before: .Some(t.final_status().outcome()), outdated: !r.saved(t.source)
+    }
+    let .Some(i) = r.next.index(t.source.id) else {
+        c.verdict = .Unknown
+        c.reason = .Scene
+        r.push(move c,.None)
+        return true
+    }
+    let scene = r.next.scenes[i].clone()
+    // Scene IDs restart in every project. A different player means that the
+    // recording comes from elsewhere or that the scene was rebuilt.
+    let player = t.final_status().player
+    let here = scene.index(player) is .Some(j) && scene.entities[j].kind == .Player
+    if !here {
+        c.verdict = .Unknown
+        c.reason = .Player
+        r.push(move c,.None)
+        return true
+    }
+    for e in t.source.edits(scene) {
+        c.objects.push(e.id)
+        c.collision = c.collision || e.collision
+    }
+    let _ = r.covered.insert(scene.id)
+    for id in t.touched { let _ = r.touched.insert(id) }
+    if scene == t.source && !all { c.verdict = .Unaffected } else { r.compare(mut c,t,scene) }
+    r.push(move c,.Some(t.controls.clone()))
+    true
+}
+
+/// Report a file that cannot be read or verified. It must not disappear
+/// from the result.
+pub fn Review.missing(mut r: Review, name: str) -> bool {
+    if r.checks.len() == MAX_CHECKS || name.is_empty() || (r.checks.any { c => c.name == name }) { return false }
+    r.push(Check { name: name.clone(), scene: 0, title: "", verdict: .Unknown, reason: .File },.None)
+    true
+}
+
+/// Play a checked recording on the edited scene and record the result,
+/// including a failure. Inputs after an earlier win are left out.
+pub fn Review.trial(r: Review, name: str) -> Option<Vec<u8>> {
+    for i in 0u64..r.checks.len() {
+        if r.checks[i].name != name { continue }
+        let .Some(controls) = r.runs[i] else { return .None }
+        let scene = r.next.scenes[r.next.index(r.checks[i].scene)?]
+        let probe = Play.start(scene)?
+        let used = 0u64
+        while used < controls.len() && probe.status.mode != .Won {
+            probe.step(controls[used])
+            used += 1
+        }
+        let game = Play.start(scene)?
+        return recorded_scene(scene,controls.view_of()[..used],[],mut game)
+    }
+    .None
+}
+
+/// The recording to keep with an accepted edit. A passing playtest moves to
+/// the new scene. Any other keeps its evidence and fails again next time.
+pub fn Review.accepted(r: Review, name: str) -> Option<Vec<u8>> {
+    for c in r.checks {
+        if c.name == name && (c.verdict == .Same || c.verdict == .Changed) { return r.trial(name) }
+    }
+    .None
+}
+
+priv fn Scene.playable(s: Scene) -> bool { s.entities.any { o => o.kind == .Player } }
+
+pub fn Review.report(r: Review) -> Impact {
+    let changes: Vec<ObjectChange> = []
+    if r.base is .Some(base) {
+        for after in r.next.scenes {
+            let none = Scene { id: after.id, name: after.name.clone(), entities: [] }
+            let edits = if base.index(after.id) is .Some(i) { base.scenes[i].edits(after) } else { none.edits(after) }
+            for e in edits {
+                let item = e.clone()
+                if r.next.library.binding(e.id) is .Some(a) {
+                    item.source = r.next.library.instances[a.file].members[a.row].source
+                }
+                changes.push(move item)
+            }
+        }
+        for before in base.scenes {
+            if r.next.index(before.id) is .Some { continue }
+            let none = Scene { id: before.id, name: before.name.clone(), entities: [] }
+            for e in before.edits(none) { changes.push(e.clone()) }
+        }
+    }
+    let uncovered: Vec<u32> = []
+    let untouched: Vec<u32> = []
+    for e in changes {
+        // A scene that only holds templates has no player to test. An edit that
+        // removes the only player still needs an answer.
+        let .Some(i) = r.next.index(e.scene) else { continue }
+        let played = r.next.scenes[i].playable()
+        if r.base is .Some(base) && base.index(e.scene) is .Some(k) { played = played || base.scenes[k].playable() }
+        if !e.collision || !played { continue }
+        if !r.covered.contains(e.scene) {
+            if !uncovered.contains(e.scene) { uncovered.push(e.scene) }
+        } else if e.kind != .Player && !r.touched.contains(e.id) { untouched.push(e.id) }
+    }
+    let totals = Totals {}
+    for c in r.checks {
+        match c.verdict {
+            .Unaffected => totals.unaffected += 1, .Same => totals.same += 1, .Changed => totals.changed += 1
+            .Failed => totals.failed += 1, .Unknown => totals.unknown += 1
+        }
+    }
+    Impact { version: 1, project: r.next.name.clone(), based: r.base is .Some, changes: move changes
+             checks: r.checks.clone(), totals, uncovered: move uncovered, untouched: move untouched }
+}
+
+/// 1 reports a failed playtest. 2 means that evidence is missing.
+pub fn Impact.status(m: Impact) -> u8 {
+    if m.totals.failed != 0 { return 1 }
+    if m.checks.is_empty() || m.totals.unknown != 0 || !m.uncovered.is_empty() { 2 } else { 0 }
+}

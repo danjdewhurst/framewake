@@ -4,7 +4,7 @@ function levelTakes({get, engine, beginOpen, warn, tell}) {
     const desk = el("levelDesk"), dialog = el("lvReplay"), frame = el("lvReplayFrame")
     const context = frame.getContext("2d", {alpha: false})
     const play = el("lvReplayPlay"), range = el("lvSeek"), file = el("lvTakeFile")
-    let take, image, tick, end, remainder, running
+    let take, image, tick, end, remainder, running, label
     const loop = createFrameLoop(ns => {
         remainder += Math.min(ns, 60000000000) * 60
         const steps = Math.floor(remainder / 1e9)
@@ -23,7 +23,7 @@ function levelTakes({get, engine, beginOpen, warn, tell}) {
             end = info.end
             const s = info.status
             context.putImageData(image, 0, 0)
-            el("lvOriginal").textContent = info.name + " · Original revision " + info.revision.toString(16).padStart(8, "0")
+            el("lvOriginal").textContent = info.name + " · " + label + info.revision.toString(16).padStart(8, "0")
             el("lvReplayTick").textContent = "Tick " + tick + " / " + end
             el("lvReplayScore").textContent = (s.mode === "Won" ? "Won" : "Gate " + s.gate.toLowerCase()) +
                 " · " + s.collected + " / " + s.total + " crystals · X " + s.position.x + " Y " + s.position.y
@@ -69,9 +69,10 @@ function levelTakes({get, engine, beginOpen, warn, tell}) {
         file.value = ""
         file.click()
     })
-    function open(bytes) {
+    function open(bytes, at = 0, title = "Original revision ") {
         if (dialog.open) return
         release()
+        label = title
         try {
             take = engine().replay(bytes)
             // Main Open can be used before the first visit to Scene
@@ -82,7 +83,7 @@ function levelTakes({get, engine, beginOpen, warn, tell}) {
             frame.width = width
             frame.height = height
             image = context.createImageData(width, height)
-            if (!seek(0)) return release()
+            if (!seek(at)) return release()
             el("lvNotice").hidden = true
             dialog.showModal()
         } catch (error) {
@@ -111,5 +112,11 @@ function levelTakes({get, engine, beginOpen, warn, tell}) {
             status.mode === "Playing" ? "Pause within 3,600 ticks to save." :
             "Start a new run. Save within 3,600 ticks, before trying live changes."
     }
-    return {render, open}
+    function valid(bytes) {
+        try {
+            engine().replay(bytes).close()
+            return true
+        } catch { return false }
+    }
+    return {render, open, valid}
 }

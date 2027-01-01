@@ -31,6 +31,7 @@ pub enum Action {
     Edit(Edit)
     Undo
     Redo
+    Revert
     Play
     Pause
     Resume
@@ -153,6 +154,32 @@ priv fn Editor.travel(mut s: Editor, redo: bool) -> bool {
     let old = std.mem.replace(mut s.draft, move next)
     if redo { remember(mut s.past, move old) } else { remember(mut s.future, move old) }
     true
+}
+
+/// Whether an edit separates the draft from the last opened or saved project.
+pub fn Editor.can_revert(s: Editor) -> bool {
+    s.editing() && s.clean is .Some(p) && !p.same(s.draft.project)
+}
+
+// Return to the last opened or saved project in one undo step. IDs issued
+// since then stay retired.
+priv fn Editor.revert(mut s: Editor) -> bool {
+    if !s.can_revert() { return false }
+    let next = s.draft.clone()
+    next.project = s.clean.clone() ?? return false
+    next.project.next_id = std.num.max(next.project.next_id,s.draft.project.next_id)
+    let here = s.draft.project.scenes[s.draft.active].id
+    next.active = next.project.index(here) ?? (next.project.index(next.project.start) ?? 0)
+    if next.project.scenes[next.active].index(next.selected) is .None { next.selected = 0 }
+    s.install(move next)
+    true
+}
+
+/// Compare kept playtests with the draft. The last opened or saved project
+/// supplies the list of edits. A new project has no such list.
+pub fn Editor.review(s: Editor) -> Option<Review> {
+    if !s.editing() { return .None }
+    .Some(Review.new(s.clean.clone(),s.draft.project.clone()))
 }
 
 priv fn Editor.prepare_change(s: Editor, mut candidate: Draft) -> bool {
@@ -313,6 +340,9 @@ priv fn Editor.dispatch(mut s: Editor, action: Action) -> Option<Error> {
         }
         .Undo | .Redo => {
             if !s.editing() || !s.travel(action is .Redo) { return .Some(.Locked) }
+        }
+        .Revert => {
+            if !s.editing() || !s.revert() { return .Some(.Locked) }
         }
         .Play => {
             if !s.editing() { return .Some(.Locked) }
