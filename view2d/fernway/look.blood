@@ -14,7 +14,6 @@ const CLEARING_END: i32 = 87
 const HEAVY: i32 = 11
 
 /// Everything an author can change about the picture. No rule reads it.
-@derive(Eq)
 pub struct Look {
     pub walk: view2d.Shot
     /// Keep the view inside the level.
