@@ -31,9 +31,15 @@ test "the message of a stop becomes its parts, and a strange one stays unknown" 
     let .Some(two) = stopped("$TRAP\nblood failure: Late", sample()) else { assert false; return }
     assert two.failure.code == "Late" && two.stack.is_empty()
     for later in ["${TRAP}bye", "blood failure: Early\nbye", "blood crash: SIGSEGV (signal 11) addr=0x0\nbye\n"] { assert stopped(later, sample()) is .None }
-    // A detail of two lines is still one message, because the stack follows it.
+    // This can be a detail of two lines, or an old message and a later stack.
+    // Nobody can tell, so it stays unconfirmed, also if the end fits.
+    for log in ["blood trap: panic in a:a.b at c.blood:7: one\ntwo\nbacktrace:\n  #0 0x1001", "blood trap: early in a:a.b at c.blood:7\nbye\nbacktrace:\n  #0 0x1001"] {
+        let r = failed(8, log)
+        assert r.failure is .Some(f) && !f.confirmed && compare(r, r).verdict == .Unknown
+        assert std.text.join(r.summary(), "\n").contains("Nothing confirms it, but its log has")
+    }
     let .Some(long) = stopped("blood trap: panic in a:a.b at c.blood:7: one\ntwo\nbacktrace:\n  #0 0x1001", sample()) else { assert false; return }
-    assert long.failure.detail == "one" && long.stack.len() == 1
+    assert long.failure.detail == "one" && long.stack.len() == 1 && !long.sure && s.sure && plain.sure
 }
 
 test "a report says what it knows and no more" {
@@ -46,7 +52,7 @@ test "a report says what it knows and no more" {
     let unseen = Report.of(sample(), read(played(0, 8)), TRAP, Ending { kind: "unseen" })
     assert unseen.failure is .Some(u) && !u.confirmed
     let told = std.text.join(unseen.summary(), "\n")
-    assert told.contains("Nobody saw how this run ended.") && told.contains("Nothing confirms it, but its log ends with bounds_check") && !told.contains("The program stopped with")
+    assert told.contains("Nobody saw how this run ended.") && told.contains("Nothing confirms it, but its log has bounds_check") && !told.contains("The program stopped with")
     // A game can write such words itself and end in another way.
     for (kind, number) in [("exit", 0u32), ("exit", 1), ("exit", 2), ("signal", 9), ("signal", 11)] { assert Report.of(sample(), .None, TRAP, Ending { kind: kind.clone(), number: .Some(number) }).failure is .None }
     // A crash must name the signal that somebody saw.
@@ -85,6 +91,8 @@ test "a path goes whole, also one with spaces" {
         ("open /home/jo/my song.ogg", "open <path>"), ("open /home/jo/my song.ogg: not found", "open <path>: not found")
         ("open \"/home/o'brien/my song.ogg\": not found", "open \"<path>\": not found"), ("open '/home/o'brien/a b.ogg' twice", "open '<path>' twice")
         ("file:///home/jo/a", "file://<path>"), ("open '/home/jo/never closed", "open '<path>"), ("open /home/jó/é a", "open <path>")
+        ("open \u{201c}/home/jo/private.ogg\u{201d}", "open \u{201c}<path>"), ("open\u{a0}/home/jo/private.ogg", "open\u{a0}<path>"), ("open \u{300c}/home/jo/a\u{300d}: no", "open \u{300c}<path>: no")
+        ("~/private", "~<path>"), ("in /(mine)/a", "in <path>"), ("a//home/jo", "a/<path>"), ("open '/home/jo'é/a'", "open '<path>'")
         ("1/2 and a/b, src/a.blood:3, // no", "1/2 and a/b, src/a.blood:3, // no"), ("/", "/")
     ] { assert no_paths(text) == left }
 }
@@ -114,6 +122,13 @@ test "what is left out is nowhere in the export" {
     assert !blind.contains("cafef00d") && !blind.contains("99887766") && blind.contains("7654321")
 }
 
+test "no sign before a path keeps it in an export" {
+    for before in ["\u{201c}", "\u{a0}", "\u{300c}", "\u{3000}", "=", "é", "|", "@"] {
+        let r = failed(8, "blood trap: panic in game:game.load at src/a.blood:3: open ${before}/home/someone/private.ogg")
+        for what in [Share {}, Share { log: true }] { let text = r.share(what).encode(); assert !text.contains("someone") && !text.contains("private") && text.contains("<path>") }
+    }
+}
+
 test "a terminal shows the very bytes of an export" {
     let strange = "a\x7fb\u{85}c\u{202e}d\u{200b}e\u{2066}f\u{feff}g\u{e0041}h é\x1b\"\\"
     let r = failed(8, strange)
@@ -138,7 +153,7 @@ test "a report has a size limit and refuses lists that disagree" {
     let text = r.encode()
     assert text.len() < MAX_REPORT && Report.decode(text) == .Some(r.clone())
     assert Report.decode(text[0..text.len()-1]) is .None && Report.decode("{}") is .None && Report.decode("") is .None
-    for (from, to) in [("\"version\":1", "\"version\":2"), ("\"complete\":1023", "\"complete\":18446744073709551615"), ("\"digests\":[4294967295,", "\"digests\":["), ("\"from\":0", "\"from\":18446744073709551615"), ("\"mark\":1}", "\"mark\":2}")] {
+    for (from, to) in [("\"version\":1", "\"version\":2"), ("\"complete\":1023", "\"complete\":18446744073709551615"), ("\"digests\":[4294967295,", "\"digests\":["), ("\"from\":0", "\"from\":18446744073709551615"), ("\"mark\":1}", "\"mark\":2}"), ("\"open\":null", "\"open\":1023"), ("\"open\":null", "\"open\":5")] {
         assert text.contains(from) && Report.decode(text.replace(from, to)) is .None
     }
     // A name that fills the head of the journal, in every tick, with a stack
@@ -180,6 +195,35 @@ test "a replay is the same, different, or another build, and never more" {
         let unseen = Report.of(sample(), read(played(0, 8)), log, Ending { kind: "unseen" })
         assert compare(unseen, old).verdict == .Unknown && compare(unseen, unseen).verdict == .Unknown
     }
+}
+
+test "a report whose parts do not fit each other is refused" {
+    let r = failed(8, TRAP)
+    assert Report.decode(r.encode()) == .Some(r.clone()) && Report.decode(r.share(Share { inputs: false }).encode()) is .Some(_)
+    let text = r.encode()
+    for (from, to) in [("\"open\":7", "\"open\":6"), ("\"open\":7", "\"open\":8"), ("\"from\":0", "\"from\":3"), ("\"complete\":6", "\"complete\":7"), ("\"kind\":\"exit\",\"number\":101", "\"kind\":\"unseen\",\"number\":null"), ("\"number\":101", "\"number\":0")] {
+        assert text.contains(from) && Report.decode(text.replace(from, to)) is .None
+    }
+    // Such a report in memory is no reason to stop either.
+    r.from = 9
+    r.open = .Some(7)
+    let new = Report.of(sample(), read(played(0, 20)), "", Ending { kind: "exit", number: .Some(0) })
+    new.from = 9
+    assert compare(r, new).verdict == .Unknown
+}
+
+test "a replay with another input is another run" {
+    let old = failed(8, TRAP)
+    // Only the tick that failed has other buttons, and no state shows that.
+    let image = played(0, 9)
+    let b = begin(7, 0)
+    put(mut image, b.at, b.words)
+    let new = Report.of(sample(), read(image), "", Ending { kind: "exit", number: .Some(0) })
+    assert new.digests[0..7] == old.digests[0..7] && new.complete == .Some(7)
+    let a = compare(old, new)
+    assert a.verdict == .Unknown && std.text.join(a.lines, "\n").contains("another input in tick 7")
+    new.inputs[7] = .None
+    assert compare(old, new).verdict == .Unknown
 }
 
 test "a replay that stops early or misses a state proves nothing" {

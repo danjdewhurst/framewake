@@ -294,9 +294,10 @@ priv fn shapes(d: [u8], p: Part, offset: u64, mut w: Work) -> std.Map<u64, Shape
         while !r.bad {
             let (name, form) = (r.leb(d), r.leb(d))
             if name == 0 && form == 0 { break }
+            if !w.spend(16) { return std.Map.new() }
             s.fields.push((name, form))
         }
-        if !w.spend(16*s.fields.len()+64) { return std.Map.new() }
+        if !w.spend(64) { return std.Map.new() }
         out.insert(code, move s)
     }
     out
@@ -370,6 +371,8 @@ priv fn units(d: [u8], list: [(str, Part)], mut b: Book) -> bool {
             let code = r.leb(d)
             if code == 0 { continue }
             let .Some(s) = known.get_view(code) else { return false }
+            // A field can take no byte of the file, so its bytes do not count it.
+            if !b.work.spend(8*s.fields.len()+8) { return false }
             let (name, file, line, call_file, call_line, low, high) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
             let (table_at, listed, copy): (Option<u64>, Option<u64>, Option<u64>) = (.None, .None, .None)
             for (what, form) in s.fields {

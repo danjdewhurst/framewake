@@ -154,6 +154,21 @@ test "a file that names the same thing again and again does not run away" {
     let b = Book { out: Debug { functions: [], declared: [], spans: [], files: [""], lines: [] }, numbers: std.Map.new(), tables: std.Map.new(), names: std.Map.new(), copies: std.Map.new(), spans: [] }
     for _ in 0u32..50_000 { assert table(body, p, 0, mut b) is .Some(_) }
     assert b.out.lines.len() == 4000
+    // 20,000 fields that take no byte, in 400,000 entries of one byte each.
+    let (shape, info): (Vec<u8>, Vec<u8>) = ([1, 0x34, 0], [])
+    for _ in 0u32..20_000 { shape.push(0x7f); shape.push(0x19) }
+    shape.push(0); shape.push(0); shape.push(0)
+    info.push_u16_le(4); info.push_u32_le(0); info.push(8)
+    for _ in 0u32..400_000 { info.push(1) }
+    let unit = sized(move info)
+    let all: Vec<u8> = []
+    let list: Vec<(str, Part)> = []
+    for (name, part) in [(".debug_abbrev", shape.clone()), (".debug_info", unit.clone()), (".debug_line", body.clone()), (".debug_str", [0u8])] {
+        list.push((name.clone(), Part { at: all.len(), len: part.len(), kind: 1, link: 0 }))
+        for v in part { all.push(v) }
+    }
+    b.work = Work {}
+    assert !units(all, list, mut b) && b.work.left == 0
     // The allowance ends, and every later text is empty.
     let w = Work { left: 20 }
     assert string([65, 0], 0, 2, mut w) == "A" && string([65, 0], 0, 2, mut w).is_empty() && w.left == 0

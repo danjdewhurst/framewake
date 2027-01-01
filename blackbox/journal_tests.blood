@@ -106,6 +106,12 @@ test "a game that said it was over has no open tick, only damaged ones" {
     let dim = Report.of(sample(), read(image), "", Ending { kind: "exit", number: .Some(0) })
     assert dim.lost == 1 && dim.events.is_empty() && dim.complete == .Some(8)
     assert std.text.join(dim.summary(), "\n").contains("1 ticks have a damaged or missing part.")
+    // The same damage in a tick that never ended counts as well.
+    let cut = played(0, 8)
+    let g = happen(7, 1)
+    cut[g.at] ^= 2
+    let open = Report.of(sample(), read(cut), "", Ending { kind: "exit", number: .Some(3) })
+    assert open.open == .Some(7) && open.lost == 1 && open.events.is_empty()
 }
 
 test "names and saves that do not fit are refused" {

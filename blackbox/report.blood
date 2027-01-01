@@ -113,8 +113,9 @@ pub fn Report.of(about: About, journal: Option<Journal>, log: str, move ending: 
     // If the program ended in another way, the game wrote those words itself,
     // and they stay in the log. If nobody saw the end, they are only a claim.
     if stopped(log, of) is .Some(s) {
-        let confirmed = ended_by(s.failure, r.ending)
-        if confirmed || r.ending.kind == "unseen" { r.failure = .Some(Failure { confirmed, ..s.failure.clone() }); r.stack = s.stack.clone() }
+        let ended = ended_by(s.failure, r.ending)
+        let confirmed = ended && s.sure
+        if ended || r.ending.kind == "unseen" { r.failure = .Some(Failure { confirmed, ..s.failure.clone() }); r.stack = s.stack.clone() }
     }
     let .Some(j) = journal else { return r }
     r.from = j.first
@@ -126,14 +127,17 @@ pub fn Report.of(about: About, journal: Option<Journal>, log: str, move ending: 
         for k in 0u64..of.events.len() {
             if (t.events ?? 0) >> k.to_u32() & 1 != 0 { r.events.push(Event { tick, mark: k.to_u32() }) }
         }
+        let dim = t.events is .None
         let .Some(d) = t.done else {
             r.digests.push(.None)
             // Only the newest tick can be open, and only in a game that did not
             // say that it was over. Any other one lost its end.
-            if last && !j.finished { r.open = .Some(tick) } else { r.lost += 1 }
+            let open = last && !j.finished
+            if open { r.open = .Some(tick) }
+            if !open || dim { r.lost += 1 }
             continue
         }
-        if t.events is .None { r.lost += 1 }
+        if dim { r.lost += 1 }
         r.digests.push(.Some(d.digest))
         r.complete = .Some(tick)
         r.rows.push(Row { tick, values: d.values[..of.values.len()].to_vec() })
@@ -158,21 +162,23 @@ pub struct Share {
 /// of them stays at home.
 pub fn Share.agrees(s: Share) -> bool { !s.log || (s.inputs && s.values && s.stack && s.detail) }
 
-priv fn plain(c: u8) -> bool { (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '.' || c == '-' || c >= 0x80 }
+priv fn plain(c: u8) -> bool { (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '.' || c == '-' }
 // A path from the root or from a home directory can name a person. Nobody can
 // see where a name with spaces ends, so one without quotes takes the rest of
-// its line, up to a colon and a space.
+// its line, up to a colon and a space. Only a letter, digit or one of `_.-`
+// before the slash makes it part of a word. Anything else can be a sign of any
+// language that stands before a path.
 fn no_paths(text: str) -> str {
     let out = std.bytes.Bytes.with_capacity(text.len())
     let i = 0u64
     while i < text.len() {
         let c = text.byte(i)
         let before = if i == 0 { ' ' } else { text.byte(i-1) }
-        if c != '/' || i+1 >= text.len() || !plain(text.byte(i+1)) || plain(before) { out.push_byte(c); i += 1; continue }
+        if c != '/' || i+1 >= text.len() || text.byte(i+1) == '/' || text.byte(i+1) == ' ' || plain(before) { out.push_byte(c); i += 1; continue }
         let quoted = before == '"' || before == '\'' || before == '`'
         while i < text.len() {
             let after = if i+1 < text.len() { text.byte(i+1) } else { ' ' }
-            if quoted && text.byte(i) == before && !plain(after) { break }
+            if quoted && text.byte(i) == before && !plain(after) && after < 0x80 { break }
             if !quoted && text.byte(i) == ':' && after == ' ' { break }
             i += 1
         }
@@ -195,9 +201,11 @@ pub fn Report.share(r: Report, what: Share) -> Report {
         let code = no_paths(f.code)
         let file: Option<str> = if f.file is .Some(name) { .Some(no_paths(name)) } else { .None }
         let detail = if what.detail { no_paths(f.detail) } else { "" }
-        out.failure = .Some(Failure { code, file, detail, ..f.clone() })
+        let function: Option<str> = if f.function is .Some(name) { .Some(no_paths(name)) } else { .None }
+        out.failure = .Some(Failure { code, file, function, detail, ..f.clone() })
         if !what.detail { drop.push("detail") }
     }
+    for i in 0u64..out.stack.len() { if out.stack[i].name is .Some(name) { let own = no_paths(name); out.stack[i].name = .Some(move own) } }
     let lines: Vec<str> = []
     for line in out.log { lines.push(no_paths(line)) }
     out.log = move lines
@@ -237,6 +245,11 @@ pub fn Report.decode(text: str) -> Option<Report> {
     let r = std.json.decode<Report>(text) ?? return .None
     if r.version != VERSION || r.inputs.len() > ROOM || r.inputs.len() != r.digests.len() || r.names.len() > MAX_VALUES || r.buttons.len() > 64 || r.rows.len() > MAX_ROWS || r.stack.len() > MAX_FRAMES || r.marks.len() > MAX_EVENTS || r.events.len() > MAX_ROWS { return .None }
     if r.from >= MAX_TICK || (r.complete ?? 0) >= MAX_TICK || (r.open ?? 0) >= MAX_TICK { return .None }
+    // Times and ends that do not fit each other come from no recorder.
+    let n = if r.inputs.is_empty() { ROOM } else { r.inputs.len() }
+    if r.complete is .Some(t) && (t < r.from || t-r.from >= n) { return .None }
+    if r.open is .Some(t) && (t < r.from || t-r.from >= n || (!r.inputs.is_empty() && t-r.from+1 != n) || (if r.complete is .Some(c) { c >= t } else { false })) { return .None }
+    if r.failure is .Some(f) && f.confirmed && !ended_by(f, r.ending) { return .None }
     for e in r.events { if e.tick >= MAX_TICK || e.mark.to_u64() >= r.marks.len() { return .None } }
     for row in r.rows { if row.tick >= MAX_TICK || row.values.len() != r.names.len() { return .None } }
     .Some(move r)
@@ -272,7 +285,7 @@ pub fn Report.summary(r: Report) -> Vec<str> {
     if unseen { out.push("Nobody saw how this run ended. The recorder stopped first.") }
     if r.failure is .Some(f) {
         let colon = if f.detail.is_empty() { "." } else { ": ${f.detail}" }
-        let lead = if f.confirmed { "The program stopped with" } else { "Nothing confirms it, but its log ends with" }
+        let lead = if f.confirmed { "The program stopped with" } else { "Nothing confirms it, but its log has" }
         out.push("$lead ${f.code}${place(f)}$colon")
     } else if !unseen {
         let n = r.ending.number ?? 0
@@ -281,7 +294,7 @@ pub fn Report.summary(r: Report) -> Vec<str> {
     if r.open is .Some(tick) {
         out.push("Tick $tick started, and nothing says that it finished.")
         if !r.inputs.is_empty() && r.inputs[r.inputs.len()-1] is .Some(input) { out.push("It held ${pressed(r.buttons, input)}.") }
-    } else if r.failure is .Some(_) && r.complete is .Some(_) { out.push("No tick was open at that moment.") }
+    } else if r.failure is .Some(_) && r.complete is .Some(_) { out.push("No open tick was recorded.") }
     if r.complete is .Some(tick) {
         out.push("Tick $tick is the last one with a whole record. It led to boundary ${tick+1}.")
         if !r.rows.is_empty() && r.rows[r.rows.len()-1].tick == tick {

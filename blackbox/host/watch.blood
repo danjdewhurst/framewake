@@ -58,33 +58,32 @@ priv fn clear(run: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.remove(run)?
 }
 
-// The name of a run's directory after its first word, if it has that form.
+// The two numbers in the name of a run's directory, if it has exactly that
+// form: the word, a number, a dash and a number.
 priv fn seeds(name: str, word: str) -> Option<str> {
     if !name.starts_with(word) { return .None }
     let rest = name[word.len()..].clone()
-    for i in 0u64..rest.len() { let c = rest.byte(i); if c != '-' && (c < '0' || c > '9') { return .None } }
-    if rest.is_empty() { .None } else { .Some(move rest) }
+    let (dashes, digits) = (0u64, 0u64)
+    for i in 0u64..rest.len() {
+        let c = rest.byte(i)
+        if c == '-' { if digits == 0 { return .None }; dashes += 1; digits = 0 }
+        else if c >= '0' && c <= '9' { digits += 1 }
+        else { return .None }
+    }
+    if dashes != 1 || digits == 0 { .None } else { .Some(move rest) }
 }
 
-// What a run's mark says. Something else than a short text is no mark.
-priv fn read_mark(run: str) -> str needs { std.sys.Fs } {
-    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$run/$MARK", 64) ?? return "?"
-    bytes.to_str() ?? "?"
-}
-
-// Runs that nobody finished.
+// Runs that nobody finished. Only the whole mark counts. A recorder that dies
+// before it wrote that leaves a directory without a run in it, and so does
+// anybody else, so those stay.
 priv fn leftovers(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Vec<str> = []
     for e in std.sys.Fs.list(dir)? {
         if seeds(e.name, "run-") is .None && seeds(e.name, "old-") is .None { continue }
         let s = std.sys.Fs.lstat("$dir/${e.name}") ?? continue
         if s.kind != .Dir { continue }
-        let run = "$dir/${e.name}"
-        let (inside, mark) = (std.sys.Fs.list(run)?, read_mark(run))
-        if mark == MADE { out.push(e.name.clone()); continue }
-        // The recorder stopped while it made this one. Nothing else is in it.
-        if inside.len() == 1 && inside[0].name == MARK && regular("$run/$MARK") && MADE.starts_with(mark) { std.sys.Fs.remove("$run/$MARK")?; std.sys.Fs.remove(run)? }
-        if inside.is_empty() { std.sys.Fs.remove(run)? }
+        let mark = std.sys.Fs.read_regular_bounded_nofollow("$dir/${e.name}/$MARK", 64) ?? continue
+        if mark.view_of() == std.bytes.of_str(MADE) { out.push(e.name.clone()) }
     }
     out.sort()
     out
@@ -203,13 +202,18 @@ pub fn play(dir: str, about: blackbox.About) -> Played needs { std.sys.Fs, std.s
     Played { report: move report, path: move path, before: move before, log: move log }
 }
 
-/// Repeat the inputs of a report in a second process and compare the two.
-pub fn replay(path: str, old: blackbox.Report, about: blackbox.About) -> blackbox.Again needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+/// Repeat the inputs of a report in a second process and compare the two. The
+/// process gets a copy of what this one checked, so both have the same.
+pub fn replay(old: blackbox.Report, about: blackbox.About) -> blackbox.Again needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
     let seed = std.sys.Fs.temp_seed("replay")
     let dir = "${std.sys.temp_dir()}/framewake-replay-${seed.0}-${seed.1}"
     std.sys.Fs.create_dir_mode(dir, 0o700)?
     // Nothing else can be in a directory that this just made.
     defer { let _ = try std.sys.Fs.remove_tree(dir) }
-    let new = watch(begin(dir)?, about, [path.clone()], 60_000_000_000)?
+    let copy = "$dir/report.json"
+    let text = old.encode()
+    if text.len() > blackbox.MAX_REPORT { fail refuse("The report is too long to repeat.") }
+    std.sys.Fs.write(copy, std.bytes.of_str(text))?
+    let new = watch(begin(dir)?, about, [move copy], 60_000_000_000)?
     blackbox.compare(old, new)
 }

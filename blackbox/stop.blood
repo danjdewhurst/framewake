@@ -32,7 +32,9 @@ pub struct Failure {
 @derive(Eq, std.Json)
 pub struct Frame { pub at: Option<u64>, pub name: Option<str> = .None }
 
-pub struct Stop { pub failure: Failure, pub stack: Vec<Frame> }
+/// `sure` is false if other words stand between the message and its stack. They
+/// can be the rest of a long detail, or anything else.
+pub struct Stop { pub failure: Failure, pub stack: Vec<Frame>, pub sure: bool }
 
 const MAX_FRAMES: u64 = 32
 const MAX_DETAIL: u64 = 400
@@ -112,8 +114,7 @@ priv fn crash(text: str) -> Failure {
 pub fn stopped(text: str, about: About) -> Option<Stop> {
     let found: Option<Failure> = .None
     let stack: Vec<Frame> = []
-    // Lines after the message. A detail can have more than one line, and then
-    // the stack still follows.
+    // Lines after the message, and whether its stack came after them.
     let (open, loose) = (false, false)
     for line in text.split("\n") {
         let next: Option<Failure> = if after(line, "blood trap: ") is .Some(rest) { .Some(trap(rest)) }
@@ -124,9 +125,9 @@ pub fn stopped(text: str, about: About) -> Option<Stop> {
         if line.trim().is_empty() || found is .None { continue }
         if open {
             if frame(line, about) is .Some(f) { if stack.len() < MAX_FRAMES { stack.push(f.clone()) } } else { found = .None }
-        } else if line == "backtrace:" { open = true; loose = false }
+        } else if line == "backtrace:" { open = true }
         else if !line.starts_with("hint: ") { loose = true }
     }
-    if loose { return .None }
-    .Some(Stop { failure: found?, stack: move stack })
+    if loose && !open { return .None }
+    .Some(Stop { failure: found?, stack: move stack, sure: !loose })
 }

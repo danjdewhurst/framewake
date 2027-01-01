@@ -102,7 +102,7 @@ pub fn command(name: str, args: [str], about: blackbox.About) -> u8 needs { std.
             let old = read(path)?
             if old.game != about.game || old.schema != about.schema { fail refuse("The report is from ${old.game} with saves of version ${old.schema}. This is ${about.game} with version ${about.schema}.") }
             if old.tape() is .None { fail refuse("The report has no inputs to replay.") }
-            let a = replay(path, old, about)?
+            let a = replay(old, about)?
             for line in a.lines { say(line)? }
             if a.verdict == .Same || a.verdict == .Passed { 0 } else { 1 }
         }

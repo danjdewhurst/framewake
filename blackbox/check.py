@@ -228,8 +228,8 @@ def interruption(chimes, where):
     with (journals(where)[0].parent / "log").open("a") as log:
         log.write("blood trap: bounds_check in chimes:chimes.pitch at blackbox/chimes/chimes.blood:15: index 2 out of bounds for len 2\n")
     said = command("recover", where)
-    has(said, "Nothing confirms it, but its log ends with bounds_check")
-    has(command("replay", where / "report-0003.json", code=1), "Nobody saw the run of the report fail")
+    has(said, "Nothing confirms it, but its log has bounds_check")
+    has(command("replay", where / "report-0003.json", code=1), "Nothing confirms the failure in the report")
 
     # The computer stops in the middle of a write. What is left is shorter.
     recorder, game = start(chimes, where)
@@ -266,6 +266,11 @@ def strangers(chimes, where):
     (where / "run-1-2").mkdir()
     (where / "run-1-2/log").write_text("mine")
     (where / "run-3-4").symlink_to(where / "run.fwbox")
+    for name in ["run-123", "old-1-2", "run---", "run-1-2-3", "run-4-"]:
+        (where / name).mkdir()
+    for name, text in [("run-9-1", ""), ("run-9-2", "frame"), ("old-9", "framewake blackbox 1\n")]:
+        (where / name).mkdir()
+        (where / name / "made-by").write_text(text)
     (where / "report-0001.json").write_text("mine")
 
     def held():
@@ -337,7 +342,10 @@ def delayed(chimes, where):
                 raise AssertionError("A game runs without its place")
             except ProcessLookupError:
                 pass
-        assert not list(where.glob("run-*")) and not list(where.glob("old-*")), list(where.iterdir())
+        # A recorder that died before it marked its directory leaves that one.
+        for path in [*where.glob("run-*"), *where.glob("old-*")]:
+            held = {p.name: p.read_text() for p in path.iterdir()}
+            assert not held or (list(held) == ["made-by"] and held["made-by"] != "framewake blackbox 1\n"), held
         for path in where.glob("report-*.json"):
             found = json.loads(path.read_text())
             assert found["from"] == 0 and found["lost"] == 0 and found["failure"] is None, found
