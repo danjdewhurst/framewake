@@ -55,9 +55,12 @@ your workspace, next to `framewake` and `draw`. Copy `canvas2d/gl` for Linux or
 
 ```blood
 let art = canvas2d.Art.new()
-let yard = art.atlas(112, 16, tiles)?
-let hero = art.atlas(64, 40, pixels)?
+let yard = art.atlas(112, 16, move tile_pixels)?
+let hero = art.atlas(64, 40, move hero_pixels)?
 let hurt = art.material(canvas2d.Material { effect: .Flash { amount: 200, colour: 0xffffffff } })?
+let canvas = canvas2d.Canvas.new(320, 180, 4096)?
+let (plan, painter) = (canvas2d.Plan.new(canvas), canvas2d.Painter.new(canvas))
+let picture = Vec.filled(320*180, 0u32)
 
 // For each frame, after the ticks.
 canvas.begin(canvas2d.Scene { ambient: 0xff302820, tick })
@@ -69,7 +72,7 @@ canvas.occlude(wall)
 
 // Draw on the device, or in software if that fails.
 plan.fill(canvas, art)
-if !device.draw(plan) { painter.paint(canvas, art, mut pixels) }
+if !device.draw(plan) { painter.paint(canvas, art, mut picture) }
 ```
 
 - **Order.** Quads draw in the order of the calls. Neighbours that share an

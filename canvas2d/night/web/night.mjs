@@ -106,12 +106,17 @@ function start(api) {
 
     // Run the ticks up to a moment of the page's clock. A hidden page stands
     // still. Whole microseconds add up without a loss.
+    let away = document.hidden
     function until(time) {
-        const micros = Math.min(Math.max(0, Math.floor(time * 1000) - before), 0xffffffff)
+        if (away) return
+        let micros = Math.max(0, Math.floor(time * 1000) - before)
         before += micros
-        if (document.hidden) return
-        api.night_pass(id, micros, keys, tapped)
-        tapped = 0
+        do {
+            const some = Math.min(micros, 0xffffffff)
+            api.night_pass(id, some, keys, tapped)
+            tapped = 0
+            micros -= some
+        } while (micros)
     }
     function frame(now) {
         until(now)
@@ -143,15 +148,20 @@ function start(api) {
         hold()
     })
     addEventListener("keyup", event => { until(event.timeStamp); held.delete(event.code); hold() })
-    function release(event) {
-        until(event.timeStamp)
+    function release() {
         held.clear()
         hold()
         tapped = 0
         api.night_calm(id)
     }
-    addEventListener("blur", release)
-    document.addEventListener("visibilitychange", event => { release(event); before = Math.floor(performance.now() * 1000) })
+    addEventListener("blur", event => { until(event.timeStamp); release() })
+    document.addEventListener("visibilitychange", event => {
+        // The time before the page hid counts, and the time away does not.
+        until(event.timeStamp)
+        before = Math.floor(event.timeStamp * 1000)
+        away = document.hidden
+        release()
+    })
     for (const button of document.querySelectorAll("#pad button")) {
         const key = button.dataset.key
         button.onpointerdown = event => { event.preventDefault(); button.setPointerCapture(event.pointerId); until(event.timeStamp); tapped |= Number(key); held.add(key); hold() }

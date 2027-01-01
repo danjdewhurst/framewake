@@ -29,12 +29,18 @@ CLOCK = """(() => {
     performance.now = () => time
     window.requestAnimationFrame = call => calls.push(call)
     window.frameAt = at => { time = at; const due = calls; calls = []; for (const call of due) call(at) }
-    window.keyAt = (at, kind, code) => {
+    const send = (at, target, event) => {
         time = at
-        const event = new KeyboardEvent(kind, {code, bubbles: true})
         Object.defineProperty(event, "timeStamp", {value: at})
-        document.body.dispatchEvent(event)
+        target.dispatchEvent(event)
     }
+    window.keyAt = (at, kind, code) => send(at, document.body, new KeyboardEvent(kind, {code, bubbles: true}))
+    window.blurAt = at => send(at, window, new Event("blur"))
+    window.hideAt = (at, hidden) => {
+        Object.defineProperty(document, "hidden", {value: hidden, configurable: true})
+        send(at, document, new Event("visibilitychange"))
+    }
+    window.facts = () => [...document.querySelectorAll("#facts dd")].slice(0, 2).map(d => d.textContent)
 })()"""
 
 
@@ -205,17 +211,6 @@ def play(browser):
     for other, same in [(runs[1], True), (runs[2], False)]:
         late = [t for t in set(runs[0]) & set(other) if 20 <= int(t) <= 150]
         assert late and all((runs[0][t] == other[t]) == same for t in late), (same, late)
-    # A tap right before the window loses focus does nothing later.
-    night.button("Play").click()
-    page.wait_for_function("() => Number(document.querySelector('#facts dd').textContent) < 100")
-    page.evaluate(WATCH)
-    page.evaluate("""() => {
-        document.body.dispatchEvent(new KeyboardEvent("keydown", {code: "ArrowLeft", bubbles: true}))
-        dispatchEvent(new Event("blur"))
-    }""")
-    night.tick(150)
-    other = page.evaluate("seen")
-    assert set(runs[0]) & set(other) and all(runs[0][t] == other[t] for t in set(runs[0]) & set(other))
     night.close()
 
 
@@ -234,12 +229,36 @@ def frames(browser):
             for (const [when, kind, code] of keys) if (when > at && when <= next) keyAt(start + when, kind, code)
             frameAt(start + next)
             at = next
-            if (at % 300 === 0) seen.push([...document.querySelectorAll("#facts dd")].slice(0, 2).map(d => d.textContent))
+            if (at % 300 === 0) seen.push(facts())
         }
         return seen
     })""")
     assert [int(tick) for tick, _ in nights[0]] == [18, 36, 54, 72, 90], nights[0]
     assert nights[0] == nights[1] == nights[2] and len({state for _, state in nights[0]}) == 5, nights
+    # A night of 30 ticks with something in the middle, at 0.25 seconds.
+    lone, tap, press, away, stall = night.page.evaluate("""() => [
+        () => {},
+        // A tap and the blur come between two ticks, so no tick sees it.
+        at => { keyAt(at, "keydown", "ArrowLeft"); blurAt(at + 1) },
+        // Here ticks see the key before the blur.
+        at => { keyAt(at, "keydown", "ArrowLeft"); blurAt(at + 50) },
+        // Nobody sees the page for ten seconds. The key does not stay down.
+        at => { keyAt(at, "keydown", "ArrowLeft"); hideAt(at + 1, true); keyAt(at + 5000, "keydown", "KeyD"); hideAt(at + 10000, false) },
+        // The page hangs for longer than 32 bits of microseconds, then a key.
+        at => { keyAt(at + 4300000, "keydown", "ArrowLeft"); blurAt(at + 4300000) }
+    ].map((act, i) => {
+        const start = 100000 + 10000000 * i
+        frameAt(start)
+        document.querySelector("#play").click()
+        frameAt(start + 251)
+        act(start + 251)
+        const late = [0, 0, 0, 9999, 4300000][i]
+        frameAt(start + late + 501)
+        return facts()
+    })""")
+    assert lone[0] == "30" and tap == lone and away == lone, (lone, tap, away)
+    assert press[0] == "30" and press[1] != lone[1], press
+    assert int(stall[0]) == 4300501 * 60 // 1000, stall
     night.close()
 
 
