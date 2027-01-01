@@ -1,0 +1,121 @@
+namespace lamplighter
+
+// The rules of the street. They use whole numbers and know nothing of joints.
+// The character is where these rules put it. Its clips follow.
+
+pub const UNITS: i32 = 36_000
+pub const LEFT: u32 = 1
+pub const RIGHT: u32 = 2
+pub const RUN: u32 = 4
+/// Send these two for one tick. They start an action.
+pub const GREET: u32 = 8
+pub const HOP: u32 = 16
+
+const WALL: i32 = 342_000
+/// Water crosses the street here. Half a body is part of the distance.
+const NEAR: i32 = 162_000
+const FAR: i32 = 198_000
+const LAMPS: [i32; 4] = [-270_000, -90_000, 90_000, 270_000]
+/// How near a lamp must be when the hand is up.
+const REACH: i32 = 32_400
+const SIDE: i32 = 16
+
+/// The marks that the clips of this game use.
+const LEFT_FOOT: u32 = 1
+const RIGHT_FOOT: u32 = 2
+const HAND_UP: u32 = 3
+const TAKE_OFF: u32 = 4
+const LANDING: u32 = 5
+
+/// `face` goes from -16, left, to 16, right. `lit` has one bit for each lamp.
+@derive(Copy, Eq)
+pub struct Walker { pub x: i32, pub speed: i32 = 0, pub face: i32 = SIDE, pub lit: u32 = 0, pub motion: rig3d.Motion = rig3d.Motion {} }
+
+/// Left is -1 and right is 1.
+pub fn Walker.side(w: Walker) -> i32 { if w.face < 0 { -1 } else if w.face > 0 { 1 } else { 0 } }
+
+/// A character with the clips that this game needs.
+pub struct Kit {
+    character: rig3d.Character
+    moves: rig3d.Moves
+    greet: u32
+    hop: u32
+    leap: u64
+    walk: i32
+    run: i32
+    feet: [u32; 2]
+    hand: u32
+}
+
+priv fn refuse(reason: str) -> rig3d.Invalid { rig3d.Invalid { reason: reason.clone() } }
+priv fn joint(c: rig3d.Character, name: str) -> u32 fails { rig3d.Invalid } { c.joint(name) ?? fail refuse("This street needs a joint $name.") }
+
+priv fn speed(c: rig3d.Character, row: u32) -> i32 { let k = c.clips()[row.to_u64()]; k.stride()/k.timing.ticks.to_i32() }
+
+/// Everything that can be wrong is wrong here, before a game changes.
+pub fn kit(pack: [u8]) -> Kit fails { rig3d.Invalid } {
+    let c = rig3d.load(pack)?
+    if c.vertex_count() > 8_192 || c.indices().len() > FIGURE { fail refuse("This street shows at most ${FIGURE/3} triangles.") }
+    let moves = rig3d.Moves.new(c,"idle","walk","run")?
+    let greet = moves.action(c,"greet",.Some("chest"))?
+    let hop = moves.action(c,"hop",.None)?
+    let (walk, run, leap) = (c.clip("walk") ?? 0, c.clip("run") ?? 0, (c.clip("hop") ?? 0).to_u64())
+    let (slow, fast) = (speed(c,walk), speed(c,run))
+    if slow < 80 || fast > UNITS/8 { fail refuse("walk or run has a speed that this street cannot use.") }
+    if c.clips()[leap].stride() <= FAR-NEAR { fail refuse("hop is too short for the water.") }
+    for i in 1u32..c.clips()[leap].timing.ticks { if c.clips()[leap].travelled(i) < c.clips()[leap].travelled(i-1) { fail refuse("hop goes back.") } }
+    let feet = [joint(c,"foot.L")?, joint(c,"foot.R")?]
+    let hand = joint(c,"hand.R")?
+    Kit { character: move c, moves: move moves, greet, hop, leap, walk: slow, run: fast, feet, hand }
+}
+
+/// The action that came last.
+priv fn latest(m: rig3d.Motion) -> rig3d.Layer { if m.upper.action != 0 { m.upper } else { m.lower } }
+
+priv fn within(v: i32, low: i32, high: i32) -> i32 { std.num.max(low,std.num.min(v,high)) }
+
+/// The edge that stops a way over the street, or its end.
+priv fn stopped(from: i32, to: i32) -> i32 {
+    if from <= NEAR && to > NEAR { NEAR } else if from >= FAR && to < FAR { FAR } else { to }
+}
+
+/// One tick. The events are the marks that the clips reached in it.
+pub fn Kit.step(k: Kit, w: Walker, input: u32) -> Option<(Walker, rig3d.Step)> {
+    let next = w
+    let side = w.side()
+    let last = latest(w.motion)
+    let hopping = last.action == k.hop && last.left > rig3d.FADE
+    let way = ((input&RIGHT)/RIGHT).to_i32()-(input&LEFT).to_i32()
+    let ready = way != 0 && w.face == way*SIDE && !hopping
+    let goal = if !ready { 0 } else if input&RUN != 0 { way*k.run } else { way*k.walk }
+    let rate = if hopping { 160 } else if goal == 0 { 80 } else { 40 }
+    next.speed = w.speed+within(goal-w.speed,-rate,rate)
+    // Turn on the spot. A hop needs a direction.
+    if !ready && !hopping && way != 0 && next.speed == 0 { next.face = within(w.face+4*way,-SIDE,SIDE) }
+    let asked = k.moves.asks(w.motion)
+    if asked > 0 {
+        // The clip asks and the street answers. It allows a leap over the
+        // water only if this one ends on the other side.
+        let hop = k.character.clips()[k.leap]
+        let landing = w.x+side*(hop.stride()-hop.travelled(last.age))
+        let over = (w.x <= NEAR && landing >= FAR) || (w.x >= FAR && landing <= NEAR) || (w.x > NEAR && w.x < FAR)
+        next.speed = 0
+        next.x = w.x+side*asked
+        if !over { next.x = stopped(w.x,next.x) }
+    } else { next.x = stopped(w.x,w.x+next.speed) }
+    next.x = within(next.x,-WALL,WALL)
+    // Legs that cannot carry the body ahead stop too.
+    let walked = if asked > 0 { 0 } else { next.x-w.x }
+    if asked == 0 && walked != next.speed { next.speed = 0 }
+    let start = if hopping { 0u32 } else if input&HOP != 0 && w.face.abs() == SIDE { k.hop } else if input&GREET != 0 { k.greet } else { 0 }
+    let s = k.moves.step(w.motion,walked*side,start)?
+    next.motion = s.motion
+    for e in s.events[..s.count] { if e == HAND_UP { if lamp_at(next.x) is .Some(i) { next.lit |= 1u32 << i } } }
+    .Some((next, move s))
+}
+
+/// The lamp that a raised hand reaches.
+pub fn lamp_at(x: i32) -> Option<u32> {
+    for i in 0u64..4 { if (x-LAMPS[i]).abs() <= REACH { return .Some(i.to_u32()) } }
+    .None
+}

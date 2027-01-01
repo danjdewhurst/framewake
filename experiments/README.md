@@ -105,6 +105,8 @@ Keep the scene runnable without either host.
 - [Tideglass](tideglass/README.md) follows the Skyhook recording from
   a pier into an observatory. Compare the sky, fog and local reflections
   at the same tick on Linux and offline WebGL 2.
+- [Lamplighter](lamplighter/README.md) walks a Blender character along a
+  street, lights lamps from clip marks and retries a leap from any tick.
 - [Glasshouse](glasshouse/README.md), [Signal](signal/README.md),
   [shared meshes](mesh3d/README.md) and [materials](material3d/README.md)
   exercise the shared 3D packages in small scenes.
