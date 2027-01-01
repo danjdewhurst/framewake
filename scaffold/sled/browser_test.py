@@ -59,9 +59,36 @@ def studio(page, out, press, capture, small):
     refuse(out / "report/report.json", "Game 1000 is not open")
     refuse(data("cut.wasm", module[:5000]), "not a complete WebAssembly module")
     refuse(data("other.wasm", builtin), "This is not a Framewake game module")
-    refuse(data("empty.wasm", b""), "not a game module")
+    refuse(data("empty.wasm", b""), "up to 16 MiB")
     refuse(data("large.wasm", b"\0asm" + bytes(16 << 20)), "up to 16 MiB")
     capture("refused")
+
+    # Only a .wasm name can start a program. Other names are always data.
+    page.evaluate("""() => {
+        window.compiled = 0
+        for (const name of ["compile", "instantiate"]) {
+            const native = WebAssembly[name]
+            WebAssembly[name] = (...args) => { ++window.compiled; return native.apply(WebAssembly, args) }
+        }
+    }""")
+    for name, reason in [("sled.fwrn", "Incompatible or damaged project"), ("sled.fwcase", "Missing evidence"),
+                         ("sled.json", "suite report"), ("sled", "Incompatible or damaged project")]:
+        refuse(data(name, module), reason)
+    assert page.evaluate("window.compiled") == 0
+
+    # A game that passes every check can still fail to draw. Studio then
+    # removes it and returns to the open project.
+    title = page.title()
+    page.evaluate("""() => {
+        const draw = CanvasRenderingContext2D.prototype.putImageData
+        CanvasRenderingContext2D.prototype.putImageData = function () {
+            CanvasRenderingContext2D.prototype.putImageData = draw
+            throw new Error("No canvas")
+        }
+    }""")
+    refuse(out / "sled.wasm", "Studio cannot show Sled")
+    assert page.title() == title and "Mote" in title
+    expect(find("#deskName")).not_to_have_text("Night run")
 
     choose("#deskOpen", out / "sled.wasm")
     expect(notice).to_contain_text("Sled opened from your module")
@@ -134,6 +161,82 @@ def toolbar(page, out):
             expect(page.locator("#deskAt")).to_have_value("16")
 
 
+def delayed(page, out):
+    # A module check that ends after a take or a dialog starts changes nothing.
+    for begin in ("#take", "#help"):
+        page.goto((ROOT / "target/framewake.html").as_uri())
+        expect(page.locator("#tick")).to_have_value("38")
+        title = page.title()
+        page.evaluate("""() => {
+            const compile = WebAssembly.compile
+            WebAssembly.compile = async data => {
+                window.waiting = true
+                await new Promise(done => { window.release = done })
+                return compile.call(WebAssembly, data)
+            }
+        }""")
+        with page.expect_file_chooser() as chooser:
+            page.click("#open")
+        chooser.value.set_files(out / "sled.wasm")
+        page.wait_for_function("() => window.waiting")
+        page.click(begin)
+        page.evaluate("window.release()")
+        page.wait_for_timeout(1500)
+        expect(page.locator("#projectDesk")).to_be_hidden()
+        expect(page.locator("#deskGames option")).to_have_count(2)
+        assert page.title() == title
+
+
+def explanations(page):
+    # Names that the built-in games use have no special meaning in another game.
+    source = (ROOT / "studio/project_inspector.mjs").read_text()
+    page.goto("about:blank")
+    texts = page.evaluate("""source => {
+        const make = (tag, text) => Object.assign(document.createElement(tag), text === undefined ? {} : {textContent: text})
+        const explain = new Function("make", source + "; return projectExplanation")(make)
+        const scene = {version: {game: 1000}, buttons: ["Go"], events: []}
+        return [{lamps: 3, support: "ground"}, {support: null, "": {"": 1}}, {lamps: null}, {}, null, 7].map(decision => {
+            const state = {summary: null, rows: []}
+            const step = {boundary: 1, input: 0, events: [], status: "Ready", changes: [], decision}
+            const box = document.createElement("div")
+            box.append(explain({scene, boundary: 0, selection: {trial: false, pending: null},
+                original: {state, explanation: step}, trial: null, changed_pixels: null}, new Map()))
+            return [...box.querySelectorAll("tbody tr")].map(line => [...line.cells].map(c => c.textContent).join(": "))
+        })
+    }""", source)
+    shown = [[line for line in lines if not line.startswith(("Played input", "Events", "Result"))] for lines in texts]
+    assert shown == [["Lamps: 3", "Support: ground"], ["Support: None", "(no name) · (no name): 1"],
+                     ["Lamps: None"], [], [], []], shown
+
+
+def frames(browser, out):
+    # Drive the exported page with a fake display at several refresh rates.
+    counts = []
+    for rate in (60, 90, 144):
+        page = browser.new_page()
+        page.add_init_script("""
+            window.queue = new Map()
+            let next = 1
+            window.requestAnimationFrame = f => { queue.set(next, f); return next++ }
+            window.cancelAnimationFrame = id => queue.delete(id)
+            window.present = ms => { const due = [...queue.values()]; queue.clear(); for (const f of due) f(ms) }
+        """)
+        page.goto((out / "sled.html").as_uri())
+        expect(page.locator("#take")).to_be_enabled()
+        assert page.evaluate("""() => {
+            for (let i = 0; i < 5; ++i) document.getElementById("take").click()
+            document.getElementById("play").click()
+            document.getElementById("play").click()
+            return queue.size
+        }""") == 1
+        counts.append(page.evaluate("""rate => {
+            for (let i = 0; i <= rate/2; ++i) present(1000.1 + i*1000/rate)
+            return [queue.size, document.getElementById("at").textContent]
+        }""", rate))
+        page.close()
+    assert counts[0][0] == 1 and all(item == counts[0] for item in counts), counts
+
+
 def player(page, out, press, capture, small):
     find = page.locator
     page.goto((out / "sled.html").as_uri())
@@ -180,6 +283,31 @@ def player(page, out, press, capture, small):
         assert boundary() == held
         page.keyboard.up("ArrowRight")
         press("#play")
+        # Releasing a key counts even with a modifier down.
+        page.keyboard.down("ArrowRight")
+        page.keyboard.down("Control")
+        page.keyboard.up("ArrowRight")
+        expect(push).to_have_attribute("aria-pressed", "false")
+        page.keyboard.down("ArrowRight")
+        expect(push).to_have_attribute("aria-pressed", "false")
+        page.keyboard.up("ArrowRight")
+        page.keyboard.up("Control")
+        # A pointer and a key can hold one button. The last one releases it.
+        push.hover()
+        page.mouse.down()
+        page.keyboard.down("ArrowRight")
+        page.keyboard.up("ArrowRight")
+        expect(push).to_have_attribute("aria-pressed", "true")
+        page.mouse.up()
+        expect(push).to_have_attribute("aria-pressed", "false")
+        # Losing focus also clears a button that was held while paused.
+        press("#play")
+        page.keyboard.down("ArrowRight")
+        expect(push).to_have_attribute("aria-pressed", "true")
+        page.evaluate("window.dispatchEvent(new Event('blur'))")
+        expect(push).to_have_attribute("aria-pressed", "false")
+        page.keyboard.up("ArrowRight")
+        press("#play")
     expect(push).to_have_attribute("aria-pressed", "false")
     capture("player")
     assert not overflow(page, "body"), overflow(page, "body")
@@ -217,6 +345,9 @@ def main():
                     studio(page, out, press, capture, small)
                 if name == "desktop":
                     toolbar(page, out)
+                    delayed(page, out)
+                    explanations(page)
+                    frames(browser, out)
                 player(page, out, press, capture, small)
                 assert not errors, errors
                 print(f"{name}: passed")

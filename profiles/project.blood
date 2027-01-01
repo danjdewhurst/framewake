@@ -4,6 +4,8 @@ pub const MAX_PROJECT: u64 = 65536
 pub const MAX_KIT: u64 = 32*1024*1024
 pub const MAX_ARTIFACT: u64 = 24*1024*1024
 pub const MAX_ROUTE: u64 = 262144
+// A game without level files ships one recording of up to this size.
+pub const MAX_RUN: u64 = 4*1024*1024
 pub const MAX_MANIFEST: u64 = 8192
 // The editor can validate settings without bringing the games into its
 // packer. The player tests check this against the resource layout.

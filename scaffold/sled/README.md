@@ -54,7 +54,9 @@ blood build projects --target wasm32-unknown-unknown --emit cdylib --release -o 
 3. Choose **Open** again and select `target/slick.fwtrial` or
    `target/report/report.json`. A report pauses at its first failure.
 
-Studio checks a module before it changes the open project. It refuses a
+Keep the `.wasm` file extension. Studio runs only files with that name and
+reads every other file as data. It checks a module before it changes the
+open project. It refuses a
 damaged file, a module for another Studio version and a game whose number
 or name is already in the list. Reload the page to open a rebuilt module.
 Save your trial first. A module is a program. Open only modules you trust.
@@ -87,6 +89,9 @@ The player prints **Verified boundaries 0–65 of sled**. Open
 to push and the left arrow to brake, or hold the buttons on the page. In Studio, choose
 **Export → Export presets** and open `target/game.fwkit` to change a
 preset or export the page there.
+
+Each preset's `budget` limits the size of the packaged recording in bytes.
+A longer recording can need more. Raise it up to 4194304.
 
 Each build includes the licences of Framewake and Blood. Add your own
 credits to `presets.json`.

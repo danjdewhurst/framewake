@@ -300,8 +300,19 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
 
     function display(key) {
         pause()
-        const candidate = sessions.get(key) ?? engine.open(Number(key))
+        const previous = project, title = document.title, known = sessions.get(key)
+        const candidate = known ?? engine.open(Number(key))
+        try { present(candidate, key) }
+        catch (error) {
+            if (!known) candidate.close()
+            project = previous
+            if (previous) present(previous, [...sessions].find(([, item]) => item === previous)[0])
+            document.title = title
+            throw error
+        }
         sessions.set(key, candidate)
+    }
+    function present(candidate, key) {
         project = candidate
         explanation.hidden = true
         explanation.replaceChildren()
@@ -332,9 +343,17 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
             suite.opened.set(index, key)
             failures.set(candidate, {suite, index, entity: candidate.state.selection.entity})
         }
+        const choice = new Option(candidate.scene.game + " · File " + fileCount, key)
         sessions.set(key, candidate)
-        picker.append(new Option(candidate.scene.game + " · File " + fileCount, key))
-        display(key)
+        picker.append(choice)
+        try { display(key) }
+        catch (error) {
+            suite?.opened.delete(index)
+            sessions.delete(key)
+            choice.remove()
+            candidate.close()
+            throw error
+        }
         if (suite) el("deskScrub").focus({preventScroll: true})
     }
     let previousTitle
@@ -343,33 +362,42 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
         for (const item of instance.games) picker.append(new Option(item.game + " · " + item.name, item.id))
         engine = instance
     }
-    // Wasm starts with a zero byte and "asm". No Framewake file does.
-    const isModule = data => data.length > 3 && [0, 97, 115, 109].every((byte, i) => data[i] === byte)
-    async function importGame(data, current) {
+    // A module is a program. Run one only when the person chose a .wasm file.
+    // A recording or report is always read as data, whatever bytes it holds.
+    const isModule = name => /\.wasm$/i.test(name)
+    async function importGame(data, ready) {
         const install = await engine.install(data)
-        // A newer file, project or edit wins over this delayed check.
-        if (!current()) return false
-        const added = install()
-        for (const item of added) picker.append(new Option(item.game + " · " + item.name, item.id))
-        display(String(added[0].id))
-        tell(added.map(item => item.game).join(", ") + " opened from your module.")
+        // A newer file, a live take or another view wins over this check.
+        if (!ready()) return false
+        const {games, remove} = install()
+        const choices = games.map(item => new Option(item.game + " · " + item.name, item.id))
+        picker.append(...choices)
+        try { display(String(games[0].id)) }
+        catch {
+            remove()
+            for (const choice of choices) choice.remove()
+            throw new Error("Studio cannot show " + games[0].game + ". The open project is unchanged.")
+        }
+        tell(games.map(item => item.game).join(", ") + " opened from your module.")
         return true
     }
     async function show(data, name) {
         if (player.live) return
         const current = beginOpen()
+        const ready = () => current() && !player.live && !document.querySelector("dialog[open]")
         player.pause()
         try {
             if (!engine) await (opening ??= loadEngine().finally(() => { opening = null }))
-            if (!current() || player.live || document.querySelector("dialog[open]")) return
+            if (!ready()) return
             // Replay may have resumed while the lazy module was loading.
             player.pause()
-            previousTitle = document.title
-            if (data && isModule(data)) {
-                if (!await importGame(data, current) || player.live || document.querySelector("dialog[open]")) return
+            const title = document.title
+            if (data && isModule(name)) {
+                if (!await importGame(data, ready)) return
                 player.pause()
             } else if (data) importFile(data, name)
             else display(picker.value)
+            previousTitle = title
             desk.showModal()
             el("deskScrub").focus({preventScroll: true})
         } catch (error) { if (current()) failed(error) }
@@ -408,12 +436,11 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
         // this read. A stale result must not open a tab or raise an error.
         const current = beginOpen()
         try {
-            const limit = /\.wasm$/i.test(item.name) ? GAME_MODULE_LIMIT : PROJECT_FILE_LIMIT
+            const limit = isModule(item.name) ? GAME_MODULE_LIMIT : PROJECT_FILE_LIMIT
             if (item.size > limit) throw new Error("Choose a file up to " + limit / 1048576 + " MiB.")
             const data = new Uint8Array(await item.arrayBuffer())
             if (!desk.open || !current()) return
-            if (isModule(data)) await importGame(data, () => desk.open && current())
-            else if (limit === GAME_MODULE_LIMIT) throw new Error("This file is not a game module.")
+            if (isModule(item.name)) await importGame(data, () => desk.open && current())
             else importFile(data, item.name)
         } catch (error) {
             if (desk.open && current()) failed(error)

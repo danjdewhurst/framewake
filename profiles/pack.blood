@@ -60,6 +60,12 @@ priv fn assemble(k: Kit, p: Project, preset: Preset) -> Vec<u8> fails { Problem 
     for game_name in preset.assets {
         for name in levels(game_name) {
             let data = k.read(name)?
+            // The players refuse a larger recording. Say so before shipping it.
+            if game(game_name) == 0 && data.len() > std.num.min(preset.budget, MAX_RUN) {
+                fail Problem {
+                    message: "$name holds ${data.len()} bytes. Raise the level budget of ${preset.name}, up to $MAX_RUN."
+                }
+            }
             files.push(File { name: name.clone(), data: data.to_vec() })
         }
     }

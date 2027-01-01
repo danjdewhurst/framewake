@@ -257,8 +257,39 @@ export async function createProjects(wasm) {
 
 const clash = (a, b) => a.id === b.id || a.game.toLowerCase() === b.game.toLowerCase()
 
-// Validate everything about a chosen module before Studio lists it. Opening
-// and drawing its demo also proves that its scene and its rules agree.
+// Check the parts of a scene and its first state that Studio's panels read.
+// The module checks the same things in Blood. Do not rely on that here.
+function checkProject({scene, state}, item) {
+    const expect = ok => { if (!ok) throw new Error("Unexpected scene.") }
+    const text = value => typeof value === "string" && value.trim() !== ""
+    const list = value => { expect(Array.isArray(value)); return value }
+    const key = id => id.birth_run + "." + id.serial
+    expect(scene.version.game === item.id && scene.game === item.game && text(scene.name))
+    expect([scene.width, scene.height].every(n => Number.isInteger(n) && n > 0) && scene.width * scene.height <= 129600)
+    expect(list(scene.buttons).length > 0 && scene.buttons.length <= 8 && scene.buttons.every(text))
+    expect(list(scene.events).every(text))
+    const fields = new Map()
+    for (const group of list(scene.groups)) {
+        expect(text(group.name) && typeof group.hint === "string")
+        for (const subject of list(group.subjects)) {
+            expect(text(subject.name) && !fields.has(key(subject.id)))
+            fields.set(key(subject.id), list(subject.fields))
+            for (const field of subject.fields) {
+                expect([field.name, field.component].every(text) && typeof field.unit === "string")
+                expect(list(state.rows).some(row => key(row.entity) === key(subject.id) && row.field === field.id))
+            }
+        }
+    }
+    expect(fields.has(key(state.selection.entity)) && typeof state.status === "string")
+    expect([state.end, state.inputs, state.at.boundary].every(Number.isSafeInteger))
+    for (const {entity, rect} of list(state.bounds))
+        expect(fields.has(key(entity)) && [rect.x, rect.y, rect.width, rect.height].every(Number.isInteger))
+    for (const {Event: {kind, entity}} of list(state.events))
+        expect(scene.events[kind - 1] && (!entity || fields.has(key(entity))))
+}
+
+// Validate everything about a chosen module before Studio lists it. Record,
+// reopen and draw its demo to prove that its scene and its rules agree.
 async function readGameModule(data, known) {
     const refuse = reason => { throw new Error(reason + " The open project is unchanged.") }
     if (!data.length || data.length > GAME_MODULE_LIMIT) refuse("Choose a game module up to 16 MiB.")
@@ -279,17 +310,28 @@ async function readGameModule(data, known) {
     if (!Array.isArray(engine.games) || !engine.games.length) refuse("This module has no games.")
     const seen = [...known]
     for (const item of engine.games) {
+        if (typeof item?.game !== "string" || !item.game.trim() || typeof item.name !== "string" || !item.name.trim())
+            refuse("A game in this module has no name.")
         const same = seen.find(other => clash(item, other))
         if (same) refuse(same.id === item.id ? "Game " + item.id + " is already open as " + same.game + "." :
             "A game named " + same.game + " is already open.")
+        if (!Number.isInteger(item.id) || item.id < 1000 || item.id > 0xffffffff)
+            refuse("Use a game number from 1000 up. Smaller numbers belong to Framewake.")
         seen.push(item)
+        const opened = []
         try {
-            const demo = engine.open(item.id), {scene} = demo
-            demo.paint(new Uint8ClampedArray(scene.width * scene.height * 4))
-            const agrees = scene.version.game === item.id && scene.game === item.game
-            demo.close()
-            if (!agrees) throw new Error("Different scene.")
-        } catch { refuse("Cannot start " + item.game + " in this Studio.") }
+            const demo = engine.open(item.id)
+            opened.push(demo)
+            checkProject(demo, item)
+            demo.paint(new Uint8ClampedArray(demo.scene.width * demo.scene.height * 4))
+            const bytes = demo.recording(), copy = engine.open(bytes)
+            opened.push(copy)
+            checkProject(copy, item)
+            const again = copy.recording()
+            if (engine.fileGame(bytes) !== item.id || bytes.length !== again.length ||
+                bytes.some((byte, i) => byte !== again[i])) throw new Error("Different recording.")
+        } catch { refuse("Cannot record and reopen " + item.game + " in this Studio.") }
+        finally { for (const project of opened) project.close() }
     }
     return engine
 }
@@ -310,7 +352,8 @@ export async function createShelf(wasm) {
     }
     return {
         ...primary, games,
-        // Await the whole check, then add all of the games in one step.
+        // Await the whole check, then add all of the games in one step. The
+        // host can still remove them if it cannot show the first one.
         async install(data) {
             const engine = await readGameModule(data, games)
             return () => {
@@ -319,7 +362,13 @@ export async function createShelf(wasm) {
                     throw new Error("This game is already open. The open project is unchanged.")
                 modules.push(engine)
                 games.push(...engine.games)
-                return engine.games
+                return {
+                    games: engine.games,
+                    remove() {
+                        modules.splice(modules.indexOf(engine), 1)
+                        games.splice(0, games.length, ...games.filter(item => !engine.games.includes(item)))
+                    }
+                }
             }
         },
         open(source) {
@@ -328,10 +377,12 @@ export async function createShelf(wasm) {
             return (id ? locate(id) : primary).open(source)
         },
         failureList(data, name) {
-            // A case names one game. A report can only hold games from the
-            // wake tool that wrote it, so exactly one module accepts it.
+            // A case names one game. A report holds observations from the
+            // wake tool that wrote it. It can also list foreign cases that
+            // the tool refused. Those have a target but no observations.
             const content = decoded(data)
-            const ids = (content?.target ? [content] : content?.cases ?? []).map(item => item?.target?.game)
+            const cases = Array.isArray(content?.cases) ? content.cases.filter(item => item?.observe) : []
+            const ids = (content?.target ? [content] : cases).map(item => item.target?.game)
             const engines = new Set(ids.filter(Number.isInteger).map(locate))
             return (engines.size === 1 ? [...engines][0] : primary).failureList(data, name)
         },

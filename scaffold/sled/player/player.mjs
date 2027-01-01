@@ -23,7 +23,8 @@ async function start() {
     const recording = await verified(preset.assets[0] + ".fwrn")
     const {instance: {exports: api}} = await WebAssembly.instantiate(await verified("engine.wasm"))
     api.__wasm_call_ctors()
-    const size = 1048576, buffer = api.blood_alloc(size, 16) >>> 0
+    // Room for both inputs, a frame of 129,600 pixels or one line of text.
+    const size = Math.max(1048576, manifest.length + recording.length), buffer = api.blood_alloc(size, 16) >>> 0
     if (!buffer) throw new Error("Cannot reserve the frame.")
     // Blood can grow its memory. Make a new view for every call.
     const view = (n, at = 0) => new Uint8Array(api.memory.buffer, buffer + at, n)
@@ -42,24 +43,31 @@ async function start() {
     const command = kind => api.play_command(id, kind)
     const [REWIND, LIVE, RELEASE, TICK] = [0, 1, 2, 3]
     const status = () => JSON.parse(text(api.play_status(id, 0, buffer, size)))
-    let state = status(), playing = false, last = 0
+    let state = status(), active, request
     const pads = about.buttons.map((name, i) => {
         const button = document.createElement("button")
         button.textContent = name
-        const press = down => {
-            api.play_press(id, i, down)
-            button.setAttribute("aria-pressed", String(down))
+        // A key and a finger can hold one button. Release it with the last.
+        const holds = new Set()
+        function press(source, down) {
+            if (down) holds.add(source)
+            else if (!holds.delete(source)) return
+            api.play_press(id, i, holds.size > 0)
+            button.setAttribute("aria-pressed", String(holds.size > 0))
         }
-        button.onpointerdown = event => { button.setPointerCapture(event.pointerId); press(true) }
-        button.onpointerup = button.onpointercancel = button.onlostpointercapture = () => press(false)
+        button.onpointerdown = event => { button.setPointerCapture(event.pointerId); press(event.pointerId, true) }
+        button.onpointerup = button.onpointercancel = button.onlostpointercapture = event => press(event.pointerId, false)
         // Assistive software and the Enter key send a click without a pointer.
-        button.onclick = event => { if (event.detail === 0) { press(true); press(false) } }
+        button.onclick = event => { if (event.detail === 0) { press("click", true); press("click", false) } }
         el("pad").append(button)
-        return {button, press}
+        return {button, holds, press}
     })
     function release() {
         command(RELEASE)
-        for (const {button} of pads) button.setAttribute("aria-pressed", "false")
+        for (const {button, holds} of pads) {
+            holds.clear()
+            button.setAttribute("aria-pressed", "false")
+        }
     }
     function draw() {
         const pixels = about.width * about.height
@@ -67,35 +75,41 @@ async function start() {
         context.putImageData(new ImageData(new Uint8ClampedArray(view(pixels * 4)), about.width, about.height), 0, 0)
         state = status()
         el("at").textContent = (state.live ? "Live · " : "Recording · ") + state.boundary + " / " + state.end
-        el("play").textContent = playing ? "Pause" : "Play"
+        el("play").textContent = active ? "Pause" : "Play"
         el("play").disabled = el("step").disabled = state.finished
         el("pad").hidden = !state.live
         el("note").textContent = state.text
     }
-    function pause() {
-        playing = false
+    function stop() {
+        active = undefined
+        cancelAnimationFrame(request)
         release()
+    }
+    function pause() {
+        stop()
         draw()
     }
     function run() {
-        playing = true
-        last = performance.now()
-        requestAnimationFrame(frame)
+        let last
+        function frame(timestamp) {
+            // A cancelled callback can still arrive after another run starts.
+            if (active !== frame) return
+            // Round the time, not the steps, so no frame rate gains or loses time.
+            const now = Math.max(last ?? 0, Math.round(timestamp * 1e6))
+            const due = api.play_due(id, BigInt(now - (last ?? now)), 4)
+            last = now
+            for (let i = 0; i < due && command(TICK); ++i);
+            if (status().finished) return pause()
+            if (due) draw()
+            request = requestAnimationFrame(frame)
+        }
+        cancelAnimationFrame(request)
+        active = frame
+        request = requestAnimationFrame(frame)
         draw()
     }
-    function frame(now) {
-        if (!playing) return
-        const elapsed = Math.max(0, now - last)
-        last = now
-        const due = api.play_due(id, BigInt(Math.round(elapsed * 1e6)), 4)
-        for (let i = 0; i < due && command(TICK); ++i);
-        if (status().finished) return pause()
-        if (due) draw()
-        requestAnimationFrame(frame)
-    }
     function restart(kind) {
-        playing = false
-        release()
+        stop()
         if (!command(kind)) throw new Error("Cannot start.")
         draw()
     }
@@ -109,8 +123,8 @@ async function start() {
         }
         draw()
     }
-    el("play").onclick = () => playing ? pause() : run()
-    el("step").onclick = () => { if (playing) pause(); command(TICK); draw() }
+    el("play").onclick = () => active ? pause() : run()
+    el("step").onclick = () => { if (active) pause(); command(TICK); draw() }
     el("reset").onclick = () => restart(REWIND)
     el("take").onclick = () => { restart(LIVE); run(); canvas.scrollIntoView({block: "nearest"}) }
     el("check").onclick = () => {
@@ -128,14 +142,18 @@ async function start() {
     }
     function key(event, down) {
         const i = about.keys.indexOf(event.code)
-        if (i < 0 || !state.live || event.altKey || event.ctrlKey || event.metaKey) return
+        // A shortcut must not press a button. A release always counts, even
+        // if a modifier went down in the meantime.
+        if (i < 0 || !state.live || (down && (event.altKey || event.ctrlKey || event.metaKey))) return
         event.preventDefault()
-        if (!event.repeat) pads[i].press(down)
+        if (!event.repeat) pads[i].press(event.code, down)
     }
     window.addEventListener("keydown", event => key(event, true))
     window.addEventListener("keyup", event => key(event, false))
-    window.addEventListener("blur", () => { if (playing) pause() })
-    document.addEventListener("visibilitychange", () => { if (document.hidden && playing) pause() })
+    // The page cannot see a release that happens elsewhere.
+    const leave = () => active ? pause() : release()
+    window.addEventListener("blur", leave)
+    document.addEventListener("visibilitychange", () => { if (document.hidden) leave() })
     el("take").hidden = !preset.features.includes("controls")
     el("trace").hidden = !preset.features.includes("trace")
     for (const name of ["reset", "take", "check", "trace"]) el(name).disabled = false

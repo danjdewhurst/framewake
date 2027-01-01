@@ -2,7 +2,7 @@ namespace player
 
 /// Live play stops here. Recordings have the same limit.
 pub const LIVE_TICKS: u64 = workbench.MAX_TICKS
-pub const MAX_RECORDING: u64 = profiles.MAX_ROUTE
+pub const MAX_RECORDING: u64 = profiles.MAX_RUN
 
 priv struct Live { world: game.World, at: u64 = 0, over: bool = false }
 
@@ -32,7 +32,8 @@ pub fn asset() -> str {
 /// byte. A player never starts with a recording that it cannot reproduce.
 pub fn Player.new(manifest: [u8], target: str, recording: [u8]) -> Option<Player> {
     let m = profiles.Manifest.decode(manifest, target)?
-    if m.preset.assets != [asset()] || recording.len() > m.preset.budget { return .None }
+    if m.preset.assets != [asset()] || recording.len() > m.preset.budget ||
+        recording.len() > MAX_RECORDING { return .None }
     if !m.find("${asset()}.fwrn")?.matches(recording) { return .None }
     let replay = workbench.Session.open<game.World>(game.scene(), recording, 1)?
     .Some(Player { manifest: move m, replay: move replay })

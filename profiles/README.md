@@ -143,7 +143,9 @@ features, missing credits and invalid budgets fail validation.
 - `features` accepts `trace` and `controls`. Live controls need a desktop
   or browser player. An empty list leaves recorded playback available.
 - `budget` is the level payload reservation limit in bytes, from 22,432
-  to 67,108,864. The sample uses 24,576.
+  to 67,108,864. The sample uses 24,576. A game without level files uses it
+  as the limit for its `NAME.fwrn`, up to 4 MiB. An export fails with the
+  file size when the recording is larger.
 
 ## Try a replacement and a rollback
 

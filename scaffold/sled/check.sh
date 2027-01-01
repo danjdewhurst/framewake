@@ -57,6 +57,16 @@ refuse() {
 refuse "$work/my sled/target/wake" studio inspect "$work/mote.fwrn"
 refuse "$work/wake" studio inspect "$work/my sled/target/demo.fwrn"
 
+# One suite can hold cases for several games. This game's tool runs its own
+# case and lists the other one as missing.
+"$work/wake" suite save "$work/mote.fwrn" "$work/mote.fwcase"
+mkdir "$work/mixed"
+cp "$work/mote.fwcase" "$work/my sled/target/cases/slick.fwcase" "$work/mixed"
+status=0
+"$work/my sled/target/wake" suite run "$work/mixed" "$work/my sled/target/mixed" > /dev/null || status=$?
+test "$status" -eq 1
+cp "$work/mote.fwcase" "$work/my sled/target"
+
 export BLOOD_WASM_LD="${BLOOD_WASM_LD-$(command -v wasm-ld)}"
 mkdir -p target
 blood build studio --target wasm32-unknown-unknown --emit cdylib --release -o target/studio.wasm

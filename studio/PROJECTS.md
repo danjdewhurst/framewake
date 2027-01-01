@@ -279,7 +279,8 @@ observation the edit was based on.
 The [Wasm wrapper](project_engine.mjs) exposes the same operations in
 JavaScript. `createProjects(bytes)` returns `games` and `open(idOrBytes)`.
 `createShelf(bytes)` adds `install(module)`. It resolves to a function
-that publishes the checked games, so a host can drop a late result.
+that publishes the checked games, so a host can drop a late result. That
+call returns `games` and a `remove` function for a host that cannot show them.
 A handle provides `scene`, `state`, `query()`, `explain()`, `evidence()`,
 `send(action, at)`, `recording(trial)`, `save()`, `paint(rgba)` and `close()`.
 Use `query()` for a fresh report from Blood. `explain()` returns null at

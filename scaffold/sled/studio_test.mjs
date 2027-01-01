@@ -16,7 +16,8 @@ assert.deepEqual(names(), ["Mote", "Crossing"])
 // A missing game must say so. It must not look like a damaged file.
 assert.throws(() => shelf.open(saved("demo.fwrn")), /Game 1000 is not open/)
 assert.throws(() => shelf.failureList(saved("cases/slick.fwcase"), "slick.fwcase"), /Game 1000 is not open/)
-assert.throws(() => shelf.failureList(saved("report/report.json"), "report.json"), /Game 1000 is not open/)
+for (const name of ["report", "mixed"])
+    assert.throws(() => shelf.failureList(saved(name + "/report.json"), "report.json"), /Game 1000 is not open/)
 
 // Each refusal happens before the list of games changes.
 const broken = sled.slice()
@@ -33,16 +34,27 @@ for (const [data, reason] of [
     [sled.slice(0, 1000), /not a complete WebAssembly module/], [imports, /cannot import/],
     [new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]), /Missing memory/],
     [renamed("project_abi", "project_abx"), /Missing project_abi/],
+    // The game still starts, but Studio cannot draw this scene or its panels.
+    [renamed('"groups"', '"grouqs"'), /Cannot record and reopen Sled/],
     [new Uint8Array(studio), /Game 1 is already open as Mote/]
 ]) {
     await assert.rejects(shelf.install(data), error => reason.test(error.message) && /unchanged/.test(error.message))
     assert.deepEqual(names(), ["Mote", "Crossing"])
 }
 
+await assert.rejects((await createShelf(sled)).install(new Uint8Array(studio)), /game number from 1000 up/)
+
+// A host can take a game out again if it cannot show it.
+const undo = (await shelf.install(sled))()
+assert.deepEqual(names(), ["Mote", "Crossing", "Sled"])
+undo.remove()
+assert.deepEqual(names(), ["Mote", "Crossing"])
+assert.throws(() => shelf.open(1000), /Game 1000 is not open/)
+
 // Two checks can overlap. Only the first one to finish adds its game.
 const [first, second] = await Promise.all([shelf.install(sled), shelf.install(sled)])
 assert.deepEqual(names(), ["Mote", "Crossing"])
-assert.deepEqual(first().map(item => [item.id, item.game, item.name]), [[1000, "Sled", "Night run"]])
+assert.deepEqual(first().games.map(item => [item.id, item.game, item.name]), [[1000, "Sled", "Night run"]])
 assert.throws(second, /already open/)
 await assert.rejects(shelf.install(sled), /Game 1000 is already open as Sled/)
 assert.deepEqual(names(), ["Mote", "Crossing", "Sled"])
@@ -60,6 +72,15 @@ assert.deepEqual([suite.report.pass, suite.report.failure, suite.failed.length],
 const failure = shelf.openFailure(suite.failed[0])
 assert.equal(failure.state.at.boundary, suite.failed[0].first.tick)
 for (const project of [demo, trial, failure]) assert(project.close())
+
+// A foreign case in a report is missing evidence. It does not choose the game.
+const mixed = shelf.failureList(saved("mixed/report.json"), "report.json")
+assert.deepEqual([mixed.report.failure, mixed.report.missing], [1, 1])
+assert.deepEqual(mixed.report.cases.map(item => item.reason), ["incompatible_game", mixed.failed[0].reason])
+const own = shelf.openFailure(mixed.failed[0])
+assert.equal(own.scene.game, "Sled")
+assert(own.close())
+assert.throws(() => shelf.failureList(saved("mote.fwcase"), "mote.fwcase"), /All cases passed/)
 
 // The built-in games keep their bytes with another game open beside them.
 for (const id of [1, 2]) {
