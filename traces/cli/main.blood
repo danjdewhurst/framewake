@@ -82,8 +82,10 @@ priv fn report(t: traces.Trace) needs { std.sys.Stdio } fails { std.sys.IoError 
     say("")?
     let found = t.spikes(5)
     if found.is_empty() { say("No sample stands out.")? }
+    let ticks = t.ticks()
     for s in found {
         let k = t.at(s.index) ?? continue
+        k.tick = ticks[s.index]
         let name = "${t.lanes()[k.lane.to_u64()].name} / ${t.names()[k.name.to_u64()]}"
         let what = match s.cause {
             .Time => "took ${us(s.value)}, usually ${us(s.usual)}"
@@ -104,8 +106,10 @@ priv fn place(s: traces.Sample) -> str {
 priv fn around(t: traces.Trace, tick: u32, radius: u32) needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
     let found = t.around(tick, radius)
     if found.is_empty() { fail refuse("The trace has no sample near tick $tick.") }
+    let ticks = t.ticks()
     for i in found {
         let s = t.at(i) ?? continue
+        s.tick = ticks[i]
         let l = t.lanes()[s.lane.to_u64()].clone()
         let name = t.names()[s.name.to_u64()].clone()
         let time = if l.device == .Memory { "${s.bytes} bytes" } else if !l.cover.time { "not measured" } else if s.known { us(s.duration) } else { "unknown duration" }

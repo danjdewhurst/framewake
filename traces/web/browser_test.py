@@ -114,6 +114,18 @@ def crowded():
     return body + zlib.crc32(body).to_bytes(4, "little")
 
 
+def gaps(name, cover):
+    """Ticks 0 to 9 on a GPU lane. Every third time never came, or none did."""
+    text = lambda t: len(t).to_bytes(4, "little") + t.encode()
+    number = lambda n, size=4: n.to_bytes(size, "little")
+    body = b"FWTC" + number(1) + text(name) + text("") * 3 + number(0, 8)
+    body += number(1) + text("GPU") + text("") + bytes([1, cover]) + number(1) + text("draw") + number(10) + number(0, 8) + number(10)
+    for tick in range(10):
+        known = not cover or (name == "gaps" and tick % 3 != 1)
+        body += number(0) * 2 + number(tick) * 2 + number(tick, 8) + number(5000 if known and cover else 0, 8) + bytes([known]) + number(0) * 3 + number(0, 8)
+    return body + zlib.crc32(body).to_bytes(4, "little")
+
+
 def files(browser, tool, work, shots):
     for name, fault in {"plain": "none", "cpu": "cpu", "draw": "draw", "waste": "allocation"}.items():
         native(tool, "capture", work / f"{name}.fwtc", fault)
@@ -190,9 +202,35 @@ def files(browser, tool, work, shots):
     lens.run("Run B")
     lens.open(work / "other.fwtc")
     expect(page.locator("#caption")).to_contain_text("another program")
+    expect(page.locator("#flock")).to_be_hidden()
+    lens.run("Run A")
+    expect(page.locator("#flock")).to_be_visible()
     lens.run("Compare")
     expect(page.locator("#about")).to_contain_text("Their ticks do not match")
     expect(page.locator("#results")).to_be_hidden()
+    # A missing time is no number anywhere, and no line crosses it.
+    lens.run("Run A")
+    plot = page.locator("#plot")
+    for name, cover, label, here in [("gaps", 1, "The longest is 5.0 µs. 3 ticks", "unknown"), ("lost", 1, "No tick has a measured value. 10 ticks", "unknown"), ("none", 0, "No tick has a measured value. 10 ticks", "not measured")]:
+        (work / f"{name}.fwtc").write_bytes(gaps(name, cover))
+        lens.open(work / f"{name}.fwtc")
+        page.get_by_role("slider", name="Tick").fill("4")
+        expect(page.locator("#position")).to_have_text(f"Tick 4: {here}")
+        assert label in plot.get_attribute("aria-label"), plot.get_attribute("aria-label")
+    lens.open(work / "gaps.fwtc")
+    page.get_by_role("slider", name="Tick").fill("9")
+    expect(page.locator("#position")).to_have_text("Tick 9: 5.0 µs")
+    blue = page.evaluate("""() => {
+        const node = document.querySelector("#plot"), width = node.width, ratio = width / node.clientWidth
+        const from = 76 * ratio, step = (node.clientWidth - 88) / 9 * ratio
+        const seen = at => {
+            const data = node.getContext("2d").getImageData(Math.round(from + at * step), 0, 1, node.height).data
+            for (let i = 0; i < data.length; i += 4) if (data[i] < 90 && data[i + 2] > 190 && i / 4 < node.height * .8) return true
+            return false
+        }
+        return [0, .5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5].map(seen)
+    }""")
+    assert blue == [True, False, False, False, True, True, True, False, False, True], blue
     # A valid file with a very dense tick stays readable.
     (work / "crowd.fwtc").write_bytes(crowded())
     lens.run("Run A")
@@ -255,7 +293,7 @@ def live(browser, tool, work, shots):
     lens.download("Save trace", work / "web.fwtc")
     # Memory is on the timeline too.
     lens.button("Page memory / in use").click()
-    expect(page.locator("#plot")).to_have_attribute("aria-label", re.compile("The longest is [0-9.]+ MiB"))
+    expect(page.locator("#plot")).to_have_attribute("aria-label", re.compile("The largest is [0-9.]+ MiB"))
     # Every tick and the last picture are those of the native run.
     lens.run("Run B")
     lens.open(work / "plain.fwtc")

@@ -140,6 +140,8 @@ pub fn Trace.add(mut t: Trace, s: Sample) -> Option<u64> {
 fn Trace.accepts(t: Trace, s: Sample) -> bool {
     if s.lane.to_u64() >= t.lanes.len() || s.name.to_u64() >= t.names.len() || s.start > LATEST || s.duration > LONGEST { return false }
     let c = t.lanes[s.lane.to_u64()].cover
+    // A size is all that a memory sample has.
+    if t.lanes[s.lane.to_u64()].device == .Memory && !c.bytes { return false }
     // A lane that cannot tell the time has no duration to wait for.
     (c.time || (s.duration == 0 && s.known)) && (s.known || s.duration == 0) &&
         (c.allocations || s.allocations == 0) && (c.copies || s.copies == 0) && (c.bytes || s.bytes == 0)

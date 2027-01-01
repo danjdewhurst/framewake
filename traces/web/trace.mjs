@@ -188,6 +188,7 @@ function start(api, build) {
         item("results").hidden = !!live || !run
         const about = item("about")
         about.replaceChildren()
+        canvas.classList.toggle("other", !live && !run)
         if (live) return
         if (!run) { update(item("caption"), "4,096 starlings wait for a capture."); return }
         item("near").hidden = item("spiked").hidden = item("covered").hidden = both
@@ -340,7 +341,9 @@ function start(api, build) {
             else points.set(at, Math.max(points.get(at) ?? 0, value))
         }
         for (const at of unknown) points.delete(at)
-        return {points, unknown, bytes: !!s && runs[slot].lanes[s.lane].device === "Memory"}
+        // What a tick says when it has a sample and no value.
+        const missing = s && !runs[slot].lanes[s.lane].cover.time ? "not measured" : "unknown"
+        return {points, unknown, missing, bytes: !!s && runs[slot].lanes[s.lane].device === "Memory"}
     }
 
     function legend(node, entries) {
@@ -360,8 +363,10 @@ function start(api, build) {
         const gone = slots.some(s => runs[s].dropped) ? 0 : first
         const left = 76, right = width - 12, top = 14, floor = height - 26
         const x = t => left + (t - gone) / Math.max(1, last - gone) * (right - left)
-        let most = 1
-        for (const s of all) for (const value of s.points.values()) most = Math.max(most, value)
+        // An axis needs a length even when nothing was measured.
+        let longest = -1
+        for (const s of all) for (const value of s.points.values()) longest = Math.max(longest, value)
+        const most = Math.max(longest, 1)
         const unit = 10 ** Math.floor(Math.log10(most))
         const top_value = [1, 2, 5, 10].map(k => k * unit).find(v => v >= most)
         const y = value => floor - value / top_value * (floor - top)
@@ -403,15 +408,19 @@ function start(api, build) {
             ctx.strokeStyle = ctx.fillStyle = hue
             ctx.lineWidth = 2
             ctx.lineJoin = "round"
+            // A line never bridges ticks without a sample, except for memory,
+            // which is read now and then. It never bridges one without a
+            // value. A point with no neighbour is a dot.
+            const ticks = [...s.points.keys(), ...s.unknown].sort((a, b) => a - b)
+            const joined = n => n > 0 && n < ticks.length && s.points.has(ticks[n - 1]) && s.points.has(ticks[n]) && (ticks[n] - ticks[n - 1] <= 8 || s.bytes)
             ctx.beginPath()
-            let before = null
-            for (const [at, value] of [...s.points].sort((a, b) => a[0] - b[0])) {
-                // A line never bridges ticks without a sample, except for
-                // memory, which is read now and then.
-                if (before !== null && (at - before <= 8 || s.bytes)) ctx.lineTo(x(at), y(value))
-                else ctx.moveTo(x(at), y(value))
-                before = at
-            }
+            ticks.forEach((at, n) => {
+                if (!s.points.has(at)) return
+                if (joined(n)) ctx.lineTo(x(at), y(s.points.get(at)))
+                else ctx.moveTo(x(at), y(s.points.get(at)))
+                if (!joined(n) && !joined(n + 1)) ctx.lineTo(x(at) + .01, y(s.points.get(at)))
+            })
+            ctx.lineCap = "round"
             ctx.stroke()
             for (const at of s.unknown) ctx.strokeRect(x(at) - 2, floor - 5, 4, 4)
             const here = s.points.get(tick)
@@ -420,11 +429,11 @@ function start(api, build) {
                 ctx.strokeStyle = "#161a33"; ctx.stroke()
             }
         })
-        const values = all.map((s, n) => (view === 2 ? ["A ", "B "][n] : "") + (s.points.has(tick) ? format(s.points.get(tick)) : s.unknown.has(tick) ? "unknown" : "no sample"))
+        const values = all.map((s, n) => (view === 2 ? ["A ", "B "][n] : "") + (s.points.has(tick) ? format(s.points.get(tick)) : s.unknown.has(tick) ? s.missing : "no sample"))
         update(item("position"), "Tick " + tick + ": " + values.join(", "))
         item("tick").setAttribute("aria-valuetext", "Tick " + tick + ", " + values.join(", "))
         const unknown = all.reduce((n, s) => n + s.unknown.size, 0)
-        item("plot").setAttribute("aria-label", kind + " from tick " + gone + " to " + last + ". The longest is " + format(most) + ". " +
+        item("plot").setAttribute("aria-label", kind + " from tick " + gone + " to " + last + ". " + (longest < 0 ? "No tick has a measured value. " : (format === size ? "The largest is " : "The longest is ") + format(longest) + ". ") +
             (unknown ? unknown + " ticks have a sample without a time. " : "") + "Use the slider to read each tick.")
         plotted = {x, gone, last, all, format, left, right}
     }
@@ -549,7 +558,7 @@ function start(api, build) {
         if (!plotted) return
         const at = pointed(event)
         tip(event, ["Tick " + at, ...plotted.all.map((s, n) => (view === 2 ? ["Run A: ", "Run B: "][n] : "") +
-            (s.points.has(at) ? plotted.format(s.points.get(at)) : s.unknown.has(at) ? "unknown" : "no sample"))])
+            (s.points.has(at) ? plotted.format(s.points.get(at)) : s.unknown.has(at) ? s.missing : "no sample"))])
         if (event.buttons & 1) select(at)
     })
     item("plot").addEventListener("pointerdown", event => { if (plotted && event.button === 0) select(pointed(event)) })

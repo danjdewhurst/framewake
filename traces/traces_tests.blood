@@ -63,6 +63,22 @@ test "a lane refuses a number that it does not measure" {
     assert Trace.new(move one, ["x"], 4) is .None && Trace.new([], ["x"], 4) is .None
     let timed: Vec<Lane> = [Lane { name: "A", device: .Memory, cover: ALL }]
     assert Trace.new(move timed, ["x"], 4) is .None
+    // A memory lane that measures nothing can say so, and holds no zero.
+    let blank: Vec<Lane> = [Lane { name: "Heap", device: .Memory, cover: Cover {} }]
+    let empty = Trace.new(move blank, ["in use"], 4) ?? fail std.Malformed { at: 0 }
+    assert empty.add(Sample { lane: 0, name: 0, start: 0 }) is .None && empty.len() == 0
+    let sized: Vec<Lane> = [Lane { name: "Heap", device: .Memory, cover: Cover { bytes: true } }]
+    let full = Trace.new(move sized, ["in use"], 4) ?? fail std.Malformed { at: 0 }
+    assert full.add(Sample { lane: 0, name: 0, start: 0 }) is .Some(_)
+    // The same through a file whose lane lost its coverage.
+    let file = full.encode()
+    let at = file.len()-4-53-4-8-4-4-6-4-1
+    assert file[at] == 8
+    file[at] = 0
+    let sum = std.hash.crc32(file[..file.len()-4])
+    let end = file.len()-4
+    for k in 0u64..4 { file[end+k] = ((sum >> (8*k.to_u32())) & 0xff).to_u8() }
+    assert Trace.decode(file) is .None
     let joined: Vec<Lane> = [Lane { name: "A / B", device: .Cpu, cover: ALL }]
     assert Trace.new(move joined, ["x"], 4) is .None
     let good: Vec<Lane> = [Lane { name: "A", device: .Cpu, cover: ALL }]
