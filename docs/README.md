@@ -18,6 +18,13 @@ Start with Sled, keep a failure as a test and export one offline page.
 
 [Save player progress](../saves/README.md) in named slots on desktop and offline web. Try a migration and recover a damaged slot.
 
+## Build menus and dialogue
+
+[Play the lamp pond](../menus/README.md) with a keyboard, finger or
+controller. Change its language and text size, then build a menu of your own.
+[Translate messages and draw them](../typeset/README.md) in Arabic, Hebrew,
+Japanese, Cyrillic and Latin scripts.
+
 ## Frame a 2D scene
 
 [Follow a walker through a forest](../view2d/README.md) with camera shots,
