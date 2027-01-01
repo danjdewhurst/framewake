@@ -188,6 +188,21 @@ def hands(page):
     assert [m.split() for m in marks(page)] == [["Takes", "off", "12"], ["Lands", "36"]]
     page.select_option("#clip", "-1")
     expect(page.locator("#title")).to_have_text("Your run")
+    # An action that had no tick yet is gone with the run that it was for.
+    for leave in ("#time", "#take1"):
+        page.click("#take1")
+        seek(page, 20)
+        page.evaluate("""where => {
+            dispatchEvent(new KeyboardEvent("keydown",{code:"KeyE"}))
+            const to = document.querySelector(where)
+            if (where === "#time") { to.value = 20; to.dispatchEvent(new Event("input")) } else to.click()
+        }""", leave)
+        at = number(page, "#tick")
+        page.keyboard.down("d")
+        later(page, at + 12)
+        page.keyboard.up("d")
+        page.keyboard.press("p")
+        expect(page.locator("#weights")).not_to_contain_text("greet")
     # The page turns all clocks into ticks, so a slow frame loses none.
     page.click("#take0")
     seek(page, 0)

@@ -7,7 +7,7 @@
 
 void SDL_SetWindowTitle(void *,const char *);
 const uint8_t *SDL_GetKeyboardState(int *);
-enum { WORDS = 32+10*18432, CATCH_UP = 12 };
+enum { WORDS = 32+10*23040, CATCH_UP = 12 };
 static float frame[WORDS];
 static void *window, *context;
 static SceneGL view;
@@ -54,7 +54,7 @@ static int play(void) {
             if (e.type==QUIT) return 1;
             if (e.type==WINDOW) {
                 // A window that nobody looks at has no keys and no time.
-                if (e.window.event==FOCUS_LOST) mode=STILL;
+                if (e.window.event==FOCUS_LOST) { mode=STILL; once=0; }
                 redraw=1;
             }
             if (e.type==MOTION && e.motion.buttons&1) {
@@ -72,7 +72,7 @@ static int play(void) {
             if (e.type!=KEYDOWN) continue;
             int key=e.key.scan,was=mode;
             if (key==ESC) return 1;
-            if (key==RIGHT || key==LEFT) { mode=STILL; seek(tick+(key==RIGHT ? 1 : -1)); redraw=1; continue; }
+            if (key==RIGHT || key==LEFT) { mode=STILL; once=0; seek(tick+(key==RIGHT ? 1 : -1)); redraw=1; continue; }
             if (e.key.repeat) continue;
             if (key==A || key==D || key==KEY_E || key==SPACE) {
                 if (key==KEY_E) once|=8;
@@ -80,10 +80,12 @@ static int play(void) {
                 mode=LIVE;
             } else if (key==P) {
                 mode=mode==STILL ? ALONG : STILL;
+                once=0;
                 if (mode==ALONG && tick==lamp_end(run,take)) seek(0);
             } else if (key==J) joints=!joints;
             else if (key==TAB && (take || lamp_end(run,1))) {
                 mode=STILL;
+                once=0;
                 take=!take;
                 if (!seek(tick)) seek(lamp_end(run,take));
             }

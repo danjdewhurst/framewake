@@ -3,14 +3,15 @@
 import assert from "node:assert/strict"
 import {readFileSync, writeFileSync} from "node:fs"
 
-const [,,wasm,pack,target] = process.argv
+const [,,wasm,pack,target,report] = process.argv
 const {instance:{exports:a}} = await WebAssembly.instantiate(readFileSync(wasm))
 a.__wasm_call_ctors()
 const bytes = readFileSync(pack)
 const NUMBERS = 18*12+8
 const from = a.blood_alloc(bytes.length,16)>>>0
 const info = a.blood_alloc(256,16)>>>0, pose = a.blood_alloc(8*NUMBERS,16)>>>0
-const words = 32+10*18432, frame = a.blood_alloc(4*words,16)>>>0
+const words = 32+10*23040, frame = a.blood_alloc(4*words,16)>>>0
+const body = 3*JSON.parse(readFileSync(report)).character.triangles
 const put = data => new Uint8Array(a.memory.buffer,from,bytes.length).set(data)
 put(bytes)
 const id = a.lamp_open(from,bytes.length)
@@ -36,6 +37,8 @@ for (const input of inputs) assert(a.lamp_drive(id,input))
 assert(!a.lamp_drive(id,0))
 assert.equal(a.lamp_end(id,1),3600)
 const takes = []
+// The street and the joints each have a share of a frame.
+let street = 0, bones = 0
 let leaps = 0, lit = 0
 for (const take of [0,1]) {
     const end = a.lamp_end(id,take), rows = []
@@ -59,6 +62,12 @@ for (const take of [0,1]) {
         let weight = 0
         for (let i=0;i<3;i++) weight += word(row,14+4*i)
         assert.equal(weight,1000)
+        for (const yaw of [-1.1,0,1.1]) {
+            const bare = a.lamp_frame(id,16/9,yaw,.5,0,frame,words), all = a.lamp_frame(id,16/9,yaw,.5,1,frame,words)
+            assert(bare>body && all>bare)
+            street = Math.max(street,bare-body)
+            bones = Math.max(bones,all-bare)
+        }
     }
     // Back again, and then in leaps. The same tick is the same in every way.
     for (let t=end;t>=0;t--) { assert(a.lamp_seek(id,take,t)); assert(look().equals(rows[t]),"backwards at "+t) }
@@ -70,6 +79,7 @@ for (const take of [0,1]) {
     }
     takes.push(rows)
 }
+assert(street<=6144 && bones<=72*18, street+" and "+bones)
 assert(leaps>2 && lit === 15)
 for (let t=0;t<=300;t++) assert(takes[0][t].subarray(12,40).equals(takes[1][t].subarray(12,40)),"the runs part before tick 300")
 
@@ -104,4 +114,5 @@ const head = Buffer.alloc(8)
 head.writeInt32LE(300,0)
 head.writeInt32LE(inputs.length,4)
 writeFileSync(target,Buffer.concat([head,Buffer.from(inputs),...takes.flat()]))
+console.log(`The street takes at most ${street} corners of 6144, and 18 joints ${bones}.`)
 console.log(`Wasm: ${takes[0].length} and ${takes[1].length} ticks, forwards, backwards and in random order. ${leaps} leaps over the water.`)

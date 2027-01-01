@@ -16,7 +16,7 @@ const unpack = text => Uint8Array.from(atob(text), x => x.charCodeAt(0))
 async function startLamplighter({wasm,vert,frag,walker}) {
     const {instance:{exports:a}} = await WebAssembly.instantiate(unpack(wasm))
     a.__wasm_call_ctors()
-    const corners = 18432, words = 32+10*corners, limit = 3600
+    const corners = 23040, words = 32+10*corners, limit = 3600
     const ptr = a.blood_alloc(4*(words+64)+1024,16) >>> 0
     if (!ptr) throw Error("Cannot reserve the frame")
     const info = ptr+4*words, text = info+256
@@ -113,6 +113,8 @@ async function startLamplighter({wasm,vert,frag,walker}) {
         if (loop) cancelAnimationFrame(loop)
         loop = 0
         mode = ""
+        // An action that nobody played belongs to what was on the screen then.
+        once.length = 0
         el("play").setAttribute("aria-label","Play")
         el("symbol").setAttribute("d","M6 3l15 9-15 9z")
     }
@@ -194,7 +196,7 @@ async function startLamplighter({wasm,vert,frag,walker}) {
     }
     function hold(key,bits) { held.set(key,bits); if (bits&3) live(); show() }
     function free(key) { if (held.delete(key)) show() }
-    function press(bits) { if (lost) return; if (once.length<4) once.push(bits); live() }
+    function press(bits) { if (lost) return; live(); if (once.length<4) once.push(bits) }
     function show() {
         let bits = 0
         for (const v of held.values()) bits |= v
@@ -202,7 +204,7 @@ async function startLamplighter({wasm,vert,frag,walker}) {
         el("run").setAttribute("aria-pressed",String(runs !== Boolean(bits&RUN)))
     }
     // A hand that left the window holds nothing.
-    function leave() { held.clear(); once.length = 0; show(); halt() }
+    function leave() { held.clear(); show(); halt() }
 
     const keys = {ArrowLeft:LEFT,KeyA:LEFT,ArrowRight:RIGHT,KeyD:RIGHT,ShiftLeft:RUN,ShiftRight:RUN}
     const busy = target => target.closest?.("input,select,summary,details")

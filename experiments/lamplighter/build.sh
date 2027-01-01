@@ -3,6 +3,14 @@
 set -euo pipefail
 verify=false
 numbers=false
+# What this run made, and removes. Nothing of these comes from outside.
+parent=
+work=
+clean() {
+    [[ -z $work ]] || rm -rf -- "$work"
+    [[ -z $parent ]] || rm -rf -- "$parent"
+}
+trap clean EXIT
 if [[ ${1:-} == --check ]]; then verify=true; shift; fi
 # Everything that needs no screen: the importer, and both hosts tick by tick.
 if [[ ${1:-} == --regression && $# == 1 ]]; then
@@ -10,7 +18,6 @@ if [[ ${1:-} == --regression && $# == 1 ]]; then
     numbers=true
     mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}"
     parent=$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/lamplighter.XXXXXXXX")
-    trap 'rm -rf -- "$parent"' EXIT
     set -- "$parent/build"
 fi
 if [[ $# != 1 || -z $1 || $1 == -* || -e $1 || -L $1 ]]; then
@@ -28,7 +35,6 @@ if [[ -x "$HOME/.local/bin/aiq" ]]; then queue=("$HOME/.local/bin/aiq" run --); 
 run() { timeout 300 "${queue[@]}" "$@"; }
 src=experiments/lamplighter
 work=$(mktemp -d "$(dirname "$out")/.lamplighter.XXXXXXXX")
-trap 'rm -rf -- "$work" "${parent:-$work}"' EXIT
 mkdir "$work"/{bin,src}
 members=
 for p in inspection clips scene3d camera3d geometry3d gltf3d gltf3d/publish rig3d rig3d/tool rig3d/probe "$src"; do
@@ -53,7 +59,7 @@ echo "Workspace { toolchain: \"0.0.25\", members: [$members] }" > "$work/src/wor
 "$work/bin/rig" build rig3d/lamplighter.glb "$work/bin/lamplighter.fwc" > "$work/pack.json"
 if $verify; then
     run python3 -IB rig3d/verify.py "$work/bin/rig" "$work/probe"
-    run node "$src/trace.mjs" "$work/lamp.wasm" "$work/bin/lamplighter.fwc" "$work/wasm.trace"
+    run node "$src/trace.mjs" "$work/lamp.wasm" "$work/bin/lamplighter.fwc" "$work/wasm.trace" "$work/pack.json"
     run python3 -IB "$src/verify.py" "$work/bin" "$work/wasm.trace" --numbers
 fi
 if $numbers; then exit; fi

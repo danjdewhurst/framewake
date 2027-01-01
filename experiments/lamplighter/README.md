@@ -33,7 +33,8 @@ network. Or run `lamplighter`.
 | Joints | Joints | J |
 | Look around, come nearer | Drag, wheel | Drag, wheel |
 
-The page can also show one clip on its own and open another `.fwc` character.
+The page can also show one clip on its own and open another `.fwc` character. It
+lists the weights and the last marks. The window has none of these.
 
 ## Try the leap again
 
@@ -56,14 +57,14 @@ The first leap of the recording, at tick 540, starts too early. It asks for
   marks. Move the timeline back and they go. Move it ahead and the same ones
   are there again.
 - **Joints.** Turn them on to see where each one is in the pose.
-- **Clips blend.** The panel shows the weight of each clip at this tick. The hand
+- **Clips blend.** The panel of the page shows the weight of each clip at this tick. The hand
   goes up while the legs walk or run.
 
 ![After · A leap over the water from the side, with the joints drawn over the body](joints.png)
 
 A take has at most 3,600 ticks, one minute. A character for this street needs the
 clips `idle`, `walk`, `run`, `greet` and `hop`, the joints `chest`, `foot.L`,
-`foot.R` and `hand.R`, and at most 4,096 triangles. Another file is refused with a
+`foot.R` and `hand.R`, and at most 4,096 triangles and 64 joints. Another file is refused with a
 reason, and the run goes on with the old one.
 
 ## Check it

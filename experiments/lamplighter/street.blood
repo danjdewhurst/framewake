@@ -56,6 +56,7 @@ priv fn speed(c: rig3d.Character, row: u32) -> i32 { let k = c.clips()[row.to_u6
 pub fn kit(pack: [u8]) -> Kit fails { rig3d.Invalid } {
     let c = rig3d.load(pack)?
     if c.vertex_count() > 8_192 || c.indices().len() > FIGURE { fail refuse("This street shows at most ${FIGURE/3} triangles.") }
+    if c.joints().len() > JOINTS { fail refuse("This street shows at most $JOINTS joints.") }
     let moves = rig3d.Moves.new(c,"idle","walk","run")?
     let greet = moves.action(c,"greet",.Some("chest"))?
     let hop = moves.action(c,"hop",.None)?

@@ -2,9 +2,13 @@ namespace lamplighter
 
 // Draw a tick. Nothing here changes the session, apart from the pose.
 
-/// Corners of the figure and of a whole frame.
+/// Corners of the figure, of its joints and of the street. A frame has room
+/// for the most of each, so what fits at the start fits at every tick.
 const FIGURE: u64 = 12_288
-pub const CORNERS: u64 = 18_432
+/// Each joint is a block and a bar to its parent.
+const JOINTS: u64 = 64
+const STREET: u64 = 6_144
+pub const CORNERS: u64 = FIGURE+72*JOINTS+STREET
 // How the shader treats a surface.
 const PLAIN: i32 = 0
 const GLOWS: i32 = 1
