@@ -12,7 +12,7 @@ const fields = {
     jumped: "Jump state", grace: "Grace", pending: "Buffered press"
 }
 let runs = [], names = [], active = 0, n = 0, last = 0, changes = [], jumpChanges = []
-let timer = 0, revision = 0, worker, timeout
+let timer = 0, revision = 0, worker, timeout, focused
 
 function problem(message) {
     text("error", message)
@@ -34,9 +34,14 @@ function cancel() {
     worker?.terminate()
     worker = undefined
     clearTimeout(timeout)
+    // Inert and disabled controls lose focus. Give it back unless the user
+    // has moved on. Hiding a focused Cancel button would lose focus as well.
+    const lost = document.activeElement === document.body || document.activeElement === get("cancel")
     get("progress").hidden = true
     main.inert = false
     get("compare").disabled = !runs.length
+    if (lost) focused?.focus({preventScroll: true})
+    focused = null
 }
 
 // Keep the current run untouched while a file is being read or verified.
@@ -45,7 +50,7 @@ async function request(kind, file, edit) {
     stop()
     cancel()
     const id = revision
-    const focus = main.contains(document.activeElement) ? document.activeElement : null
+    focused = document.activeElement
     get("progress").hidden = false
     main.inert = true
     // Compare must bind to an installed A, even if the file picker stays open.
@@ -82,7 +87,6 @@ async function request(kind, file, edit) {
             if (!changed) return fail("The change index did not match the verified recordings.")
             cancel()
             install([a, b], [name, trial], data.comparison, changed, edit)
-            if (focus && document.activeElement === document.body) focus.focus({preventScroll: true})
         }
         timeout = setTimeout(() => fail("The recording took too long to verify."), 30000)
         worker.postMessage({

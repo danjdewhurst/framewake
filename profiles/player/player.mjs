@@ -331,7 +331,7 @@ async function start() {
         a.href = URL.createObjectURL(new Blob([trace.join("\n") + "\n"], {type: "application/x-ndjson"}))
         a.download = state.game + ".jsonl"
         a.click()
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+        setTimeout(() => URL.revokeObjectURL(a.href), 30000)
     }
     const bits = {ArrowLeft: 1, ArrowRight: 2, ArrowUp: 4, ArrowDown: 8}
     const press = (key, source) => {

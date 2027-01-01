@@ -39,15 +39,17 @@ does not isolate the dependency overhead or include the initial download.
 ## Reproduce
 
 Use Bash from this directory with Blood 0.0.25, Clang, wasm-ld and Node.
-Copy the package outside the workspace. Fetch once while online. An empty
+Copy the package outside the workspace. Keep both caches beside it, because
+Blood refuses a cache inside a package. Fetch once while online. An empty
 cache fails offline even with the lock and the installed package signature.
 Keep the scratch directory to rerun offline.
 
 ```bash
 set -eu
 scratch=$(mktemp -d "$HOME/.cache/math-probe.XXXXXXXX")
-cp camera.blood package.blood package.lock "$scratch/"
-cd "$scratch"
+mkdir "$scratch/probe"
+cp camera.blood package.blood package.lock "$scratch/probe/"
+cd "$scratch/probe"
 export BLOOD_THREADS=2 BLOOD_PKG_CACHE="$scratch/cache" XDG_CACHE_HOME="$scratch/xdg"
 cp package.lock expected.lock
 timeout 120 blood pkg fetch
@@ -69,7 +71,7 @@ done
 ```
 
 With Python Playwright and Chrome installed, run the same five calls in a
-fresh offline page from the scratch directory. No server is needed.
+fresh offline page from the same directory. No server is needed.
 
 ```sh
 python3 - <<'PY'

@@ -1,7 +1,7 @@
 Package {
     name: "jumpview"
     deps: [Dep { name: "deckjump" }, Dep { name: "gantry" }, Dep { name: "controller3d" },
-           Dep { name: "assets3d" }, Dep { name: "deckview" }, Dep { name: "gantryart" },
+           Dep { name: "deckview" }, Dep { name: "gantryart" },
            Dep { name: "camera3d" }, Dep { name: "geometry3d" }]
     caps: []
     ffi: Ffi { symbols: ["jump_*"] }

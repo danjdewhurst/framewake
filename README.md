@@ -106,7 +106,7 @@ Run `blood run patrol.main --release -- inspect 3` to [inspect two guards at a c
 
 [Take a player through a door and back](docs/scenes.md) in Mote and Crossing. Build the offline page from this checkout, try a different route and return to the original recording.
 
-See the [development roadmap](docs/README.md#roadmap) for the shared 3D renderer, editor plans and 2D release checks.
+See the [development roadmap](docs/README.md#roadmap) for 3D, editor and platform plans and the 2D release checks.
 
 [Example guides](docs/play.md) · [Record a run](docs/crossing-tour.md) · [Inspect a missed jump](docs/authoring.md) · [Engine guide](docs/engine-guide.md) · [2D release checklist](docs/stability.md) · [Offline downloads](https://framewake.ddewhurst.com/releases/)
 

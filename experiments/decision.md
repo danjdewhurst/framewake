@@ -1,5 +1,10 @@
 # Should Framewake ship a 3D engine?
 
+This review records why the first 3D packages took their current shape.
+Read [3D compatibility and release checks](qualification.md) for the
+current status. Later work includes the [shared renderer](../renderer3d/README.md),
+[lighting](../lighting3d/README.md) and [effects](../effects3d/README.md).
+
 **Revise before production.** [Gantry](gantry/README.md) shows that a developer
 can explain a missed jump, change a rule and test the same controls without
 losing the original. The remaining risks are a changing scene, replay across

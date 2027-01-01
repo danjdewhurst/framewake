@@ -111,7 +111,7 @@ connected pad takes over a button from another in the same poll, the
 action stays held. An observed press and release between simulation ticks
 survive together for one tick. Analogue axes use the most recent sample.
 
-The [action map](../docs/actions.md#named-buttons-and-analogue-axes)
+The [action map](../docs/input.md#named-buttons-and-analogue-axes)
 accepts eight active slots per device class. SDL uses one mouse slot.
 Disconnecting a pad or releasing a finger leaves other sources active.
 Losing focus pauses the game and clears held input, pending taps and clock

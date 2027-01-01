@@ -473,6 +473,47 @@ def move_press(page, files, early, late, touch):
         check_width(page)
 
 
+def keep_focus(page, fall, bad):
+    # Inert and disabled controls lose focus while a recording is checked.
+    # Cancellation and failure must return it, unless the user has moved on.
+    loc = page.locator
+    load(page, "open", fall, "focus.fwmr")
+    expect(loc("#filename")).to_have_text("focus.fwmr")
+    loc("#rule").select_option("grace")
+    ticks = loc("#ticks")
+
+    def start():
+        # Hold an unreadable copy of A until the test calls finish().
+        page.evaluate("""() => {
+            const send = Worker.prototype.postMessage
+            Worker.prototype.postMessage = function(request) {
+                Worker.prototype.postMessage = send
+                window.finish = () => send.call(this, {...request, original: request.original.slice(0, 4)})
+            }
+        }""")
+        ticks.fill("1")
+        ticks.press("Enter")
+        expect(loc("#progress")).to_be_visible()
+        expect(loc("body")).to_be_focused()
+
+    start()
+    loc("#cancel").press("Enter")
+    expect(loc("#progress")).to_be_hidden()
+    expect(ticks).to_be_focused()
+    start()
+    page.evaluate("finish()")
+    expect(loc("#error")).to_contain_text("Invalid movement recording.")
+    expect(ticks).to_be_focused()
+    start()
+    loc("#open").focus()
+    page.evaluate("finish()")
+    expect(loc("#error")).to_contain_text("Invalid movement recording.")
+    expect(loc("#open")).to_be_focused()
+    load(page, "compare", bad)
+    expect(loc("#error")).to_contain_text("boundary 12 in wall")
+    expect(loc("#compare")).to_be_focused()
+
+
 def change_input(page, files, waited, trimmed, extended, touch):
     loc = page.locator
 
@@ -675,6 +716,7 @@ def main():
             jump_changes(page, files[-1], mobile)
             move_press(page, files, early, late, mobile)
             choose_timing(page, drop, buffered, mobile)
+            keep_focus(page, files[0], files[-1])
             change_input(page, files, *edits, mobile)
             if not mobile:
                 collisions(page, files[0])

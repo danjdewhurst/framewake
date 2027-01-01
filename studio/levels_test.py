@@ -566,6 +566,49 @@ def saves(page, errors):
     second.close()
 
 
+def cleared_storage(page):
+    # Clearing site data force-closes the open database. The next save must
+    # reconnect, but it must not recreate a project that has disappeared.
+    enter(page)
+    loc = page.locator
+    page.click("#lvNew")
+    prompt(page, "Tidepool")
+    page.click("#lvSave")
+    expect(loc("#lvSaved")).to_have_text("Saved here")
+    place(page, "Player", 40, 96)
+    mine = download(page)
+    page.evaluate("""() => new Promise((resolve, reject) => {
+        const request = indexedDB.open("Framewake Studio")
+        request.onerror = () => reject(request.error)
+        request.onsuccess = () => {
+            request.result.onclose = () => { document.body.dataset.storage = "closed" }
+            resolve()
+        }
+    })""")
+    client = page.context.new_cdp_session(page)
+    client.send("Storage.clearDataForOrigin", {"origin": "file://", "storageTypes": "indexeddb"})
+    client.detach()
+    expect(page.locator("body")).to_have_attribute("data-storage", "closed")
+    page.click("#lvSave")
+    expect(loc("#lvNotice")).to_contain_text("The earlier save is gone")
+    expect(loc("#lvSaved")).to_have_text("Unsaved")
+    assert download(page) == mine
+    page.click("#lvOpen")
+    expect(loc("#lvLocal")).to_contain_text("No local projects yet")
+    page.click("#lvPickerClose")
+    page.click("#lvCopy")
+    prompt(page, "Recovered")
+    expect(loc("#lvSaved")).to_have_text("Saved here")
+    copy = download(page)
+    page.reload()
+    expect(loc("#tick")).to_have_value("38")
+    enter(page)
+    local(page, "Recovered")
+    assert download(page) == copy
+    page.reload()
+    expect(loc("#tick")).to_have_value("38")
+
+
 def files(page, original):
     loc = page.locator
     prior = download(page)
@@ -777,6 +820,7 @@ def main():
                     renamed_projects(page)
                     project_toolbar(page)
                     lazy_load(page)
+                    cleared_storage(page)
                     original = author(page)
                     saves(page,errors)
                     files(page,original)

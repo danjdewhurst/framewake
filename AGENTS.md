@@ -42,7 +42,7 @@ Use Blood 0.0.25. Check the pinned version before investigating a compiler issue
 
 Start at the smallest failing case. Run `blood check`, `blood lint` and native tests in the affected package. Repeat simulation tests with a release build. Run the headless example from the [README](README.md) when an engine change can affect it. Test stale handles, empty worlds and capacity limits when changing storage. For concurrency changes compare serial and parallel state after each tick. Use bounded runs and temporary directories.
 
-Keep tests that protect a contract or reproduce a surprising failure. Report the exact gaps when a platform or device was unavailable. For visible changes use synthetic data and inspect the actual result. Keep before and after captures for changed views and an after capture for new views.
+Keep tests that protect a contract or reproduce a surprising failure. Report the exact gaps when a platform or device was unavailable. For visible changes use synthetic data and inspect the actual result. Show before and after captures for changed views and an after capture for new views in the pull request. Link each one by its full commit SHA, so it survives branch deletion and later cleanup. Keep an image on `main` only while a guide, test or page uses it.
 
 ## Blood-first dependencies
 

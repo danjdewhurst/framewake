@@ -44,7 +44,7 @@ priv fn overview(text: str) -> str {
 
 fn guide_file(path: str) -> bool {
     path.ends_with(".md") && !path.ends_with("AGENTS.md") &&
-        !path.starts_with("site/") && !path.starts_with(".agents/")
+        !path.starts_with("site/") && !path.starts_with(".agents/") && !path.starts_with(".github/")
 }
 
 // A release supplies its own documentation layout. Older tags use

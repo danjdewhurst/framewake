@@ -22,7 +22,7 @@ Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The e
 
 ### Start your own game
 
-Download the [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.40.0/framewake-linux-x86_64.tar.gz), extract it and run `./framewake new ../my-game` from the extracted folder. Choose an unused name under an existing directory.
+Download the [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.42.0/framewake-linux-x86_64.tar.gz), extract it and run `./framewake new ../my-game` from the extracted folder. Choose an unused name under an existing directory.
 
 To build the [project generator](../scaffold/README.md) from source, install Blood 0.0.25 and Clang. Run these commands from the repository root.
 
@@ -55,7 +55,7 @@ Move a lift five centimetres. The rider leaves one tick later and docks with the
 
 Run `./framewake assets --help` from the extracted Linux package to [edit game assets offline](../scaffold/README.md#edit-game-assets-offline). The same tool can extract and replace Windpost and Tidewatch sprites and sounds, or convert a static GLB from the experimental Blender profile.
 
-[Download Mote](https://github.com/danjdewhurst/framewake/releases/download/v0.40.0/mote.html) and open it offline to try a small playable project. To make your own copy, run these commands from the extracted Linux package. From a source checkout use `target/framewake` in place of `./framewake`.
+[Download Mote](https://github.com/danjdewhurst/framewake/releases/download/v0.42.0/mote.html) and open it offline to try a small playable project. To make your own copy, run these commands from the extracted Linux package. From a source checkout use `target/framewake` in place of `./framewake`.
 
 ```sh
 ./framewake new ../my-pond --template minimal

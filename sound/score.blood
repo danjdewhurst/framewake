@@ -127,13 +127,13 @@ pub fn BusMix.branch(mut m: BusMix, future: [Start]) -> bool {
 }
 
 /// Rejoin the original at the current sample. Drop filter history from
-/// the discarded voices. Music read-ahead and volume ramps continue.
+/// the discarded voices. Music read-ahead, volume ramps and the ducking
+/// envelope continue, so the music level never jumps.
 pub fn BusMix.discard(mut m: BusMix) -> bool {
     if !m.trying() { return false }
     m.trial = .None
     m.buses.effects.filter = Stereo {}
     m.buses.voice.filter = Stereo {}
-    m.buses.reduction = 0
     true
 }
 

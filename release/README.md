@@ -180,7 +180,8 @@ standard engine job alone does not verify all six build paths.
 ## Run the standard CI checks
 
 [Blood / engine](../.github/workflows/test.yml) runs on pull requests
-and pushes to main. Its build and test commands run without Python.
+and pushes to main. Python runs only the live rebuild check and the
+[0.38.0 API comparison](#inspect-the-2d-public-api).
 Use a clean Linux x86-64 checkout with Blood 0.0.25, Git, Bash, Clang,
 the SDL2 runtime and `strace`. The GLB tests trace their own child
 process to force file creation and rename errors. Allow tracing for these
@@ -192,6 +193,24 @@ Run the test steps in workflow order, including both engine groups and
 the separate `release/checks` workspace. For an offline run, keep the
 package cache, set `BLOOD_OFFLINE=1` and omit the runner setup and cache
 actions. Set `BLOOD_NO_VERDICT_CACHE=1` to force every test to execute.
+
+Two more jobs run beside it. Reproduce them from the repository root.
+
+```sh
+python3 -IB release/test_experiments.py
+bash release/test_node.sh
+```
+
+The [experiments check](test_experiments.py) copies the packages under
+`experiments` into a temporary workspace with the current root packages.
+It checks, lints and tests them. It finds packages from Git and prints
+each exclusion with its reason. The [Node suites](test_node.sh) need
+Node.js 24 and `wasm-ld`. The script builds the browser modules and
+native tools in a temporary copy, then runs their suites without a
+browser. Suites that need an experiment's own Wasm stay in its build
+script. It lists every command that failed. Both scripts read tracked
+files, including uncommitted edits. Keep `TMPDIR` outside the checkout.
+When you add a Node suite, add it to the script.
 
 For a second implementation, run [Python reference checks](../.github/workflows/reference.yml)
 manually from the Actions tab. It checks the package inventory, USTAR

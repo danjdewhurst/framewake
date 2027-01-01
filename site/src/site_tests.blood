@@ -4,6 +4,7 @@ test "the public guide omits local agent instructions" {
     assert guide_file("README.md") && guide_file("docs/authoring.md")
     assert !guide_file(".agents/skills/framewake/SKILL.md")
     assert !guide_file("site/README.md") && !guide_file("AGENTS.md")
+    assert !guide_file(".github/pull_request_template.md")
 }
 
 test "each tag has one docs home and links to either README keep their fragment" {
@@ -48,6 +49,8 @@ test "tagged guides keep their anchors, source links and referenced captures" {
     assert resolve(mut links, file, "../other/")? == "$REPO/blob/v1.2.3/experiments/other/"
     assert resolve(mut links, file, "frame.png")? == "/experiments/test/frame.png"
     assert links.images.contains("experiments/test/frame.png")
+    assert resolve(mut links, "actions/README.md", "screens/swap.png")? == "/actions/screens/swap.png"
+    assert links.images.contains("actions/screens/swap.png")
     let old = "$REPO/releases/download/v1.0.0"
     assert resolve(mut links, file, "$old/new%20build.html?q=1#top")? ==
         "$REPO/releases/download/v1.2.3/new%20build.html?q=1#top"

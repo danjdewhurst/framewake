@@ -59,12 +59,12 @@ for (const [name, game, first, end] of [["mote", 1, 40, 137], ["crossing", 2, 56
         assert.equal(player.query().at.boundary, 60)
         assert(player.branch())
         assert.equal(player.clock(-1), 0)
-        let ticks = player.clock(1e9)
-        assert.equal(ticks, 8)
-        while (ticks < 60) {
-            const count = player.clock(0)
-            assert(count > 0 && count <= 8)
-            ticks += count
+        // The clock offers at most eight ticks. Each stays owed until played.
+        let ticks = 0
+        for (let due = player.clock(1e9); due; due = player.clock(0)) {
+            assert.equal(due, Math.min(8, 60 - ticks))
+            assert.equal(player.clock(0), due)
+            for (let i = 0; i < due; i++, ticks++) assert(player.move(0))
         }
         assert.equal(ticks, 60)
         assert.equal(player.clock(0), 0)

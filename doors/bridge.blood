@@ -51,19 +51,33 @@ pub fn frame(id: u64, mut pixels: [u32]) -> bool {
 pub fn seek(id: u64, boundary: u32) -> bool {
     let .Some(host) = std.hot.try_box_take<Host>(id) else { return false }
     defer std.hot.box_put(id, move host)
-    host.session.seek(boundary.to_u64())
+    let ok = host.session.seek(boundary.to_u64())
+    if ok { host.clock = framewake.Clock {} }
+    ok
+}
+
+// A door can stop play part way through a batch. Settle each tick as it
+// is played, so the rest of the batch stays owed. A level transition is
+// also one tick.
+priv fn spend(mut clock: framewake.Clock, played: bool) -> bool {
+    if played && clock.debt > 0 { clock.debt -= 1 }
+    played
 }
 
 @export("doors_action")
 pub fn action(id: u64, op: u32) -> bool {
     let .Some(host) = std.hot.try_box_take<Host>(id) else { return false }
     defer std.hot.box_put(id, move host)
-    if op < 16 { return host.session.move_player(op.to_u8()) }
+    if op < 16 { return spend(mut host.clock, host.session.move_player(op.to_u8())) }
     match op {
-        16 => host.session.enter(.Travel, true)
-        17 => host.session.enter(.Restart, true)
-        18 => host.session.step()
-        20 => host.session.discard()
+        16 => spend(mut host.clock, host.session.enter(.Travel, true))
+        17 => spend(mut host.clock, host.session.enter(.Restart, true))
+        18 => spend(mut host.clock, host.session.step())
+        20 => {
+            let ok = host.session.discard()
+            if ok { host.clock = framewake.Clock {} }
+            ok
+        }
         _ => false
     }
 }
@@ -75,7 +89,9 @@ pub fn branch(id: u64, fresh: u64) -> bool {
     if fresh > MAX_SAFE_RUN { return false }
     let .Some(host) = std.hot.try_box_take<Host>(id) else { return false }
     defer std.hot.box_put(id, move host)
-    host.session.branch_as(fresh)
+    let ok = host.session.branch_as(fresh)
+    if ok { host.clock = framewake.Clock {} }
+    ok
 }
 
 @export("doors_load")
@@ -112,16 +128,20 @@ pub fn finish(id: u64, ticket: u64, commit: bool) -> bool {
     defer std.hot.box_put(id, move host)
     let .Some(h) = host.session.pending() else { return false }
     if host.ticket != ticket { return false }
-    if commit { host.session.commit(h) } else { host.session.cancel(h) }
+    if commit { spend(mut host.clock, host.session.commit(h)) } else { host.session.cancel(h) }
 }
 
 // Review at a quarter of game speed. Keep catch-up debt across frames.
-// A pause, seek or focus change starts a new wall-clock interval.
+// Offer at most eight owed ticks. Only a played tick settles one.
+// A negative duration marks a pause. Time already earned on this timeline,
+// including fractions of a tick, still belongs to it. A successful seek,
+// branch or discard starts another timeline, which owes nothing.
 @export("doors_clock")
 pub fn clock(id: u64, elapsed_ns: i64) -> i32 {
     let .Some(host) = std.hot.try_box_take<Host>(id) else { return -1 }
     defer std.hot.box_put(id, move host)
-    if elapsed_ns < 0 { host.clock = framewake.Clock {}; return 0 }
+    if elapsed_ns < 0 { return 0 }
     let hz = if host.session.in_trial() { 60u16 } else { 15 }
-    host.clock.advance_hz(elapsed_ns.to_u64(), hz, 8).to_i32()
+    let _ = host.clock.advance_hz(elapsed_ns.to_u64(), hz, 0)
+    std.num.min(host.clock.debt, 8u64).to_i32()
 }

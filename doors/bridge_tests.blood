@@ -1,0 +1,56 @@
+namespace doors
+
+test "pause keeps earned ticks and a new timeline starts with an empty clock" {
+    let id = open_session(CROSSING, 1, [])
+    assert id != 0 && branch(id, 2)
+    // Part of a tick survives a pause. A played tick is no longer owed.
+    assert clock(id, 16_666_666) == 0 && clock(id, -1) == 0 && clock(id, 1) == 1
+    assert action(id, 0) && clock(id, 0) == 0
+
+    // A slow frame can earn more than the eight ticks it offers. The host
+    // can stop after any of them. Pause and a refused change keep the rest.
+    // A new timeline owes none. After a discard the original plays at 15 Hz.
+    for (change, owed) in [(0u64, 57u64), (1, 57), (2, 0), (3, 0), (4, 0)] {
+        assert clock(id, 1_000_000_000) == 8
+        for _ in 0u64..3 { assert action(id, if change < 3 { 0 } else { 18 }) }
+        match change {
+            0 => { assert clock(id, -1) == 0 }
+            1 => { assert !branch(id, 4) && !seek(id, 0) }
+            2 => { assert action(id, 20) }
+            3 => { assert seek(id, 0) }
+            _ => { assert branch(id, 3) }
+        }
+        let played = 0u64
+        loop {
+            let due = clock(id, 0)
+            if due == 0 { break }
+            for _ in 0i32..due { assert action(id, 0); played += 1 }
+        }
+        assert played == owed
+    }
+    assert close(id)
+}
+
+test "a level transition settles one owed tick and a cancelled one settles none" {
+    let id = open_session(CROSSING, 1, [])
+    assert id != 0
+    for (path, owed) in [(0u64, 5i32), (1, 5), (2, 6), (3, 5)] {
+        // Leave through the open door, or restart after falling in the gap.
+        assert seek(id, if path == 3 { 0 } else { departure(CROSSING).to_u32() }) && branch(id, path+2)
+        if path == 3 { for _ in 0u64..39 { assert action(id, 2) } }
+        assert clock(id, 100_000_001) == 6
+        match path {
+            0 => { assert action(id, 16) }
+            3 => { assert action(id, 17) }
+            _ => {
+                let art = [0u32; 5]
+                let ticket = load(id, departure(CROSSING).to_u32(), false, mut art)
+                assert ticket != 0 && complete(id, ticket, art[0], art[1], art[2])
+                assert complete(id, ticket, art[0], art[3], art[4])
+                assert clock(id, 0) == 6 && finish(id, ticket, path == 1)
+            }
+        }
+        assert clock(id, 0) == owed && action(id, 20)
+    }
+    assert close(id)
+}

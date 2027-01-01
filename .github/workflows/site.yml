@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['site/**', '.github/blood-rush.png', '.github/workflows/site.yml']
+    paths: ['site/**', '.github/blood-rush.png', '.github/install-blood.sh', '.github/workflows/site.yml']
   pull_request:
-    paths: ['site/**', '.github/blood-rush.png', '.github/workflows/site.yml']
+    paths: ['site/**', '**.md', '**.png', '.github/blood-rush.png', '.github/install-blood.sh', '.github/workflows/site.yml']
 
 permissions:
   contents: read
@@ -16,7 +16,12 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    concurrency: framewake-site-${{ github.event.pull_request.number || 'production' }}
+    # A new push replaces a pull request's older build. Production builds
+    # finish, so a later event cannot interrupt a deployment. A manual run
+    # on another branch publishes nothing, so it must not displace one.
+    concurrency:
+      group: framewake-site-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.run_id) || 'production' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     defaults:
       run:
         working-directory: site
@@ -27,14 +32,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Install Blood 0.0.25
-        run: |
-          mkdir "$RUNNER_TEMP/blood"
-          cd "$RUNNER_TEMP/blood"
-          curl --fail --location --silent --show-error --retry 3 \
-            https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz -o blood.tar.gz
-          echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tar.gz" | sha256sum -c -
-          tar -xzf blood.tar.gz
-          echo "$PWD" >> "$GITHUB_PATH"
+        run: bash "$GITHUB_WORKSPACE/.github/install-blood.sh"
       - name: Fetch locked dependencies
         run: |
           blood pkg fetch
@@ -56,10 +54,21 @@ jobs:
               ./build/sitegen && exit 0
               sleep "$delay"
             done
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # The next step reuses these inputs.
+            exec ./build/sitegen --cache "$RUNNER_TEMP/site-inputs"
           fi
           ./build/sitegen
         env:
           GH_TOKEN: ${{ github.token }}
+      # The build above reads the released tag. Move that tag in this
+      # checkout, so a guide that breaks the next release fails here.
+      - name: Build this pull request's guides as the next release
+        if: github.event_name == 'pull_request'
+        run: |
+          release="$RUNNER_TEMP/site-inputs/latest.json"
+          git tag -f "$(jq -er .tag_name "$release")" HEAD
+          ./build/sitegen "$release"
       - name: Publish to Cloudflare Pages
         if: github.event_name != 'pull_request' && (github.event_name == 'release' || github.ref == 'refs/heads/main') && vars.CLOUDFLARE_ACCOUNT_ID != ''
         env:
