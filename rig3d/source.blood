@@ -8,13 +8,17 @@ const MAX_JSON: u64 = 4_194_304
 const MAX_ACCESSORS: u64 = 16_384
 /// Units of a position in the simulation in one metre.
 pub const UNITS: f64 = 36_000.0
+// Clips that stand still take no room in a pack, but reading them takes time.
+const WORK: u64 = 4*MAX_SAMPLES
 const MOVES: str = "This is no bounded glTF 2.0 character. Export one armature with one mesh as GLB, without textures, sparse data or extensions."
 
 // One accessor for each buffer view, packed without gaps.
 @derive(Copy)
 priv struct List { at: u64, count: u64, kind: u32 }
 
-priv struct Source { lists: Vec<List>, widths: Vec<u32>, used: Vec<bool> }
+// `timed` are lists that are known to be times. Many channels can share one.
+// `work` counts the numbers that all clips were asked for.
+priv struct Source { lists: Vec<List>, widths: Vec<u32>, used: Vec<bool>, timed: Vec<bool>, work: u64 }
 
 priv fn wide(kind: str) -> Option<u32> {
     .Some(match kind { "SCALAR" => 1, "VEC3" => 3, "VEC4" => 4, "MAT4" => 16, _ => return .None })
@@ -54,8 +58,8 @@ priv fn open(d: [u8]) -> Option<(std.json.Value, Source)> {
         lists.push(List { at: c.data+offset, count, kind })
         widths.push(width)
     }
-    let used = Vec.filled(lists.len(),false)
-    .Some((move doc, Source { lists: move lists, widths: move widths, used: move used }))
+    let (used, timed) = (Vec.filled(lists.len(),false), Vec.filled(lists.len(),false))
+    .Some((move doc, Source { lists: move lists, widths: move widths, used: move used, timed: move timed, work: 0 }))
 }
 
 // The list that a field names, if it has this kind of number and width.
@@ -144,6 +148,11 @@ priv fn Source.skeleton(mut s: Source, json: std.json.Value, d: [u8], mut c: Cha
         if parent[i] == .Some(top) { if root != 0 { fail invalid("Joints ${label(nodes.at_view(root-1) ?? fail invalid(odd))} and ${label(node)} are both roots. A skeleton has one.") }; root = i+1 }
     }
     if found != 1 || root == 0 { fail invalid(odd) }
+    // The file may name the node that holds the joints. It can only be one.
+    if skin.get_view("skeleton") is .Some(v) {
+        let k = gltf3d.index(v,n) ?? fail invalid("The skin names a skeleton that is not there.")
+        if k != top && k != root-1 { fail invalid("The skin names ${label(nodes.at_view(k) ?? fail invalid(odd))} as its skeleton, and that is neither the armature nor the root joint.") }
+    }
     // Parents first. Each node has one parent at most, so a walk from the root
     // ends. A circle of joints is one that the walk does not reach.
     let open: Vec<u64> = [root-1]
@@ -204,6 +213,10 @@ priv fn Source.mesh(mut s: Source, json: std.json.Value, d: [u8], order: [u32], 
         let names = extras.get_view("targetNames") ?? fail invalid(odd)
         if !gltf3d.only(extras,["targetNames"]) || !gltf3d.array(names,MAX_SHAPES) { fail invalid("Expected up to $MAX_SHAPES named shapes.") }
         for i in 0u64..names.len() { c.shapes.push(Shape { name: text(names.at_view(i) ?? fail invalid(odd)), at: [], by: [] }) }
+    }
+    if mesh.get_view("weights") is .Some(w) {
+        if !gltf3d.array(w,MAX_SHAPES) || w.len() != c.shapes.len() { fail invalid("The mesh has ${c.shapes.len()} shapes and ${w.len()} weights for them.") }
+        for i in 0u64..w.len() { if (w.at_view(i) ?? fail invalid(odd)).as_f64() != .Some(0.0) { fail invalid("Shape ${c.shapes[i].name} is not at zero in the file. Put it there, or key it in the clips that need it.") } }
     }
     let parts = mesh.get_view("primitives") ?? fail invalid(odd)
     if !gltf3d.array(parts,MAX_MATERIALS) { fail invalid(odd) }
@@ -333,6 +346,8 @@ priv fn Source.clip(mut s: Source, a: std.json.Value, d: [u8], f: Frame, mut c: 
     let last = (end+0.5).floor()
     if (end-last).abs() > 0.01 { fail invalid("Clip $name ends between two ticks. Use 60 frames for each second.") }
     if last < 1.0 || last > (MAX_TICKS-1).to_f64() { fail invalid("Clip $name is not 2 to $MAX_TICKS ticks long.") }
+    for m in moved { if m is .Some(keys) { s.work += (last.to_u64()+1)*keys.width } }
+    if s.work > WORK { fail invalid("The clips are too long for $MAX_SAMPLES numbers.") }
     c.bake(d,name,a,last.to_u64(),moved)?
 }
 
@@ -343,15 +358,17 @@ priv fn Source.channel(mut s: Source, d: [u8], channels: std.json.Value, sampler
     if !gltf3d.only(m,["input","output","interpolation"]) { return .None }
     let way = if m.get_view("interpolation") is .Some(w) { text(w) } else { "LINEAR" }
     if way != "LINEAR" && way != "STEP" { return .None }
-    let time = s.list(link(m,"input"),FLOAT,1)?
+    let input = link(m,"input")?
+    let time = s.list(.Some(input),FLOAT,1)?
     let output = link(m,"output")?
     let width = if output < s.widths.len() { s.widths[output] } else { return .None }
     let value = s.list(.Some(output),FLOAT,width)?
     if value.count%time.count != 0 { return .None }
-    for k in 0u64..time.count {
+    if !s.timed[input] { for k in 0u64..time.count {
         let t = real(d,time,k)
         if !(t >= 0.0 && t <= 3600.0) || (k > 0 && t <= real(d,time,k-1)) { return .None }
-    }
+    } }
+    s.timed[input] = true
     .Some(Keys { time, value, width: width.to_u64(), step: way == "STEP" })
 }
 
@@ -385,7 +402,7 @@ priv fn Character.bake(mut c: Character, d: [u8], name: str, clip: std.json.Valu
         if at+(last+1)*width > MAX_SAMPLES+(MAX_TICKS*4) { fail invalid("The clips are too long for $MAX_SAMPLES numbers.") }
         let before = [0.0f64; 4]
         let start = [0.0f64; 4]
-        for tick in 0u64..last+1 {
+        for tick in 0u64..if moved[i] is .None { 1 } else { last+1 } {
             let v = [0.0f64; 4]
             if moved[i] is .Some(keys) { keys.at(d,tick,if bone { 0 } else { i-3*c.joints.len() },mut v) }
             else if bone { for n in 0u64..width { v[n] = c.joints[i/3].rest[FIRST[i%3]+n].to_f64() } }

@@ -17,6 +17,9 @@ pub const MAX_MATERIALS: u64 = 64
 /// Numbers of all clips together.
 pub const MAX_SAMPLES: u64 = 4_194_304
 const REACH: f64 = 1000.0
+// What a chain of joints may come to: its size, and how far it goes.
+const CHAIN: f64 = 1000.0
+const FAR: f64 = 10_000.0
 
 pub struct Invalid { pub reason: str }
 fn invalid(reason: str) -> Invalid { Invalid { reason: reason.clone() } }
@@ -204,12 +207,14 @@ fn Character.check(c: Character) fails { Invalid } {
         }
     }
     c.check_clips()?
+    c.check_chains()?
 }
 
 priv fn Character.check_clips(c: Character) fails { Invalid } {
     if c.clips.is_empty() || c.clips.len() > MAX_CLIPS { fail invalid("Expected 1 to $MAX_CLIPS clips.") }
     if c.samples.len() > MAX_SAMPLES { fail invalid("The clips are too long for $MAX_SAMPLES numbers.") }
     let names = Set.new<str>()
+    let next = 0u64
     for k in c.clips {
         if !named(k.name) || !names.insert(k.name.clone()) { fail invalid("A clip has no name or the name of another.") }
         let ticks = k.timing.ticks.to_u64()
@@ -222,13 +227,43 @@ priv fn Character.check_clips(c: Character) fails { Invalid } {
         for i in 0u64..k.tracks.len() {
             let (t, width) = (k.tracks[i], if i < 3*c.joints.len() { WIDTH[i%3] } else { 1 })
             let rows = if t.moves { ticks } else { 1 }
-            if t.at.to_u64() > c.samples.len() || rows*width > c.samples.len()-t.at.to_u64() { fail invalid("Clip ${k.name} has poses outside the file.") }
+            // One after the other, so that no number is read twice.
+            if t.at.to_u64() != next || rows*width > c.samples.len()-next { fail invalid("Clip ${k.name} has poses outside the file.") }
             for r in 0u64..rows {
                 let at = t.at.to_u64()+r*width
                 let row = c.samples[at..at+width]
                 let fine = if width == 1 { row[0] >= -1.0 && row[0] <= 2.0 } else if i%3 == 0 { inside(row,REACH) } else if i%3 == 1 { turned(row) } else { sized(row) }
                 if !fine { fail invalid("Clip ${k.name} has a place at tick $r that is not finite, is mirrored, or is too large or small.") }
             }
+            next += rows*width
         }
     }
+    if next != c.samples.len() { fail invalid("The file has poses of no clip.") }
 }
+
+// Each place may be fine and a long chain of them still run out of numbers.
+// A blend stays between its places, so the ends of each joint are enough.
+priv fn Character.check_chains(c: Character) fails { Invalid } {
+    let (low, high, away) = (Vec.filled(c.joints.len(),1.0f64), Vec.filled(c.joints.len(),1.0f64), Vec.filled(c.joints.len(),0.0f64))
+    for j in 0u64..c.joints.len() {
+        let size = ends(c.joints[j].rest[7..10])
+        let go = length(c.joints[j].rest[0..3])
+        for k in c.clips {
+            let (way, sizes) = (k.tracks[3*j], k.tracks[3*j+2])
+            for r in 0u64..if way.moves { k.timing.ticks.to_u64() } else { 1 } { let at = way.at.to_u64()+3*r; go = std.num.max(go,length(c.samples[at..at+3])) }
+            for r in 0u64..if sizes.moves { k.timing.ticks.to_u64() } else { 1 } {
+                let at = sizes.at.to_u64()+3*r
+                let (a, b) = ends(c.samples[at..at+3])
+                size = (std.num.min(size.0,a), std.num.max(size.1,b))
+            }
+        }
+        let up = c.joints[j].parent.to_u64()
+        if up != 0 { low[j] = low[up-1]; high[j] = high[up-1]; away[j] = away[up-1] }
+        away[j] += high[j]*go
+        low[j] *= size.0
+        high[j] *= size.1
+        if !(low[j] >= 1.0/CHAIN && high[j] <= CHAIN && away[j] <= FAR) { fail invalid("Joint ${c.joints[j].name} and those above it make it too small, too large or too far away.") }
+    }
+}
+priv fn ends(s: [f32]) -> (f64, f64) { let (x, y, z) = (s[0].to_f64(), s[1].to_f64(), s[2].to_f64()); (std.num.min(x,std.num.min(y,z)), std.num.max(x,std.num.max(y,z))) }
+priv fn length(p: [f32]) -> f64 { let (x, y, z) = (p[0].to_f64(), p[1].to_f64(), p[2].to_f64()); (x*x+y*y+z*z).sqrt() }

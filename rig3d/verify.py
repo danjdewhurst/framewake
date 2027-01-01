@@ -80,6 +80,15 @@ def feet(probe, pack, names):
         assert max(slips) < limit, (speed, max(slips))
 
 
+def longer(blob, old, new):
+    """The same GLB with another text in its JSON."""
+    size = int.from_bytes(blob[12:16], "little")
+    text = blob[20:20 + size].replace(old, new, 1)
+    text += b" " * (-len(text) % 4)
+    rest = blob[20 + size:]
+    return b"".join([blob[:8], (20 + len(text) + len(rest)).to_bytes(4, "little"), len(text).to_bytes(4, "little"), blob[16:20], text, rest])
+
+
 def publish(rig, where):
     """A file that is no good leaves the pack of the game as it is."""
     pack = where / "walker.fwc"
@@ -96,6 +105,14 @@ def publish(rig, where):
         bad.write_bytes(blob.replace(old, new, 1))
         assert why in run(rig, "build", bad, pack, code=1)
         assert pack.read_bytes() == first and not list(where.glob("*.previous.*"))
+    for name, old, new, why in [
+            ("skeleton", b'"skins":[{', b'"skins":[{"skeleton":999,', "a skeleton that is not there"),
+            ("shapes", b'"weights":[0,0]', b'"weights":[0,0.5]', "not at zero")]:
+        assert old in blob
+        bad = where / f"{name}.glb"
+        bad.write_bytes(longer(blob, old, new))
+        assert why in run(rig, "build", bad, pack, code=1)
+        assert pack.read_bytes() == first and not list(where.glob("*.previous.*"))
     assert json.loads(run(rig, "build", SOURCE, pack))["publication"]["state"] == "unchanged"
     other = where / "other.glb"
     other.write_bytes(blob.replace(b'"fw_id":9100', b'"fw_id":9101', 1))
@@ -106,7 +123,7 @@ def publish(rig, where):
     assert told["state"] == "updated" and Path(told["backup"]).read_bytes() == first and pack.read_bytes() != first
     run(rig, "restore", told["backup"], pack)
     assert pack.read_bytes() == first
-    print("Four broken files and another character left the pack as it was. An update kept a backup.")
+    print("Six broken files and another character left the pack as it was. An update kept a backup.")
 
 
 def main():

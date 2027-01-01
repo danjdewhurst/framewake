@@ -4,7 +4,8 @@ Import one rigged mesh with its clips. Stand, walk, run and act by whole
 ticks. The simulation decides where the character is. The clips follow it.
 
 Try the [Lamplighter street](../experiments/lamplighter/README.md) first. It
-shows each clip, the weights and the marks on Linux and in a browser.
+plays on Linux and in a browser. Its page also shows each clip on its own, the
+weights and the marks.
 This package is experimental. Retargeting, inverse kinematics and equipment
 are not part of it.
 
@@ -29,6 +30,7 @@ blood build rig.main --release --frozen -o "$out/rig"
   the old pack beside the new one and prints its path in `publication.backup`.
   A pack of another project or character is never replaced.
 - `restore BACKUP PACK` puts an old pack back.
+- Use a private directory with one publisher. Use separate regular files.
 
 ## Prepare your character in Blender
 
@@ -63,7 +65,9 @@ blender --background --factory-startup --python-exit-code 1 \
 The importer refuses a file with a reason that names the joint, clip or tick.
 For example it refuses two roots, joints in a circle, a joint that the skin
 names twice, weights that do not add up, a bind matrix that is not affine, a
-clip that ends between two ticks and a loop that does not close.
+shape that is not at zero in the file, a clip that ends between two ticks and a
+loop that does not close. A chain of joints may not grow or shrink more than a
+thousand times or reach further than 10 kilometres.
 
 ## Who owns the position
 
@@ -104,7 +108,8 @@ let hop = moves.action(character,"hop",.None)?
 
 - `Moves.new` picks three loops. Walking and running need a distance and the
   same marks at the same parts of their cycles. Both then share one phase, so a
-  blend never has two left feet.
+  blend never has two left feet. Running must be faster than walking. Its steps
+  may be longer or shorter.
 - `Moves.action` adds a clip that plays once. With a joint name it covers that
   joint by half and everything below it in full. Without one it covers the whole
   body. It comes and goes in 8 ticks. Two actions can overlap. A third one at the
@@ -112,8 +117,9 @@ let hop = moves.action(character,"hop",.None)?
 - `Motion` is the whole state: 36 bytes of whole numbers. Save it with the tick.
   `accepts` tells whether a motion from a save fits these moves.
 - `Moves.step` is the only function that gives events. Each mark comes once,
-  in the tick that reaches it. Steps of a faint walk, below half the walking
-  pace, give none. An action that another one pushed out gives no more marks.
+  in the tick that reaches it. Below half the walking pace the standing clip
+  gives its marks. From there on walking and running give theirs. An action that
+  another one pushed out gives no more marks.
   Keep the events with their tick in your recording.
 - `Figure.show` turns a motion into a pose. It changes no motion and gives no
   event. Show ticks forwards, backwards or in any order. The same motion always
@@ -155,9 +161,9 @@ python3 -IB rig3d/verify.py "$out/rig" "$out/probe"
 ```
 
 `verify.py` compares 26 poses with [blender.json](blender.json), which Blender
-wrote from its own evaluation of the same scene: each joint, a third of the
-points, and the bounds. The largest difference is below a hundredth of a
-millimetre. It measures how far a foot slides while it is on the ground: at most
-8 mm at the speeds of the clips, and 24 mm at half the walking speed, where
-standing and walking mix. It also checks that broken files leave the pack of a
-game as it is.
+wrote from its own evaluation of the same scene. All 26 compare each joint and
+the bounds. Six of them, the rest pose and one of each clip, also compare a third
+of the points. The largest difference is below a hundredth of a millimetre. It
+measures how far a foot slides while it is on the ground: at most 8 mm at the
+speeds of the clips, and 24 mm at half the walking speed, where standing and
+walking mix. It also checks that broken files leave the pack of a game as it is.

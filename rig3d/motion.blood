@@ -18,6 +18,9 @@ const EASE: u32 = 60
 const FULL: u32 = 1000
 // An eighth of a cycle. Faster legs would only flicker.
 const FASTEST: u64 = 536_870_912
+// A cycle is seldom a whole number of phases long. Legs that come this close
+// to a tick of their clip are at that tick, so a mark is never one tick late.
+const NEAR: u32 = 1024
 
 priv struct Gait { clip: u32, ticks: u32, stride: u64, marks: Vec<clips.Marker> }
 priv struct Action { clip: u32, timing: clips.Timing, marks: Vec<clips.Marker>, travel: Vec<i32>, mask: Vec<f64> }
@@ -94,7 +97,8 @@ pub fn Moves.accepts(s: Moves, m: Motion) -> bool {
         let ticks = s.actions[l.action.to_u64()-1].timing.ticks
         if l.age >= ticks || l.left == 0 || l.left > ticks-l.age { return false }
     }
-    true
+    // The upper one sent the lower away.
+    m.upper.action == 0 || m.lower.left != s.actions[m.lower.action.to_u64()-1].timing.ticks-m.lower.age
 }
 
 // The pace for a distance in one tick. Between two clips it is in proportion.
@@ -132,16 +136,35 @@ pub fn Moves.step(s: Moves, m: Motion, walked: i32, start: u32) -> Option<Step> 
     out.motion.pace = pace
     // Small steps are short ones at the same rhythm. Below a quarter of a
     // step the legs hardly move, and the rhythm must not run away.
-    let length = if pace <= FULL { s.walk.stride*std.num.max(pace,250).to_u64()/1000 } else { s.walk.stride+(s.run.stride-s.walk.stride)*(pace-FULL).to_u64()/1000 }
-    let turn = if distance == 0 { 0u64 } else { std.num.min((distance << 32)/std.num.max(length,1),FASTEST) }.to_u32()
-    out.motion.phase = if walked < 0 { m.phase.wrapping_sub(turn) } else { m.phase.wrapping_add(turn) }
-    // The steps of a faint walk are no steps.
-    if pace >= FULL/2 { s.steps(m.phase,turn,walked < 0,mut out) }
+    // A run may take shorter steps than a walk, if it takes more of them.
+    let length = std.num.max(if pace <= FULL { s.walk.stride*std.num.max(pace,250).to_u64()/1000 } else { (s.walk.stride*(2*FULL-pace).to_u64()+s.run.stride*(pace-FULL).to_u64())/1000 },1)
+    if distance != 0 {
+        let ticks = if pace <= FULL { s.walk.ticks } else { s.run.ticks }
+        let turn = settled(m.phase,std.num.min(((distance << 32)+length/2)/length,FASTEST).to_u32(),walked < 0,ticks)
+        out.motion.phase = if walked < 0 { m.phase.wrapping_sub(turn) } else { m.phase.wrapping_add(turn) }
+        // The steps of a faint walk are no steps.
+        if pace >= FULL/2 { s.steps(m.phase,turn,walked < 0,mut out) }
+    }
+    // The stronger of standing and walking has the say.
+    if pace < FULL/2 && (clips.Timing { ticks: s.idle.ticks, looping: true }).at(out.motion.idle.to_u64()) is .Some(now) { out.event(now.event(s.idle.marks)) }
     s.layers(start,mut out)
     .Some(move out)
 }
 
 priv fn Step.event(mut out: Step, event: u32) { if event != 0 && out.count < 8 { out.events[out.count] = event; out.count += 1 } }
+
+// Where a tick of a cycle begins: the first phase that shows it.
+priv fn begins(tick: u64, ticks: u32) -> u32 { let n = ticks.to_u64(); (((tick%n << 32)+n-1)/n).to_u32() }
+
+// The same turn, but to a tick of the clip if it ends near one. A tiny turn
+// can still go on to the next, and never stays where it began.
+priv fn settled(from: u32, turn: u32, back: bool, ticks: u32) -> u32 {
+    let to = if back { from.wrapping_sub(turn) } else { from.wrapping_add(turn) }
+    let tick = along(to,ticks) >> 32
+    let (since, left) = (to.wrapping_sub(begins(tick,ticks)), begins(tick+1,ticks).wrapping_sub(to))
+    let (short, over) = if back { (since, left) } else { (left, since) }
+    if short <= NEAR { turn+short } else if over <= NEAR && turn > NEAR { turn-over } else { turn }
+}
 
 // The marks that the phase reached on its way, the nearest first. One where it
 // began was reached in an earlier tick.
@@ -150,7 +173,7 @@ priv fn Moves.steps(s: Moves, from: u32, turn: u32, back: bool, mut out: Step) {
     for _ in 0u64..s.walk.marks.len() {
         let (next, event) = (std.u32.MAX, 0u32)
         for k in s.walk.marks {
-            let at = ((k.tick.to_u64() << 32)/s.walk.ticks.to_u64()).to_u32()
+            let at = begins(k.tick.to_u64(),s.walk.ticks)
             let way = if back { from.wrapping_sub(at) } else { at.wrapping_sub(from) }
             if way > done && way <= turn && way < next { next = way; event = k.event }
         }
@@ -171,7 +194,10 @@ priv fn Moves.layers(s: Moves, start: u32, mut out: Step) {
     if l[0].action == 0 { l[0] = l[1]; l[1] = Layer {} }
     if start != 0 && l[1].action == 0 {
         let fresh = Layer { action: start, age: 0, left: s.actions[start.to_u64()-1].timing.ticks }
-        if l[0].action == 0 { l[0] = fresh } else { l[0].left = std.num.min(l[0].left,FADE); l[1] = fresh }
+        // The one before goes at least a tick early. That is how one sees
+        // that it has lost its say, also in its last ticks.
+        l[0].left = std.num.min(std.num.max(l[0].left,1)-1,FADE)
+        if l[0].left == 0 { l[0] = fresh } else { l[1] = fresh }
         out.started = true
     }
     for i in 0u64..2 {
