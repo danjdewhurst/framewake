@@ -10,16 +10,21 @@ export function slots(api, session) {
         return hex.length / 2
     }
 
-    function access(name, write) {
+    function access(name, action) {
         if (typeof name !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/.test(name)) return false
         const prefix = 'framewake.progress.' + name + '.'
         try {
             // Finish both fallible reads before staging any bytes for Blood.
             const first = localStorage.getItem(prefix + 0)
             const second = localStorage.getItem(prefix + 1)
+            if (action === "create" && (first !== null || second !== null)) return false
             const a = stage(first, 0)
             const b = stage(second, 1)
-            if (!write) return api.slot_load(session, a, b) >= 0
+            if (action === "load") {
+                const result = api.slot_load(session, a, b)
+                if (result < 0) return false
+                return result === 1 ? "recovered" : "loaded"
+            }
             const bank = api.slot_save(session, a, b)
             if (bank !== 0 && bank !== 1) return false
             const size = api.slot_size(session)
@@ -36,5 +41,9 @@ export function slots(api, session) {
         }
     }
 
-    return {load: name => access(name, false), save: name => access(name, true)}
+    return {
+        load: name => access(name, "load"),
+        create: name => access(name, "create"),
+        save: name => access(name, "save"),
+    }
 }

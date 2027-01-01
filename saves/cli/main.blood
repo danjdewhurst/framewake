@@ -25,7 +25,10 @@ priv fn bank(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
     }
 }
 
-priv fn command(args: [str]) -> Option<i32> needs { std.sys.Fs } {
+@derive(Copy)
+priv struct ResultSlot { checkpoint: i32, recovered: bool = false }
+
+priv fn command(args: [str]) -> Option<ResultSlot> needs { std.sys.Fs } {
     if args.len() != 3 || args[1].is_empty() || !valid_slot(args[2]) { return .None }
     let base = "${args[1]}/${args[2]}"
     let a = bank("${base}.a")?
@@ -35,21 +38,36 @@ priv fn command(args: [str]) -> Option<i32> needs { std.sys.Fs } {
             if !a.is_empty() || !b.is_empty() { return .None }
             saves.start()
         }
-        "play" => saves.play(saves.load(a, b)?)
-        "load" => return .Some(saves.load(a, b)?.checkpoint)
+        "play" => {
+            let loaded = saves.open_slot(a, b)?
+            if loaded.recovered { return .None }
+            saves.play(loaded.world)
+        }
+        "recover" => {
+            let loaded = saves.open_slot(a, b)?
+            if !loaded.recovered { return .None }
+            loaded.world
+        }
+        "load" => {
+            let loaded = saves.open_slot(a, b)?
+            return .Some(ResultSlot { checkpoint: loaded.world.checkpoint, recovered: loaded.recovered })
+        }
         _ => return .None
     }
     let write = saves.save(a, b, world)?
     let path = if write.bank == 0 { "${base}.a" } else { "${base}.b" }
     std.sys.Fs.write(path, write.bytes) ?? return .None
-    .Some(world.checkpoint)
+    .Some(ResultSlot { checkpoint: world.checkpoint })
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
-    let .Some(checkpoint) = command(std.os.args()) else {
-        std.sys.Stdio.eprintln("Cannot open or save slot. Usage: savegame (new|play|load) DIR SLOT")
+    let .Some(result) = command(std.os.args()) else {
+        std.sys.Stdio.eprintln("Cannot open or save slot. Usage: savegame (new|play|load|recover) DIR SLOT")
         return 1
     }
-    std.sys.Stdio.write_out("checkpoint $checkpoint\n") ?? return 2
+    if result.recovered {
+        std.sys.Stdio.eprintln("One copy is unusable. Back up both files before trying recover.")
+    }
+    std.sys.Stdio.write_out("checkpoint ${result.checkpoint}\n") ?? return 2
     0
 }

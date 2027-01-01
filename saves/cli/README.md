@@ -25,7 +25,10 @@ plays one step and saves. `load` only reads. The example prints 0, 1, 2, 2.
 Blood's `Fs.write` flushes a temporary file, renames it over the selected
 bank and syncs the directory. After an interruption, run `load` again.
 If the newest bank was truncated or damaged, the previous checkpoint
-can still load. Copy both files (`trip.a` and `trip.b`) before another
-`play` replaces the damaged bank. A storage error, such as a directory
+can still load. If one file is unusable, `load` warns and `play` stops.
+Copy both files (`trip.a` and `trip.b`) before running `recover DIR trip`.
+This writes the usable checkpoint to the damaged bank without advancing.
+It refuses to overwrite a checksummed incompatible save. Try the game
+version that wrote that file. A storage error, such as a directory
 in place of a file, stops the command. Fix the storage error before
 retrying. If neither bank is usable, restore a backup or use a new slot.

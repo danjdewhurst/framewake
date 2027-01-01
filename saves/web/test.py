@@ -25,7 +25,7 @@ def verify(page, html):
         name => !progress.save(name) && !progress.load(name))""")
     assert check("localStorage.length") == 0
     check("localStorage.setItem('controls', 'left')")
-    assert check("progress.save('start')")
+    assert check("progress.create('start')")
     assert check("play(); progress.save('level_1-a')")
     assert check("statusOfGame()") == 1
     page.reload()
@@ -59,9 +59,12 @@ def verify(page, html):
     assert second
     page.reload()
     assert check("progress.load('level_1-a') && statusOfGame() === 2")
+    assert not check("progress.create('level_1-a')")
+    page.reload()
+    assert check("progress.load('level_1-a') === 'loaded' && statusOfGame() === 2")
     for bad in ["00", "", "1", "zz", "00" * 129]:
         check("([k,v]) => localStorage.setItem(k,v)", [second, bad])
-        assert check("progress.load('start') && progress.load('level_1-a') && statusOfGame() === 1")
+        assert check("progress.load('start') && progress.load('level_1-a') === 'recovered' && statusOfGame() === 1")
     check("k => localStorage.setItem(k, '00')", first)
     assert not check("play(); progress.load('level_1-a')")
     assert check("statusOfGame()") == 2

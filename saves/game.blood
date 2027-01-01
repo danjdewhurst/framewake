@@ -45,12 +45,13 @@ priv fn decode(data: [u8]) -> Option<World> {
 
 priv fn accepts(data: [u8]) -> bool { decode(data) is .Some }
 
-pub struct Loaded { pub bank: i32, pub world: World }
+@derive(Copy)
+pub struct Loaded { pub recovered: bool, pub world: World }
 
 pub fn open_slot(a: Vec<u8>, b: Vec<u8>) -> Option<Loaded> {
-    let bank = select(a, b, accepts)?.bank
-    let world = if bank == 0 { decode(a[12..a.len()-4])? } else { decode(b[12..b.len()-4])? }
-    .Some(Loaded { bank, world })
+    let choice = select(a, b, accepts)?
+    let world = if choice.bank == 0 { decode(a[12..a.len()-4])? } else { decode(b[12..b.len()-4])? }
+    .Some(Loaded { recovered: choice.recovered, world })
 }
 
 pub fn load(a: Vec<u8>, b: Vec<u8>) -> Option<World> {

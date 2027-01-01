@@ -14,6 +14,8 @@ Give the game its own save directory or browser key prefix. Use one
 writer per slot. Read both banks before changing either. Pass empty bytes
 for a missing bank and one invalid byte for a present but empty or oversized
 bank. Stop on an I/O error. Each bank holds at most 128 bytes.
+Keep that limit fixed for this format. Larger formats need a separate
+directory or key prefix so older builds cannot replace them as damaged.
 
 - On load, call `saves.select(a, b, accepts)`. Supply a pure validator that
   decodes the game payload and checks the resulting world. Decode the
@@ -46,7 +48,8 @@ the other bank.
 
 ## Recover a slot
 
-Load selects the highest usable generation. After an interrupted write,
+Load selects the highest usable generation. The `recovered` flag means
+the other bank exists but failed validation. It may have held newer progress. After an interrupted write,
 try loading again. Back up both banks before saving again. The next save
 can replace a damaged bank. If a bank has a valid checksum and generation
 but fails game validation, saving stops to preserve that version. Try

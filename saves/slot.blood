@@ -4,7 +4,7 @@ namespace saves
 pub struct Write { pub bank: i32, pub bytes: Vec<u8> }
 
 @derive(Copy)
-pub struct Selection { pub bank: i32, pub generation: u64 }
+pub struct Selection { pub bank: i32, pub generation: u64, pub recovered: bool }
 
 pub const LIMIT: u64 = 128
 priv const LAST: u64 = 18446744073709551615
@@ -24,8 +24,8 @@ pub fn select(a: [u8], b: [u8], accepts: ([u8]) -> bool) -> Option<Selection> {
     if x != 0 && !accepts(a[12..a.len-4]) { x = 0 }
     if y != 0 && !accepts(b[12..b.len-4]) { y = 0 }
     if x == y { return .None }
-    if x > y { return .Some(Selection { bank: 0, generation: x }) }
-    .Some(Selection { bank: 1, generation: y })
+    if x > y { return .Some(Selection { bank: 0, generation: x, recovered: y == 0 && b.len != 0 }) }
+    .Some(Selection { bank: 1, generation: y, recovered: x == 0 && a.len != 0 })
 }
 
 /// Refuse to overwrite a checksummed save from an unsupported game version.

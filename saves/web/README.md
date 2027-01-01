@@ -25,11 +25,23 @@ api.__wasm_call_ctors()
 const game = api.slot_reset()
 if (!game) throw Error("Cannot start game")
 const progress = slots(api, game)
-api.slot_play(game)
-if (!progress.save("harbour")) console.warn("Progress was not saved")
-if (!progress.load("harbour")) console.warn("Current game kept")
+const state = progress.load("harbour")
+if (state === "recovered") {
+    console.warn("One copy failed. Back up both copies before saving.")
+} else if (state === "loaded" || progress.create("harbour")) {
+    api.slot_play(game)
+    if (!progress.save("harbour")) console.warn("Progress was not saved")
+} else {
+    console.warn("Cannot open or create this slot. Current game kept.")
+}
 api.slot_drop_session(game) // when closing the game
 ```
+
+On a fresh session, load before playing. A failed load returns `false`
+and leaves the session unchanged. Only `create` requires both keys to
+be absent. Use `save` to update a slot deliberately. After recovery,
+try the original game version or use `create` with a fresh name to
+keep both copies intact.
 
 Use a lowercase ASCII letter followed by up to 31 lowercase letters,
 digits, underscores or hyphens. Only one tab should write a slot at a
