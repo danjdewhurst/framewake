@@ -8,7 +8,7 @@ pub const MAX_BYTES: u64 = 8388608
 priv fn version() -> inspection.Version { inspection.Version { game: 0x59415244, build: 1, schema: 1, content: 1 } }
 
 pub fn limits(ticks: u64) -> recording.Limits {
-    recording.Limits { ticks, data: 4*ticks+32768*(ticks/INTERVAL.to_u64()+1), facts: 64+8*ticks, fields: 10*(ticks+1) }
+    recording.Limits { ticks, data: 4*ticks+32768*(ticks/INTERVAL.to_u64()+1), facts: 64+8*ticks, fields: 12*(ticks+1) }
 }
 
 // One byte for each pressed control, in this order.
@@ -28,17 +28,17 @@ fn controls(batch: [u8]) -> Option<Input> {
     .Some(out)
 }
 
-priv fn hash(bytes: [u8]) -> u32 {
-    let n = 2166136261u64
-    for b in bytes { n = ((n^b.to_u64())*16777619) & 0xffffffff }
-    n.to_u32()
+priv fn hash(bytes: [u8]) -> u64 {
+    let n = 14695981039346656037u64
+    for b in bytes { n = (n^b.to_u64()).wrapping_mul(1099511628211) }
+    n
 }
 
 priv fn thousandths(x: i64) -> i32 { (x*1000/bodies.UNIT).to_i32() }
 
-// The checkpoint holds the whole game. The first row holds a hash of its
-// state at every tick, so a comparison sees any contact, joint or transform
-// that differs.
+// The checkpoint holds the whole game. The first two rows hold a 64-bit hash
+// of its state at every tick, so a comparison sees any contact, joint or
+// transform that differs.
 fn Yard.capture(mut y: Yard, save: bool) {
     y.saved.clear()
     y.saved.push_u64_le(y.origin)
@@ -61,7 +61,8 @@ fn Yard.capture(mut y: Yard, save: bool) {
     y.world.write(mut y.saved)
     y.rows.clear()
     let first = y.items[0].id
-    for (field, value) in [(1u32, hash(y.saved[state..])), (2, y.aim.to_u32()), (3, y.shots), (4, y.items.len().to_u32())] {
+    let sum = hash(y.saved[state..])
+    for (field, value) in [(1u32, (sum & 0xffffffff).to_u32()), (2, (sum >> 32).to_u32()), (3, y.aim.to_u32()), (4, y.shots), (5, y.items.len().to_u32())] {
         y.rows.push(inspection.Row { entity: first, field, value: .U32(value) })
     }
     for i in y.items {
@@ -146,25 +147,51 @@ pub fn begin(run: u64, ticks: u64) -> Option<(Yard, recording.Run)> {
     .Some((move y, move r))
 }
 
-/// Play one tick and record it.
+/// Play one tick and record it. On refusal, such as a full recording, both
+/// stay at the tick before.
 pub fn Yard.play(mut y: Yard, mut r: recording.Run, input: Input) -> bool {
     let batch: Vec<u8> = Vec.with_capacity(4)
     buttons(input, mut batch)
     let tick = y.tick()
-    if tick >= MAX_TICKS || tick != r.end() || !y.step(r.header().run, input) { return false }
-    y.capture((tick+1)%INTERVAL.to_u64() == 0)
-    r.record(tick, batch, y.observation())
+    if tick >= MAX_TICKS || tick != r.end() { return false }
+    let next = y.fork()
+    if !next.step(r.header().run, input) { return false }
+    next.capture((tick+1)%INTERVAL.to_u64() == 0)
+    if !r.record(tick, batch, next.observation()) { return false }
+    y = move next
+    true
 }
 
-/// Read a recording and replay all of it.
-pub fn verify(move r: recording.Run) -> Option<recording.Verified<Yard>> { r.verify<Yard>(version()) { _ => false } }
+/// Read a recording and replay all of it. Refuses one that leaves out the
+/// state of a tick or saves at other ticks than this game does, so two
+/// checked recordings always have the whole evidence for a comparison.
+pub fn verify(move r: recording.Run) -> Option<recording.Verified<Yard>> {
+    if r.header().interval != INTERVAL { return .None }
+    for i in 0u64..=r.end() { if !r.at(i)?.observed.coverage.fields { return .None } }
+    r.verify<Yard>(version()) { _ => false }
+}
 
 /// Keep the ticks up to a boundary and go on from there in a new run. The
-/// source does not change.
-pub fn branch(v: recording.Verified<Yard>, boundary: u64, ticks: u64) -> Option<(Yard, recording.Run)> {
+/// source does not change. `fresh` is larger than the number of any run that
+/// the caller keeps, so that no two bodies share an identity.
+pub fn branch(v: recording.Verified<Yard>, boundary: u64, ticks: u64, fresh: u64) -> Option<(Yard, recording.Run)> {
     let p = v.seek(boundary)?
-    let r = p.fork(v.run().header().run+1, limits(ticks))?
+    let r = p.fork(fresh, limits(ticks))?
     .Some((p.into_game(), move r))
+}
+
+/// The first boundary where two checked recordings have another world, over
+/// the ticks that both have. The world is the cannon and every body, joint and
+/// contact, and not the names that each run gives to its bodies.
+pub fn first_difference(a: recording.Run, b: recording.Run) -> Option<u64> {
+    for i in 0u64..=std.num.min(a.end(), b.end()) {
+        let .Some(x) = a.at(i) else { return .Some(i) }
+        let .Some(y) = b.at(i) else { return .Some(i) }
+        let (left, right) = (x.observed.fields, y.observed.fields)
+        if left.len() != right.len() { return .Some(i) }
+        for k in 0u64..left.len() { if left[k].value != right[k].value { return .Some(i) } }
+    }
+    .None
 }
 
 /// The input of the demo at one tick. It knocks the tower over, drops the

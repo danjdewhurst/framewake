@@ -34,17 +34,19 @@ priv fn frame(path: str, at: u64, out: str) needs { std.sys.Fs, std.sys.Stdio } 
 }
 
 priv fn compare(left: str, right: str) needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
-    let c = read(left)?.compare(read(right)?) ?? fail refuse("These recordings come from different versions of the game.")
+    let (a, b) = (checked(left)?, checked(right)?)
+    let c = a.run().compare(b.run()) ?? fail refuse("These recordings come from different versions of the game.")
+    say("Both recordings replay to the same result.")?
     say("Compared boundaries 0 to ${c.common_through}. ${c.unmatched_left} and ${c.unmatched_right} ticks have no partner.")?
     if c.inputs.first is .Some(t) { say("The inputs differ first at tick $t.")? } else { say("The inputs are the same.")? }
-    if c.fields.first is .Some(t) { say("The worlds differ first at boundary $t.")? } else { say("The worlds are the same.")? }
+    if scrapyard.first_difference(a.run(), b.run()) is .Some(t) { say("The worlds differ first at boundary $t.")? } else { say("The worlds are the same.")? }
 }
 
 priv fn split(path: str, at: u64, out: str) needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
     let film = checked(path)?
     let left = film.run().end()
     if at >= left { fail refuse("Choose a tick before $left.") }
-    let (yard, run) = scrapyard.branch(film, at, left) ?? fail refuse("Cannot branch here.")
+    let (yard, run) = scrapyard.branch(film, at, left, film.run().header().run.saturating_add(1)) ?? fail refuse("Cannot branch here.")
     while run.end() < left {
         if !yard.play(mut run, scrapyard.Input { fire: run.end() == at }) { fail refuse("The branch stopped.") }
     }

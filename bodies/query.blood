@@ -27,11 +27,12 @@ priv fn Slot.covers(s: Slot, p: Point) -> bool {
     true
 }
 
-/// The bodies whose outline meets a rectangle, in slot order.
+/// The bodies whose outline meets a rectangle, in slot order. The rectangle is
+/// 1 to 1,024 units wide and high.
 pub fn World.over(w: World, area: framewake.Solid, mask: u32 = 0xffffffff) -> Vec<Body> {
     let out: Vec<Body> = []
     let (width, height) = (area.size.x, area.size.y)
-    let .Some(o) = Shape.Box { width, height }.outline() else { return out }
+    let .Some(o) = rectangle(width, height) else { return out }
     let middle = Point { x: area.position.x.to_i64()*UNIT+width.to_i64()*UNIT/2, y: area.position.y.to_i64()*UNIT+height.to_i64()*UNIT/2 }
     if !inside(middle) { return out }
     let flat = Turned { corners: o.corners, normals: o.normals }
@@ -49,8 +50,9 @@ pub fn World.over(w: World, area: framewake.Solid, mask: u32 = 0xffffffff) -> Ve
 /// The first body on the way from one point to another. Equal distances go to
 /// the lower slot. Both points stay within 1,024 units of each other.
 pub fn World.ray(w: World, from: Point, to: Point, mask: u32 = 0xffffffff) -> Option<RayHit> {
+    if !inside(from) || !inside(to) { return .None }
     let way = to.minus(from)
-    if !inside(from) || !inside(to) || way.x.abs() > 1024*UNIT || way.y.abs() > 1024*UNIT { return .None }
+    if way.x.abs() > 1024*UNIT || way.y.abs() > 1024*UNIT { return .None }
     let best: Option<RayHit> = .None
     for i in 0u64..w.state.slots.len() {
         let s = w.state.slots[i]

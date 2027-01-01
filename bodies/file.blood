@@ -9,7 +9,6 @@ priv fn get(mut src: std.bytes.Reader) -> Option<i64> { .Some(src.u64_le()?.to_i
 priv fn get_i32(mut src: std.bytes.Reader) -> Option<i32> { .Some(src.u32_le()?.to_i32()) }
 priv fn get_point(mut src: std.bytes.Reader) -> Option<Point> { .Some(Point { x: get(mut src)?, y: get(mut src)? }) }
 priv fn flag(mut src: std.bytes.Reader) -> Option<bool> { match src.u8()? { 0 => .Some(false), 1 => .Some(true), _ => .None } }
-priv fn within(x: i64, most: i64) -> bool { x >= -most && x <= most }
 
 /// Every value that a later tick depends on. Equal worlds give equal bytes.
 pub fn World.encode(w: World) -> Vec<u8> {

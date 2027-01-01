@@ -16,10 +16,9 @@ pub struct Point { pub x: i64 = 0, pub y: i64 = 0 }
 
 pub fn point(x: i32, y: i32) -> Point { Point { x: x.to_i64()*UNIT, y: y.to_i64()*UNIT } }
 
-/// The nearest whole world position.
-pub fn Point.whole(p: Point) -> framewake.Vec2 {
-    framewake.Vec2 { x: ((p.x+UNIT/2) >> 20).to_i32(), y: ((p.y+UNIT/2) >> 20).to_i32() }
-}
+/// The nearest whole world position. Values past the 32-bit range stop there.
+pub fn Point.whole(p: Point) -> framewake.Vec2 { framewake.Vec2 { x: nearest(p.x), y: nearest(p.y) } }
+priv fn nearest(x: i64) -> i32 { std.num.clamp(x.saturating_add(UNIT/2) >> 20, std.i32.MIN.to_i64(), std.i32.MAX.to_i64()).to_i32() }
 
 @inline
 fn Point.plus(a: Point, b: Point) -> Point { Point { x: a.x+b.x, y: a.y+b.y } }
@@ -54,6 +53,9 @@ fn scale(a: i64, b: i64, s: i64) -> i64 {
 
 @inline
 fn limit(x: i64, most: i64) -> i64 { if x > most { most } else if x < -most { -most } else { x } }
+
+// Whether a caller's number is small enough, without the trap of `abs`.
+fn within(x: i64, most: i64) -> bool { x >= -most && x <= most }
 
 // The integer square root, rounded down.
 fn root(x: i64) -> i64 {

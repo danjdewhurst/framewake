@@ -60,8 +60,9 @@ pub fn Session.let_go(mut s: Session) {
 pub fn Session.advance(mut s: Session, ms: u32) -> bool {
     if if s.watching() { !s.rolling } else { s.full() } { return false }
     let due = s.clock.advance(ms.to_u64()*1000000, 8)
-    for _ in 0u64..due { if !s.tick() { break } }
-    due != 0
+    let moved = false
+    for _ in 0u64..due { if !s.tick() { break }; moved = true }
+    moved
 }
 
 /// One tick of live play, or of a rolling film.
@@ -136,7 +137,7 @@ pub fn Session.leave(mut s: Session) -> bool {
 pub fn Session.take_over(mut s: Session) -> bool {
     let .Some(f) = s.film else { return false }
     if s.yard.tick() >= s.most { return false }
-    let (yard, run) = branch(f, s.yard.tick(), MAX_TICKS) ?? return false
+    let (yard, run) = branch(f, s.yard.tick(), MAX_TICKS, s.fresh(0) ?? return false) ?? return false
     s.yard = move yard
     s.kept = .Some(std.mem.replace(mut s.run, move run))
     s.parked = .None
@@ -149,7 +150,7 @@ pub fn Session.take_over(mut s: Session) -> bool {
 pub fn Session.trade(mut s: Session) -> bool {
     let .Some(other) = s.kept else { return false }
     let copy = recording.Run.decode(other.encode(), limits(MAX_TICKS)) ?? return false
-    let (yard, run) = resume(move copy) ?? return false
+    let (yard, run) = resume(move copy, s.fresh(0) ?? return false) ?? return false
     s.kept = .Some(std.mem.replace(mut s.run, move run))
     s.yard = move yard
     s.parked = .None
@@ -158,26 +159,34 @@ pub fn Session.trade(mut s: Session) -> bool {
     true
 }
 
+// A run number that neither kept run has used, nor one from outside.
+priv fn Session.fresh(s: Session, other: u64) -> Option<u64> {
+    let last = std.num.max(s.run.header().run, other)
+    if s.kept is .Some(r) { last = std.num.max(last, r.header().run) }
+    if last == std.u64.MAX { .None } else { .Some(last+1) }
+}
+
 // A checked recording, ready for its next tick.
-priv fn resume(move r: recording.Run) -> Option<(Yard, recording.Run)> {
+priv fn resume(move r: recording.Run, fresh: u64) -> Option<(Yard, recording.Run)> {
     let film = verify(move r)?
     let end = film.run().end()
     let yard = film.seek(end)?.into_game()
-    .Some((move yard, film.run().copy_prefix(end, film.run().header().run+1, 1, limits(MAX_TICKS))?))
+    .Some((move yard, film.run().copy_prefix(end, fresh, 1, limits(MAX_TICKS))?))
 }
 
 /// Go on from a saved recording. Refuses a damaged one, or one that does not
 /// replay, and changes nothing then. The run that it replaces stays whole.
 pub fn Session.open(mut s: Session, bytes: [u8]) -> bool {
     let copy = recording.Run.decode(bytes, limits(MAX_TICKS)) ?? return false
-    let (yard, run) = resume(move copy) ?? return false
+    let fresh = s.fresh(copy.header().run) ?? return false
+    let (yard, run) = resume(move copy, fresh) ?? return false
     s.replace(move yard, move run)
     true
 }
 
 /// Start the yard again. The run that it leaves stays whole.
 pub fn Session.restart(mut s: Session) -> bool {
-    let (yard, run) = begin(s.run.header().run+1, MAX_TICKS) ?? return false
+    let (yard, run) = begin(s.fresh(0) ?? return false, MAX_TICKS) ?? return false
     s.replace(move yard, move run)
     true
 }
@@ -196,9 +205,8 @@ priv fn Session.replace(mut s: Session, move yard: Yard, move run: recording.Run
 pub fn Session.split(mut s: Session) -> Option<u64> {
     if s.apart is .Some(t) { return .Some(t) }
     let .Some(other) = s.kept else { return .None }
-    let c = s.run.compare(other) ?? return .None
-    s.apart = c.fields.first
-    c.fields.first
+    s.apart = first_difference(s.run, other)
+    s.apart
 }
 
 pub fn Session.kept(s: Session) -> Option<u64> { if s.kept is .Some(r) { .Some(r.end()) } else { .None } }

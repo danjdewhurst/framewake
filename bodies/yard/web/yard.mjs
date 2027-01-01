@@ -68,7 +68,7 @@ function start(api) {
             "The other run has " + (kept - 1) + " ticks. " +
             (split ? "The two differ first at tick " + (split - 1) + "." : "The two are the same so far."))
         // News from play. A command shows another tick or run and says so itself.
-        if (!film && !moved && !before.rung && state.rung) notice("The bell rang at tick " + tick + ".")
+        if (!film && !moved && !before.rung && state.rung) notice("The bell rang.")
         if (!film && !moved && !before.full && full) notice("This run is full. Watch it, or start a new one.")
         // A button that switches itself off must not lose the keyboard's place.
         if (active instanceof HTMLButtonElement && active.disabled) canvas.focus({preventScroll: true})

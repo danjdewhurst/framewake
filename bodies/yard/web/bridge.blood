@@ -99,7 +99,9 @@ fn describe(id: u64, mut out: [u32]) -> bool {
     out[11] = y.shots()
     out[12] = flag(y.rung())
     out[13] = flag(y.held())
-    out[14] = y.world().touches().len.to_u32()
+    let pairs = 0u32
+    for t in y.world().touches() { if t.phase != .End { pairs += 1 } }
+    out[14] = pairs
     true
 }
 

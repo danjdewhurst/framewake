@@ -80,6 +80,8 @@ pub fn World.drive(mut w: World, j: Joint, spin: i64, torque: i64) -> bool {
         if b.tie { return false }
         b.speed = limit(spin, SPIN)
         b.torque = torque << 16
+        // The next step starts from this impulse. A weaker motor has less.
+        b.twist = limit(b.twist, b.torque)
         return true
     }
     false
@@ -147,14 +149,19 @@ fn brace(b: Bond, s: Slot, t: Slot) -> Brace {
 struct Inverse { xx: i64 = 0, xy: i64 = 0, yy: i64 = 0, shift: i64 = 0 }
 
 fn invert(xx: i64, xy: i64, yy: i64) -> Inverse {
-    // Keep each entry under 2^30, so that the products fit.
+    let most = std.num.max(xx, yy)
+    if most == 0 { return Inverse {} }
+    // Bring the larger entry between 2^29 and 2^30. The products then fit,
+    // and a heavy body keeps as many digits as a light one.
     let shift = 0i64
-    while (std.num.max(xx, yy) >> shift) >= ONE { shift += 1 }
-    let (a, c, d) = (xx >> shift, xy >> shift, yy >> shift)
+    while (most >> shift) >= ONE { shift += 1 }
+    let up = 0i64
+    while (most << up) < ONE/2 { up += 1 }
+    let (a, c, d) = ((xx << up) >> shift, (xy << up) >> shift, (yy << up) >> shift)
     let det = (a*d-c*c) >> 30
     // Two points too close together to tell apart.
     if det <= std.num.max(a, d)/4096 { return Inverse {} }
-    Inverse { xx: (d << 32)/det, yy: (a << 32)/det, xy: (-c << 32)/det, shift }
+    Inverse { xx: (d << 32)/det, yy: (a << 32)/det, xy: (-c << 32)/det, shift: shift-up }
 }
 
 // The impulse that removes a velocity.

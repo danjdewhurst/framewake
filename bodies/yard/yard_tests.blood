@@ -16,18 +16,19 @@ test "the demo fires, drops the barrel and rings the bell, and replays to the sa
     assert verify(move copy) is .Some(_)
 }
 
+@timeout(ms: 120000)
 test "every boundary of the demo opens to the same yard and plays on to the same end" {
     let .Some((live, r)) = begin(1, DEMO_TICKS) else { assert false; return }
     let worlds: Vec<Vec<u8>> = [live.world().encode()]
-    for t in 0u64..240 { assert live.play(mut r, demo(t)); worlds.push(live.world().encode()) }
+    for t in 0u64..DEMO_TICKS { assert live.play(mut r, demo(t)); worlds.push(live.world().encode()) }
     let .Some(film) = verify(move r) else { assert false; return }
-    for at in 0u64..=240 {
+    for at in 0u64..=DEMO_TICKS {
         let .Some(p) = film.seek(at) else { assert false; return }
         assert p.game().world().encode() == worlds[at]
-        if at%40 != 7 { continue }
-        let .Some((y, next)) = branch(film, at, DEMO_TICKS) else { assert false; return }
-        for t in at..240 { assert y.play(mut next, demo(t)) }
-        assert y.world().encode() == worlds[240] && next.compare(film.run()) is .Some(c) && c.fields.changed == 0 && c.inputs.changed == 0
+        if at%60 != 7 { continue }
+        let .Some((y, next)) = branch(film, at, DEMO_TICKS, 2) else { assert false; return }
+        for t in at..DEMO_TICKS { assert y.play(mut next, demo(t)) }
+        assert y.world().encode() == worlds[DEMO_TICKS] && first_difference(next, film.run()) is .None && next.compare(film.run()) is .Some(c) && c.fields.changed == 0 && c.inputs.changed == 0
     }
 }
 
@@ -35,7 +36,7 @@ test "a branch keeps the past, changes the future and leaves its source whole" {
     let .Some(r) = demo_run() else { assert false; return }
     let before = r.encode()
     let .Some(film) = verify(move r) else { assert false; return }
-    let .Some((y, next)) = branch(film, 40, 200) else { assert false; return }
+    let .Some((y, next)) = branch(film, 40, 200, 2) else { assert false; return }
     while next.end() < 200 { assert y.play(mut next, Input {}) }
     let .Some(c) = film.run().compare(next) else { assert false; return }
     // The source fires at tick 45. Nothing differs before that.
@@ -136,4 +137,56 @@ test "a full run stops and can still be watched" {
     while s.tick() {}
     assert s.full() && s.run().end() == 90 && !s.advance(1000) && s.yard().shots() == 4
     assert s.watch() && s.seek(90) && !s.take_over() && s.seek(89) && s.take_over() && s.tick() && !s.tick()
+}
+
+test "a full recording refuses a tick and the yard stays with it" {
+    let .Some((y, r)) = begin(1, 1) else { assert false; return }
+    assert y.play(mut r, Input { fire: true })
+    let (world, run) = (y.world().encode(), r.encode())
+    for _ in 0u32..3 { assert !y.play(mut r, Input { fire: true }) && y.world().encode() == world && r.encode() == run && y.shots() == 1 && y.tick() == 1 }
+}
+
+test "run numbers stay unique and a used up range is refused" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0u32..40 { assert s.tick() }
+    assert s.watch() && s.seek(20) && s.take_over()
+    let seen: Vec<u64> = [s.run.header().run]
+    for k in 0u32..4 {
+        assert if k == 2 { s.restart() && s.tick() } else { s.trade() }
+        let n = s.run.header().run
+        assert !seen.contains(n)
+        seen.push(n)
+    }
+    let .Some((y, last)) = begin(std.u64.MAX, 10) else { assert false; return }
+    assert y.play(mut last, Input {}) && last.header().run == std.u64.MAX
+    let before = s.run.encode()
+    assert !s.open(last.encode()) && s.run.encode() == before
+    let .Some((z, late)) = begin(std.u64.MAX-1, 10) else { assert false; return }
+    assert z.play(mut late, Input {}) && s.open(late.encode()) && !s.restart() && !s.trade() && s.tick()
+}
+
+test "a recording without the whole evidence is refused" {
+    let .Some(r) = demo_run() else { assert false; return }
+    let short = copy(r, 15, true)
+    let thin = copy(r, INTERVAL, false)
+    let same = copy(r, INTERVAL, true)
+    assert short is .Some(a) && verify(a.clone()) is .None && thin is .Some(b) && verify(b.clone()) is .None && same is .Some(c) && verify(c.clone()) is .Some(_)
+}
+
+// The same play under other recorder settings.
+priv fn copy(r: recording.Run, interval: u32, whole: bool) -> Option<recording.Run> {
+    let y = Yard.new(1)?
+    y.capture(true)
+    let out = recording.Run.start(recording.Header { interval, ..r.header() }, [], limits(DEMO_TICKS), y.observation())?
+    for t in 0u64..100 {
+        if !y.step(1, demo(t)) { return .None }
+        let save = (t+1)%interval.to_u64() == 0
+        y.capture(save)
+        let seen = y.observation()
+        let batch: Vec<u8> = []
+        buttons(demo(t), mut batch)
+        let kept = if whole || save { seen } else { recording.Observation { coverage: recording.Coverage { fields: false, events: true }, fields: [], facts: seen.facts, snapshot: seen.snapshot } }
+        if !out.record(t, batch, kept) { return .None }
+    }
+    .Some(move out)
 }

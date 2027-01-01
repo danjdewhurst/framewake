@@ -71,7 +71,7 @@ let moved = w.step()
 - **Contacts.** `touches` lists the pairs of the last tick with a phase, a
   point, a normal and the push. Use the push to decide what broke or rang.
 - **Queries.** `at`, `over` and `ray` find bodies at a point, in a rectangle
-  and along a line.
+  and along a line. Rectangles start at one unit wide and high.
 
 Framewake's character and tile controllers do not use this package and
 behave as before. To let crates react to a character, give it a `Moving` body
@@ -96,11 +96,13 @@ copies a world for a branch. `decode` refuses damaged bytes.
 - **Failure.** `step` returns false if a body leaves the world or too many
   pairs come near each other. The world then stays at the tick before.
 
-The tests save the scrapyard at every checkpoint, seek to every boundary,
-compare each world with uninterrupted play and branch from it. The browser
-test loads the same demo in Chrome and compares all 720 ticks with the native
-recording. It also compares every pixel of one tick. Only Linux x86-64 and
-Chrome's WebAssembly have been compared.
+The tests save the scrapyard's demo every 30 ticks, seek to each of its 720
+ticks and compare the whole world with uninterrupted play. They branch at every
+sixtieth tick and play on to the same end. Each recorded tick holds a 64-bit
+hash of the world, and each checkpoint holds all of it. The browser test
+compares those hashes for the same demo in Chrome with the native recording.
+It also compares every pixel of one tick. Only Linux x86-64 and Chrome's
+WebAssembly have been compared.
 
 ## Keep cosmetic physics apart
 
@@ -139,22 +141,23 @@ Resting bodies do not go to sleep, so they cost the same as moving ones.
 
 Measured with `target/yard cost` in a release build on one thread of a
 virtual machine with an AMD Ryzen 7 3800X. The machine was busy with other
-work. Each scene warms up for 240 ticks. The program then times 1,200 ticks.
+work, so the slowest ticks include waiting. Each scene warms up for 240 ticks. The program then times 1,200 ticks.
 The table shows the worst value of three runs.
 
 | Work | Median | 99th percentile | Slowest |
 | --- | --- | --- | --- |
-| Wall of 25 crates | 0.24 ms | 0.34 ms | 1.49 ms |
-| Wall of 100 crates | 1.10 ms | 1.52 ms | 2.15 ms |
-| Pit of 200 balls and crates | 1.18 ms | 1.66 ms | 3.69 ms |
-| Pit of 1,000 balls and crates | 7.48 ms | 10.81 ms | 22.39 ms |
-| Bridge of 40 planks with 9 crates | 0.12 ms | 0.17 ms | 0.22 ms |
-| Recorded scrapyard with 29 bodies | 0.11 ms | 0.73 ms | 1.17 ms |
+| Wall of 25 crates | 0.25 ms | 1.30 ms | 17.24 ms |
+| Wall of 100 crates | 1.21 ms | 3.94 ms | 7.10 ms |
+| Pit of 200 balls and crates | 1.29 ms | 4.26 ms | 8.85 ms |
+| Pit of 1,000 balls and crates | 7.74 ms | 17.82 ms | 49.28 ms |
+| Bridge of 40 planks with 9 crates | 0.13 ms | 0.18 ms | 1.24 ms |
+| Recorded scrapyard with 28 bodies | 0.11 ms | 0.67 ms | 0.79 ms |
 
 The time covers one `World.step` and excludes drawing. The scenes made no
 heap allocation on the measuring thread. The recorded yard covers the 720
-ticks of the demo with its rules and recorder, which allocates about once per
-tick. Its slowest ticks also write a checkpoint.
+ticks of the demo with its rules and recorder. It plays each tick on a copy, so
+that a refused recording leaves the yard as it was. That takes about 46 heap
+allocations per tick. Its slowest ticks also write a checkpoint.
 
 Run `blood test bodies scrapyard yardweb --engine native --release` for the
 checks.

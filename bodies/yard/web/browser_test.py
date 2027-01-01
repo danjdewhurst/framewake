@@ -96,8 +96,7 @@ def desktop(browser, yard, work, shots):
     page.keyboard.press("ArrowLeft")
     page.keyboard.press("ArrowLeft")
     page.keyboard.press("ArrowRight")
-    game.reach(at - 1)
-    assert game.ticks() == (at - 1, 720)
+    game.text("position", f"{at - 1} / 720")
     expect(game.button("Fire")).to_be_disabled()
     if shots:
         game.seek(168)
@@ -158,17 +157,20 @@ def splinters(browser, work):
     expect(box).to_be_checked()
     game.button("Load the demo").click()
     game.text("mode", "Recording")
-    pictures = []
+    # Stop a rolling film with splinters in the air. A seek to the same tick
+    # shows the same yard without them.
     for shown in [True, False]:
         box.set_checked(shown)
-        game.seek(62)
-        # Roll to one exact tick by hand, so that both pictures show the same one.
+        game.seek(54)
         game.button("Roll").click()
         game.reach(66)
-        pictures.append((game.ticks(), game.pixels()))
-        game.seek(0)
+        game.button("Stop").click()
+        expect(game.button("Roll")).to_be_enabled()
+        at, rolled = game.ticks()[0], game.pixels()
+        game.seek(at - 1)
+        game.seek(at)
+        assert at < 80 and (game.pixels() != rolled) == shown, (at, shown)
     assert game.save(work / "splinters.fwrn") == (work / "web.fwrn").read_bytes()
-    assert pictures[0][1] != pictures[1][1]
     game.close()
     calm = Game(browser, 1000, 800, reduced_motion="reduce")
     expect(calm.page.get_by_role("checkbox")).not_to_be_checked()

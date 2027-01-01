@@ -394,3 +394,72 @@ test "pairs sort in place" {
         assert keys == other
     }
 }
+
+test "a hinge holds the lightest and the heaviest bodies" {
+    for (size, density) in [(2i32, 100i32), (20, 1000), (200, 1000), (200, 3200), (3, 100000)] {
+        let w = empty()?
+        let post = add(mut w, Spec { shape: .Box { width: 10, height: 10 }, at: v(0, 0), motion: .Fixed })
+        let heavy = add(mut w, Spec { shape: .Box { width: size, height: size }, at: v(0, 0), material: Material { density } })
+        let .Some(j) = w.join(post, heavy, .Hinge { at: v(0, 0) }) else { assert false; return }
+        run(mut w, 120)
+        assert gap(w, j) < UNIT/4 && length(place(w, heavy)) < UNIT/4
+    }
+}
+
+test "a motor that stops leaves no push behind" {
+    let w = empty()?
+    let post = add(mut w, Spec { shape: .Box { width: 10, height: 10 }, at: v(0, 0), motion: .Fixed })
+    let arm = add(mut w, Spec { shape: .Box { width: 80, height: 6 }, at: v(40, 0) })
+    let .Some(j) = w.join(post, arm, .Hinge { at: v(0, 0) }) else { assert false; return }
+    assert w.drive(j, -ONE/60, 1000000)
+    run(mut w, 30)
+    let free = w.fork()
+    assert w.drive(j, 0, 0) && free.drive(j, 0, 1) && free.drive(j, 0, 0)
+    for one in [w.encode(), free.encode()] {
+        let .Some(back) = World.decode(one, 64, 512) else { assert false; return }
+        assert back.encode() == one
+    }
+    // Gravity alone turns the arm now, as it does for one that had no motor.
+    let before = w.spin(arm) ?? 0
+    run(mut w, 1)
+    assert (w.spin(arm) ?? 0) > before
+}
+
+test "a new joint ends the contact between its bodies" {
+    let w = empty()?
+    let ground = floor(mut w)
+    let c = crate(mut w, 0, 190)
+    run(mut w, 60)
+    assert w.touches().len == 1 && w.touches()[0].phase == .Stay
+    assert w.join(ground, c, .Tie { a: v(0, 200), b: v(0, 190), least: 0, most: 200 }) is .Some(_)
+    assert w.step() && w.touches().len == 1 && w.touches()[0].phase == .End
+    let ended = World.decode(w.encode(), 64, 512) ?? fail std.Malformed { at: 0 }
+    for _ in 0u32..20 { assert w.step() && w.touches().is_empty() && ended.step() && ended.encode() == w.encode() }
+    assert place(w, c).y > point(0, 200).y
+}
+
+test "numbers outside the world are refused and never trap" {
+    let w = empty()?
+    let c = crate(mut w, 100, 100)
+    for x in [std.i64.MIN, std.i64.MAX] {
+        for p in [Point { x }, Point { y: x }, Point { x, y: x }] {
+            assert w.ray(p, Point {}) is .None && w.ray(Point {}, p) is .None && w.ray(p, p) is .None
+            assert w.at(p).is_empty() && !w.push(c, v(1, 1), p) && w.locate(c, p) is .None && w.set_motion(c, p, x)
+            let _ = p.whole()
+        }
+    }
+    for x in [std.i32.MIN, std.i32.MAX] {
+        assert World.new(1, 1, v(x, 0)) is .None && World.new(1, 1, v(0, x)) is .None
+        assert w.add(Spec { shape: .Circle { radius: 3 }, at: v(x, x) }) is .None && w.add(Spec { shape: .Box { width: x, height: x }, at: v(0, 0) }) is .None
+        assert w.over(framewake.Solid { position: v(x, x), size: v(x, x) }).is_empty() && w.over(framewake.Solid { position: v(x, x), size: v(1, 1) }).is_empty()
+        assert w.push(c, v(x, x), place(w, c)) && w.step()
+    }
+    assert Point { x: std.i64.MAX, y: std.i64.MIN }.whole() == v(std.i32.MAX, std.i32.MIN)
+}
+
+test "a small rectangle finds what it lies in" {
+    let w = empty()?
+    let c = crate(mut w, 100, 100)
+    assert w.over(framewake.Solid { position: v(100, 100), size: v(1, 1) }) == [c] && w.over(framewake.Solid { position: v(90, 99), size: v(20, 1) }) == [c]
+    assert w.over(framewake.Solid { position: v(111, 99), size: v(1, 1) }).is_empty() && w.over(framewake.Solid { position: v(100, 100), size: v(0, 1) }).is_empty()
+}

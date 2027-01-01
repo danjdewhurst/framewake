@@ -8,6 +8,8 @@ struct Scratch {
     order: Vec<u32>
     keys: Vec<u64>
     pairs: Vec<Pair>
+    // Whether each pair only waits for its last report.
+    over: Vec<bool>
     contacts: Vec<Contact>
     braces: Vec<Brace>
 }
@@ -15,7 +17,7 @@ struct Scratch {
 fn Scratch.new(most: u64, pairs: u64) -> Scratch {
     Scratch {
         turned: Vec.with_capacity(most), low: Vec.with_capacity(most), high: Vec.with_capacity(most), order: Vec.with_capacity(most)
-        keys: Vec.with_capacity(pairs+1), pairs: Vec.with_capacity(pairs), contacts: Vec.with_capacity(pairs), braces: Vec.with_capacity(most)
+        keys: Vec.with_capacity(pairs+1), pairs: Vec.with_capacity(pairs), over: Vec.with_capacity(pairs), contacts: Vec.with_capacity(pairs), braces: Vec.with_capacity(most)
     }
 }
 
@@ -201,12 +203,14 @@ priv fn World.neighbours(mut w: World) -> bool {
     }
     arrange(mut w.scratch.keys)
     w.scratch.pairs.clear()
+    w.scratch.over.clear()
     let old = 0u64
     for key in w.scratch.keys {
         while old < w.state.pairs.len() && w.state.pairs[old].key() < key { if !w.carry(old) { return false }; old += 1 }
         if w.scratch.pairs.len() >= w.most_pairs { return false }
         if old < w.state.pairs.len() && w.state.pairs[old].key() == key { w.scratch.pairs.push(w.state.pairs[old].clone()); old += 1 }
         else { w.scratch.pairs.push(Pair { a: (key >> 32).to_u32(), b: (key & 0xffffffff).to_u32() }) }
+        w.scratch.over.push(false)
     }
     while old < w.state.pairs.len() { if !w.carry(old) { return false }; old += 1 }
     std.mem.swap(mut w.state.pairs, mut w.scratch.pairs)
@@ -242,12 +246,14 @@ priv fn sink(mut keys: [u64], from: u64, n: u64) {
 
 fn Pair.key(p: Pair) -> u64 { (p.a.to_u64() << 32) | p.b.to_u64() }
 
-// A pair that parted still has news for this tick's report.
+// A pair that parted still has news for this tick's report. It can lie close
+// together when a new joint keeps its bodies from touching.
 priv fn World.carry(mut w: World, i: u64) -> bool {
     let p = w.state.pairs[i]
     if !p.touched && !p.before { return true }
     if w.scratch.pairs.len() >= w.most_pairs { return false }
     w.scratch.pairs.push(Pair { count: 0, one: Spot {}, two: Spot {}, ..p })
+    w.scratch.over.push(true)
     true
 }
 
@@ -290,6 +296,7 @@ priv fn shared(s: Slot, t: Slot, n: Point, one: Part, two: Part) -> Inverse {
 priv fn World.contact(mut w: World) {
     w.scratch.contacts.clear()
     for i in 0u64..w.state.pairs.len() {
+        if w.scratch.over[i] { continue }
         let p = w.state.pairs[i]
         let (a, b) = (p.a.to_u64(), p.b.to_u64())
         let s = w.state.slots[a]

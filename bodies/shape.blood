@@ -96,12 +96,17 @@ priv fn once(corners: [framewake.Vec2]) -> bool {
 
 /// The outline of a shape, or none for one that is empty, too large, not
 /// convex or has more than eight corners.
+fn rectangle(width: i32, height: i32) -> Option<Outline> {
+    if width < 1 || height < 1 || width > 1024 || height > 1024 { return .None }
+    around([framewake.Vec2 {}, framewake.Vec2 { x: width }, framewake.Vec2 { x: width, y: height }, framewake.Vec2 { y: height }])
+}
+
 fn Shape.outline(s: Shape) -> Option<Outline> {
     match s {
         .Circle { radius } => if radius < 1 || radius > 512 { .None } else { .Some(circle(radius.to_i64())) }
         .Box { width, height } => {
-            if width < 2 || height < 2 || width > 1024 || height > 1024 { return .None }
-            around([framewake.Vec2 {}, framewake.Vec2 { x: width }, framewake.Vec2 { x: width, y: height }, framewake.Vec2 { y: height }])
+            if width < 2 || height < 2 { return .None }
+            rectangle(width, height)
         }
         .Polygon { corners } => around(corners)
     }

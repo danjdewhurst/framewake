@@ -123,7 +123,7 @@ const SPIN: i64 = ONE
 /// in thousandths of a unit per tick squared.
 pub fn World.new(most: u64, pairs: u64, gravity: framewake.Vec2) -> Option<World> {
     if most == 0 || most > MAX_BODIES || pairs == 0 || pairs > MAX_PAIRS ||
-        gravity.x.abs() > 4000 || gravity.y.abs() > 4000 { return .None }
+        !within(gravity.x.to_i64(), 4000) || !within(gravity.y.to_i64(), 4000) { return .None }
     let pull = Point { x: gravity.x.to_i64()*UNIT/1000, y: gravity.y.to_i64()*UNIT/1000 }
     .Some(World {
         state: room(pull, most, pairs), spare: room(pull, most, pairs), most, most_pairs: pairs, touches: Vec.with_capacity(2*pairs), scratch: Scratch.new(most, pairs)
@@ -258,7 +258,7 @@ pub fn World.shape(w: World, b: Body) -> Option<Shape> { .Some(w.state.slots[w.i
 pub fn World.locate(w: World, b: Body, offset: Point) -> Option<Point> {
     let s = w.state.slots[w.index(b)?]
     let most = 1024*UNIT
-    if offset.x.abs() > most || offset.y.abs() > most { return .None }
+    if !within(offset.x, most) || !within(offset.y, most) { return .None }
     .Some(s.at.plus(rotate(s.facing, offset)))
 }
 
@@ -284,7 +284,7 @@ pub fn World.set_motion(mut w: World, b: Body, velocity: Point, spin: i64) -> bo
 /// tick, in whole numbers.
 pub fn World.push(mut w: World, b: Body, impulse: framewake.Vec2, at: Point) -> bool {
     let .Some(i) = w.index(b) else { return false }
-    if w.state.slots[i].motion != .Free { return false }
+    if w.state.slots[i].motion != .Free || !inside(at) { return false }
     let r = at.minus(w.state.slots[i].at)
     if r.x.abs() > 256*UNIT || r.y.abs() > 256*UNIT { return false }
     let p = Point { x: impulse.x.to_i64() << 16, y: impulse.y.to_i64() << 16 }
