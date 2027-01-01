@@ -176,3 +176,38 @@ test "a file that names the same thing again and again does not run away" {
     b.tables = std.Map.new()
     assert table(body, p, 0, mut b) is .None
 }
+
+test "a number of any length ends the reading" {
+    // The greatest and the least that 64 bits hold, and one byte more.
+    let most: Vec<u8> = Vec.filled(9, 0xffu8)
+    most.push(1)
+    let r = Reader { at: 0, end: 10 }
+    assert r.leb(most) == std.u64.MAX && !r.bad && r.at == 10
+    most[9] = 0x7f
+    r = Reader { at: 0, end: 10 }
+    assert r.signed(most) == -1 && !r.bad
+    for (b, n) in [(0x40u8, -64i64), (0x3f, 63)] { r = Reader { at: 0, end: 1 }; assert r.signed([b]) == n }
+    let long: Vec<u8> = Vec.filled(1_000_000, 0x80u8)
+    long.push(0)
+    r = Reader { at: 0, end: long.len() }
+    assert r.leb(long) == 0 && r.bad && r.at == 10
+    r = Reader { at: 0, end: long.len() }
+    assert r.signed(long) == 0 && r.bad && r.at == 10
+    // 100,000 units that all point to this as their table.
+    let info: Vec<u8> = []
+    for _ in 0u32..100_000 { info.push_u32_le(7); info.push_u16_le(4); info.push_u32_le(0); info.push(8) }
+    let ends = long.clone()
+    ends.push(0)
+    for (shape, fine) in [(long, false), (ends[1_000_000..].to_vec(), true)] {
+        let all: Vec<u8> = []
+        let list: Vec<(str, Part)> = []
+        for (name, part) in [(".debug_abbrev", shape.clone()), (".debug_info", info.clone()), (".debug_line", [0u8]), (".debug_str", [0u8])] {
+            list.push((name.clone(), Part { at: all.len(), len: part.len(), kind: 1, link: 0 }))
+            for v in part { all.push(v) }
+        }
+        let b = Book { out: Debug { functions: [], declared: [], spans: [], files: [""], lines: [] }, numbers: std.Map.new(), tables: std.Map.new(), names: std.Map.new(), copies: std.Map.new(), spans: [] }
+        assert units(all, list, mut b) == fine
+        // Even an empty table costs something each time.
+        assert !fine || ALLOWANCE-b.work.left >= 100_000*64
+    }
+}

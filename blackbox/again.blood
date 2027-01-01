@@ -26,6 +26,11 @@ priv fn same_build(a: Report, b: Report) -> Option<bool> {
 }
 
 priv fn told(f: Failure) -> str { "${f.code}${place(f)}" }
+// What a replay stopped with, or only seems to have.
+priv fn seen(f: Failure) -> str { if f.confirmed { "The replay stopped with ${told(f)}." } else { "Nothing confirms it, but the log of the replay has ${told(f)}." } }
+
+// What a list that starts at `from` has for a tick.
+priv fn known<T: Copy>(list: [Option<T>], from: u64, tick: u64) -> Option<T> { if tick < from || tick-from >= list.len() { .None } else { list[tick-from] } }
 
 /// Compare a replay with the run that it repeats. Lines can move between two
 /// builds, so those count only when both have the same ID.
@@ -39,20 +44,18 @@ pub fn compare(old: Report, new: Report) -> Again {
     }
     // Without the same inputs, the same states say little and a good end says
     // nothing.
-    for i in 0u64..old.inputs.len() {
-        let tick = old.from+i
-        if tick < new.from || tick-new.from >= new.inputs.len() { break }
-        if old.inputs[i] is .Some(a) && new.inputs[tick-new.from] is .Some(b) && a != b {
+    let (from, most) = (std.num.max(old.from, new.from), std.num.max(old.inputs.len(), new.inputs.len()))
+    for k in 0u64..most {
+        let tick = from+k
+        if known(old.inputs, old.from, tick) is .Some(a) && known(new.inputs, new.from, tick) is .Some(b) && a != b {
             lines.push("The replay had another input in tick $tick, so nobody can compare the two.")
             return Again { verdict: .Unknown, matched: 0, lines: move lines }
         }
     }
     let (matched, first) = (0u64, Option<u64>.None)
-    for i in 0u64..old.digests.len() {
-        let tick = old.from+i
-        if tick < new.from || tick-new.from >= new.digests.len() { break }
-        let (a, b) = (old.digests[i], new.digests[tick-new.from])
-        if a is .Some(x) && b is .Some(y) {
+    for k in 0u64..most {
+        let tick = from+k
+        if known(old.digests, old.from, tick) is .Some(x) && known(new.digests, new.from, tick) is .Some(y) {
             if x != y { first = .Some(tick); break }
             matched += 1
         }
@@ -60,13 +63,13 @@ pub fn compare(old: Report, new: Report) -> Again {
     let verdict: Verdict = .Other
     if first is .Some(tick) {
         lines.push("Tick $tick is the first with another state. $matched ticks before it were the same.")
-        if new.failure is .Some(f) { lines.push("The replay stopped with ${told(f)}.") }
+        if new.failure is .Some(f) { lines.push(seen(f)) }
         return Again { verdict, matched, lines: move lines }
     }
     lines.push("$matched ticks had the same state.")
     let .Some(a) = old.failure else {
         lines.push("The report holds no failure to compare with.")
-        if new.failure is .Some(f) { lines.push("The replay stopped with ${told(f)}.") }
+        if new.failure is .Some(f) { lines.push(seen(f)) }
         return Again { verdict: .Unknown, matched, lines: move lines }
     }
     if !a.confirmed {
@@ -74,8 +77,15 @@ pub fn compare(old: Report, new: Report) -> Again {
         return Again { verdict: .Unknown, matched, lines: move lines }
     }
     if new.failure is .Some(b) {
+        if !b.confirmed {
+            lines.push(seen(b))
+            lines.push("The report has ${told(a)}${within(old)}. Nobody can compare the two.")
+            return Again { verdict: .Unknown, matched, lines: move lines }
+        }
         let line = build != .Some(true) || (a.file == b.file && a.line == b.line)
-        if b.confirmed && a.kind == b.kind && a.code == b.code && a.function == b.function && line && old.open == new.open {
+        // Between two ticks, the last whole one says when it was.
+        let when = old.open == new.open && (old.open is .Some(_) || old.complete == new.complete)
+        if a.kind == b.kind && a.code == b.code && a.function == b.function && line && when {
             verdict = .Same
             lines.push("The same failure: ${told(b)}${within(new)}.")
         } else {
@@ -84,7 +94,7 @@ pub fn compare(old: Report, new: Report) -> Again {
         }
     } else if new.ending == (Ending { kind: "exit", number: .Some(0) }) {
         // Only a whole replay of the tick that failed can show that it is well.
-        let gap = missing(old, new, matched)
+        let gap = missing(old, new)
         if gap.is_empty() {
             verdict = .Passed
             lines.push("No failure. The report has ${told(a)}${within(old)}.")
@@ -99,13 +109,18 @@ pub fn compare(old: Report, new: Report) -> Again {
 priv fn within(r: Report) -> str { if r.open is .Some(t) { ", in tick $t" } else { "" } }
 
 // Why a replay that ended well does not reach as far as the report, or nothing.
-priv fn missing(old: Report, new: Report, matched: u64) -> str {
+priv fn missing(old: Report, new: Report) -> str {
     let .Some(failed) = old.open else { return "The run did not stop inside a recorded tick." }
     if old.tape() is .Some(t) && t.lost is .Some(tick) { return "The report lost the input of tick $tick, so the replay did not reach tick $failed." }
     if new.from != old.from || (new.complete ?? 0) < failed || new.complete is .None { return "It did not finish tick $failed." }
     if failed < old.from { return "The report does not say what led to tick $failed." }
-    let known = failed-old.from
-    for i in 0u64..known+1 { if i >= old.inputs.len() || i >= new.inputs.len() || old.inputs[i] is .None || new.inputs[i] is .None { return "Nobody knows if the input of tick ${old.from+i} was the same." } }
-    if matched < known { return "Of ${known-matched} ticks before tick $failed, nobody knows if their state was the same." }
+    if failed-old.from >= old.inputs.len() { return "The report does not have the input of tick $failed." }
+    let unknown = 0u64
+    for tick in old.from..failed+1 {
+        if known(old.inputs, old.from, tick) is .None || known(new.inputs, new.from, tick) is .None { return "Nobody knows if the input of tick $tick was the same." }
+        // The state of each tick before the failure, and not only as many.
+        if tick < failed && (known(old.digests, old.from, tick) is .None || known(new.digests, new.from, tick) is .None) { unknown += 1 }
+    }
+    if unknown != 0 { return "Of $unknown ticks before tick $failed, nobody knows if their state was the same." }
     ""
 }

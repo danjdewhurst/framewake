@@ -201,6 +201,14 @@ test "a report whose parts do not fit each other is refused" {
     let r = failed(8, TRAP)
     assert Report.decode(r.encode()) == .Some(r.clone()) && Report.decode(r.share(Share { inputs: false }).encode()) is .Some(_)
     let text = r.encode()
+    // The tick that is still open has no checksum yet, and a lost one has none.
+    let last = r.clone()
+    last.digests[7] = .Some(5)
+    let lost = r.clone()
+    lost.inputs[3] = .None
+    let early = r.clone()
+    early.rows[0].tick = 7
+    for odd in [last, lost, early] { assert Report.decode(odd.encode()) is .None }
     for (from, to) in [("\"open\":7", "\"open\":6"), ("\"open\":7", "\"open\":8"), ("\"from\":0", "\"from\":3"), ("\"complete\":6", "\"complete\":7"), ("\"kind\":\"exit\",\"number\":101", "\"kind\":\"unseen\",\"number\":null"), ("\"number\":101", "\"number\":0")] {
         assert text.contains(from) && Report.decode(text.replace(from, to)) is .None
     }
@@ -251,4 +259,63 @@ test "a replay that stops early or misses a state proves nothing" {
     let between = failed(8, TRAP)
     between.open = .None
     assert compare(between, Report.of(sample(), read(played(0, 9)), "", well.clone())).verdict == .Unknown
+}
+
+test "a replay that says a state of another tick still misses the one before" {
+    let old = failed(8, TRAP)
+    let new = Report.of(sample(), read(played(0, 9)), "", Ending { kind: "exit", number: .Some(0) })
+    assert compare(old, new).verdict == .Passed
+    old.digests[3] = .None
+    old.digests[7] = new.digests[7]
+    let a = compare(old, new)
+    assert a.matched == 7 && a.verdict == .Unknown && std.text.join(a.lines, "\n").contains("Of 1 ticks before tick 7")
+}
+
+test "two reports that start at different ticks compare in the ticks they share" {
+    let old = failed(8, TRAP)
+    let late = old.clone()
+    late.from = 2
+    late.inputs = old.inputs[2..].to_vec()
+    late.digests = old.digests[2..].to_vec()
+    for (a, b) in [(old.clone(), late.clone()), (late.clone(), old.clone())] { let same = compare(a, b); assert same.verdict == .Same && same.matched == 5 }
+    let input = late.clone()
+    input.inputs[2] = .Some(77)
+    let state = late.clone()
+    state.digests[2] = .Some(77)
+    for (a, b) in [(old.clone(), input.clone()), (input.clone(), old.clone())] {
+        let c = compare(a, b)
+        assert c.verdict == .Unknown && std.text.join(c.lines, "\n").contains("another input in tick 4")
+    }
+    for (a, b) in [(old.clone(), state.clone()), (state.clone(), old.clone())] {
+        let c = compare(a, b)
+        assert c.verdict == .Other && c.matched == 2 && c.lines[0].contains("Tick 4 is the first")
+    }
+    // No tick in common.
+    late.from = 100
+    assert compare(old, late).matched == 0
+}
+
+test "a failure of the replay that nothing confirms is never called one" {
+    let old = failed(8, TRAP)
+    let new = old.clone()
+    let .Some(f) = old.failure else { assert false; return }
+    new.failure = .Some(Failure { confirmed: false, ..f.clone() })
+    let none = old.clone()
+    none.failure = .None
+    let split = new.clone()
+    split.digests[3] = .Some(1)
+    for (a, b, verdict) in [(old.clone(), new.clone(), Verdict.Unknown), (none, new, Verdict.Unknown), (old, split, Verdict.Other)] {
+        let c = compare(a, b)
+        let text = std.text.join(c.lines, "\n")
+        assert c.verdict == verdict && text.contains("Nothing confirms it, but the log of the replay has bounds_check") && !text.contains("Another failure") && !text.contains("stopped with")
+    }
+}
+
+test "failures between two ticks are the same only after the same tick" {
+    let (a, b) = (failed(8, TRAP), failed(8, TRAP))
+    a.open = .None
+    b.open = .None
+    assert compare(a, b).verdict == .Same
+    b.complete = .Some(5)
+    assert compare(a, b).verdict == .Other
 }

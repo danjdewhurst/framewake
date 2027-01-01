@@ -39,25 +39,27 @@ fn Reader.fixed(mut r: Reader, d: [u8], size: u64) -> u64 {
     for i in 0u64..size { n |= r.byte(d) << (8*i) }
     n
 }
+// A number of 64 bits takes at most ten bytes. A longer one is damage, and it
+// could be as long as the file.
 fn Reader.leb(mut r: Reader, d: [u8]) -> u64 {
-    let (n, shift) = (0u64, 0u64)
-    while true {
+    let n = 0u64
+    for k in 0u64..10 {
         let b = r.byte(d)
-        if shift < 64 { n |= (b & 127) << shift }
-        shift += 7
-        if b & 128 == 0 { break }
+        n |= (b & 127) << (7*k)
+        if b & 128 == 0 { return n }
     }
-    n
+    r.bad = true
+    0
 }
 fn Reader.signed(mut r: Reader, d: [u8]) -> i64 {
-    let (n, shift) = (0u64, 0u64)
-    while true {
+    let n = 0u64
+    for k in 0u64..10 {
         let b = r.byte(d)
-        if shift < 64 { n |= (b & 127) << shift }
-        shift += 7
-        if b & 128 == 0 { if b & 64 != 0 && shift < 64 { n |= std.u64.MAX << shift }; break }
+        n |= (b & 127) << (7*k)
+        if b & 128 == 0 { if b & 64 != 0 && k < 9 { n |= std.u64.MAX << (7*k+7) }; return n.cast_signed() }
     }
-    n.cast_signed()
+    r.bad = true
+    0
 }
 fn Reader.skip(mut r: Reader, n: u64) { if n > r.end-std.num.min(r.at, r.end) { r.bad = true; r.at = r.end } else { r.at += n } }
 
@@ -283,24 +285,27 @@ priv fn table(d: [u8], lines: Part, offset: u64, mut b: Book) -> Option<Vec<u32>
 
 struct Shape { tag: u64, children: bool, fields: Vec<(u64, u64)> }
 
-priv fn shapes(d: [u8], p: Part, offset: u64, mut w: Work) -> std.Map<u64, Shape> {
+// The forms of entries in one table, or nothing if the table is damaged. Many
+// units can point to one table, so each reading of it counts.
+priv fn shapes(d: [u8], p: Part, offset: u64, mut w: Work) -> Option<std.Map<u64, Shape>> {
     let out: std.Map<u64, Shape> = std.Map.new()
-    if offset >= p.len { return out }
+    if offset >= p.len || !w.spend(64) { return .None }
     let r = Reader { at: p.at+offset, end: p.at+p.len }
-    while !r.bad {
+    while true {
         let code = r.leb(d)
+        if r.bad { return .None }
         if code == 0 { break }
         let s = Shape { tag: r.leb(d), children: r.byte(d) != 0, fields: [] }
-        while !r.bad {
+        while true {
             let (name, form) = (r.leb(d), r.leb(d))
+            if r.bad || !w.spend(16) { return .None }
             if name == 0 && form == 0 { break }
-            if !w.spend(16) { return std.Map.new() }
             s.fields.push((name, form))
         }
-        if !w.spend(64) { return std.Map.new() }
+        if !w.spend(64) { return .None }
         out.insert(code, move s)
     }
-    out
+    .Some(move out)
 }
 
 // Where the parts of a unit are.
@@ -362,8 +367,8 @@ priv fn units(d: [u8], list: [(str, Part)], mut b: Book) -> bool {
         if size >= 0xfffffff0 || size > r.end-r.at { return false }
         r.end = r.at+size
         if r.fixed(d, 2) != 4 { return false }
-        let known = shapes(d, abbrev, r.fixed(d, 4), mut b.work)
-        if r.fixed(d, 1) != 8 || b.work.left == 0 { return false }
+        let known = shapes(d, abbrev, r.fixed(d, 4), mut b.work) ?? return false
+        if r.fixed(d, 1) != 8 { return false }
         let bases = Bases { unit, info: info.at, names: names.at }
         let (files, base): (Vec<u32>, u64) = ([], 0)
         while r.at < r.end && !r.bad {

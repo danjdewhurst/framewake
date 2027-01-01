@@ -7,6 +7,7 @@ fixed, and plays them where nothing but the program exists. OUT keeps the
 report, the symbols and the replies for a guide.
 """
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -158,6 +159,10 @@ def mismatch(clean, tools):
     # proves nothing.
     partial = json.loads(text)
     partial["inputs"][50] = None
+    # A tick without its input has no state either.
+    (clean.root / "home/partial.json").write_text(json.dumps(partial))
+    clean.run("chimes", "replay", "/home/partial.json", code=2)
+    partial["digests"][50] = None
     (clean.root / "home/partial.json").write_text(json.dumps(partial))
     has(clean.run("chimes", "replay", "/home/partial.json", code=1), "50 ticks had the same state.", "that says nothing about bounds_check", "lost the input of tick 50, so the replay did not reach tick 123.")
     (clean.root / "home/cut.json").write_text(text[:-20])
@@ -294,7 +299,31 @@ def strangers(chimes, where):
     for name, text in [("made-by", "framewake blackbox 1\n"), ("log", ""), ("photo", "mine")]:
         (odd / name).write_text(text)
     has(run("recover", where, code=2), "has photo, which no run wrote")
-    assert (where / "old-5-6/photo").read_text() == "mine" and len(list(where.glob("report-*.json"))) == 9
+    [moved] = [p.parent for p in where.glob("old-*/photo")]
+    assert moved.joinpath("photo").read_text() == "mine" and not odd.exists() and len(list(where.glob("report-*.json"))) == 9
+    (moved / "photo").unlink()
+    has(run("recover", where, code=0), "report-")
+    # Both names of a run can be somebody's empty directory. Each stays.
+    for name, other in [("run-7-8", "old-7-8"), ("old-9-8", "run-9-8")]:
+        for path in [where / name, where / other]:
+            path.mkdir()
+        number = (where / other).stat().st_ino
+        (where / name / "made-by").write_text("framewake blackbox 1\n")
+        (where / name / "log").write_text("")
+        has(run("recover", where, code=0), "report-")
+        assert not (where / name).exists() and (where / other).stat().st_ino == number and not list((where / other).iterdir())
+        (where / other).rmdir()
+    # A game that still runs keeps its journal, and nothing else moves.
+    (where / "run-7-9").mkdir()
+    (where / "run-7-9/made-by").write_text("framewake blackbox 1\n")
+    with open(where / "run-7-9/journal", "w") as journal:
+        fcntl.flock(journal, fcntl.LOCK_EX)
+        (where / "old-7-9").mkdir()
+        for _ in range(2):
+            has(run("recover", where, code=2), "The game still runs")
+        assert (where / "old-7-9").exists() and not list((where / "old-7-9").iterdir())
+    has(run("recover", where, code=0), "report-")
+    (where / "old-7-9").rmdir()
     # A lock that is a link would touch another file.
     (where / "run.lock").unlink()
     (where / "run.lock").symlink_to(where / "elsewhere")

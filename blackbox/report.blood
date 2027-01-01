@@ -250,8 +250,12 @@ pub fn Report.decode(text: str) -> Option<Report> {
     if r.complete is .Some(t) && (t < r.from || t-r.from >= n) { return .None }
     if r.open is .Some(t) && (t < r.from || t-r.from >= n || (!r.inputs.is_empty() && t-r.from+1 != n) || (if r.complete is .Some(c) { c >= t } else { false })) { return .None }
     if r.failure is .Some(f) && f.confirmed && !ended_by(f, r.ending) { return .None }
+    // Only a whole tick has a checksum and values.
+    for i in 0u64..r.digests.len() {
+        if r.digests[i] is .Some(_) && (r.inputs[i] is .None || (if r.complete is .Some(t) { r.from+i > t } else { true })) { return .None }
+    }
     for e in r.events { if e.tick >= MAX_TICK || e.mark.to_u64() >= r.marks.len() { return .None } }
-    for row in r.rows { if row.tick >= MAX_TICK || row.values.len() != r.names.len() { return .None } }
+    for row in r.rows { if row.values.len() != r.names.len() || row.tick < r.from || (if r.complete is .Some(t) { row.tick > t } else { true }) { return .None } }
     .Some(move r)
 }
 
