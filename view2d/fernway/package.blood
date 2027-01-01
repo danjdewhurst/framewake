@@ -1,0 +1,5 @@
+Package {
+    name: "fernway"
+    deps: [Dep { name: "framewake" }, Dep { name: "draw" }, Dep { name: "view2d" }]
+    caps: []
+}

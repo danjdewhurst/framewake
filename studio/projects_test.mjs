@@ -20,7 +20,7 @@ const original = other.query()
 assert.throws(() => other.send({Stage: {mask: 1}}, first.state.at), /Selection changed/)
 assert.deepEqual(other.query(), original)
 assert(first.close() && other.close())
-assert.deepEqual(projects.games.map(g => g.game), ["Mote", "Crossing"])
+assert.deepEqual(projects.games.map(g => g.game), ["Mote", "Crossing", "Fernway"])
 // Saved recordings depend on these exact bytes. Update a digest only with a
 // deliberate change to that game's rules, content or recording format.
 for (const [id, digest] of [[1, "3d768854dd0c13f6ed22067ed95c950fe01a243a164c29c84a68246121b0e2ee"],
@@ -283,6 +283,28 @@ for (const [p, original, at, serial, input, rule, level] of [
     }
 }
 assert(pond.close() && harbour.close())
+// The camera, scenery and particles are settings. None of them can change
+// an observation, so a trial without them must match at every boundary.
+{
+    const forest = open(401), original = forest.recording(), boundary = forest.state.at.boundary
+    const pixels = frame(forest), last = forest.state.end
+    for (const change of [[40, 1, "Bool", false], [10, 1, "I32", 60], [23, 2, "I32", 90], [31, 1, "U32", 7]]) {
+        const {summary} = forest.send({Edit: {rows: [row(...change)]}})
+        assert.deepEqual([summary.observed.fields.same, summary.observed.fields.changed], [last + 1, 0])
+        assert.deepEqual([summary.first, summary.first_events, summary.changed_inputs], [null, null, 0])
+        assert.notDeepEqual(frame(forest), pixels)
+        forest.send(seek(0))
+        forest.send(seek(boundary))
+        const copy = open(forest.save())
+        assert.deepEqual(frame(copy), frame(forest))
+        assert(copy.close())
+        forest.send("Discard")
+        assert.deepEqual(frame(forest), pixels)
+    }
+    assert.throws(() => forest.send({Edit: {rows: [[31, 2, "U32", 1], [31, 3, "U32", 64]].map(item => row(...item))}}))
+    assert.deepEqual(forest.recording(), original)
+    assert(forest.close())
+}
 for (const hz of [30, 60, 144]) {
     projects.resetClock()
     let ticks = 0
