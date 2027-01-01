@@ -80,6 +80,11 @@ priv fn choices(args: [str], name: str) -> blackbox.Share fails { Problem } {
     out
 }
 
+// An old report stays if nobody knows who made it. The player should know.
+priv fn warn(dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(dir)? && !expires(dir) { say("$dir/reports.list is damaged, so no old report is deleted. Move that file away to start a new list.")? }
+}
+
 /// The commands that every game with a recorder has. `name` is how a player
 /// starts it. The game handles `game JOURNAL [REPORT]` itself, because this
 /// starts the program again with those words.
@@ -95,6 +100,7 @@ pub fn command(name: str, args: [str], about: blackbox.About) -> u8 needs { std.
             let .Some(made) = p.path else { return 0 }
             for line in p.report.summary() { say(line)? }
             say("The report is $made. It stays on this computer. See it with: $name show $made")?
+            warn(path)?
             1
         }
         ("recover", 0) => {
@@ -104,6 +110,7 @@ pub fn command(name: str, args: [str], about: blackbox.About) -> u8 needs { std.
                 for line in read(made)?.summary() { say(line)? }
                 say("The report is $made.")?
             }
+            warn(path)?
             0
         }
         ("show", _) => {

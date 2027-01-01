@@ -179,10 +179,19 @@ test "a replay is the same, different, or another build, and never more" {
     assert same.verdict == .Same && same.matched == 7
     // Another tick, line or code is another failure.
     for (count, log) in [(7u64, TRAP.clone()), (8, TRAP.replace(":12:", ":13:")), (8, TRAP.replace("bounds_check", "division_by_zero"))] { assert compare(old, failed(count, log)).verdict == .Other }
+    // The same line can fail at two places, and another detail is another one.
+    let twice = compare(old, failed(8, TRAP.replace("0x1234", "0x1238")))
+    assert twice.verdict == .Unknown && twice.lines[twice.lines.len()-1].contains("Nothing tells if it was the same place")
+    assert compare(old, failed(8, TRAP.replace("index 3", "index 4"))).verdict == .Other
+    let hushed = old.share(Share { detail: false })
+    assert compare(hushed, old).verdict == .Same && compare(old.share(Share {}), old).verdict == .Same
+    assert compare(old.share(Share { stack: false }), old).verdict == .Unknown
+    // Nobody can find the same place in another build. A new one can fail a
+    // second time in the function that somebody just mended.
     let other = failed(8, TRAP.replace(":12:", ":13:"))
     other.build = .Some("ffff")
     let far = compare(old, other)
-    assert far.verdict == .Same && far.lines[0].contains("another build")
+    assert far.verdict == .Unknown && far.lines[0].contains("another build")
     other.build = .None
     assert compare(old, other).lines[0].contains("has no ID")
     let fixed = Report.of(sample(), read(played(0, 20)), "", Ending { kind: "exit", number: .Some(0) })
@@ -351,4 +360,20 @@ test "a difference after an unknown state is not called the first" {
     old.digests[3] = .None
     let a = compare(old, new)
     assert a.verdict == .Other && a.lines[0].contains("first known to have another state. 3 ticks before it were the same, and nobody knows about 1 more.")
+}
+
+test "a colour before a path does not keep it in an export" {
+    for (text, want) in [
+        ("open \x1b[31m/home/alice/private.ogg\x1b[0m", "open <path>"), ("a\x1b[0;1m/home/alice: no", "a<path>: no"), ("\x1b(B/home/alice", "<path>")
+        ("\u{9b}1m/home/alice", "<path>"), ("\x1b]0;/home/alice\x07", "0;<path>"), ("\x1bM/home/alice", "<path>"), ("\x1b[1msrc/game.blood\x1b[0m: no", "src/game.blood: no")
+        ("x\x1b", "x"), ("x\x1b[", "x"), ("x\x1b[12", "x"), ("x\x1b(", "x"), ("é\x1bé/home/alice", "éé<path>")
+    ] {
+        let r = failed(8, TRAP.replace("index 3 out of bounds for len 3", text))
+        let .Some(f) = r.share(Share {}).failure else { assert false; return }
+        assert f.detail == want
+        assert !r.share(Share { log: true }).encode().contains("alice")
+    }
+    // A log of one long line loses its first half, and with it the root.
+    let long = failed(8, "${"x".repeat(200)} /${"home/alice/".repeat(400)}")
+    assert long.log.is_empty()
 }

@@ -115,10 +115,14 @@ priv fn listed(dir: str) -> Option<Vec<Kept>> needs { std.sys.Fs } {
     for line in rows.split("\n") {
         if line.is_empty() { continue }
         if line.len() != 81 || line.byte(16) != ' ' { return .None }
+        for i in 17u64..81 { if !(line.byte(i) >= '0' && line.byte(i) <= '9') && !(line.byte(i) >= 'a' && line.byte(i) <= 'f') { return .None } }
         out.push(Kept { number: number(line[0..16])?, sum: line[17..].clone() })
     }
     .Some(move out)
 }
+/// False if the list of reports in `dir` is damaged. Then no report goes.
+pub fn expires(dir: str) -> bool needs { std.sys.Fs } { listed(dir) is .Some(_) }
+
 priv fn list(dir: str, all: [Kept]) needs { std.sys.Fs } fails { std.sys.IoError } {
     let text = MADE.clone()
     for k in all { let digits = "${10000+k.number}"; text = "${text}report-${digits[1..]}.json ${k.sum}\n" }
@@ -148,7 +152,9 @@ priv fn keep(dir: str, r: blackbox.Report) -> str needs { std.sys.Fs } fails { P
     if text.len() > blackbox.MAX_REPORT { fail refuse("The report is too long, so the files of this run stay in $dir.") }
     let last = 0u64
     for e in std.sys.Fs.list(dir)? { if number(e.name) is .Some(n) { last = std.num.max(last, n) } }
-    if last == 9999 { fail refuse("$dir has report 9999. Move the reports somewhere else.") }
+    // A number never comes back, also if somebody deleted its report.
+    for k in listed(dir) ?? [] { last = std.num.max(last, k.number) }
+    if last == 9999 { fail refuse("$dir used the number of report 9999. Choose another directory.") }
     let path = file_of(dir, last+1)
     // This writes a new file whole or not at all, and only its owner reads it.
     std.sys.Fs.write(path, std.bytes.of_str(text))?

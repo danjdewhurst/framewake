@@ -3,7 +3,8 @@ namespace blackbox
 /// How a replay compares with the report that it came from.
 @derive(Copy, Eq, Show)
 pub enum Verdict {
-    /// The same failure in the same tick, and every state that both have agrees.
+    /// The same failure of the same build in the same tick, and every state that
+    /// both have agrees.
     Same
     /// Another state, failure or tick.
     Other
@@ -85,9 +86,11 @@ pub fn compare(old: Report, new: Report) -> Again {
         }
         // Between two ticks, the last whole one says when it was.
         let when = old.open == new.open && (old.open is .Some(_) || old.complete == new.complete)
-        let place: Option<bool> = if a.kind == b.kind && a.code == b.code && when { one_place(old, new, a, b) } else { .Some(false) }
+        // The same state fails with the same words, if nobody left them out.
+        let words = old.removed.contains("detail") || new.removed.contains("detail") || no_paths(a.detail) == no_paths(b.detail)
+        let place: Option<bool> = if a.kind == b.kind && a.code == b.code && when && (words || build != .Some(true)) { one_place(old, new, a, b) } else { .Some(false) }
         if place is .None {
-            lines.push("The replay stopped with ${told(b)}${within(new)}, as the report says. Nothing tells if it was the same place in the program.")
+            lines.push("The replay stopped with ${told(b)}${within(new)}. The report has ${told(a)}${within(old)}. Nothing tells if it was the same place in the program.")
             return Again { verdict: .Unknown, matched, lines: move lines }
         }
         if place == .Some(true) {
@@ -111,18 +114,20 @@ pub fn compare(old: Report, new: Report) -> Again {
     Again { verdict, matched, lines: move lines }
 }
 
-// Whether two failures of one kind were in the same place, or nothing if
-// neither a line nor a stack can tell. Lines and addresses count only within
-// one build.
+// Whether two failures of one kind were in the same place, or nothing if that
+// is not known. Lines and addresses count only within one build. One line can
+// fail at more than one place, and a build can copy a line into each caller,
+// so a line alone is not enough if the addresses differ.
 priv fn one_place(old: Report, new: Report, a: Failure, b: Failure) -> Option<bool> {
-    let same = same_build(old, new) == .Some(true)
-    if a.function is .Some(f) && b.function is .Some(g) {
-        if f != g { return .Some(false) }
-        if !same { return .Some(true) }
-        if a.line is .Some(_) && b.line is .Some(_) { return .Some(a.file == b.file && a.line == b.line) }
-    }
-    if !same || old.stack.is_empty() || new.stack.is_empty() { return .None }
-    if old.stack[0].at is .Some(x) && new.stack[0].at is .Some(y) && x != y { return .Some(false) }
+    let named = a.function is .Some(_) && b.function is .Some(_)
+    if named && a.function != b.function { return .Some(false) }
+    if same_build(old, new) != .Some(true) { return .None }
+    let placed = named && a.line is .Some(_) && b.line is .Some(_)
+    if placed && (a.file != b.file || a.line != b.line) { return .Some(false) }
+    if old.stack.is_empty() || new.stack.is_empty() { return .None }
+    let apart = old.stack[0].at is .Some(x) && new.stack[0].at is .Some(y) && x != y
+    if placed { return if old.stack[0].at is .Some(_) && old.stack[0].at == new.stack[0].at { .Some(true) } else { .None } }
+    if apart { return .Some(false) }
     // The same innermost place can have another caller, and a place in a
     // library has no address here. Only whole stacks are alike then.
     if old.stack.len() != new.stack.len() { return .None }

@@ -71,7 +71,7 @@ priv fn run(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process,
         ("game", 2) => { play(args[1], start(), flight(), true)?; 0 }
         ("game", 3) => { let (c, inputs, _) = open(args[2])?; play(args[1], c, inputs, false)?; 0 }
         // For a debugger: the same ticks in this process, without a recorder.
-        ("debug", 2) => { 
+        ("debug", 2) => {
             let (c, inputs, lost) = open(args[1])?
             if lost is .Some(tick) { std.sys.Stdio.eprintln("The report lost the input of tick $tick, so this ends there.") }
             for bits in inputs { let _ = c.tick(bits) }

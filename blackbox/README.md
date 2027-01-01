@@ -66,8 +66,9 @@ Events:
 The same failure: bounds_check in chimes.pitch at blackbox/chimes/chimes.blood:15, in tick 123.
 ```
 
-A crash such as SIGSEGV names no line. Then the two stacks must be the same. If
-they cannot tell, the replay says so and not that it found the failure.
+One line can fail at more than one place, so the addresses must agree, too. A
+crash such as SIGSEGV names no line. Then the two whole stacks must be the same.
+If they cannot tell, the replay says so and not that it found the failure.
 
 The release build put `pitch` into `ring` and `ring` into `play`. The symbols
 say which code came from where, so each call still has its own line.
@@ -194,7 +195,8 @@ each report that it made, so one that you changed or put there stays.
 ## What it does not claim
 
 - **Another build.** `explain` compares the IDs and stops before it looks up an
-  address. `replay` runs and says that its result belongs to another build.
+  address. `replay` runs and says that its result belongs to another build. It shows both
+  failures, and never calls them the same.
 - **Changed or missing sources.** The symbols hold a SHA-256 checksum of each
   source file as it was when you ran `keep`. `explain` still names the place, and shows the text only if the
   file is the same. It shows none for Blood's own library.

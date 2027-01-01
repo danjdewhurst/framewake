@@ -321,12 +321,15 @@ def strangers(chimes, where):
     assert len(list(where.glob("report-*.json"))) == 10
     rows = (where / "reports.list").read_text()
     (where / "reports.list").write_text(rows[:-5])
-    run("play", where, code=1)
+    has(run("play", where, code=1), "reports.list is damaged, so no old report is deleted.")
     assert len(list(where.glob("report-*.json"))) == 11 and (where / "reports.list").read_text() == rows[:-5]
     (where / "reports.list").write_text(rows)
     run("play", where, code=1)
+    (where / "reports.list").write_text(rows[:-2] + "z\n")
+    has(run("play", where, code=1), "reports.list is damaged")
+    (where / "reports.list").write_text(rows)
     left = len(list(where.glob("report-*.json")))
-    assert left == 11, left
+    assert left == 12, left
     # A run with a file that no run writes is not cleared away.
     odd = where / "run-5-6"
     odd.mkdir()
@@ -337,6 +340,19 @@ def strangers(chimes, where):
     assert moved.joinpath("photo").read_text() == "mine" and not odd.exists() and len(list(where.glob("report-*.json"))) == left
     (moved / "photo").unlink()
     has(run("recover", where, code=0), "report-")
+    # Two runs can leave the very same report. A number never comes back, so a
+    # new one is not taken for an old one that somebody deleted.
+    for round in range(3):
+        for path in where.glob("report-*.json"):
+            path.unlink()
+        for k in range(8):
+            same = where / f"run-5-{100 + k}"
+            same.mkdir()
+            (same / "made-by").write_text("framewake blackbox 1\n")
+            (same / "log").write_text("")
+        run("recover", where, code=0)
+        assert len(list(where.glob("report-*.json"))) == 8 and not list(where.glob("run-5-1*")), round
+    (where / "report-0001.json").write_text("mine")
     # Both names of a run can be somebody's empty directory. Each stays.
     for name, other in [("run-7-8", "old-7-8"), ("old-9-8", "run-9-8")]:
         for path in [where / name, where / other]:

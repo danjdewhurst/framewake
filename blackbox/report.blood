@@ -85,7 +85,8 @@ priv fn tail(log: str) -> Vec<str> {
     let out: Vec<str> = []
     let rest = text[from..].clone()
     for line in rest.split("\n") { out.push(line.clone()) }
-    if from != 0 && out.len() > 1 { out = last(out, out.len()-1) }
+    // Half a line can begin in the middle of a path, and nobody could see that.
+    if from != 0 { out = last(out, out.len()-1) }
     if out.len() == 1 && out[0].is_empty() { out.clear() }
     out
 }
@@ -163,17 +164,38 @@ pub struct Share {
 pub fn Share.agrees(s: Share) -> bool { !s.log || (s.inputs && s.values && s.stack && s.detail) }
 
 priv fn plain(c: u8) -> bool { (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '.' || c == '-' }
+// Where a command to a terminal ends that starts at `i`, such as a colour. Its
+// last letter is no part of a word.
+priv fn past_command(text: str, i: u64) -> u64 {
+    let wide = text.byte(i) == 0xc2 && i+1 < text.len() && text.byte(i+1) == 0x9b
+    if text.byte(i) != 0x1b && !wide { return i }
+    let at = i+(if wide { 2u64 } else { 1 })
+    let kind = if wide { '[' } else if at < text.len() { text.byte(at) } else { return at }
+    if !wide { at += 1 }
+    if kind == '[' {
+        while at < text.len() && text.byte(at) >= 0x20 && text.byte(at) < 0x40 { at += 1 }
+        return if at < text.len() && text.byte(at) >= 0x40 && text.byte(at) < 0x7f { at+1 } else { at }
+    }
+    // A title or a link has text of its own, which is still in the line.
+    if kind >= 0x80 { return i+1 }
+    let end = kind
+    while end >= 0x20 && end < 0x30 && at < text.len() && text.byte(at) < 0x80 { end = text.byte(at); at += 1 }
+    at
+}
+
 // A path from the root or from a home directory can name a person. Nobody can
 // see where a name with spaces ends, so one without quotes takes the rest of
 // its line, up to a colon and a space. Only a letter, digit or one of `_.-`
 // before the slash makes it part of a word. Anything else can be a sign of any
-// language that stands before a path.
+// language that stands before a path. Commands to a terminal go, too.
 fn no_paths(text: str) -> str {
     let out = std.bytes.Bytes.with_capacity(text.len())
-    let i = 0u64
+    let (i, word) = (0u64, 0u64)
     while i < text.len() {
+        let next = past_command(text, i)
+        if next != i { i = next; word = i; continue }
         let c = text.byte(i)
-        let before = if i == 0 { ' ' } else { text.byte(i-1) }
+        let before = if i == word { ' ' } else { text.byte(i-1) }
         if c != '/' || i+1 >= text.len() || text.byte(i+1) == '/' || text.byte(i+1) == ' ' || plain(before) { out.push_byte(c); i += 1; continue }
         let quoted = before == '"' || before == '\'' || before == '`'
         while i < text.len() {
