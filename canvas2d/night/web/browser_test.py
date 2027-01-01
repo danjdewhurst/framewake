@@ -23,6 +23,21 @@ NO_DEVICE = """(() => {
 })()"""
 
 
+# The test alone moves the page's clock and calls its frames.
+CLOCK = """(() => {
+    let time = 1000, calls = []
+    performance.now = () => time
+    window.requestAnimationFrame = call => calls.push(call)
+    window.frameAt = at => { time = at; const due = calls; calls = []; for (const call of due) call(at) }
+    window.keyAt = (at, kind, code) => {
+        time = at
+        const event = new KeyboardEvent(kind, {code, bubbles: true})
+        Object.defineProperty(event, "timeStamp", {value: at})
+        document.body.dispatchEvent(event)
+    }
+})()"""
+
+
 class Night:
     def __init__(self, browser, width, height, script=None, **options):
         self.context = browser.new_context(offline=True, viewport=dict(width=width, height=height), **options)
@@ -125,11 +140,16 @@ def watch(browser, shots):
     expect(notice).to_contain_text("The device came back at tick", timeout=10000)
     night.drawn_by("WebGL 2")
     expect(fault).to_contain_text("The last shader that worked stays.")
-    # A good one that waited for a device is the one to fall back to.
-    page.evaluate("() => { window.gone = document.querySelector('#device').getContext('webgl2').getExtension('WEBGL_lose_context'); gone.loseContext() }")
-    night.drawn_by("Software")
+    # A good one that waited for a device is the one to fall back to. The page
+    # gets it after the device is gone and before the event that says so.
     code.fill(good.replace("90,", "91,"))
-    night.button("Apply shader").click()
+    page.evaluate("""() => {
+        window.gone = document.querySelector("#device").getContext("webgl2").getExtension("WEBGL_lose_context")
+        gone.loseContext()
+        document.querySelector("#apply").click()
+    }""")
+    expect(fault).to_have_text("No device can compile it now. The next one will.")
+    night.drawn_by("Software")
     page.evaluate("() => gone.restoreContext()")
     expect(fault).to_have_text("The flames use this shader.")
     code.fill("nonsense")
@@ -199,6 +219,47 @@ def play(browser):
     night.close()
 
 
+def frames(browser):
+    """The same presses at the same times, with frames of any length."""
+    night = Night(browser, 800, 600, NO_DEVICE + ";\n" + CLOCK)
+    nights = night.page.evaluate("""() => [[10], [100], [17, 5, 210, 41, 27]].map((lengths, round) => {
+        const keys = [[90, "keydown", "ArrowLeft"], [333, "keyup", "ArrowLeft"], [334, "keydown", "KeyW"], [412, "keydown", "KeyD"], [655, "keyup", "KeyW"], [1012, "keyup", "KeyD"], [1100, "keydown", "KeyS"], [1101, "keyup", "KeyS"]]
+        const start = 2000 + 3000 * round, seen = []
+        frameAt(start)
+        document.querySelector("#play").click()
+        let at = 0
+        for (let i = 0; at < 1500; i++) {
+            // Each length ends a frame at every 300 ms, to compare there.
+            const next = Math.min(at + lengths[i % lengths.length], 300 * (Math.floor(at / 300) + 1))
+            for (const [when, kind, code] of keys) if (when > at && when <= next) keyAt(start + when, kind, code)
+            frameAt(start + next)
+            at = next
+            if (at % 300 === 0) seen.push([...document.querySelectorAll("#facts dd")].slice(0, 2).map(d => d.textContent))
+        }
+        return seen
+    })""")
+    assert [int(tick) for tick, _ in nights[0]] == [18, 36, 54, 72, 90], nights[0]
+    assert nights[0] == nights[1] == nights[2] and len({state for _, state in nights[0]}) == 5, nights
+    night.close()
+
+
+def failure(browser):
+    """A device that fails and that the browser does not take away."""
+    night = Night(browser, 800, 600)
+    night.button("Watch the demo").click()
+    night.drawn_by("WebGL 2")
+    night.page.evaluate("""() => {
+        const all = WebGL2RenderingContext.prototype, real = all.getError
+        all.getError = function () { all.getError = real; return 1281 }
+    }""")
+    expect(night.page.locator("#notice")).to_contain_text("The graphics device failed at tick")
+    night.drawn_by("Software")
+    night.tick(int(night.fact("Tick")) + 20)
+    assert night.fact("Draw calls") == "none"
+    assert night.page.evaluate("() => document.querySelector('#soft').getContext('2d').getImageData(0, 0, 320, 180).data.some((v, i) => i % 4 < 3 && v > 60)")
+    night.close()
+
+
 def solids(browser):
     """The host alone, with plans of solids and no picture at all."""
     night = Night(browser, 800, 600)
@@ -250,6 +311,8 @@ def main():
         browser = play_.chromium.launch(channel="chrome", chromium_sandbox=True)
         watch(browser, shots)
         play(browser)
+        frames(browser)
+        failure(browser)
         solids(browser)
         phone(browser, shots)
         browser.close()

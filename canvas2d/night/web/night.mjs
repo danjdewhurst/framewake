@@ -76,8 +76,12 @@ function start(api) {
         const next = plan()
         if (!surface.hidden && device) {
             if (device.draw(next)) return device.calls
-            // The event that says so follows.
-            return 0
+            // Software has this frame and the next ones. If the browser took
+            // the device away, its event follows and a new one can come.
+            device = null
+            notice("The graphics device failed at tick " + (api.night_state(id, 0) >>> 0) + ". Software draws the yard.")
+            choose()
+            return paint()
         }
         if (!api.night_paint(id, scratch, WIDTH * HEIGHT)) throw Error("Cannot paint the yard")
         flat.putImageData(new ImageData(new Uint8ClampedArray(bytes(4 * WIDTH * HEIGHT)), WIDTH, HEIGHT), 0, 0)
@@ -100,13 +104,17 @@ function start(api) {
         list.forEach(([, value], i) => update(node.children[2 * i + 1], String(value)))
     }
 
-    function frame(now) {
-        // A slow frame owes its ticks to the next ones, and a hidden page
-        // stands still. Whole microseconds add up without a loss.
-        const micros = Math.max(0, Math.floor(now * 1000) - before)
+    // Run the ticks up to a moment of the page's clock. A hidden page stands
+    // still. Whole microseconds add up without a loss.
+    function until(time) {
+        const micros = Math.min(Math.max(0, Math.floor(time * 1000) - before), 0xffffffff)
         before += micros
+        if (document.hidden) return
         api.night_pass(id, micros, keys, tapped)
         tapped = 0
+    }
+    function frame(now) {
+        until(now)
         const tick = api.night_state(id, 0) >>> 0
         if (tick !== drawn) {
             const from = performance.now()
@@ -122,33 +130,39 @@ function start(api) {
 
     const KEYS = {ArrowLeft: 1, KeyA: 1, ArrowRight: 2, KeyD: 2, ArrowUp: 4, KeyW: 4, ArrowDown: 8, KeyS: 8, Space: 16, KeyE: 16}
     const held = new Set()
+    // Each press and release first runs the ticks before it, so it reaches the
+    // same tick at any frame rate. One that the browser delivers after its tick
+    // counts for the next.
     const hold = () => { keys = [...held].reduce((all, code) => all | (KEYS[code] ?? Number(code)), 0) }
     addEventListener("keydown", event => {
         if (!KEYS[event.code] || event.ctrlKey || event.metaKey || event.altKey || event.target.closest("input, textarea, button, summary, pre")) return
         event.preventDefault()
+        until(event.timeStamp)
         if (!event.repeat) tapped |= KEYS[event.code]
         held.add(event.code)
         hold()
     })
-    addEventListener("keyup", event => { held.delete(event.code); hold() })
-    function release() {
+    addEventListener("keyup", event => { until(event.timeStamp); held.delete(event.code); hold() })
+    function release(event) {
+        until(event.timeStamp)
         held.clear()
         hold()
         tapped = 0
         api.night_calm(id)
     }
     addEventListener("blur", release)
-    document.addEventListener("visibilitychange", () => { release(); before = Math.floor(performance.now() * 1000) })
+    document.addEventListener("visibilitychange", event => { release(event); before = Math.floor(performance.now() * 1000) })
     for (const button of document.querySelectorAll("#pad button")) {
         const key = button.dataset.key
-        button.onpointerdown = event => { event.preventDefault(); button.setPointerCapture(event.pointerId); tapped |= Number(key); held.add(key); hold() }
-        button.onpointerup = button.onpointercancel = button.onlostpointercapture = () => { held.delete(key); hold() }
+        button.onpointerdown = event => { event.preventDefault(); button.setPointerCapture(event.pointerId); until(event.timeStamp); tapped |= Number(key); held.add(key); hold() }
+        button.onpointerup = button.onpointercancel = button.onlostpointercapture = event => { until(event.timeStamp); held.delete(key); hold() }
         // A keyboard or a screen reader presses without a pointer.
-        button.onclick = event => { if (!event.detail) tapped |= Number(key) }
+        button.onclick = event => { if (!event.detail) { until(event.timeStamp); tapped |= Number(key) } }
         button.oncontextmenu = event => event.preventDefault()
     }
 
     function restart(demo) {
+        until(performance.now())
         api.night_restart(id, demo)
         tapped = 0
         drawn = -1
@@ -163,6 +177,8 @@ function start(api) {
     // The same canvas twice. Nothing but the plan goes to the device, and
     // nothing comes back into the night.
     item("compare").onclick = () => {
+        // The next frame deals with a device that failed.
+        drawn = -1
         if (!device || !device.draw(plan())) return
         const theirs = new Uint8Array(4 * WIDTH * HEIGHT)
         // The flames' own shader has no twin in software.
@@ -170,7 +186,6 @@ function start(api) {
         device.load(FIRE, "")
         const fine = device.draw(plan()) && device.read(theirs) && api.night_paint(id, scratch, WIDTH * HEIGHT)
         try { device.load(FIRE, own) } catch { /* It was refused before, too. */ }
-        drawn = -1
         if (!fine) return
         const mine = bytes(theirs.length)
         let count = 0, most = 0
@@ -202,7 +217,8 @@ function start(api) {
         if (code.length > 8192) return fault("Use at most 8,192 bytes.")
         bytes(code.length).set(code)
         if (!code.length || !api.night_draft(id, scratch, code.length)) return fault("Write a shade function first.")
-        if (!device) {
+        // The browser can take the device away before its event says so.
+        if (!device || device.lost) {
             pending = source
             return fault("No device can compile it now. The next one will.", true)
         }
@@ -211,6 +227,7 @@ function start(api) {
             api.night_keep(id)
             fault("The flames use this shader.", true)
         } catch (error) {
+            if (device.lost) return use(source)
             fault(error.message + "\nThe last shader that worked stays.")
         }
         drawn = -1

@@ -27,19 +27,33 @@ test "the page's session plays, plans and paints, and refuses bad sizes" {
 }
 
 test "the same time and presses give the same night in frames of any length" {
-    let ends: Vec<u32> = []
-    // 1.2 seconds, with a tap at 0.1 and LEFT held from 0.5 on.
-    for frame in [4000u32, 10000, 20000, 100000] {
+    // When each change happens, in microseconds, and what is held from then on.
+    // None of them falls on a frame, and two come between the same two ticks.
+    let changes = [(90_001u32, nightwatch.LEFT), (251_003, nightwatch.LEFT | nightwatch.UP), (252_007, nightwatch.UP), (433_333, 0), (600_011, nightwatch.RIGHT), (601_001, 0), (777_777, nightwatch.DOWN)]
+    let want: Vec<u32> = []
+    for frame in [1_000u32, 4_000, 16_667, 20_000, 100_000, 1_200_000] {
         let id = new()
         restart(id, false)
-        for i in 0u32..1200000/frame { let at = i*frame; let _ = pass(id, frame, if at >= 500000 { nightwatch.LEFT } else { 0 }, if at == 100000 { nightwatch.UP } else { 0 }) }
+        let (now, held, tapped, next) = (0u32, 0u32, 0u32, 0u64)
+        for i in 0u32..(1_200_000+frame-1)/frame {
+            let end = std.num.min((i+1)*frame, 1_200_000)
+            while next < changes.len() && changes[next].0 <= end {
+                let (at, then) = changes[next]
+                let _ = pass(id, at-now, held, tapped)
+                tapped = then & ~held
+                now = at
+                held = then
+                next += 1
+            }
+            let _ = pass(id, end-now, held, tapped)
+            now = end
+            tapped = 0
+            // The shortest frames show every tick, and the others agree.
+            let tick = state(id, 0).to_u64()
+            if frame == 1_000 { while want.len() <= tick { want.push(state(id, 1)) } }
+            assert tick == (now.to_u64()*60/1_000_000) && state(id, 1) == want[tick]
+        }
         assert state(id, 0) == 72
-        ends.push(state(id, 1))
     }
-    // A stall of half a second loses no tick.
-    let id = new()
-    let _ = pass(id, 500000, 0, 0)
-    for _ in 0u32..5 { let _ = pass(id, 0, 0, 0) }
-    assert state(id, 0) == 30
-    for e in ends { assert e == ends[0] }
+    assert want[0] != want[72]
 }

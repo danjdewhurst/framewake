@@ -55,14 +55,15 @@ your workspace, next to `framewake` and `draw`. Copy `canvas2d/gl` for Linux or
 
 ```blood
 let art = canvas2d.Art.new()
-let hero = art.atlas(64, 40, pixels)
-let hurt = art.material(canvas2d.Material { effect: .Flash { amount: 200, colour: 0xffffffff } })
+let yard = art.atlas(112, 16, tiles)?
+let hero = art.atlas(64, 40, pixels)?
+let hurt = art.material(canvas2d.Material { effect: .Flash { amount: 200, colour: 0xffffffff } })?
 
 // For each frame, after the ticks.
 canvas.begin(canvas2d.Scene { ambient: 0xff302820, tick })
 canvas.look(camera)
-canvas.tiles(art, 0, sheet, map)
-canvas.sprite(art, canvas2d.Sprite { atlas: 1, source, at, material: 1 })
+canvas.tiles(art, yard, sheet, map)
+canvas.sprite(art, canvas2d.Sprite { atlas: hero, source, at, material: hurt })
 canvas.light(canvas2d.Light { at: lamp, radius: 90, colour: 0xff4090ff, size: 3 })
 canvas.occlude(wall)
 
@@ -106,13 +107,14 @@ What finds no room is left out and counted in `Canvas.dropped` and
 
 Keep the `Art`. It holds every picture and material, so a new device needs
 nothing else. `draw` returns false for a device that failed or that holds other
-art. Paint that frame in software, close the device and open a new one when you
-can. In a page, the browser says when with `webglcontextlost` and
+pictures. Paint that frame in software, close the device and open a new one when
+you can. In a page, the browser says when with `webglcontextlost` and
 `webglcontextrestored`.
 
 A device opens even if it refuses a material's shader. It returns the message
 and uses the effect of that material. `load` compiles a changed shader while
-the game runs. On Linux, `draw` refuses a changed shader until you call it.
+the game runs. Call it for each one that changed. On Linux, `draw` refuses the
+plan until you have. In a page, the last shader stays until then.
 
 ## What each host can do
 

@@ -237,5 +237,19 @@ test "frames of solids alone keep drawing, and other art is refused" {
         plan.fill(c, one)
         assert !device.draw(plan) && !(try { device.load(one, 1)?; true } catch { Problem { .. } => false }) && device.draw(plan)
         device.close()
+        // Two changes need two loads, also when the device refuses one.
+        let pair = canvas2d.Art.new()
+        assert pair.material(canvas2d.Material {}) is .Some(_) && pair.material(canvas2d.Material {}) is .Some(_)
+        device = Device.open(c.size(), pair, mut refused) catch { Problem { .. } => { assert false; return } }
+        for (first, second) in [(1u32, 2u32), (2, 1)] {
+            assert pair.set(1, canvas2d.Material { shader: "nonsense $first" }) && pair.set(2, canvas2d.Material { shader: "$WARP// $first" })
+            plan.fill(c, pair)
+            assert !device.draw(plan)
+            let _ = try device.load(pair, first)
+            assert !device.draw(plan)
+            let _ = try device.load(pair, second)
+            assert device.draw(plan)
+        }
+        device.close()
     } }
 }

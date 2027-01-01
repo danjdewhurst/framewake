@@ -40,6 +40,8 @@ pub struct Device {
     // In the place of an atlas while there is none.
     blank: u32
     pictures: u32
+    // The checksum of each shader that this device tried, and of them all.
+    tried: Vec<u32>
     shaders: u32
     // Program 0 has the built-in effects. Another exists only for a material
     // with a shader that the device accepted.
@@ -127,12 +129,13 @@ pub fn Device.open(size: framewake.Vec2, art: canvas2d.Art, mut refused: Vec<str
     let lamp = program(gl, size, canvas2d.light_vertex(), canvas2d.light_fragment())?
     let grade = program(gl, size, canvas2d.whole_vertex(), canvas2d.post_fragment())?
     let name = (GL.text(gl.get_string, 0x1f01) ?? c"unknown").to_str() ?? "unknown"
-    let d = Device { gl: move gl, egl, name: move name, size, quads: shared[0], lamps: shared[1], blockers, light, scene, post, last: scene.frame, atlases: move atlases, blank, pictures: art.pictures(), shaders: 0, programs: [first], lamp, grade }
+    let d = Device { gl: move gl, egl, name: move name, size, quads: shared[0], lamps: shared[1], blockers, light, scene, post, last: scene.frame, atlases: move atlases, blank, pictures: art.pictures(), tried: [art.materials()[0].stamp()], shaders: 0, programs: [first], lamp, grade }
     for id in 1u64..art.materials().len() {
         d.programs.push(Program {})
+        d.tried.push(0)
         try { d.load(art, id.to_u32())? } catch { Problem { message } => refused.push("Material $id: $message") }
     }
-    d.shaders = art.shaders()
+    d.shaders = canvas2d.shaders_of(d.tried)
     if GL.zero(d.gl.get_error) != 0 { fail Problem { message: "The device has no room for this canvas and its art." } }
     move d
 }
@@ -143,12 +146,13 @@ pub fn Device.name(d: Device) -> str { d.name.clone() }
 pub fn Device.calls(d: Device) -> u32 { d.calls }
 
 /// Compile the shader of a changed material. After a failure the last shader
-/// that worked stays in use. Load each material that changed before the next
-/// `draw`.
+/// that worked stays in use. `draw` refuses a plan until every material that
+/// changed was loaded.
 pub fn Device.load(mut d: Device, art: canvas2d.Art, id: u32) needs { GL } fails { Problem } {
     let i = id.to_u64()
     if i == 0 || i >= d.programs.len() || i >= art.materials().len() { fail Problem { message: "The device does not know this material." } }
-    d.shaders = art.shaders()
+    d.tried[i] = art.materials()[i].stamp()
+    d.shaders = canvas2d.shaders_of(d.tried)
     let shader = art.materials()[i].shader
     let next = if shader.is_empty() { Program {} } else { program(d.gl, d.size, canvas2d.quad_vertex(), canvas2d.quad_fragment(shader))? }
     if d.programs[i].id != 0 { GL.act(d.gl.delete_program, d.programs[i].id) }
@@ -157,8 +161,7 @@ pub fn Device.load(mut d: Device, art: canvas2d.Art, id: u32) needs { GL } fails
 
 /// Draw a plan. Returns false for a plan of another size, for other pictures
 /// than those of `open`, for a changed shader without a `load`, and when the
-/// device fails. Then paint
-/// the canvas in software and open a new device.
+/// device fails. Then paint the canvas in software and open a new device.
 pub fn Device.draw(mut d: Device, plan: canvas2d.Plan) -> bool needs { GL } {
     let w = plan.words()
     if w.len() < canvas2d.HEADER || w[0] != canvas2d.MAGIC || w[1] != d.size.x.to_u32() || w[2] != d.size.y.to_u32() { return false }

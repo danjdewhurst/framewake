@@ -29,14 +29,15 @@ pub fn new() -> u64 { if build() is .Some(s) { std.hot.box_new(move s) } else { 
 @export("night_restart")
 pub fn restart(id: u64, demo: bool) { std.hot.with_box_mut<Session, ()>(id) { s => s.night = nightwatch.Night.new(); s.clock = framewake.Clock {}; s.demo = demo; s.tapped = 0 } }
 
-/// Let time pass with the buttons that are held. A tap since the last tick
-/// waits for the next one and counts for it alone. Returns the ticks that ran. Time beyond
-/// eight ticks stays for later calls.
+/// Let time pass with the buttons that are held. Call it up to the moment of
+/// each press and release, and the frames change nothing. A tap waits for the
+/// next tick and counts for it alone. Returns the ticks that ran. All ticks
+/// that are due run, so no later press can reach back into a stall.
 @export("night_pass")
 pub fn pass(id: u64, microseconds: u32, held: u32, tapped: u32) -> u32 {
     std.hot.with_box_mut<Session, u32>(id) { s =>
         s.tapped |= tapped
-        let ticks = s.clock.advance(microseconds.to_u64()*1000, 8)
+        let ticks = s.clock.advance(microseconds.to_u64()*1000, std.u64.MAX)
         for i in 0u64..ticks { s.night.step(if s.demo { s.pilot.press(s.night) } else if i == 0 { held | s.tapped } else { held }) }
         if ticks != 0 { s.tapped = 0 }
         ticks.to_u32()

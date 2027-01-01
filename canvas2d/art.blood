@@ -66,7 +66,11 @@ const START: u32 = 0x811c9dc5
 @overflow(wrap)
 fn fold(sum: u32, n: u32) -> u32 { let next = (sum^n)*0x01000193; next^(next >> 15) }
 
-pub fn Art.new() -> Art { Art { atlases: [], materials: [Material {}] } }
+pub fn Art.new() -> Art {
+    let a = Art { atlases: [], materials: [Material {}] }
+    a.stamp()
+    a
+}
 
 /// Keep a tightly packed atlas of straight RGBA8 pixels. Returns its number.
 pub fn Art.atlas(mut a: Art, width: i32, height: i32, move pixels: Vec<u32>) -> Option<u32> {
@@ -94,10 +98,20 @@ pub fn Art.set(mut a: Art, id: u32, move m: Material) -> bool {
 
 priv fn Art.stamp(mut a: Art) {
     a.shaders = START
-    for m in a.materials {
-        a.shaders = fold(a.shaders, m.shader.len().to_u32())
-        for i in 0u64..m.shader.len() { a.shaders = fold(a.shaders, m.shader.byte(i).to_u32()) }
-    }
+    for m in a.materials { a.shaders = fold(a.shaders, m.stamp()) }
+}
+/// A checksum of the shader of one material.
+pub fn Material.stamp(m: Material) -> u32 {
+    let sum = fold(START, m.shader.len().to_u32())
+    for i in 0u64..m.shader.len() { sum = fold(sum, m.shader.byte(i).to_u32()) }
+    sum
+}
+/// What `Art.shaders` is for materials with these checksums. A device keeps one
+/// for each shader that it tried, so loading one of two changes is not enough.
+pub fn shaders_of(stamps: [u32]) -> u32 {
+    let sum = START
+    for s in stamps { sum = fold(sum, s) }
+    sum
 }
 /// A checksum of every picture.
 pub fn Art.pictures(a: Art) -> u32 { a.seen }

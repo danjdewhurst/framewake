@@ -30,7 +30,7 @@ fn compare() needs { std.sys.Stdio, canvas2dgl.GL } fails { Problem, std.sys.IoE
     let _ = s.art.set(nightwatch.FIRE, canvas2d.Material { effect: s.art.materials()[nightwatch.FIRE.to_u64()].effect })
     device.load(s.art, nightwatch.FIRE) catch { canvas2dgl.Problem { message } => fail Problem { message: move message } }
     let (frames, most, differ) = (0u64, 0i32, 0u64)
-    for tick in 0u32..1200 {
+    for tick in 1u32..1201 {
         s.step()
         bare.step()
         if s.night != bare.night { fail Problem { message: "Drawing changed tick $tick." } }

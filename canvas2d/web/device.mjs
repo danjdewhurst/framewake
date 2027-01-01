@@ -5,8 +5,9 @@
 // `text` has the shaders of canvas2d/shaders.blood: quadVertex, quadFragment,
 // lightVertex, lightFragment, wholeVertex, postFragment and showFragment.
 // `atlases` is a list of {width, height, pixels}, and `pictures` the checksum
-// of Art.pictures. Throws if the browser cannot open a device. After a "webglcontextlost" event, throw the device
-// away and make a new one on "webglcontextrestored".
+// of Art.pictures. Throws if the browser cannot open a device. After a
+// "webglcontextlost" event, throw the device away and make a new one on
+// "webglcontextrestored".
 const HEADER = 16, BATCH = 4, QUAD = 8, LAMP = 8, BLOCKER = 2, MATERIAL = 8, MAGIC = 0x31503243
 const ROW = 1024, BLOCKERS = 4096
 
@@ -103,6 +104,8 @@ function createDevice(canvas, text, atlases, pictures) {
 
     return {
         get calls() { return calls },
+        // True as soon as the browser took the device away, before its event.
+        get lost() { return gl.isContextLost() },
         // Use the whole fragment shader of a material, or none. Throws the
         // compiler's message and keeps the last shader that worked.
         load(id, fragment) {
@@ -111,8 +114,9 @@ function createDevice(canvas, text, atlases, pictures) {
             programs[id] = next
         },
         // Returns false for a plan of another size or with other pictures, for
-        // a lost device and after an error of the device. Load each shader
-        // that changed first.
+        // a lost device and after an error of the device. Then paint the frame
+        // in software. It does not check the shaders. Load each one that
+        // changed first, or the last one stays.
         draw(plan) {
             if (gl.isContextLost() || plan[0] !== MAGIC || plan[1] !== width || plan[2] !== height || plan[14] !== pictures >>> 0) return false
             const [, , , tick, background, ambient, saturation, vignette, nquads, nbatches, nlights, nblockers, nmaterials, lit] = plan
