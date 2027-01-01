@@ -1,0 +1,145 @@
+namespace view2d
+
+pub const MAX_PARTICLES: u64 = 4096
+pub const MAX_LIFE: i32 = 600
+/// More ticks than any run can reach.
+pub const FOREVER: u64 = 1_099_511_627_776
+
+/// An inclusive range. Equal ends always give the same value.
+@derive(Copy, Eq)
+pub struct Span { pub lo: i32, pub hi: i32 }
+
+priv fn ordered(s: Span, lo: i32, hi: i32) -> bool { s.lo >= lo && s.lo <= s.hi && s.hi <= hi }
+
+/// Rebuild shows every particle that uninterrupted play would show. Restart
+/// begins empty at the boundary where the viewer arrived.
+@derive(Copy, Eq)
+pub enum Seek { Rebuild, Restart }
+
+/// Lengths are world pixels, speeds are thousandths of a pixel per tick.
+pub struct Emitter {
+    pub seed: u64
+    /// Birth area. A cue moves its top left to the cue position.
+    pub area: draw.Rect
+    /// Ticks between births. Zero waits for cues.
+    pub every: u32 = 0
+    pub burst: u32 = 1
+    /// Continuous births start at first and stop before last.
+    pub first: u64 = 0
+    pub last: u64 = FOREVER
+    pub life: Span
+    pub speed_x: Span = Span { lo: 0, hi: 0 }
+    pub speed_y: Span = Span { lo: 0, hi: 0 }
+    /// Thousandths of a pixel per tick, added every tick.
+    pub gravity: i32 = 0
+    pub seek: Seek = .Rebuild
+}
+
+/// Burst once at a boundary. Keep cues sorted by boundary. Take them from
+/// recorded events, so a replay makes the same bursts.
+@derive(Copy, Eq)
+pub struct Cue { pub emitter: u32, pub boundary: u64, pub at: framewake.Vec2 }
+
+/// Position in thousandths of a world pixel. Age zero is the birth boundary.
+/// Tint is a random word for choosing a colour, size or phase.
+@derive(Copy, Eq)
+pub struct Particle {
+    pub x: i64, pub y: i64
+    pub age: u32, pub life: u32
+    pub emitter: u32, pub tint: u32
+}
+
+pub fn Emitter.valid(e: Emitter) -> bool {
+    e.area.width >= 1 && e.area.height >= 1 && e.area.width <= 16_384 && e.area.height <= 16_384 &&
+        within(framewake.Vec2 { x: e.area.x, y: e.area.y }, WORLD) &&
+        e.every <= 3600 && e.burst >= 1 && e.burst <= 1024 && e.first <= e.last && e.last <= FOREVER &&
+        ordered(e.life, 1, MAX_LIFE) && ordered(e.speed_x, -64_000, 64_000) && ordered(e.speed_y, -64_000, 64_000) &&
+        e.gravity >= -8000 && e.gravity <= 8000
+}
+
+/// The most particles that continuous births can keep alive together.
+pub fn Emitter.peak(e: Emitter) -> u64 {
+    if e.every == 0 { return 0 }
+    let births = (e.life.hi.to_u64()+e.every.to_u64()-1)/e.every.to_u64()
+    births*e.burst.to_u64()
+}
+
+/// Fixed storage. Filling it never allocates.
+pub struct Pool { priv slots: Vec<Particle>, priv count: u64, priv dropped: u64 }
+
+pub fn Pool.new(capacity: u64) -> Option<Pool> {
+    if capacity == 0 || capacity > MAX_PARTICLES { return .None }
+    .Some(Pool {
+        slots: Vec.filled(capacity, Particle { x: 0, y: 0, age: 0, life: 0, emitter: 0, tint: 0 })
+        count: 0, dropped: 0
+    })
+}
+
+pub fn Pool.live(p: Pool) -> [Particle] from { p } { p.slots[..p.count] }
+/// Cue particles left out of the last fill because the pool was full.
+pub fn Pool.dropped(p: Pool) -> u64 { p.dropped }
+
+/// Replace the pool with the particles at a boundary. The result depends
+/// only on the arguments, never on the previous fill. Pass the boundary of
+/// the last seek as since, or zero. Continuous emitters go first and must fit.
+/// Then the newest cues win. An invalid request returns false without writing.
+pub fn Pool.fill(mut p: Pool, emitters: [Emitter], cues: [Cue], boundary: u64, since: u64) -> bool {
+    if boundary >= FOREVER { return false }
+    let peak = 0u64
+    for e in emitters {
+        if !e.valid() { return false }
+        peak += e.peak()
+    }
+    if peak > p.slots.len() { return false }
+    for i in 0u64..cues.len() {
+        let c = cues[i]
+        if c.emitter.to_u64() >= emitters.len() || !within(c.at, WORLD) ||
+            (i > 0 && c.boundary < cues[i-1].boundary) { return false }
+    }
+    p.count = 0
+    p.dropped = 0
+    for i in 0u64..emitters.len() {
+        let e = emitters[i]
+        if e.every == 0 || boundary < e.first || e.first == e.last { continue }
+        let at = framewake.Vec2 { x: e.area.x, y: e.area.y }
+        let every = e.every.to_u64()
+        let newest = (std.num.min(boundary, e.last-1)-e.first)/every
+        let old = e.life.hi.to_u64()
+        // Skip births that even the longest life cannot carry to this boundary.
+        let oldest = if boundary-e.first < old { 0u64 } else { (boundary-e.first-old)/every+1 }
+        for k in oldest..newest+1 { p.birth(e, i.to_u32(), e.first+k*every, k, at, boundary, since) }
+    }
+    let i = cues.len()
+    while i > 0 {
+        i -= 1
+        let c = cues[i]
+        if c.boundary > boundary { continue }
+        if boundary-c.boundary >= MAX_LIFE.to_u64() { break }
+        // Keep cue streams apart from the continuous births of one emitter.
+        p.birth(emitters[c.emitter.to_u64()], c.emitter, c.boundary, (1u64 << 63) | i, c.at, boundary, since)
+    }
+    true
+}
+
+priv fn Pool.birth(mut p: Pool, e: Emitter, emitter: u32, born: u64, index: u64,
+                   at: framewake.Vec2, boundary: u64, since: u64) {
+    if e.seek == .Restart && born < since { return }
+    let age = (boundary-born).to_i64()
+    if age >= e.life.hi.to_i64() { return }
+    let batch = stream(e.seed, index).state
+    for i in 0u64..e.burst.to_u64() {
+        let r = stream(batch, i)
+        let life = between(mut r, e.life.lo, e.life.hi)
+        if age >= life.to_i64() { continue }
+        if p.count == p.slots.len() { p.dropped += 1; continue }
+        let x = at.x.to_i64()*UNIT+between(mut r, 0, e.area.width*1000-1).to_i64()
+        let y = at.y.to_i64()*UNIT+between(mut r, 0, e.area.height*1000-1).to_i64()
+        let vx = between(mut r, e.speed_x.lo, e.speed_x.hi).to_i64()
+        let vy = between(mut r, e.speed_y.lo, e.speed_y.hi).to_i64()
+        p.slots[p.count] = Particle {
+            x: x+vx*age, y: y+vy*age+e.gravity.to_i64()*age*(age+1)/2
+            age: age.to_u32(), life: life.to_u32(), emitter, tint: (r.next() >> 32).to_u32()
+        }
+        p.count += 1
+    }
+}

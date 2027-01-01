@@ -1,0 +1,95 @@
+namespace fernway
+
+struct Show { world: World, walks: Vec<Walk>, reel: Reel, look: Look }
+
+fn show(look: Look) -> Option<Show> {
+    let world = World.new(SPEED, JUMP)?
+    let inputs = demo()?
+    let walks: Vec<Walk> = Vec.with_capacity(inputs.len()+1)
+    walks.push(world.start()?)
+    let reel = Reel.new(look, walks[0], inputs.len())?
+    for mask in inputs {
+        let before = walks[walks.len()-1]
+        let after = world.step(before, framewake.Buttons.from_mask(mask.to_u64())?)?
+        if !reel.follow(look, before, after) { return .None }
+        walks.push(after)
+    }
+    .Some(Show { world: move world, walks: move walks, reel: move reel, look: look.clone() })
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn draw_at(mut s: Stage, art: Art, p: Show, look: Look, boundary: u64, mut out: [u32]) -> bool {
+    s.paint(art, p.world, look, p.reel, p.walks[boundary], boundary, mut out)
+}
+
+test "the sample walk reaches the gate, lands hard once and zooms in at the clearing" {
+    let .Some(p) = show(Look.sample()) else { assert false; return }
+    let end = p.walks[p.walks.len()-1]
+    assert end.arrived && !end.fell && p.reel.end() == p.walks.len()-1
+    assert p.reel.shakes.len() == 1 && p.reel.cues.len() > 3
+    let widest = 9000i32
+    let closest = 0i32
+    for pose in p.reel.poses {
+        widest = std.num.min(widest, pose.zoom)
+        closest = std.num.max(closest, pose.zoom)
+    }
+    assert widest == 1000 && closest == 1500
+}
+
+test "the walker stays in view on every display at every boundary" {
+    let .Some(p) = show(Look.sample()) else { assert false; return }
+    for output in [framewake.Vec2 { x: 480, y: 270 }, framewake.Vec2 { x: 640, y: 480 }, framewake.Vec2 { x: 1280, y: 540 },
+                   framewake.Vec2 { x: 390, y: 844 }, framewake.Vec2 { x: 844, y: 390 }] {
+        for boundary in 0u64..p.walks.len() {
+            let w = p.walks[boundary]
+            let .Some(r) = p.reel.locate(p.look, boundary, output, draw.Rect { x: w.at.x, y: w.at.y, width: body().x, height: body().y })
+                else { assert false; return }
+            assert r.x >= 0 && r.y >= 0 && r.x+r.width <= output.x && r.y+r.height <= output.y
+        }
+    }
+}
+
+test "painting covers every pixel, allocates nothing and does not depend on the last frame" {
+    let .Some(p) = show(Look.sample()) else { assert false; return }
+    let art = Art.new()
+    for output in [framewake.Vec2 { x: 480, y: 270 }, framewake.Vec2 { x: 270, y: 480 }, framewake.Vec2 { x: 640, y: 270 }] {
+        let .Some(s) = Stage.new(output, 1000) else { assert false; return }
+        let .Some(fresh) = Stage.new(output, 1000) else { assert false; return }
+        let n = output.x.to_u64()*output.y.to_u64()
+        let a = Vec.filled(n, 0u32)
+        let b = Vec.filled(n, 0u32)
+        for boundary in [480u64, 0, 281, 300, 420, 281] {
+            assert draw_at(mut s, art, p, p.look, boundary, mut a)
+            for pixel in a { assert pixel >> 24 == 255 }
+            if boundary == 281 { assert draw_at(mut fresh, art, p, p.look, boundary, mut b) && a == b }
+        }
+    }
+}
+
+test "switching effects off keeps the walk and the camera and removes every decoration" {
+    let plain = Look.sample()
+    plain.effects = false
+    let .Some(on) = show(Look.sample()) else { assert false; return }
+    let .Some(off) = show(plain) else { assert false; return }
+    assert on.walks == off.walks && on.reel.poses == off.reel.poses
+    let shaken = 0u64
+    for boundary in 0u64..on.walks.len() {
+        let a = on.reel.pose(on.look, boundary)
+        let b = off.reel.pose(plain, boundary)
+        assert b == .Some(off.reel.poses[boundary])
+        if a != b { shaken += 1 }
+    }
+    assert shaken > 10 && shaken <= 24
+    let art = Art.new()
+    let .Some(s) = Stage.new(framewake.Vec2 { x: 480, y: 270 }, 1000) else { assert false; return }
+    let pixels = Vec.filled(480*270, 0u32)
+    assert draw_at(mut s, art, off, plain, 281, mut pixels) && s.particles() == 0
+    assert draw_at(mut s, art, on, on.look, 281, mut pixels) && s.particles() > 50
+}
+
+test "a look that cannot fit its particles is refused" {
+    let busy = Look.sample()
+    busy.emitters[LEAVES].every = 1
+    busy.emitters[LEAVES].burst = 64
+    assert !busy.valid() && show(busy) is .None
+}

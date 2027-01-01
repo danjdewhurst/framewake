@@ -1,0 +1,78 @@
+namespace hollow
+
+@derive(Copy)
+priv struct Reading { median: u64 = 0, p99: u64 = 0, worst: u64 = 0, allocations: u64 = 0, copies: u64 = 0 }
+
+priv fn summary(mut times: Vec<u64>, allocations: u64, copies: u64) -> Reading {
+    times.sort()
+    let n = times.len()
+    Reading { median: times[n/2], p99: times[n*99/100], worst: times[n-1], allocations, copies }
+}
+
+priv fn line(name: str, r: Reading) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    say("$name: median ${r.median/1000} us, p99 ${r.p99/1000} us, maximum ${r.worst/1000} us, ${r.allocations} allocations, ${r.copies} buffer copies")?
+}
+
+// Steady births of 16 a tick that live exactly 256 ticks hold the pool at
+// its limit from boundary 255 onwards.
+priv fn crowd() -> view2d.Emitter {
+    view2d.Emitter {
+        seed: 7, area: draw.Rect { x: 0, y: 0, width: fernway.COLUMNS*fernway.CELL, height: fernway.ROWS*fernway.CELL }
+        every: 1, burst: 16, life: view2d.Span { lo: 256, hi: 256 }
+        speed_x: view2d.Span { lo: -200, hi: 200 }, speed_y: view2d.Span { lo: -200, hi: 200 }
+    }
+}
+
+fn cost() needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let plain = Show.new(fernway.Look.sample()) ?? fail Problem { message: "Cannot replay the walk." }
+    let full = fernway.Look.sample()
+    full.emitters[fernway.LEAVES] = crowd()
+    full.emitters[fernway.FIREFLIES].every = 0
+    let output = framewake.Vec2 { x: fernway.WIDTH, y: fernway.HEIGHT }
+    let pixels = Vec.filled<u32>(output.x.to_u64()*output.y.to_u64(), 0)
+    let art = fernway.Art.new()
+    say("Release build, one thread, ${output.x}x${output.y}, 2000 samples after 200 warm frames")?
+    let pool = view2d.Pool.new(view2d.MAX_PARTICLES) ?? fail Problem { message: "Cannot reserve the pool." }
+    let times: Vec<u64> = Vec.with_capacity(2000)
+    let allocations = 0u64
+    let copies = 0u64
+    for i in 0u64..2200 {
+        let heap = std.perf.heap_allocs()
+        let copied = std.perf.buffer_copies()
+        let start = std.perf.now_ns()
+        let ok = pool.fill(full.emitters, [], 256+i, 0)
+        let elapsed = std.perf.now_ns()-start
+        if !ok || pool.live().len() != view2d.MAX_PARTICLES { fail Problem { message: "The pool is not full." } }
+        if i >= 200 {
+            times.push(elapsed)
+            allocations += std.perf.heap_allocs()-heap
+            copies += std.perf.buffer_copies()-copied
+        }
+    }
+    line("Fill 4096 particles", summary(mut times, allocations, copies))?
+    for (name, kind) in [("Frame without effects", 0u32), ("Frame with the sample effects", 1), ("Frame with 4096 particles", 2)] {
+        let look = if kind == 2 { full } else { plain.look }
+        look.effects = kind > 0
+        let stage = fernway.Stage.new(output, 1000) ?? fail Problem { message: "Cannot reserve the stage." }
+        times.clear()
+        allocations = 0
+        copies = 0
+        // Stay after the first 256 boundaries, where the pool is still filling.
+        let span = plain.walks.len()-256
+        for i in 0u64..2200 {
+            let boundary = 256+i%span
+            let heap = std.perf.heap_allocs()
+            let copied = std.perf.buffer_copies()
+            let start = std.perf.now_ns()
+            let ok = stage.paint(art, plain.world, look, plain.reel, plain.walks[boundary], boundary, mut pixels)
+            let elapsed = std.perf.now_ns()-start
+            if !ok || (kind == 2 && stage.particles() != view2d.MAX_PARTICLES) { fail Problem { message: "Cannot paint." } }
+            if i >= 200 {
+                times.push(elapsed)
+                allocations += std.perf.heap_allocs()-heap
+                copies += std.perf.buffer_copies()-copied
+            }
+        }
+        line(name, summary(mut times, allocations, copies))?
+    }
+}

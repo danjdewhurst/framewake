@@ -7,9 +7,10 @@ namespace projects
 pub enum Project {
     Mote(workbench.Session<Pond>)
     Crossing(workbench.Session<Harbour>)
+    Fernway(workbench.Session<Forest>)
 }
 
-fn scenes() -> Vec<workbench.Scene> { [pond_scene(), harbour_scene()] }
+fn scenes() -> Vec<workbench.Scene> { [pond_scene(), harbour_scene(), forest_scene()] }
 
 // These projects have built-in level data. Guard the installed geometry
 // (including spawn) as well as the recorded overrides. Do not include demo
@@ -33,6 +34,12 @@ fn assets(game: u32, source: workbench.Source) -> Option<u32> {
                 data.push("/${pier.position.x}/${pier.position.y}/${pier.size.x}/${pier.size.y}")
             }
         }
+        3 => {
+            let world = fernway.World.new(fernway.SPEED, fernway.JUMP)?
+            let start = world.start()?.at
+            data.push("/${start.x}/${start.y}/${fernway.GATE}")
+            for column in 0..fernway.COLUMNS { data.push("/${fernway.surface(column)}") }
+        }
         _ => return .None
     }
     .Some(std.hash.crc32(data))
@@ -44,6 +51,7 @@ pub fn Project.new(game: u32, instance: u64, inputs: Option<Vec<u8>> = .None) ->
     match game {
         1 => begin(pond_scene(), pond_source()?, 18, instance, inputs)
         2 => begin(harbour_scene(), harbour_source()?, 27, instance, inputs)
+        3 => begin(forest_scene(), forest_source()?, 278, instance, inputs)
         _ => .None
     }
 }
@@ -53,6 +61,7 @@ fn Project.start(move scene: workbench.Scene, move data: workbench.Source,
     match scene.version.game {
         1 => .Some(.Mote(workbench.Session.new<Pond>(move scene, move data, at, instance)?))
         2 => .Some(.Crossing(workbench.Session.new<Harbour>(move scene, move data, at, instance)?))
+        3 => .Some(.Fernway(workbench.Session.new<Forest>(move scene, move data, at, instance)?))
         _ => .None
     }
 }
@@ -61,6 +70,7 @@ pub fn Project.open(bytes: [u8], instance: u64) -> Option<Project> {
     match workbench.file_game(bytes)? {
         1 => .Some(.Mote(workbench.Session.open<Pond>(pond_scene(), bytes, instance)?))
         2 => .Some(.Crossing(workbench.Session.open<Harbour>(harbour_scene(), bytes, instance)?))
+        3 => .Some(.Fernway(workbench.Session.open<Forest>(forest_scene(), bytes, instance)?))
         _ => .None
     }
 }
@@ -69,27 +79,48 @@ pub fn Project.dimensions(p: Project) -> (u32, u32) {
     match p {
         .Mote(s) => (s.scene().width, s.scene().height)
         .Crossing(s) => (s.scene().width, s.scene().height)
+        .Fernway(s) => (s.scene().width, s.scene().height)
     }
 }
 
 pub fn Project.describe(p: Project) -> str {
-    match p { .Mote(s) => s.describe(), .Crossing(s) => s.describe() }
+    match p {
+        .Mote(s) => s.describe()
+        .Crossing(s) => s.describe()
+        .Fernway(s) => s.describe()
+    }
 }
 
 pub fn Project.stamp(p: Project) -> inspection.Stamp {
-    match p { .Mote(s) => s.stamp(), .Crossing(s) => s.stamp() }
+    match p {
+        .Mote(s) => s.stamp()
+        .Crossing(s) => s.stamp()
+        .Fernway(s) => s.stamp()
+    }
 }
 
 pub fn Project.selection(p: Project) -> workbench.Selection {
-    match p { .Mote(s) => s.selection(), .Crossing(s) => s.selection() }
+    match p {
+        .Mote(s) => s.selection()
+        .Crossing(s) => s.selection()
+        .Fernway(s) => s.selection()
+    }
 }
 
 pub fn Project.end(p: Project, trial: bool) -> Option<u64> {
-    match p { .Mote(s) => .Some(s.run(trial)?.end()), .Crossing(s) => .Some(s.run(trial)?.end()) }
+    match p {
+        .Mote(s) => .Some(s.run(trial)?.end())
+        .Crossing(s) => .Some(s.run(trial)?.end())
+        .Fernway(s) => .Some(s.run(trial)?.end())
+    }
 }
 
 pub fn Project.comparison(p: Project) -> Option<workbench.Summary> {
-    match p { .Mote(s) => s.comparison().to_owned(), .Crossing(s) => s.comparison().to_owned() }
+    match p {
+        .Mote(s) => s.comparison().to_owned()
+        .Crossing(s) => s.comparison().to_owned()
+        .Fernway(s) => s.comparison().to_owned()
+    }
 }
 
 pub fn Project.compare_originals(p: Project, other: Project) -> Option<workbench.Summary> {
@@ -102,23 +133,43 @@ pub fn Project.compare_originals(p: Project, other: Project) -> Option<workbench
             let .Crossing(t) = other else { return .None }
             s.compare_originals(t)
         }
+        .Fernway(s) => {
+            let .Fernway(t) = other else { return .None }
+            s.compare_originals(t)
+        }
     }
 }
 
 pub fn Project.report(p: Project) -> Option<str> {
-    match p { .Mote(s) => s.report(), .Crossing(s) => s.report() }
+    match p {
+        .Mote(s) => s.report()
+        .Crossing(s) => s.report()
+        .Fernway(s) => s.report()
+    }
 }
 
 pub fn Project.explain(p: Project) -> Option<str> {
-    match p { .Mote(s) => s.explain(), .Crossing(s) => s.explain() }
+    match p {
+        .Mote(s) => s.explain()
+        .Crossing(s) => s.explain()
+        .Fernway(s) => s.explain()
+    }
 }
 
 pub fn Project.evidence(p: Project, at: u64) -> Option<workbench.Evidence> {
-    match p { .Mote(s) => s.evidence(at), .Crossing(s) => s.evidence(at) }
+    match p {
+        .Mote(s) => s.evidence(at)
+        .Crossing(s) => s.evidence(at)
+        .Fernway(s) => s.evidence(at)
+    }
 }
 
 pub fn Project.paint(p: Project, mut pixels: [u32]) -> bool {
-    match p { .Mote(s) => s.paint(mut pixels), .Crossing(s) => s.paint(mut pixels) }
+    match p {
+        .Mote(s) => s.paint(mut pixels)
+        .Crossing(s) => s.paint(mut pixels)
+        .Fernway(s) => s.paint(mut pixels)
+    }
 }
 
 pub fn Project.apply(mut p: Project, command: workbench.Command) -> Option<workbench.Error> {
@@ -133,24 +184,42 @@ pub fn Project.apply(mut p: Project, command: workbench.Command) -> Option<workb
             p = .Crossing(move s)
             result
         }
+        .Fernway(s) => {
+            let result = s.apply(command)
+            p = .Fernway(move s)
+            result
+        }
     }
 }
 
 pub fn Project.recording(p: Project, trial: bool) -> Option<Vec<u8>> {
-    match p { .Mote(s) => .Some(s.run(trial)?.encode()), .Crossing(s) => .Some(s.run(trial)?.encode()) }
+    match p {
+        .Mote(s) => .Some(s.run(trial)?.encode())
+        .Crossing(s) => .Some(s.run(trial)?.encode())
+        .Fernway(s) => .Some(s.run(trial)?.encode())
+    }
 }
 
 pub fn Project.save_trial(p: Project) -> Option<Vec<u8>> {
-    match p { .Mote(s) => s.save_trial(), .Crossing(s) => s.save_trial() }
+    match p {
+        .Mote(s) => s.save_trial()
+        .Crossing(s) => s.save_trial()
+        .Fernway(s) => s.save_trial()
+    }
 }
 
 fn Project.record_case(p: Project, plan: Option<Observations>) -> Option<Case> {
-    match p { .Mote(s) => capture(s, plan), .Crossing(s) => capture(s, plan) }
+    match p {
+        .Mote(s) => capture(s, plan)
+        .Crossing(s) => capture(s, plan)
+        .Fernway(s) => capture(s, plan)
+    }
 }
 
 fn Project.check(p: Project, c: Case, mut result: Outcome) {
     match p {
         .Mote(s) => scan(c, s.active(), mut result)
         .Crossing(s) => scan(c, s.active(), mut result)
+        .Fernway(s) => scan(c, s.active(), mut result)
     }
 }

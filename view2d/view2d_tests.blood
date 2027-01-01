@@ -1,0 +1,257 @@
+namespace view2d
+
+fn at(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+
+test "a target inside the dead zone keeps the view still and a lock follows every pixel" {
+    let soft = Shot { dead: at(10, 4), catch_up: 500 }
+    let .Some(c) = Camera.new(soft, at(100, 50)) else { assert false; return }
+    let start = c.pose()
+    assert c.step(soft, at(110, 54)) && c.pose() == start
+    assert c.step(soft, at(90, 46)) && c.pose() == start
+    // Half of the 20 pixels beyond the zone, then half of the rest.
+    assert c.step(soft, at(130, 50)) && c.pose().x == 110*UNIT
+    assert c.step(soft, at(130, 50)) && c.pose().x == 115*UNIT && c.pose().y == start.y
+    let lock = Shot {}
+    let .Some(d) = Camera.new(lock, at(0, 0)) else { assert false; return }
+    for x in -40i32..40 { assert d.step(lock, at(x, -x)) && d.pose().x == x.to_i64()*UNIT && d.pose().y == -d.pose().x }
+}
+
+test "a transition starts at the visible pose, ends on time and can be interrupted" {
+    let walk = Shot {}
+    let hold = Shot { zoom: 2000, hold: .Some(at(400, 100)), blend: 20 }
+    let .Some(c) = Camera.new(walk, at(0, 100)) else { assert false; return }
+    let last = c.pose()
+    for tick in 1i32..=20 {
+        assert c.step(hold, at(tick, 100))
+        let now = c.pose()
+        assert now.x > last.x && now.zoom > last.zoom && now.y == 100*UNIT
+        assert tick < 20 || (now.x == 400*UNIT && now.zoom == 2000)
+        last = now
+    }
+    // Turn back halfway. No step may jump further than the transition needs.
+    let back = Shot { blend: 40 }
+    for tick in 0i32..30 {
+        assert c.step(if tick < 12 { back } else { hold }, at(20, 100))
+        assert std.i64.abs(c.pose().x-last.x) < 40*UNIT
+        last = c.pose()
+    }
+    let cut = Shot { zoom: 500 }
+    assert c.step(cut, at(7, 8)) && c.pose() == (Pose { x: 7*UNIT, y: 8*UNIT, zoom: 500 })
+}
+
+test "invalid shots and targets leave the camera unchanged" {
+    let good = Shot {}
+    let .Some(c) = Camera.new(good, at(3, 4)) else { assert false; return }
+    let before = c
+    for bad in [Shot { zoom: 249 }, Shot { zoom: 8001 }, Shot { catch_up: 0 }, Shot { catch_up: 1001 },
+                Shot { dead: at(-1, 0) }, Shot { blend: 601 }, Shot { hold: .Some(at(std.i32.MAX, 0)) }] {
+        assert !c.step(bad, at(3, 4)) && c == before && Camera.new(bad, at(0, 0)) is .None
+    }
+    assert !c.step(good, at(std.i32.MIN, 0)) && c == before
+}
+
+test "every display shape shows the whole design area and stays inside the bounds" {
+    let design = at(480, 270)
+    let level = draw.Rect { x: 0, y: 0, width: 1600, height: 272 }
+    for output in [at(480, 270), at(1920, 1080), at(640, 480), at(1024, 768), at(2560, 1080), at(390, 844), at(844, 390), at(500, 500)] {
+        for zoom in [500i32, 1000, 1500, 4000] {
+            for x in [0i32, 100, 800, 1599] {
+                let pose = Pose { x: x.to_i64()*UNIT, y: 136*UNIT, zoom }
+                let .Some(free) = pose.frame(design, output, .None) else { assert false; return }
+                assert free.width >= 480_000_000/zoom.to_i64() && free.height >= 270_000_000/zoom.to_i64()
+                assert std.i64.abs(free.left+free.width/2-pose.x) <= 1 && std.i64.abs(free.top+free.height/2-pose.y) <= 1
+                // Pixels stay square to within one thousandth along each side.
+                let skew = free.width*output.y.to_i64()-free.height*output.x.to_i64()
+                assert std.i64.abs(skew) <= output.x.to_i64()+output.y.to_i64()
+                let .Some(f) = pose.frame(design, output, .Some(level)) else { assert false; return }
+                assert f.width == free.width && f.height == free.height
+                if f.width <= 1600*UNIT { assert f.left >= 0 && f.left+f.width <= 1600*UNIT }
+                else { assert std.i64.abs(f.left+f.width/2-800*UNIT) <= 1 }
+                if f.height > 272*UNIT { assert std.i64.abs(f.top+f.height/2-136*UNIT) <= 1 }
+            }
+        }
+    }
+    let pose = Pose { x: 0, y: 0, zoom: 1000 }
+    assert pose.frame(at(0, 270), design, .None) is .None && pose.frame(design, at(480, 5000), .None) is .None
+    assert pose.frame(design, design, .Some(draw.Rect { x: 0, y: 0, width: 0, height: 5 })) is .None
+}
+
+test "shake repeats, fades, stays bounded and turns off" {
+    let pose = Pose { x: 5000, y: 6000, zoom: 1000 }
+    let jolt = [Shake { seed: 9, start: 30, ticks: 24, strength: 5000 }]
+    let moved = 0u64
+    for boundary in 0u64..80 {
+        let p = pose.shaken(jolt, boundary, 1000)
+        assert p == pose.shaken(jolt, boundary, 1000) && p.zoom == pose.zoom
+        assert pose.shaken(jolt, boundary, 0) == pose && pose.shaken(jolt, boundary, -5) == pose
+        assert std.i64.abs(p.x-pose.x) <= 5000 && std.i64.abs(p.y-pose.y) <= 5000
+        if p != pose { moved += 1; assert boundary >= 30 && boundary < 54 }
+        if boundary >= 48 { assert std.i64.abs(p.x-pose.x) <= 320 }
+    }
+    assert moved > 12
+    let wild = Vec.filled(40, Shake { seed: 1, start: 0, ticks: 600, strength: std.i32.MAX })
+    for boundary in 0u64..20 {
+        let p = pose.shaken(wild, boundary, 1000)
+        assert std.i64.abs(p.x-pose.x) <= 64*UNIT && std.i64.abs(p.y-pose.y) <= 64*UNIT
+    }
+}
+
+fn breeze() -> Emitter {
+    Emitter {
+        seed: 42, area: draw.Rect { x: 10, y: 20, width: 30, height: 5 }, every: 3, burst: 2, first: 7, last: 200
+        life: Span { lo: 5, hi: 40 }, speed_x: Span { lo: -300, hi: 200 }, speed_y: Span { lo: -50, hi: 400 }, gravity: 9
+    }
+}
+
+test "a direct seek matches uninterrupted stepping" {
+    let gust = breeze()
+    gust.every = 0
+    gust.burst = 9
+    let emitters = [breeze(), gust.clone()]
+    let cues = [Cue { emitter: 1, boundary: 12, at: at(70, 8) }, Cue { emitter: 1, boundary: 60, at: at(-9, 0) }]
+    let .Some(walk) = Pool.new(256) else { assert false; return }
+    let .Some(jump) = Pool.new(256) else { assert false; return }
+    let .Some(next) = Pool.new(256) else { assert false; return }
+    let seen = 0u64
+    for boundary in 0u64..260 {
+        assert walk.fill(emitters, cues, boundary, 0) && walk.dropped() == 0
+        // Visit another boundary first. It must leave no trace.
+        assert jump.fill(emitters, cues, 259-boundary, 0) && jump.fill(emitters, cues, boundary, 0)
+        assert walk.live() == jump.live()
+        assert next.fill(emitters, cues, boundary+1, 0)
+        for p in walk.live() {
+            seen += 1
+            assert p.age < p.life && p.life >= 5 && p.life <= 40
+            // Integrate one tick by hand from two known ages of each particle.
+            if p.age+1 == p.life { continue }
+            let found = false
+            for q in next.live() {
+                if q.tint == p.tint && q.emitter == p.emitter && q.life == p.life && q.age == p.age+1 {
+                    found = true
+                    assert q.x-p.x >= -300 && q.x-p.x <= 200
+                    let gained = 9*(p.age.to_i64()+1)
+                    assert q.y-p.y >= -50+gained && q.y-p.y <= 400+gained
+                }
+            }
+            assert found
+        }
+    }
+    assert seen > 2000
+    assert walk.fill(emitters, cues, 6, 0) && walk.live().is_empty()
+    assert walk.fill(emitters, cues, 241, 0) && walk.live().is_empty()
+}
+
+test "a restarting emitter begins empty at a seek and agrees again after one lifetime" {
+    let fresh = breeze()
+    fresh.seek = .Restart
+    let .Some(a) = Pool.new(64) else { assert false; return }
+    let .Some(b) = Pool.new(64) else { assert false; return }
+    assert a.fill([fresh.clone()], [], 99, 100) && a.live().len() == 0
+    for boundary in 100u64..180 {
+        assert a.fill([fresh.clone()], [], boundary, 100) && b.fill([breeze()], [], boundary, 100)
+        for p in a.live() { assert boundary-p.age.to_u64() >= 100 }
+        assert boundary >= 110 || a.live().len() < b.live().len()
+        assert boundary < 140 || a.live() == b.live()
+    }
+}
+
+test "seeds give separate streams and equal seeds repeat" {
+    let .Some(a) = Pool.new(64) else { assert false; return }
+    let .Some(b) = Pool.new(64) else { assert false; return }
+    let other = breeze()
+    other.seed = 43
+    assert a.fill([breeze()], [], 100, 0) && b.fill([breeze()], [], 100, 0) && a.live() == b.live()
+    assert b.fill([other], [], 100, 0) && a.live() != b.live()
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn refill(mut p: Pool, emitters: [Emitter], cues: [Cue], boundary: u64) -> bool { p.fill(emitters, cues, boundary, 0) }
+
+test "the documented limit fills without allocation and refuses one birth more" {
+    let crowd = breeze()
+    crowd.every = 1
+    crowd.burst = 16
+    crowd.life = Span { lo: 256, hi: 256 }
+    crowd.last = FOREVER
+    let .Some(p) = Pool.new(MAX_PARTICLES) else { assert false; return }
+    assert crowd.peak() == MAX_PARTICLES && refill(mut p, [crowd.clone()], [], 1000) && p.live().len() == MAX_PARTICLES
+    // A full pool drops the cue and reports it. The steady emitters stay whole.
+    let puff = breeze()
+    puff.every = 0
+    assert refill(mut p, [crowd.clone(), puff.clone()], [Cue { emitter: 1, boundary: 1000, at: at(0, 0) }], 1000)
+    assert p.live().len() == MAX_PARTICLES && p.dropped() == 2
+    let first = p.live()[0]
+    crowd.burst = 17
+    assert !refill(mut p, [crowd.clone()], [], 1000) && p.live()[0] == first && p.live().len() == MAX_PARTICLES
+    assert Pool.new(0) is .None && Pool.new(MAX_PARTICLES+1) is .None
+    assert !refill(mut p, [puff.clone()], [Cue { emitter: 1, boundary: 0, at: at(0, 0) }], 5)
+    let late = [Cue { emitter: 0, boundary: 9, at: at(0, 0) }, Cue { emitter: 0, boundary: 8, at: at(0, 0) }]
+    assert !refill(mut p, [puff.clone()], late, 9)
+}
+
+test "invalid emitters fail before any write" {
+    let .Some(p) = Pool.new(64) else { assert false; return }
+    let list: Vec<Emitter> = []
+    for _ in 0u64..8 { list.push(breeze()) }
+    list[0].life = Span { lo: 0, hi: 4 }
+    list[1].life = Span { lo: 9, hi: 4 }
+    list[2].life = Span { lo: 1, hi: 601 }
+    list[3].burst = 0
+    list[4].area.width = 0
+    list[5].speed_x = Span { lo: 5, hi: 4 }
+    list[6].first = 201
+    list[7].gravity = 8001
+    for e in list { assert !e.valid() && !p.fill([e.clone()], [], 50, 0) && p.live().is_empty() }
+}
+
+test "layers paint in a stable order and hidden layers stay out" {
+    let layers = [Layer { order: 5 }, Layer { order: -2 }, Layer { order: 5 }, Layer { order: -9, visible: false }, Layer { order: 0 }]
+    let out = [9u32; 5]
+    assert paint_order(layers, mut out) == .Some(4)
+    assert out[0] == 1 && out[1] == 4 && out[2] == 0 && out[3] == 2
+    assert paint_order(layers, mut out[..4]) is .None && paint_order([Layer { order: 0, depth_x: 4001 }], mut out) is .None
+}
+
+test "depth scales the scroll and a repeated layer always covers the view" {
+    let .Some(s) = Screen.new(at(48, 27), at(48, 27), 500) else { assert false; return }
+    for x in -200i32..200 {
+        for zoom in [500i32, 1000, 1730] {
+            assert s.begin(Pose { x: x.to_i64()*1370, y: 0, zoom }, .None)
+            let world = Layer { order: 0 }
+            let .Some(v) = s.layer(world, 0) else { assert false; return }
+            assert v.camera.x.to_i64()*UNIT <= s.frame().left && s.frame().left < (v.camera.x.to_i64()+1)*UNIT
+            let .Some(fixed) = s.layer(Layer { order: 0, depth_x: 0, depth_y: 0 }, 0) else { assert false; return }
+            assert std.i32.abs(fixed.camera.x+v.width/2) <= 1
+            let band = Layer { order: 0, depth_x: 300, drift: -70, repeat: 31 }
+            let .Some(b) = s.layer(band, (x+200).to_u64()) else { assert false; return }
+            assert b.camera.x >= 0 && b.camera.x < 31
+            let n = s.count()
+            assert b.clear(mut s.pixels[..n], 0)
+            for copy in -1..=band.copies(b) {
+                assert b.fill(mut s.pixels[..n], draw.Rect { x: copy*31, y: -200, width: 31, height: 400 }, draw.rgba(1, 2, 3, 255))
+            }
+            for pixel in s.pixels[..n] { assert pixel != 0 }
+        }
+    }
+    assert s.layer(Layer { order: 0, repeat: 8193 }, 0) is .None
+}
+
+test "presenting copies at one to one and doubles each pixel at twice the size" {
+    let .Some(one) = Screen.new(at(6, 4), at(6, 4), 1000) else { assert false; return }
+    let .Some(two) = Screen.new(at(6, 4), at(12, 8), 1000) else { assert false; return }
+    let pose = Pose { x: 3000, y: 2000, zoom: 1000 }
+    assert one.begin(pose, .None) && two.begin(pose, .None) && one.count() == 24 && two.count() == 24
+    for i in 0u64..24 {
+        one.pixels[i] = i.to_u32()+1
+        two.pixels[i] = i.to_u32()+1
+    }
+    let small = Vec.filled(24, 0u32)
+    let large = Vec.filled(96, 0u32)
+    assert one.present(mut small) && two.present(mut large)
+    for y in 0u64..8 {
+        for x in 0u64..12 { assert large[y*12+x] == small[y/2*6+x/2] && small[y/2*6+x/2] == (y/2*6+x/2).to_u32()+1 }
+    }
+    assert !one.present(mut large) && !one.begin(Pose { x: 0, y: 0, zoom: 400 }, .None)
+    let box = two.frame().locate(at(12, 8), draw.Rect { x: 1, y: 1, width: 2, height: 1 })
+    assert box.x == 2 && box.y == 2 && box.width == 4 && box.height == 2
+}
