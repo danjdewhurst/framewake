@@ -117,6 +117,24 @@ function projectEvents(scene, subjects, events) {
     }).join(", ") || "None"
 }
 
+// Show at most 32 values so a large decision cannot hide the result below it.
+function decisionValues(decision) {
+    const values = new Map()
+    function visit(value, path) {
+        if (values.size === 32) return
+        if (value !== null && typeof value === "object") {
+            for (const [key, item] of Object.entries(value))
+                visit(item, [...path, Array.isArray(value) ? String(Number(key) + 1) : key.replaceAll("_", " ")])
+        } else if (path.length) {
+            const name = path.join(" · ")
+            values.set(name[0].toUpperCase() + name.slice(1),
+                typeof value === "boolean" ? (value ? "Yes" : "No") : String(value ?? "None"))
+        }
+    }
+    visit(decision, [])
+    return values
+}
+
 // Each column describes one played transition. Leave unplayed steps out
 // of the table, including the final boundary of a shorter recording.
 function projectExplanation({scene, boundary, selection, original, trial, changed_pixels}, subjects) {
@@ -175,6 +193,11 @@ function projectExplanation({scene, boundary, selection, original, trial, change
         row("Buffer (ticks)", d => d.before.buffer + " → " + d.after.buffer)
         row("Requested motion", d => vector(d.requested))
         row("Resolved motion", d => vector(d.resolved))
+    } else {
+        // Another game can return any JSON. Name each value by its keys.
+        const steps = columns.map(({explanation}) => decisionValues(explanation.decision))
+        for (const name of new Set(steps.flatMap(step => [...step.keys()])))
+            row(name, decision => decisionValues(decision).get(name) ?? "None")
     }
     row("Events", (_, step) => projectEvents(scene, subjects, step.events))
     row("Result", (_, step) => step.status)

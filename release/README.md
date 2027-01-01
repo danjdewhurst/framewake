@@ -449,7 +449,7 @@ points for the three original game templates. It checks exit codes for
 success, bad requests and failed writes. It verifies that occupied
 destinations and pack inputs stay intact. It also compares Windpost and
 Tidewatch packs, PNG sheets, WAV clips, replacements and diagnostics.
-The comparison requires `blank` after `minimal` and the new Windpost
+The comparison requires `blank` and `studio` after `minimal` and the new Windpost
 `import-bloodsynth` command. It ignores the optional Skyhook and GLB help text.
 It inspects the project files without compiling them.
 
@@ -774,7 +774,7 @@ with the game tools. In the full build it also checks the experimental
 GLB importer against the Python reference, including invalid files and failed writes. The tested
 executable runs with an empty search path.
 
-The packaged generator creates a blank project and the Firefly, Windpost
+The packaged generator creates a blank project, a Studio project and the Firefly, Windpost
 and Mote games with an empty executable search path. The check compares
 each project with its source inventory. It builds the games' native programs
 and checks the recordings and still images. Mote must replay from tick 120

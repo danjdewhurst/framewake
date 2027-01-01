@@ -39,10 +39,15 @@ function* entries(dir) {
 }
 
 async function run(dir, out, studio = "target/framewake.html") {
-    const html = readFileSync(studio, "utf8")
-    const match = html.match(/id="projectWasm">([A-Za-z0-9+/=]+)<\/script>/)
-    if (!match) throw new Error("Choose the offline Framewake Studio build.")
-    const game = await createProjects(Buffer.from(match[1], "base64"))
+    const file = readFileSync(studio)
+    let wasm = file
+    // A project from "framewake new" has its own game module.
+    if (!studio.endsWith(".wasm")) {
+        const match = file.toString("utf8").match(/id="projectWasm">([A-Za-z0-9+/=]+)<\/script>/)
+        if (!match) throw new Error("Choose the offline Framewake Studio build or a game module.")
+        wasm = Buffer.from(match[1], "base64")
+    }
+    const game = await createProjects(wasm)
     const report = game.runSuite(entries(dir))
     mkdirSync(out, {mode: 0o700})
     for (const [i, item] of report.cases.entries()) {
@@ -59,7 +64,7 @@ async function run(dir, out, studio = "target/framewake.html") {
 
 try {
     if (![4, 5].includes(process.argv.length))
-        throw new Error("Usage: node tools/suite.mjs CASE_DIR NEW_REPORT_DIR [STUDIO_HTML]")
+        throw new Error("Usage: node tools/suite.mjs CASE_DIR NEW_REPORT_DIR [STUDIO_HTML|GAME_WASM]")
     process.exitCode = await run(...process.argv.slice(2))
 } catch (error) {
     console.error(error.message)

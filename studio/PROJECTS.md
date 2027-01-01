@@ -3,7 +3,8 @@
 [Build Studio](README.md#build) from this checkout with Blood 0.0.25.
 Open `target/framewake.html` directly. Choose **Game projects** in the
 toolbar. On a narrow screen, open the project menu next to the cube first.
-The same offline page includes Mote and Crossing. You can switch between
+The same offline page includes Mote and Crossing. [Open your own game](#add-a-game)
+as a module from disk. You can switch between
 them and return to the [Crossing editor](EDITOR.md) without losing a trial.
 
 ![After, Mote pauses as the second lantern lights at boundary 72](../docs/studio-projects-mote.png)
@@ -160,10 +161,38 @@ Open the new trial in **Game projects** to continue editing.
 
 ## Add a game
 
+Create a project with `framewake new DEST --template studio`. It builds
+a game module, its own `wake` and its own exports. Follow
+[the steps](../docs/getting-started.md#open-your-own-game-in-studio).
+Framewake's source stays unchanged.
+
+Choose **Open** in **Game projects** or in the editor and select the
+`.wasm` file. Studio checks the module in a separate instance first. It
+refuses each of these and leaves the open project, its trial and its
+staged input alone.
+
+- A file over 16 MiB, an incomplete module or one that imports host functions.
+- A module built for a different Studio interface.
+- A game whose number or name is already in the list.
+- A game that cannot record, reopen and draw its own demo.
+
+A recording, trial, case or report names its game by number. If that game
+is missing, Studio asks for its module. Numbers below 1000 belong to
+Framewake. Mote uses 1 and Crossing uses 2. A module stays open until you
+reload the page. Reload to open a rebuilt one. Save your trial first.
+
+A module is a program. Open only modules you trust. It has no access to
+files, the page or the network. A faulty module can still use memory or
+stop the page from responding.
+
+### How a game connects
+
 The reusable [workbench package](session/game.blood) depends on
 [inspection](../docs/inspection.md) and [recording](../docs/game-runs.md).
-It has no host capabilities. The two [project adapters](projects/registry.blood)
-supply the simulations, art, scene declarations and initial data. The
+It has no host capabilities. [The registry](projects/registry.blood) is the
+only file that names games. It supplies their simulations, art, scene
+declarations and initial data. A generated project has
+[its own registry](../scaffold/sled/registry.blood) and the same tools. The
 browser knows how to present those declarations. It has no game-specific
 simulation or editing rules.
 
@@ -191,12 +220,11 @@ simulation or editing rules.
    Use fresh increasing instance IDs, including on reopen. The
    [switch test](session/session_tests.blood) exercises the interface
    without a display or the two built-in games.
-4. To include the game in Studio, add its dependency to
-   [the projects package](projects/package.blood) and its variant,
-   catalogue entry, constructors and dispatch arms to
-   [the registry](projects/registry.blood). Rebuild Studio. Its builder
-   compiles and embeds the registered adapters. The user opens data files
-   locally. No file supplies scripts or an executable.
+4. In a generated project, keep `World`, `scene()`, `demo()` and `level()`
+   in the `game` package and build the module. To ship a game inside
+   Studio itself, add its dependency to
+   [the projects package](projects/package.blood) and its variant to
+   [the registry](projects/registry.blood). Then rebuild Studio.
 5. Compare every captured boundary with independent game play, including
    the input and event order. Check a rejected edit, an early end, a
    temporary difference and a restored future. See the
@@ -205,8 +233,8 @@ simulation or editing rules.
 6. For tick explanations, implement [`workbench.Trace`](session/report.blood).
    Use the production diagnostic step with the recorded input. Check its
    result against the next pose before returning the decision as JSON.
-   Add the game to `Project.explain` and `Project.evidence` in the registry.
-   Add labels for its decision in [the inspector](project_inspector.mjs).
+   Studio lists up to 32 values from the decision under **Explain tick**.
+   Mote and Crossing have their own labels in [the inspector](project_inspector.mjs).
 
 ### Use the same operations without a browser
 
@@ -250,6 +278,8 @@ observation the edit was based on.
 
 The [Wasm wrapper](project_engine.mjs) exposes the same operations in
 JavaScript. `createProjects(bytes)` returns `games` and `open(idOrBytes)`.
+`createShelf(bytes)` adds `install(module)`. It resolves to a function
+that publishes the checked games, so a host can drop a late result.
 A handle provides `scene`, `state`, `query()`, `explain()`, `evidence()`,
 `send(action, at)`, `recording(trial)`, `save()`, `paint(rgba)` and `close()`.
 Use `query()` for a fresh report from Blood. `explain()` returns null at
@@ -260,7 +290,7 @@ stamp even when its recording bytes match another session.
 
 ### Data and limits
 
-- These adapters use FWRN v1. Mote has game ID 1 and Crossing has ID 2.
+- All games use FWRN v1. Mote has game ID 1 and Crossing has ID 2.
   Each uses build 1, schema 2 and content 1. Each recording is an
   independent replay from spawn with root run 1 in its own file. The
   fixed roster uses birth run 1. A changed rule can affect the first

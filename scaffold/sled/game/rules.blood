@@ -1,0 +1,52 @@
+namespace game
+
+// One tick of the whole game. Everything that can change the result is an
+// argument. Keep clocks, files and random devices out of this file.
+pub const START: i32 = 20
+pub const EDGE: i32 = 300
+pub const SHELTER: i32 = 200
+pub const SHELTER_WIDTH: i32 = 40
+pub const MAX_SPEED: i32 = 5
+pub const GLIDE: u32 = 12
+
+pub const PUSH: u8 = 1
+pub const BRAKE: u8 = 2
+
+@derive(Copy, Eq, std.Json)
+pub enum Outcome { Sliding, Home, Lost }
+
+/// Settings apply from the first tick. Glide is the number of ticks the
+/// sled coasts before the ice takes one pixel per tick off its speed.
+@derive(Copy, Eq, std.Json)
+pub struct Rules { pub glide: u32 = GLIDE, pub shelter: i32 = SHELTER }
+
+@derive(Copy, Eq, std.Json)
+pub struct State {
+    pub x: i32 = START
+    pub speed: i32 = 0
+    // Ticks until the ice next slows the sled.
+    pub coast: u32 = 0
+    pub outcome: Outcome = .Sliding
+}
+
+/// Keep the values the rule read. A diagnosis should never guess them.
+@derive(Copy, Eq, std.Json)
+pub struct Step { pub before: State, pub pushed: bool, pub braked: bool, pub slowed: bool, pub after: State }
+
+pub fn State.step(s: State, mask: u8, rules: Rules) -> Step {
+    let after = s
+    // Push wins when both buttons are down, including at top speed.
+    let pushed = mask & PUSH != 0
+    let braked = !pushed && mask & BRAKE != 0 && s.speed > 0
+    let slowed = !pushed && !braked && s.speed > 0 && s.coast <= 1
+    if pushed { after.speed = std.num.min(s.speed+1, MAX_SPEED) }
+    if braked || slowed { after.speed -= 1 }
+    if pushed || braked || slowed { after.coast = rules.glide }
+    else if s.speed > 0 { after.coast -= 1 }
+    after.x += after.speed
+    if after.x >= EDGE { after.outcome = .Lost }
+    else if after.speed == 0 && after.x >= rules.shelter && after.x <= rules.shelter+SHELTER_WIDTH {
+        after.outcome = .Home
+    }
+    Step { before: s, pushed, braked, slowed, after }
+}

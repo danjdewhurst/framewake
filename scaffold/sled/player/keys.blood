@@ -1,0 +1,9 @@
+namespace player
+
+// One entry per button, in the order of scene().buttons. The window uses
+// SDL scancodes. The browser uses KeyboardEvent.code.
+pub struct Key { pub scan: i32, pub code: str }
+
+pub fn keys() -> Vec<Key> {
+    [Key { scan: 79, code: "ArrowRight" }, Key { scan: 80, code: "ArrowLeft" }]
+}

@@ -1,0 +1,148 @@
+namespace player
+
+/// Live play stops here. Recordings have the same limit.
+pub const LIVE_TICKS: u64 = workbench.MAX_TICKS
+pub const MAX_RECORDING: u64 = profiles.MAX_ROUTE
+
+priv struct Live { world: game.World, at: u64 = 0, over: bool = false }
+
+/// Plays the packaged recording. Taking control starts a separate world from
+/// the same settings, so live play can never change the recording.
+pub struct Player {
+    priv manifest: profiles.Manifest
+    priv replay: workbench.Session<game.World>
+    priv live: Option<Live> = .None
+    priv clock: framewake.Clock = framewake.Clock {}
+    priv held: u8 = 0
+    priv tapped: u8 = 0
+}
+
+/// The name of this game in presets.json and in an export.
+pub fn asset() -> str {
+    let out = ""
+    let name = std.text.ascii_lower_str(game.NAME)
+    for i in 0u64..name.len() {
+        let c = name.byte(i)
+        std.text.push_ascii(mut out, std.text.Ascii(if std.text.is_ascii_alnum(c) { c } else { '-' }))
+    }
+    move out
+}
+
+/// Opening replays the whole recording with this build and compares every
+/// byte. A player never starts with a recording that it cannot reproduce.
+pub fn Player.new(manifest: [u8], target: str, recording: [u8]) -> Option<Player> {
+    let m = profiles.Manifest.decode(manifest, target)?
+    if m.preset.assets != [asset()] || recording.len() > m.preset.budget { return .None }
+    if !m.find("${asset()}.fwrn")?.matches(recording) { return .None }
+    let replay = workbench.Session.open<game.World>(game.scene(), recording, 1)?
+    .Some(Player { manifest: move m, replay: move replay })
+}
+
+pub fn Player.feature(p: Player, name: str) -> bool { p.manifest.preset.features.contains(name) }
+pub fn Player.live(p: Player) -> bool { p.live is .Some }
+
+pub fn Player.boundary(p: Player) -> u64 {
+    if p.live is .Some(l) { return l.at }
+    p.replay.selection().boundary
+}
+
+pub fn Player.finished(p: Player) -> bool {
+    if p.live is .Some(l) { return l.over || l.at == LIVE_TICKS }
+    p.boundary() == p.replay.active().end()
+}
+
+pub fn Player.take_control(mut p: Player) -> bool {
+    if !p.feature("controls") { return false }
+    let .Some(saved) = p.replay.source(false) else { return false }
+    // Reserve the poses for the longest run before the first live tick.
+    let source = workbench.Source { settings: saved.settings.clone(), inputs: Vec.filled<u8>(LIVE_TICKS, 0) }
+    let started: Option<game.World> = workbench.Game.start(source)
+    let .Some(world) = move started else { return false }
+    p.live = .Some(Live { world: move world })
+    p.clock = framewake.Clock {}
+    p.release()
+    true
+}
+
+pub fn Player.rewind(mut p: Player) -> bool {
+    p.live = .None
+    p.clock = framewake.Clock {}
+    p.release()
+    p.seek(0)
+}
+
+priv fn Player.seek(mut p: Player, boundary: u64) -> bool {
+    p.replay.apply(workbench.Command { at: p.replay.stamp(), action: .Seek { boundary } }) is .None
+}
+
+/// A tap shorter than a tick still reaches the next tick.
+pub fn Player.press(mut p: Player, button: u32, down: bool) -> bool {
+    if button.to_u64() >= p.replay.scene().buttons.len() { return false }
+    let bit = (1u32 << button).to_u8()
+    if down {
+        p.tapped |= bit & ~p.held
+        p.held |= bit
+    } else { p.held &= ~bit }
+    true
+}
+
+pub fn Player.release(mut p: Player) { p.held = 0; p.tapped = 0 }
+
+pub fn Player.advance(mut p: Player) -> bool {
+    if p.finished() { return false }
+    let mask = p.held | p.tapped
+    p.tapped = 0
+    let .Some(l) = move p.live else {
+        p.live = .None
+        return p.seek(p.boundary()+1)
+    }
+    let events: Vec<recording.Fact> = []
+    let ok = workbench.Game.step(mut l.world, mask, mut events)
+    if ok { l.at += 1; l.over = workbench.Game.ended(l.world) }
+    p.live = .Some(move l)
+    ok
+}
+
+/// Whole ticks owed after this much time. The clock keeps the remainder, so
+/// a slow frame never loses or adds simulation time.
+pub fn Player.due(mut p: Player, elapsed_ns: u64, limit: u64) -> u64 { p.clock.advance(elapsed_ns, limit) }
+
+pub fn Player.paint(p: Player, mut pixels: [u32]) -> bool {
+    if pixels.len() != (game.WIDTH*game.HEIGHT).to_u64() { return false }
+    if p.live is .Some(l) { return workbench.Game.paint(l.world, l.at, mut pixels) }
+    p.replay.paint(mut pixels)
+}
+
+@derive(std.Json)
+priv struct Status { boundary: u64, end: u64, live: bool, finished: bool, text: str }
+
+pub fn Player.status(p: Player) -> str {
+    let text = ""
+    if p.live is .Some(l) { workbench.Game.status(l.world, l.at, mut text) }
+    else { text = p.outcome() }
+    let end = if p.live() { LIVE_TICKS } else { p.replay.active().end() }
+    std.json.encode(Status { boundary: p.boundary(), end, live: p.live(), finished: p.finished(), text: move text })
+}
+
+@derive(std.Json)
+priv struct Shown { status: str }
+
+priv fn Player.outcome(p: Player) -> str {
+    let .Some(report) = p.replay.report() else { return "" }
+    let .Ok(shown) = try std.json.decode<Shown>(report) else { return "" }
+    move shown.status
+}
+
+@derive(std.Json)
+priv struct Line { game: str, boundary: u64, fields: Vec<inspection.Row>, events: Vec<recording.Fact> }
+
+/// One boundary of the recording as JSON. It holds no time or device data,
+/// so a Linux trace and a browser trace of one export are the same bytes.
+pub fn Player.trace(p: Player) -> Option<str> {
+    if p.live() || !p.feature("trace") { return .None }
+    let at = p.boundary()
+    let seen = p.replay.active().at(at)?.observed
+    let facts: Vec<recording.Fact> = []
+    for fact in seen.facts { if fact is .Event { .. } { facts.push(fact) } }
+    .Some(std.json.encode(Line { game: asset(), boundary: at, fields: seen.fields.to_vec(), events: move facts }))
+}

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "title": "Night run",
+  "credits": [
+    {"name": "game", "text": "Name the authors and the licence of your game here."}
+  ],
+  "presets": [
+    {"name": "check", "target": "headless", "symbols": false, "assets": ["sled"], "notices": ["game"], "features": ["trace"], "budget": 262144},
+    {"name": "window", "target": "desktop", "symbols": false, "assets": ["sled"], "notices": ["game"], "features": ["controls", "trace"], "budget": 262144},
+    {"name": "page", "target": "html", "symbols": false, "assets": ["sled"], "notices": ["game"], "features": ["controls", "trace"], "budget": 262144}
+  ]
+}

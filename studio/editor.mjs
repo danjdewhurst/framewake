@@ -56,7 +56,7 @@ async function startStudio() {
     }
     let projects
     function projectsEngine() {
-        return projects ??= createProjects(studioBytes(el("projectWasm").textContent)).catch(error => {
+        return projects ??= createShelf(studioBytes(el("projectWasm").textContent)).catch(error => {
             projects = null
             throw error
         })
@@ -247,15 +247,15 @@ async function startStudio() {
         if (player.live) return
         player.pause()
         const file = el("file")
-        file.accept = asTrial ? ".json,application/json" : ".json,.fwrn,.fwtrial,.fwcase,application/json"
+        file.accept = asTrial ? ".json,application/json" : ".json,.fwrn,.fwtrial,.fwcase,.wasm,application/json"
         file.value = ""
         file.onchange = async () => {
             const item = file.files[0]
             if (!item) return
             const current = beginOpen()
             try {
-                const gameFile = !asTrial && /\.(fwrn|fwtrial|fwcase)$/i.test(item.name)
-                const limit = asTrial ? BYTES : PROJECT_FILE_LIMIT
+                const gameFile = !asTrial && /\.(fwrn|fwtrial|fwcase|wasm)$/i.test(item.name)
+                const limit = asTrial ? BYTES : /\.wasm$/i.test(item.name) ? GAME_MODULE_LIMIT : PROJECT_FILE_LIMIT
                 if (item.size > limit) throw new Error("File exceeds the size limit.")
                 const data = new Uint8Array(await item.arrayBuffer())
                 if (!current()) return

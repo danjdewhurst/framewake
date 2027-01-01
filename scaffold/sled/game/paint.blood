@@ -1,0 +1,51 @@
+namespace game
+
+pub const WIDTH: i32 = 320
+pub const HEIGHT: i32 = 180
+priv const VIEW: draw.View = draw.View { width: WIDTH, height: HEIGHT }
+priv const ICE: i32 = 132
+
+// Write colours as 0xRRGGBB. The frame stores red in the low byte.
+priv fn ink(rgb: u32) -> u32 { 0xff000000 | (rgb & 255) << 16 | (rgb & 0xff00) | rgb >> 16 }
+
+priv fn fill(mut p: [u32], x: i32, y: i32, width: i32, height: i32, color: u32) {
+    let _ = VIEW.fill(mut p, draw.Rect { x, y, width, height }, ink(color))
+}
+
+priv fn pine(mut p: [u32], x: i32, y: i32) {
+    for i in 0i32..5 { fill(mut p, x-3-2*i, y+6*i, 6+4*i, 6, if i%2 == 0 { 0x2f6b62 } else { 0x275a55 }) }
+    fill(mut p, x-2, y+30, 4, 6, 0x4d3a33)
+}
+
+pub fn sled_rect(s: State) -> workbench.Rect {
+    workbench.Rect { x: s.x-12, y: ICE-18, width: 24, height: 18, layer: 1 }
+}
+
+pub fn shelter_rect(rules: Rules) -> workbench.Rect {
+    workbench.Rect { x: rules.shelter, y: ICE-44, width: SHELTER_WIDTH, height: 44 }
+}
+
+/// Draw a finished state. This never advances the game.
+pub fn paint(s: State, rules: Rules, mut p: [u32]) -> bool {
+    if !VIEW.clear(mut p, ink(0x1d2b4a)) { return false }
+    fill(mut p, 0, 70, WIDTH, 62, 0x35507a)
+    for i in 0i32..9 { fill(mut p, 11+37*i, 12+(i*29)%40, 2, 2, 0xdfeaf7) }
+    for i in 0i32..8 { pine(mut p, 18+42*i, 92) }
+    fill(mut p, 0, ICE, EDGE, HEIGHT-ICE, 0xcfe4f2)
+    fill(mut p, 0, ICE, EDGE, 4, 0xffffff)
+    for i in 0i32..10 { fill(mut p, 8+30*i, ICE+14+(i*17)%22, 16, 2, 0xa9c8de) }
+    fill(mut p, EDGE, ICE, WIDTH-EDGE, HEIGHT-ICE, 0x0e1526)
+
+    let hut = shelter_rect(rules)
+    fill(mut p, hut.x, hut.y+12, hut.width, 32, 0x6d4636)
+    fill(mut p, hut.x+4, hut.y+16, hut.width-8, 28, 0x2a1d22)
+    for i in 0i32..6 { fill(mut p, hut.x+18-4*i, hut.y+2*i, 4+8*i, 2, 0xf3f8fc) }
+    if s.outcome == .Home { fill(mut p, hut.x+16, hut.y+22, 8, 8, 0xffd27a) }
+
+    fill(mut p, s.x-10, ICE-14, 20, 7, 0xe2574c)
+    fill(mut p, s.x-5, ICE-18, 10, 5, 0xffb35c)
+    fill(mut p, s.x-12, ICE-4, 24, 2, 0x3b2b2b)
+    fill(mut p, s.x-8, ICE-7, 2, 4, 0x3b2b2b)
+    fill(mut p, s.x+6, ICE-7, 2, 4, 0x3b2b2b)
+    VIEW.label(mut p, framewake.Vec2 { x: 10, y: 160 }, "SPEED ${s.speed}", 2, ink(0x1d2b4a))
+}

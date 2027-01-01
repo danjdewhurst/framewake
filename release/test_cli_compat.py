@@ -181,7 +181,7 @@ def compare(old, new):
     for command, expected in old.items():
         # Require the exact additions to 0.38.0 help, including their order.
         if expected.startswith(b"Usage: framewake new DEST "):
-            expected = expected.replace(b"|minimal]", b"|minimal|blank]", 1)
+            expected = expected.replace(b"|minimal]", b"|minimal|blank|studio]", 1)
         if command[0] == "assets" and expected.startswith(b"Usage: framewake assets "):
             expected = expected.replace(
                 b"\n  tidewatch pack ",

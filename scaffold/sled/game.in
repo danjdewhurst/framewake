@@ -1,0 +1,8 @@
+Package {
+    name: "game"
+    deps: [
+        Dep { name: "framewake" }, Dep { name: "draw" }, Dep { name: "inspection" }
+        Dep { name: "recording" }, Dep { name: "workbench" }
+    ]
+    caps: []
+}

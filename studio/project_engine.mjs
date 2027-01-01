@@ -1,8 +1,10 @@
-// The adapter module is loaded only on entering the project view. No game
-// code, scripts or URLs are read from a project file.
+// The adapter module is loaded only on entering the project view. A recording
+// or trial holds data only. A game module is Wasm that the developer built and
+// chose. It has no imports, so it cannot reach the page, files or network.
 export const PROJECT_FILE_LIMIT = 4194304
 export const LEVEL_FILE_LIMIT = 1048576
 export const PROJECT_CASE_LIMIT = 524288
+export const GAME_MODULE_LIMIT = 16777216
 
 // Commands carry the run number. Never reuse it when a host replaces a wrapper.
 let nextProjectRun = 1
@@ -234,7 +236,11 @@ export async function createProjects(wasm) {
         }
     }
     return {
-        games, open, runSuite, openFailure, failureList,
+        games, open, runSuite, openFailure, failureList, readReport,
+        fileGame(data) {
+            bytes(data.length).set(data)
+            return api.project_file_game(scratch, data.length) >>> 0
+        },
         levels: {
             replay,
             create: name => level(2, name),
@@ -246,5 +252,89 @@ export async function createProjects(wasm) {
             if (!Number.isSafeInteger(ns) || ns < 0) throw new RangeError("Invalid replay time.")
             return api.project_clock(carry, 2, BigInt(ns))
         }
+    }
+}
+
+const clash = (a, b) => a.id === b.id || a.game.toLowerCase() === b.game.toLowerCase()
+
+// Validate everything about a chosen module before Studio lists it. Opening
+// and drawing its demo also proves that its scene and its rules agree.
+async function readGameModule(data, known) {
+    const refuse = reason => { throw new Error(reason + " The open project is unchanged.") }
+    if (!data.length || data.length > GAME_MODULE_LIMIT) refuse("Choose a game module up to 16 MiB.")
+    let module
+    try { module = await WebAssembly.compile(data) }
+    catch { refuse("This file is not a complete WebAssembly module.") }
+    if (WebAssembly.Module.imports(module).length) refuse("A game module cannot import host functions.")
+    const names = new Set(WebAssembly.Module.exports(module).map(item => item.name))
+    const required = ["memory", "__wasm_call_ctors", "blood_alloc", ...["abi", "file_game", "list", "open", "close",
+        "query", "command", "paint", "clock", "suite_new", "suite_add", "suite_report", "suite_close", "suite_valid",
+        "failure"].map(name => "project_" + name)]
+    const missing = required.filter(name => !names.has(name))
+    if (missing.length) refuse("This is not a Framewake game module. Missing " + missing[0] + ".")
+    const probe = await WebAssembly.instantiate(module)
+    if (probe.exports.project_abi() !== 1) refuse("This game module needs a different version of Studio.")
+    let engine
+    try { engine = await createProjects(data) } catch { refuse("Cannot read the games in this module.") }
+    if (!Array.isArray(engine.games) || !engine.games.length) refuse("This module has no games.")
+    const seen = [...known]
+    for (const item of engine.games) {
+        const same = seen.find(other => clash(item, other))
+        if (same) refuse(same.id === item.id ? "Game " + item.id + " is already open as " + same.game + "." :
+            "A game named " + same.game + " is already open.")
+        seen.push(item)
+        try {
+            const demo = engine.open(item.id), {scene} = demo
+            demo.paint(new Uint8ClampedArray(scene.width * scene.height * 4))
+            const agrees = scene.version.game === item.id && scene.game === item.game
+            demo.close()
+            if (!agrees) throw new Error("Different scene.")
+        } catch { refuse("Cannot start " + item.game + " in this Studio.") }
+    }
+    return engine
+}
+
+// Present the built-in games and every opened module as one list. Each module
+// keeps its own memory. A file goes to the game that its header names.
+export async function createShelf(wasm) {
+    const primary = await createProjects(wasm)
+    const modules = [primary], games = [...primary.games]
+    const owner = id => modules.find(engine => engine.games.some(item => item.id === id))
+    function locate(id) {
+        const engine = owner(id)
+        if (!engine) throw new Error("Game " + id + " is not open. Open its game module (.wasm) first.")
+        return engine
+    }
+    function decoded(data) {
+        try { return JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(data)) } catch { return null }
+    }
+    return {
+        ...primary, games,
+        // Await the whole check, then add all of the games in one step.
+        async install(data) {
+            const engine = await readGameModule(data, games)
+            return () => {
+                // Another module can finish loading during this check.
+                if (engine.games.some(item => games.some(other => clash(item, other))))
+                    throw new Error("This game is already open. The open project is unchanged.")
+                modules.push(engine)
+                games.push(...engine.games)
+                return engine.games
+            }
+        },
+        open(source) {
+            if (!(source instanceof Uint8Array)) return locate(source).open(source)
+            const id = source.length && source.length <= PROJECT_FILE_LIMIT ? primary.fileGame(source) : 0
+            return (id ? locate(id) : primary).open(source)
+        },
+        failureList(data, name) {
+            // A case names one game. A report can only hold games from the
+            // wake tool that wrote it, so exactly one module accepts it.
+            const content = decoded(data)
+            const ids = (content?.target ? [content] : content?.cases ?? []).map(item => item?.target?.game)
+            const engines = new Set(ids.filter(Number.isInteger).map(locate))
+            return (engines.size === 1 ? [...engines][0] : primary).failureList(data, name)
+        },
+        openFailure: item => locate(item.target.game).openFailure(item)
     }
 }

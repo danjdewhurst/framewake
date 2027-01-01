@@ -1,7 +1,8 @@
 namespace scaffold
 
 priv fn template_2d(template: str) -> bool {
-    template == "firefly" || template == "windpost" || template == "minimal" || template == "blank"
+    template == "firefly" || template == "windpost" || template == "minimal" || template == "blank" ||
+        template == "studio"
 }
 
 priv fn write_new(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -23,6 +24,16 @@ priv fn create_2d(template: str, dest: str) -> str needs { std.sys.Fs } fails { 
         r#"Created a blank Framewake project. Check the engine clock in the new directory.
   blood test --engine native
 Add your Blood source to game/. See README.md for recording and inspection.
+"#
+    } else if template == "studio" {
+        populate_studio(dest)?
+        r#"Created the Sled project. Test the game in the new directory.
+  blood test --engine native
+Build the offline tools and save the demo.
+  mkdir target
+  blood build wake.main --release -o target/wake
+  target/wake studio record sled target/demo.fwrn
+See README.md to open the game in Studio, keep failures as tests and share it.
 "#
     } else if template == "windpost" {
         populate_windpost(dest)?

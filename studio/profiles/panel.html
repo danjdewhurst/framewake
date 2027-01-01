@@ -26,14 +26,9 @@
             <label>Level budget (bytes)<input id="profileBudget" type="number" min="22432" max="67108864" step="1"></label>
         </div>
         <div class="profileGrid">
-            <fieldset><legend>Level sets</legend>
-                <label><input type="checkbox" value="mote" name="assets">Mote</label>
-                <label><input type="checkbox" value="crossing" name="assets">Crossing</label>
-                <label class="profileStart">First game<select id="profileStart">
-                    <option value="" disabled hidden>None</option>
-                    <option value="mote">Mote</option>
-                    <option value="crossing">Crossing</option>
-                </select></label>
+            <fieldset><legend>Games</legend>
+                <div id="profileGames"></div>
+                <label class="profileStart">First game<select id="profileStart"></select></label>
             </fieldset>
             <fieldset><legend>Build options</legend>
                 <label><input type="checkbox" id="profileSymbols">Debug symbols</label>
@@ -44,11 +39,11 @@
                 <div id="profileNotices"></div>
             </fieldset>
         </div>
-        <p>Each level set includes two levels and a recorded smoke test. Framewake, Blood and asset notices always ship.</p>
+        <p>Each game includes its levels and a recorded smoke test. Framewake and Blood notices always ship. Add a notice for your own assets.</p>
         <p id="profileDebug" hidden>Linux debug symbols include the source directory. Keep these builds local.</p>
     </div>
     <div id="profileHelp">
-        <p>Prepare a kit in a trusted checkout to export these games offline. Your Crossing editor scene stays separate.</p>
+        <p>Prepare a kit in a trusted checkout or in your own game project to export offline. Your Crossing editor scene stays separate.</p>
         <code>target/parcel prepare profiles/project.json target/game.fwkit</code>
     </div>
     <div class="profileRow" id="profileOutput">

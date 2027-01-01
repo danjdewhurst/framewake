@@ -68,7 +68,7 @@ done
 if (( ${#profile[@]} )); then
     # A full generator renamed to framewake passes the same 2D game checks.
     if ! timeout 15 env -i PATH= "$pkg/framewake" --help > "$tmp/new-help" ||
-       ! grep -Fq '[--template firefly|windpost|minimal|blank]' "$tmp/new-help" ||
+       ! grep -Fq '[--template firefly|windpost|minimal|blank|studio]' "$tmp/new-help" ||
        ! timeout 15 env -i PATH= "$pkg/framewake" assets --help > "$tmp/asset-help" ||
        grep -Eiq 'skyhook|glb' "$tmp/new-help" "$tmp/asset-help" "$pkg/README.md"; then
         echo "Expected the 2D generator and guide" >&2
@@ -442,6 +442,7 @@ env -i PATH= "$pkg/framewake" new "$tmp/fresh project"
 env -i PATH= "$pkg/framewake" new "$tmp/fresh route" --template windpost
 env -i PATH= "$pkg/framewake" new "$tmp/fresh pond" --template minimal
 env -i PATH= "$pkg/framewake" new "$tmp/fresh blank" --template blank
+env -i PATH= "$pkg/framewake" new "$tmp/fresh studio" --template studio
 lift=()
 if (( ! ${#profile[@]} )); then
     python3 -EB experiments/assets3d/test_importer.py --framewake "$pkg/framewake"
@@ -450,7 +451,7 @@ if (( ! ${#profile[@]} )); then
 fi
 if "$pkg/framewake" new "$tmp/fresh project" --template windpost 2>"$tmp/error"; then exit 1; fi
 grep -q 'already exists' "$tmp/error"
-python3 - "$tmp/fresh project" "$tmp/fresh route" "$tmp/fresh pond" "$tmp/fresh blank" "${lift[@]}" <<'PY'
+python3 - "$tmp/fresh project" "$tmp/fresh route" "$tmp/fresh pond" "$tmp/fresh blank" "$tmp/fresh studio" "${lift[@]}" <<'PY'
 from pathlib import Path
 import sys
 
@@ -466,8 +467,9 @@ vendor = {path: data for path, data in firefly.items()
 windpost = vendor | inventory("scaffold/windpost.txt")
 minimal = vendor | inventory("scaffold/minimal.txt")
 blank = {path: data for path, data in vendor.items() if path.startswith(("vendor/engine/", "vendor/draw/"))}
-projects = [firefly, windpost, minimal, blank | inventory("scaffold/blank.txt")]
-if len(sys.argv) == 6:
+projects = [firefly, windpost, minimal, blank | inventory("scaffold/blank.txt"),
+            vendor | inventory("scaffold/studio.txt")]
+if len(sys.argv) == 7:
     engine = {path: data for path, data in vendor.items() if path.startswith("vendor/engine/")}
     projects.append(engine | inventory("scaffold/skyhook.txt"))
 for root, expected in zip(sys.argv[1:], projects, strict=True):

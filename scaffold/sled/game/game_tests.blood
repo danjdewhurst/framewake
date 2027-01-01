@@ -1,0 +1,44 @@
+namespace game
+
+priv fn open(rules: Rules) -> Option<workbench.Session<World>> {
+    let source = demo()
+    source.settings = settings(rules)
+    workbench.Session.new<World>(scene(), move source, workbench.Selection { entity: SLED, boundary: 0 }, 1)
+}
+
+test "the demo coasts home and the last push decides where it stops" {
+    let .Some(s) = open(Rules {}) else { assert false; return }
+    let run = s.active()
+    // 15 px of pushing, then 11 more ticks at 5 and 12 each at 4, 3, 2 and 1.
+    assert run.end() == 5+11+12*4+1
+    let .Some(last) = run.at(run.end()) else { assert false; return }
+    assert workbench.lookup(last.observed.fields, SLED, X) == .Some(.I32(210))
+    assert workbench.lookup(last.observed.fields, SLED, SPEED) == .Some(.I32(0))
+    assert last.observed.facts == [recording.Fact.Event { kind: ARRIVED, entity: .Some(SLED), value: 1 }]
+}
+
+test "slicker ice carries the same inputs over the edge" {
+    let .Some(s) = open(Rules { glide: 20 }) else { assert false; return }
+    let .Some(last) = s.active().at(s.active().end()) else { assert false; return }
+    assert last.observed.facts == [recording.Fact.Event { kind: FELL, entity: .Some(SLED), value: 1 }]
+}
+
+test "a stop outside the shelter does not count and the brake never reverses the sled" {
+    let s = State {}
+    s = s.step(PUSH, Rules {}).after
+    assert s.x == START+1 && s.coast == GLIDE
+    s = s.step(BRAKE, Rules {}).after
+    assert s.speed == 0 && s.x == START+1 && s.outcome == .Sliding
+    assert !s.step(BRAKE, Rules {}).braked
+    for _ in 0..10 { s = s.step(PUSH | BRAKE, Rules {}).after }
+    assert s.speed == MAX_SPEED
+}
+
+test "saved bytes reopen exactly and a damaged recording is refused" {
+    let .Some(s) = open(Rules {}) else { assert false; return }
+    let bytes = s.active().encode()
+    let .Some(copy) = workbench.Session.open<World>(scene(), bytes, 2) else { assert false; return }
+    assert copy.active().encode() == bytes
+    bytes[bytes.len()/2] ^= 1
+    assert workbench.Session.open<World>(scene(), bytes, 3) is .None
+}

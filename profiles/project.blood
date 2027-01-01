@@ -59,6 +59,8 @@ priv fn distinct(names: [str]) -> bool {
     true
 }
 
+/// The two games with separate level files. Every other name is a game that
+/// carries its level in the program, as in a project from "framewake new".
 pub fn game(name: str) -> u32 {
     match name { "mote" => 1, "crossing" => 2, _ => 0 }
 }
@@ -77,9 +79,6 @@ priv fn check(p: Preset) fails { Problem } {
     }
     if p.assets.is_empty() || !distinct(p.assets) {
         fail Problem { message: "Select at least one asset set, once each." }
-    }
-    for name in p.assets {
-        if game(name) == 0 { fail Problem { message: "Unknown level set: $name" } }
     }
     if !distinct(p.notices) || !distinct(p.features) || p.notices.len() > 16 {
         fail Problem { message: "Check for duplicate notices or features." }

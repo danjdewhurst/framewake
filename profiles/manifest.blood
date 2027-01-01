@@ -17,7 +17,10 @@ pub struct Manifest {
     pub files: Vec<Entry>
 }
 
-pub fn levels(name: str) -> Vec<str> { ["$name.fwrn", "$name-1.fwlb", "$name-2.fwlb"] }
+pub fn levels(name: str) -> Vec<str> {
+    if game(name) == 0 { return ["$name.fwrn"] }
+    ["$name.fwrn", "$name-1.fwlb", "$name-2.fwlb"]
+}
 
 priv fn launcher(p: Preset) -> str { if p.target == "html" { "engine.wasm" } else { "play" } }
 
@@ -35,12 +38,10 @@ pub fn Manifest.decode(bytes: [u8], target: str) -> Option<Manifest> {
     if m.schema != 1 || !title_ok(m.title) || m.preset.target != target || (try check(m.preset)) is .Err(_) {
         return .None
     }
-    let names = [launcher(m.preset), "NOTICES.txt"]
-    if m.files.len() != 2+3*m.preset.assets.len() { return .None }
+    let names = [launcher(m.preset), "NOTICES.txt"].to_vec()
+    for game_name in m.preset.assets { for n in levels(game_name) { names.push(n.clone()) } }
+    if m.files.len() != names.len() { return .None }
     for n in names { if m.find(n) is .None { return .None } }
-    for game_name in m.preset.assets {
-        for n in levels(game_name) { if m.find(n) is .None { return .None } }
-    }
     for e in m.files {
         if e.size == 0 || e.size > MAX_ARTIFACT || e.sha256.len() != 64 { return .None }
         for c in e.sha256.chars() {

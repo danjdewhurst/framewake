@@ -35,6 +35,8 @@ priv fn credits(k: Kit, p: Project, preset: Preset) -> Vec<u8> fails { Problem }
     }
     text.push("\n\n${p.title}\n")
     for name in preset.assets {
+        // Never claim the copyright of somebody else's game.
+        if game(name) == 0 { continue }
         text.push("\n$name · level layouts, door artwork and recorded route\nFramewake · Copyright (c) 2026 Daniel Dewhurst · MIT (see above)\n")
     }
     for name in preset.notices {

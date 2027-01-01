@@ -130,6 +130,7 @@ fn generate(two_d: bool) -> str needs { std.sys.Fs } fails { Problem } {
     let third = populate("minimal", inventory("minimal.txt", vendor)?)?
     let parts: Vec<str> = [read_source("scaffold/main.blood")?, move first, move second, move third]
     parts.push(populate("blank", inventory("blank.txt", blank)?)?)
+    parts.push(populate("studio", inventory("studio.txt", vendor)?)?)
     if !two_d { parts.push(populate("skyhook", inventory("skyhook.txt", engine)?)?) }
     std.text.join(parts, "\n")
 }

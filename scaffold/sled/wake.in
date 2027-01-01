@@ -1,0 +1,6 @@
+Package {
+    name: "wake"
+    entry: "wake.main"
+    deps: [Dep { name: "projects" }, Dep { name: "workbench" }, Dep { name: "inspection" }, Dep { name: "draw" }]
+    caps: [.Env, .Fs, .Stdio]
+}

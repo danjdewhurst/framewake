@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111a2e">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Game</title>
+<style>
+:root {color-scheme: dark; background: #111a2e; color: #eef4fb; font: 15px/1.5 system-ui, sans-serif}
+* {box-sizing: border-box}
+[hidden] {display: none !important}
+body {margin: 0 auto; padding: 16px; width: min(100%, 860px)}
+h1 {font-size: 20px; line-height: 1.3; margin: 0; overflow-wrap: anywhere}
+header, .bar {display: flex; flex-wrap: wrap; align-items: center; gap: 8px}
+header {justify-content: space-between; margin-bottom: 12px}
+canvas {
+    display: block; margin: auto; image-rendering: pixelated; background: #1d2b4a; border-radius: 8px;
+    width: min(100%, (100dvh - 250px) * var(--ratio, 1.78)); min-width: min(100%, 280px);
+}
+.bar {margin-top: 12px}
+button {
+    min-height: 44px; padding: 0 16px; border: 1px solid #5a6d92; border-radius: 8px; color: inherit;
+    background: #26355a; font: 600 14px system-ui, sans-serif; cursor: pointer; touch-action: manipulation;
+}
+button:disabled {opacity: .5; cursor: default}
+button:focus-visible, summary:focus-visible {outline: 3px solid #ffb35c; outline-offset: 2px}
+#play, #pad [aria-pressed=true] {background: #ffd27a; border-color: #ffd27a; color: #221a0c}
+#pad button {min-width: 96px; touch-action: none; user-select: none; -webkit-tap-highlight-color: transparent}
+#at, #note {font-variant-numeric: tabular-nums; color: #b9c8e0}
+#note {min-height: 1.5em; margin: 10px 0}
+pre {white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px}
+</style>
+</head>
+<body>
+<header><h1 id="title">Loading</h1><span id="at"></span></header>
+<main>
+    <canvas role="img" aria-label="Game view"></canvas>
+    <div class="bar">
+        <button id="play" disabled>Play</button>
+        <button id="step" disabled>Step</button>
+        <button id="reset" disabled>Recording</button>
+        <button id="take" disabled hidden>Take control</button>
+        <button id="check" disabled>Run smoke test</button>
+        <button id="trace" disabled hidden>Save trace</button>
+    </div>
+    <div class="bar" id="pad" role="group" aria-label="Game buttons" hidden></div>
+    <p id="note" role="status"></p>
+</main>
+<details><summary>Credits and licences</summary><pre id="credits"></pre></details>
+@@FILES@@
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>

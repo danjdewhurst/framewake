@@ -172,6 +172,7 @@ directories byte for byte. It deletes its temporary directories on exit.
 
 The shared tool change is [a blank generator template](../blank.txt).
 The earlier templates all include sample games. The editor, session,
-recording format and `watchtrace` reader are unchanged. Studio **Game
-projects**, `wake studio` and `wake suite` still require a registered game.
+recording format and `watchtrace` reader are unchanged. A blank project
+has no Studio module, `wake` or presets. Start with the
+[Studio project](../sled/README.md) if you want them.
 Use Latch for its recordings and regression, and **Field causes** for its JSON.

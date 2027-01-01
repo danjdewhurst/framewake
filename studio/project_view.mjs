@@ -343,6 +343,18 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
         for (const item of instance.games) picker.append(new Option(item.game + " · " + item.name, item.id))
         engine = instance
     }
+    // Wasm starts with a zero byte and "asm". No Framewake file does.
+    const isModule = data => data.length > 3 && [0, 97, 115, 109].every((byte, i) => data[i] === byte)
+    async function importGame(data, current) {
+        const install = await engine.install(data)
+        // A newer file, project or edit wins over this delayed check.
+        if (!current()) return false
+        const added = install()
+        for (const item of added) picker.append(new Option(item.game + " · " + item.name, item.id))
+        display(String(added[0].id))
+        tell(added.map(item => item.game).join(", ") + " opened from your module.")
+        return true
+    }
     async function show(data, name) {
         if (player.live) return
         const current = beginOpen()
@@ -353,7 +365,10 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
             // Replay may have resumed while the lazy module was loading.
             player.pause()
             previousTitle = document.title
-            if (data) importFile(data, name)
+            if (data && isModule(data)) {
+                if (!await importGame(data, current) || player.live || document.querySelector("dialog[open]")) return
+                player.pause()
+            } else if (data) importFile(data, name)
             else display(picker.value)
             desk.showModal()
             el("deskScrub").focus({preventScroll: true})
@@ -393,9 +408,13 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
         // this read. A stale result must not open a tab or raise an error.
         const current = beginOpen()
         try {
-            if (item.size > PROJECT_FILE_LIMIT) throw new Error("Choose a file up to 4 MiB.")
+            const limit = /\.wasm$/i.test(item.name) ? GAME_MODULE_LIMIT : PROJECT_FILE_LIMIT
+            if (item.size > limit) throw new Error("Choose a file up to " + limit / 1048576 + " MiB.")
             const data = new Uint8Array(await item.arrayBuffer())
-            if (desk.open && current()) importFile(data, item.name)
+            if (!desk.open || !current()) return
+            if (isModule(data)) await importGame(data, () => desk.open && current())
+            else if (limit === GAME_MODULE_LIMIT) throw new Error("This file is not a game module.")
+            else importFile(data, item.name)
         } catch (error) {
             if (desk.open && current()) failed(error)
         }

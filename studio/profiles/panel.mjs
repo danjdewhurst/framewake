@@ -52,6 +52,26 @@ function setupProfiles(player, beginOpen) {
         first.value = p.assets[0] ?? ""
         first.disabled = p.assets.length < 2
     }
+    // The project format has no list of games. Offer the built-in pair when
+    // a preset uses either one, and every other game that a preset names.
+    const labels = {mote: "Mote", crossing: "Crossing"}
+    function showGames() {
+        const names = new Set(project.presets.flatMap(p => p.assets))
+        if (!names.size || names.has("mote") || names.has("crossing")) for (const name in labels) names.add(name)
+        const ordered = [...names].sort((a, b) => Object.hasOwn(labels, b) - Object.hasOwn(labels, a))
+        const title = name => Object.hasOwn(labels, name) ? labels[name] : name
+        el("profileGames").replaceChildren(...ordered.map(name => {
+            const label = make("label"), box = make("input")
+            box.type = "checkbox"
+            box.name = "assets"
+            box.value = name
+            label.append(box, title(name))
+            return label
+        }))
+        const none = new Option("None", "")
+        none.disabled = none.hidden = true
+        first.replaceChildren(none, ...ordered.map(name => new Option(title(name), name)))
+    }
     function render() {
         const p = project.presets[index]
         el("profileTitle").textContent = project.title
@@ -153,6 +173,7 @@ function setupProfiles(player, beginOpen) {
         project = loaded
         keepProject = source === "project"
         index = 0
+        showGames()
         render()
         report(kit.length ? "Choose a preset to export." : "Open a kit to enable export.")
     }

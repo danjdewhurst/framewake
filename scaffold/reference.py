@@ -72,6 +72,7 @@ def generate(two_d=False):
     parts = [read_source(Path("scaffold/main.blood")), firefly_code, windpost_code, minimal_code]
     blank = [(src, dest) for src, dest in vendor if dest.as_posix().startswith(("vendor/engine/", "vendor/draw/"))]
     parts.append(populate("blank", blank + inventory("blank.txt")))
+    parts.append(populate("studio", vendor + inventory("studio.txt")))
     if not two_d:
         engine = [(src, dest) for src, dest in firefly if dest.as_posix().startswith("vendor/engine/")]
         parts.append(populate("skyhook", engine + inventory("skyhook.txt")))
