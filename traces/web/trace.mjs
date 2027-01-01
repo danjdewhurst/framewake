@@ -111,6 +111,7 @@ function start(api, build) {
     const runs = [null, null]               // overviews
     let kind = "Game / tick"
     let tick = 0
+    let focus = NONE                        // the sample of a chosen spike
     let live = null
     let plotted = null, drawn = null        // geometry for the pointer
     const canvas = item("flock")
@@ -151,19 +152,20 @@ function start(api, build) {
         update(item("caption"), same ? "The flock just after tick " + tick + ", flown again from the same inputs." : "This trace comes from another program, so there is no picture of it.")
     }
 
-    function select(next, draw = true) {
+    function select(next, sample = NONE) {
         const run = shownRun()
         if (!run) return
+        focus = sample
         const [first, last] = range()
         tick = Math.min(last, Math.max(first, Math.round(next)))
         item("tick").value = tick
-        if (draw) later()
+        later()
     }
     let asked = false
     function later() {
         if (asked) return
         asked = true
-        requestAnimationFrame(() => { asked = false; try { fly(); plot(); near() } catch (error) { failure(error) } })
+        requestAnimationFrame(() => { asked = false; if (live || !shownRun()) return; try { fly(); plot(); near() } catch (error) { failure(error) } })
     }
     function range() {
         const list = view === 2 ? runs : [runs[view]]
@@ -194,7 +196,7 @@ function start(api, build) {
         const [first, last] = range()
         item("tick").min = first
         item("tick").max = last
-        select(tick)
+        select(tick, focus)
     }
 
     function facts(list, rows) { for (const [name, value] of rows) list.append(make("dt", name), make("dd", value || "Unknown")) }
@@ -213,7 +215,7 @@ function start(api, build) {
             const [value, usual] = [spike.value, spike.usual].map(spike.cause === "Time" ? time : spike.cause === "Memory" ? size : n => number.format(n))
             button.append(make("strong", title(run, spike.at) + (spike.tick === null ? "" : " at tick " + spike.tick)),
                 make("span", {Time: "Took " + value + ". Usually " + usual + ".", Allocations: "Allocated " + value + " times. Usually " + usual + ".", Memory: "Grew to " + value + " from " + usual + "."}[spike.cause]))
-            button.onclick = () => { pick(title(run, spike.at)); if (spike.tick !== null) select(spike.tick); later() }
+            button.onclick = () => { pick(title(run, spike.at)); if (spike.tick !== null) select(spike.tick, spike.index); later() }
             const row = make("li")
             row.append(button)
             spikes.append(row)
@@ -257,7 +259,7 @@ function start(api, build) {
             body.append(row)
         }
         node.replaceChildren(head, body)
-        if (total > rows.length) node.prepend(make("caption", "The first " + number.format(rows.length) + " of " + number.format(total) + ". Export the trace to see the rest."))
+        if (total > rows.length) node.prepend(make("caption", number.format(rows.length) + " of " + number.format(total) + ". Export the trace to see the rest."))
     }
     function choice(name) {
         const button = make("button", name, {type: "button", "aria-pressed": name === kind})
@@ -440,14 +442,16 @@ function start(api, build) {
     function near() {
         if (view === 2) return
         const run = runs[view]
-        const near = json(1, view, tick, 1)
+        const near = json(1, view, tick, focus)
         // Sizes have no length, so only the table shows them.
         const samples = near.samples.filter(s => run.lanes[s.lane].device !== "Memory")
         update(item("around"), "Around tick " + tick)
         drawn = null
+        rowsOf(run, near)
         if (!samples.length) {
             surface(item("lanes"), 40)
-            item("samples").replaceChildren()
+            legend(item("key"), [])
+            item("lanes").setAttribute("aria-label", "No timed work near this tick. The table below lists the sizes.")
             return
         }
         samples.sort((a, b) => a.start - b.start || b.duration - a.duration)
@@ -491,7 +495,7 @@ function start(api, build) {
             const box = {s, x: x(s.start), y: tops.get(s.lane) + depth * step, w: Math.max(2, x(s.start + s.duration) - x(s.start) - 1), h: step - 2}
             const hue = HUES[part(run, s)]
             ctx.globalAlpha = s.tick === tick ? 1 : .45
-            if (s.known) {
+            if (told(run, s)) {
                 ctx.fillStyle = hue
                 ctx.beginPath(); ctx.roundRect(box.x, box.y, box.w, box.h, Math.min(3, box.w / 2)); ctx.fill()
                 const name = run.names[s.name]
@@ -514,6 +518,12 @@ function start(api, build) {
         legend(item("key"), Object.keys(names).filter(k => used.has(k)).map(k => [names[k], HUES[k]]))
         const ticks = new Set(samples.filter(s => s.tick !== NONE).map(s => s.tick)), frames = new Set(samples.filter(s => s.frame !== NONE).map(s => s.frame))
         item("lanes").setAttribute("aria-label", samples.length + " samples of " + ticks.size + " ticks in " + frames.size + " frames. The table below lists them.")
+    }
+
+    // A lane without a clock has no time to show, and not a time of zero.
+    const told = (run, s) => s.known && run.lanes[s.lane].cover.time
+
+    function rowsOf(run, near) {
         table(item("samples"), ["Work", "Tick", "Frame", "Start", "Time or size", "Count", "Allocations", "Buffer copies"], near.samples.map(s => {
             const c = run.lanes[s.lane].cover, held = run.lanes[s.lane].device === "Memory"
             return [title(run, s), s.tick === NONE ? "–" : String(s.tick), s.frame === NONE ? "–" : String(s.frame), time(s.start), held ? size(s.bytes) : !c.time ? "not measured" : s.known ? time(s.duration) : "unknown",
@@ -550,7 +560,7 @@ function start(api, build) {
         const box = drawn.boxes.findLast(b => px >= b.x - 3 && px <= b.x + b.w + 3 && py >= b.y && py <= b.y + b.h)
         if (!box) return tip(event, null)
         const {s} = box
-        tip(event, [title(drawn.run, s), s.known ? time(s.duration) : "unknown time", (s.tick === NONE ? "" : "Tick " + s.tick + ", ") + "frame " + s.frame])
+        tip(event, [title(drawn.run, s), told(drawn.run, s) ? time(s.duration) : drawn.run.lanes[s.lane].cover.time ? "unknown time" : "time not measured", (s.tick === NONE ? "" : "Tick " + s.tick + ", ") + "frame " + s.frame])
     })
     for (const name of ["plot", "lanes"]) item(name).addEventListener("pointerleave", event => tip(event, null))
 
@@ -649,6 +659,7 @@ function start(api, build) {
     function open(slot) {
         runs[slot] = json(0, slot)
         const spike = runs[slot].spikes.find(s => s.tick !== null)
+        focus = spike ? spike.index : NONE
         tick = spike ? spike.tick : runs[slot].first ?? 0
         if (spike) kind = title(runs[slot], spike.at)
         render()
@@ -663,7 +674,7 @@ function start(api, build) {
         notice("Saved " + name + ".")
     }
 
-    for (const input of document.querySelectorAll("[name=run]")) input.onchange = () => { reading += 1; view = Number(input.value); notice(""); render() }
+    for (const input of document.querySelectorAll("[name=run]")) input.onchange = () => { reading += 1; focus = NONE; view = Number(input.value); notice(""); render() }
     item("capture").onclick = () => live ? stop("The capture stopped. Nothing changed.") : capture()
     item("save").onclick = () => download(bytes(4, view), "run-" + "ab"[view] + ".fwtc")
     item("events").onclick = () => download(bytes(3, view), "run-" + "ab"[view] + ".json")
@@ -674,12 +685,13 @@ function start(api, build) {
     item("file").onchange = async event => {
         const [file] = event.target.files
         const slot = view, turn = ++reading
+        // The same file can then be chosen again.
+        event.target.value = ""
         if (!file) return
         let data = new Uint8Array()
         try { if (file.size <= ROOM) data = new Uint8Array(await file.arrayBuffer()) }
         catch { if (turn === reading) notice("Cannot read this file. Nothing changed.", true); return }
         if (turn !== reading) return
-        event.target.value = ""
         memory(data.length).set(data)
         if (!data.length || !api.trace_open(id, slot, scratch, data.length)) return notice("This file is not a complete trace. Nothing changed.", true)
         view = slot

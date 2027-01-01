@@ -113,9 +113,9 @@ the system, the browser and the graphics driver.
 `trace overhead` runs the flock without a fault and with each one. Each case
 runs five times with the capture off and five times with it on, in turns and
 after a warmup. The tool fails unless every tick and every picture of all runs
-is the same. A frame's time covers its ticks, its drawing, the digests that
-check them and all that the capture adds. It leaves out the start and the end
-of a capture. One result on an AMD Ryzen 7 3800X virtual machine with 12
+is the same. A frame's time covers its ticks with their digests, its drawing and all
+that the capture adds. It leaves out the digest of the picture and the start
+and end of a capture. One result on an AMD Ryzen 7 3800X virtual machine with 12
 threads, shared with other work, from the build above:
 
 | Case, 2,500 frames each | Median off | Median on | 99th percentile off | 99th percentile on |

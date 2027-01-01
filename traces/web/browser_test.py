@@ -103,13 +103,14 @@ def shot(lens, shots, name):
 
 
 def crowded():
-    """65,536 samples of one tick on one lane, each inside the one before."""
+    """Thousands of samples in tick 4, each inside the one before, and a slow one in tick 5."""
     text = lambda t: len(t).to_bytes(4, "little") + t.encode()
     number = lambda n, size=4: n.to_bytes(size, "little")
     body = b"FWTC" + number(1) + text("crowd") + text("") * 3 + number(0, 8)
     body += number(1) + text("Game") + text("") + bytes([0, 15]) + number(1) + text("work")
     body += number(65536) + number(0, 8) + number(65536)
-    body += b"".join(number(0) * 2 + number(5) + number(1) + number(i, 8) + number(900000 - 2 * i, 8) + b"\1" + number(0) * 3 + number(0, 8) for i in range(65536))
+    rows = [(4, i, 190000 - 2 * i) for i in range(65535)] + [(5, 200000, 900000)]
+    body += b"".join(number(0) * 2 + number(tick) + number(tick) + number(start, 8) + number(max(length, 0), 8) + b"\1" + number(0) * 3 + number(0, 8) for tick, start, length in rows)
     return body + zlib.crc32(body).to_bytes(4, "little")
 
 
@@ -117,6 +118,7 @@ def files(browser, tool, work, shots):
     for name, fault in {"plain": "none", "cpu": "cpu", "draw": "draw", "waste": "allocation"}.items():
         native(tool, "capture", work / f"{name}.fwtc", fault)
     native(tool, "capture", work / "short.fwtc", "none", 2000)
+    native(tool, "capture", work / "tiny.fwtc", "none", 2)
     lens = Lens(browser, 1280, 900)
     page = lens.page
     expect(lens.page.get_by_role("radio", name="Compare")).to_be_disabled()
@@ -144,6 +146,7 @@ def files(browser, tool, work, shots):
     page.keyboard.press("ArrowLeft")
     page.keyboard.press("ArrowLeft")
     expect(page.locator("#around")).to_have_text("Around tick 299")
+    page.locator("#plot").scroll_into_view_if_needed()
     box = page.locator("#plot").bounding_box()
     page.mouse.click(box["x"] + box["width"] / 2, box["y"] + 60)
     expect(page.locator("#tip")).to_contain_text("Tick 2")
@@ -195,7 +198,9 @@ def files(browser, tool, work, shots):
     lens.run("Run A")
     lens.open(work / "crowd.fwtc")
     page.locator("details").first.locator("summary").click()
-    expect(page.locator("#samples caption")).to_have_text("The first 400 of 65,536. Export the trace to see the rest.")
+    expect(page.locator("#samples caption")).to_have_text("400 of 65,536. Export the trace to see the rest.")
+    assert lens.spikes()[0].startswith("Game / work at tick 5")
+    assert page.locator("#samples tbody tr", has_text="900.0 µs").locator("td").first.inner_text() == "5"
     assert page.locator("#samples tbody tr").count() == 400 and page.locator("#lanes").bounding_box()["height"] < 300
     # The newest choice wins over a file that is still on its way.
     page.evaluate("""() => {
@@ -217,6 +222,21 @@ def files(browser, tool, work, shots):
     (work / "gone.fwtc").write_bytes(good)
     page.locator("#file").set_input_files(work / "gone.fwtc")
     lens.said("Cannot read this file. Nothing changed.")
+    page.evaluate("() => { File.prototype.arrayBuffer = Blob.prototype.arrayBuffer }")
+    lens.open(work / "gone.fwtc")
+    # A redraw that is still to come finds an empty run after the switch.
+    page.reload()
+    expect(page.locator("#boot")).to_be_hidden()
+    lens.open(work / "cpu.fwtc")
+    page.evaluate("""() => {
+        document.querySelector("#on").click()
+        document.querySelector("[name=run][value='1']").click()
+    }""")
+    page.wait_for_timeout(100)
+    expect(page.locator("#boot")).to_be_hidden()
+    # Only sizes are left near the end of a tiny trace.
+    lens.open(work / "tiny.fwtc")
+    assert page.locator("#samples tbody th").all_text_contents() == ["Process memory / in use", "Process memory / peak"]
     lens.close()
     # The tool never writes over a file.
     for args in (["capture", work / "cpu.fwtc"], ["export", work / "cpu.fwtc", work / "cpu.fwtc"]):

@@ -12,6 +12,8 @@ priv fn small_trace(most: u64 = 8) -> Trace fails { std.Malformed } {
 
 priv fn work(tick: u32, duration: u64) -> Sample { Sample { lane: 0, name: 0, tick, frame: tick/2, start: tick.to_u64()*1000000, duration } }
 
+priv fn half_frame(frame: u32, k: u32) -> Sample { Sample { frame, ..work(2*frame+k, 10) } }
+
 priv fn keep(mut t: Trace, s: Sample) -> u64 { t.add(s) ?? 999999 }
 
 test "a full trace keeps the newest samples and counts the rest" {
@@ -204,6 +206,24 @@ test "a time that nobody measured is neither zero nor comparable" {
     let d = a.compare(other) ?? fail std.Malformed { at: 0 }
     assert d.changes.len() == 1 && d.changes[0].ticks == 0 && !d.changes[0].right.timed()
     assert d.only_left == ["Game / tick"] && d.only_right == ["Game / tick"]
+    let text = other.events()
+    assert text.contains("\"ph\":\"i\"") && text.contains("\"unsupported\":true") && !text.contains("\"dur\":0.000")
+}
+
+test "work with only a frame counts at the last tick of that frame" {
+    let (a, b) = (small_trace(64)?, small_trace(64)?)
+    for f in 0u32..5 {
+        for t in [half_frame(f, 0), half_frame(f, 1)] { let _ = keep(mut a, t); let _ = keep(mut b, t) }
+        let draw = Sample { lane: 1, name: 1, frame: f, start: 0, duration: 50 }
+        let _ = keep(mut a, draw)
+        let _ = keep(mut b, if f == 2 { Sample { duration: 0, known: false, ..draw } } else { Sample { duration: 50+f.to_u64(), ..draw } })
+    }
+    let _ = keep(mut a, Sample { lane: 1, name: 1, frame: 77, start: 0, duration: 1 })
+    let ticks = a.ticks()
+    assert ticks.len() == 16 && ticks[2] == 1 && ticks[14] == 9 && ticks[15] == NONE
+    assert a.describe(About { workload: "w" }) && b.describe(About { workload: "w" })
+    let c = a.compare(b) ?? fail std.Malformed { at: 0 }
+    assert c.changes.len() == 2 && c.changes[1].ticks == 4 && c.changes[1].tick == .Some(9) && c.changes[1].right_ns == 54
 }
 
 test "the largest comparison takes one pass" {

@@ -13,7 +13,7 @@ pub struct Lens {
 }
 
 @derive(std.Json)
-priv struct Find { at: traces.Sample, tick: Option<u32>, cause: traces.Cause, value: u64, usual: u64 }
+priv struct Find { at: traces.Sample, index: u64, tick: Option<u32>, cause: traces.Cause, value: u64, usual: u64 }
 
 @derive(std.Json)
 priv struct Overview {
@@ -48,8 +48,8 @@ pub fn Lens.overview(mut l: Lens, second: bool) -> bool {
         last = .Some(std.num.max(last ?? s.tick, s.tick))
     }
     let spikes: Vec<Find> = []
-    let ends = ends(t)
-    for s in t.spikes(4) { if t.at(s.index) is .Some(at) { spikes.push(Find { at, tick: placed(at, ends), cause: s.cause, value: s.value, usual: s.usual }) } }
+    let ticks = t.ticks()
+    for s in t.spikes(4) { if t.at(s.index) is .Some(at) { spikes.push(Find { at, index: s.index, tick: if ticks[s.index] == traces.NONE { .None } else { .Some(ticks[s.index]) }, cause: s.cause, value: s.value, usual: s.usual }) } }
     let text = std.json.encode(Overview {
         about: t.about().to_owned(), output: "${t.about().output}", lanes: t.lanes().to_vec(), names: t.names().to_vec(), samples: t.len(), dropped: t.dropped(), first, last
         stats: t.summary(), spikes: move spikes, flock: t.about().workload == murmuration.WORKLOAD
@@ -63,47 +63,45 @@ pub fn Lens.overview(mut l: Lens, second: bool) -> bool {
 pub fn Lens.series(mut l: Lens, second: bool, lane: u32, name: u32) -> bool {
     let .Some(t) = l.run(second) else { return false }
     let text = "["
-    let ends = ends(t)
+    let ticks = t.ticks()
     for i in 0u64..t.len() {
         let s = t.at(i) ?? break
         if s.lane != lane || s.name != name { continue }
         if text.len() > 1 { text.push(",") }
         let value = if t.lanes()[lane.to_u64()].device == .Memory { s.bytes } else { s.duration }
         let value = if s.known && (t.lanes()[lane.to_u64()].cover.time || t.lanes()[lane.to_u64()].device == .Memory) { "$value" } else { "-1" }
-        text.push("[${if placed(s, ends) is .Some(tick) { tick.to_i64() } else { -1i64 }},$value]")
+        text.push("[${if ticks[i] == traces.NONE { -1i64 } else { ticks[i].to_i64() }},$value]")
     }
     text.push("]")
     l.say(text)
 }
 
-// The last tick of each frame.
-priv fn ends(t: traces.Trace) -> Map<u32, u32> {
-    let out = Map.new<u32, u32>()
-    for i in 0u64..t.len() {
-        let s = t.at(i) ?? break
-        if s.tick != traces.NONE && s.frame != traces.NONE { out.insert(s.frame, std.num.max(s.tick, out.get(s.frame) ?? 0)) }
-    }
-    move out
-}
-
-priv fn placed(s: traces.Sample, ends: Map<u32, u32>) -> Option<u32> {
-    if s.tick != traces.NONE { return .Some(s.tick) }
-    let last = ends.get(s.frame) ?? traces.NONE
-    if last == traces.NONE { .None } else { .Some(last) }
-}
-
 /// The page shows at most this many samples around one tick.
-pub const NEAR: u64 = 2000
+pub const NEAR: u64 = 400
 
 @derive(std.Json)
 priv struct Near { total: u64, samples: Vec<traces.Sample> }
 
-/// The earliest `NEAR` samples around a tick, and how many there are.
-pub fn Lens.around(mut l: Lens, second: bool, tick: u32, radius: u32) -> bool {
+/// The samples around a tick in the order of their start, and how many there
+/// are. With too many, it keeps the one at `focus`, then the longest of that
+/// tick and its frames, then the longest of the others.
+pub fn Lens.around(mut l: Lens, second: bool, tick: u32, focus: u32) -> bool {
     let .Some(t) = l.run(second) else { return false }
+    let all = t.around(tick, 1)
+    let inner = Set.new<u64>()
+    for i in t.around(tick, 0) { inner.insert(i) }
+    let ranked: Vec<(u32, u64, u64)> = Vec.with_capacity(all.len())
+    for n in 0u64..all.len() {
+        let s = t.at(all[n]) ?? break
+        let rank = if all[n] == focus.to_u64() { 0u32 } else if inner.contains(all[n]) { 1 } else { 2 }
+        ranked.push((rank, std.u64.MAX-s.duration, n))
+    }
+    ranked.sort()
+    let chosen: Vec<u64> = []
+    for r in ranked[..std.num.min(ranked.len(), NEAR)] { chosen.push(r.2) }
+    chosen.sort()
     let out: Vec<traces.Sample> = []
-    let all = t.around(tick, radius)
-    for i in all[..std.num.min(all.len(), NEAR)] { if t.at(i) is .Some(s) { out.push(s) } }
+    for n in chosen { if t.at(all[n]) is .Some(s) { out.push(s) } }
     let text = std.json.encode(Near { total: all.len(), samples: move out })
     l.say(text)
 }

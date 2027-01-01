@@ -137,6 +137,19 @@ priv fn Trace.typical(t: Trace) -> Vec<u64> {
     move out
 }
 
+/// The tick of each kept sample, in the order of `Trace.at`. One without a
+/// tick gets the last tick of its frame, and `NONE` if its frame has none.
+pub fn Trace.ticks(t: Trace) -> Vec<u32> {
+    let ends = Map.new<u32, u32>()
+    for s in t.ring { if s.tick != NONE && s.frame != NONE { ends.insert(s.frame, std.num.max(s.tick, ends.get(s.frame) ?? 0)) } }
+    let out: Vec<u32> = Vec.with_capacity(t.len())
+    for i in 0u64..t.len() {
+        let s = t.at(i) ?? break
+        out.push(if s.tick != NONE || s.frame == NONE { s.tick } else { ends.get(s.frame) ?? NONE })
+    }
+    move out
+}
+
 /// The kept samples from some ticks before one tick to some after it, with
 /// everything else in the frames that held them, in the order of their start.
 /// A frame and its drawing often carry the last tick of several.
@@ -250,7 +263,11 @@ priv fn first_of(all: [Longest], slot: u64) -> u64 {
 // the longest is not known either.
 priv fn Trace.per_tick(t: Trace) -> Vec<Longest> {
     let all: Vec<(u64, u32, u64)> = Vec.with_capacity(t.ring.len())
-    for s in t.ring { if s.tick != NONE { all.push((t.slot(s.lane, s.name), s.tick, if t.timed(s) { s.duration } else { std.u64.MAX })) } }
+    let ticks = t.ticks()
+    for i in 0u64..t.len() {
+        let s = t.at(i) ?? break
+        if ticks[i] != NONE { all.push((t.slot(s.lane, s.name), ticks[i], if t.timed(s) { s.duration } else { std.u64.MAX })) }
+    }
     all.sort()
     let out: Vec<Longest> = Vec.with_capacity(all.len())
     for i in 0u64..all.len() {

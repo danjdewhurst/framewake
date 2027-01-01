@@ -92,7 +92,7 @@ priv fn keep(id: u64, second: bool, move run: Option<traces.Trace>) -> bool {
 }
 
 /// Prepare a text or file, and return its size or -1. `what` is 0 for the
-/// overview, 1 the surroundings of tick `a` by `b` ticks, 2 the comparison, 3
+/// overview, 1 the surroundings of tick `a` with sample `b`, 2 the comparison, 3
 /// the events, 4 the file and 5 the series of lane `a` and name `b`.
 @export("trace_make")
 pub fn make(id: u64, what: u32, second: bool, a: u32, b: u32) -> i32 {
