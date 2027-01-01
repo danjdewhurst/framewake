@@ -65,28 +65,11 @@ pub fn Scene.resolve(s: Scene, r: Reference) -> Option<u64> {
 
 pub struct Invalid { pub reason: str }
 
-priv fn text(v: std.json.Value, field: str) -> Option<str> {
-    let s = v.get_view(field)?.as_str_view()?
-    if s.len() > 512 || s.trim().is_empty() { return .None }
-    for byte in std.bytes.of_str(s) { if byte < 32 || byte == 127 { return .None } }
-    .Some(s.to_owned())
-}
-
 priv fn provenance(h: Header) -> Option<Summary> {
-    let root = h.json
-    let list = root.get_view("scenes")?
-    if !array(list,1) || index(root.get_view("scene")?,1)? != 0 { return .None }
-    let scene = list.at_view(0)?
-    if !only(scene,["nodes","name","extras"]) { return .None }
-    let extras = scene.get_view("extras")?
-    if !only(extras,["fw_project","fw_id","fw_source","fw_licence","fw_credit"]) { return .None }
-    let key = inspection.Asset {
-        project: positive(extras,"fw_project")?.to_u64()
-        id: positive(extras,"fw_id")?.to_u64()
-        revision: 0
-    }
+    let o = gltf3d.origin(h.json)?
     .Some(Summary {
-        key, source: text(extras,"fw_source")?, licence: text(extras,"fw_licence")?, credit: text(extras,"fw_credit")?
+        key: inspection.Asset { project: o.project, id: o.id, revision: 0 }
+        source: o.source, licence: o.licence, credit: o.credit
         options: h.options, nodes: 0, meshes: 0, primitives: 0, vertices: 0, stored: 0, draws: 0,
         triangles: 0, materials: 0, textures: 0, rgba_bytes: 0
         bounds: Extent { min: Point { x: 0.0, y: 0.0, z: 0.0 }, max: Point { x: 0.0, y: 0.0, z: 0.0 } }

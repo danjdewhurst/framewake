@@ -40,9 +40,9 @@ priv fn transform(node: std.json.Value) -> Option<scene3d.Affine> {
     let t = [0.0f64; 3]
     let s = [1.0f64; 3]
     let q = [0.0f64,0.0,0.0,1.0]
-    if node.get_view("translation") is .Some(a) && !vector(a,-1e6,1e6,mut t) { return .None }
-    if node.get_view("scale") is .Some(a) && !vector(a,-1e4,1e4,mut s) { return .None }
-    if node.get_view("rotation") is .Some(a) && !vector(a,-1.0,1.0,mut q) { return .None }
+    if node.get_view("translation") is .Some(a) && !gltf3d.vector(a,-1e6,1e6,mut t) { return .None }
+    if node.get_view("scale") is .Some(a) && !gltf3d.vector(a,-1e4,1e4,mut s) { return .None }
+    if node.get_view("rotation") is .Some(a) && !gltf3d.vector(a,-1.0,1.0,mut q) { return .None }
     for scale in s { if scale.abs() < 1e-6 { return .None } }
     let x = q[0]
     let y = q[1]
@@ -85,12 +85,12 @@ priv fn extend(mut tree: Tree, m: scene3d.Affine, part: Primitive) -> bool {
 
 priv fn walk(mut v: Visit, nodes: std.json.Value, key: std.json.Value, parent_address: u32,
              depth: u64, meshes: [Mesh], parts: [Primitive]) -> Option<u32> {
-    let row = index(key,nodes.len())?
+    let row = gltf3d.index(key,nodes.len())?
     if depth > 64 || v.seen[row] { return .None }
     v.seen[row] = true
     let n = nodes.at_view(row)?
-    if !only(n,["name","extras","mesh","children","translation","scale","rotation"]) { return .None }
-    let number = id(n)?
+    if !gltf3d.only(n,["name","extras","mesh","children","translation","scale","rotation"]) { return .None }
+    let number = gltf3d.id(n)?
     if !v.ids.insert(number) { return .None }
     let local = transform(n)?
     let parent = 0u32
@@ -106,7 +106,7 @@ priv fn walk(mut v: Visit, nodes: std.json.Value, key: std.json.Value, parent_ad
     let first = 0u64
     let count = 0u64
     if n.get_view("mesh") is .Some(ref) {
-        let i = index(ref,meshes.len())?
+        let i = gltf3d.index(ref,meshes.len())?
         v.used[i] = true
         mesh = meshes[i].id
         first = meshes[i].first
@@ -119,7 +119,7 @@ priv fn walk(mut v: Visit, nodes: std.json.Value, key: std.json.Value, parent_ad
                              first, count, parent_address })
     let address = v.tree.nodes.len().to_u32()
     if n.get_view("children") is .Some(children) {
-        if !array(children,nodes.len()) { return .None }
+        if !gltf3d.array(children,nodes.len()) { return .None }
         for i in 0u64..children.len() {
             if walk(mut v,nodes,children.at_view(i)?,address,depth+1,meshes,parts) is .None { return .None }
         }
@@ -130,7 +130,7 @@ priv fn walk(mut v: Visit, nodes: std.json.Value, key: std.json.Value, parent_ad
 fn hierarchy(root: std.json.Value, meshes: [Mesh], parts: [Primitive]) -> Option<Tree> {
     let nodes = root.get_view("nodes")?
     let roots = root.get_view("scenes")?.at_view(0)?.get_view("nodes")?
-    if !array(nodes,NODES) || !array(roots,nodes.len()) { return .None }
+    if !gltf3d.array(nodes,NODES) || !gltf3d.array(roots,nodes.len()) { return .None }
     let extent = Extent {
         min: Point { x: 1e9, y: 1e9, z: 1e9 }
         max: Point { x: -1e9, y: -1e9, z: -1e9 }
