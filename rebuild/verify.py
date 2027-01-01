@@ -129,7 +129,7 @@ def exercise(binary, root):
     # Preserve the same package names and compiler pin as the actual game.
     members = ["engine", "draw", "sound", "crossing", "tools", "example", "ledges/model", "live",
                "inspection", "recording", "studio/session", "studio/projects", "studio/levels",
-               "minimal/game", "minimal/scene", "minimal/recording"]
+               "minimal/game", "minimal/scene", "minimal/recording", "view2d", "view2d/fernway"]
     for folder in members:
         dest = root / folder
         dest.mkdir(parents=True)

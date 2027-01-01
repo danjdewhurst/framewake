@@ -750,7 +750,7 @@ def delayed_open(browser):
     assert recording(page, "DownloadOriginal") != data
     page.evaluate(finish)
     expect(page.locator("#deskGames")).to_have_value("2")
-    expect(page.locator("#deskGames option")).to_have_count(2)
+    expect(page.locator("#deskGames option")).to_have_count(3)
 
     # The editor and the project picker share the same navigation history.
     # Hold a real File read across opening the desk and returning to Editor.
@@ -789,7 +789,7 @@ def delayed_open(browser):
         if name.endswith(".fwrn"):
             page.click("#deskBack")
         page.evaluate("async () => { finishRead(); await new Promise(requestAnimationFrame) }")
-        expect(page.locator("#deskGames option")).to_have_count(2)
+        expect(page.locator("#deskGames option")).to_have_count(3)
         if name.endswith(".json"):
             expect(page.locator("#projectDesk")).to_be_visible()
             page.click("#deskBack")

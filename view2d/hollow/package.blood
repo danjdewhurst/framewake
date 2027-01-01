@@ -1,0 +1,6 @@
+Package {
+    name: "hollow"
+    entry: "hollow.main"
+    deps: [Dep { name: "framewake" }, Dep { name: "draw" }, Dep { name: "view2d" }, Dep { name: "fernway" }]
+    caps: [.Env, .Fs, .Stdio]
+}

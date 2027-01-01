@@ -11,7 +11,8 @@ const saved = name => new Uint8Array(readFileSync(results + "/" + name))
 const sled = saved("sled.wasm")
 const builtin = await createProjects(studio), shelf = await createShelf(studio)
 const names = () => shelf.games.map(item => item.game)
-assert.deepEqual(names(), ["Mote", "Crossing"])
+const shipped = names()
+assert(shipped.length > 1)
 
 // A missing game must say so. It must not look like a damaged file.
 assert.throws(() => shelf.open(saved("demo.fwrn")), /Game 1000 is not open/)
@@ -43,17 +44,17 @@ for (const [data, reason] of [
     [new Uint8Array(studio), /Game 1 is already open as Mote/]
 ]) {
     await assert.rejects(shelf.install(data), error => reason.test(error.message) && /unchanged/.test(error.message))
-    assert.deepEqual(names(), ["Mote", "Crossing"])
+    assert.deepEqual(names(), shipped)
 }
 
 await assert.rejects((await createShelf(sled)).install(new Uint8Array(studio)), /game number from 1000 up/)
 
 // A host can take a game out again if it cannot show it.
 const undo = (await shelf.install(sled))()
-assert.deepEqual(names(), ["Mote", "Crossing", "Sled"])
+assert.deepEqual(names(), [...shipped, "Sled"])
 undo.remove()
 undo.remove()
-assert.deepEqual(names(), ["Mote", "Crossing"])
+assert.deepEqual(names(), shipped)
 assert.throws(() => shelf.open(1000), /Game 1000 is not open/)
 
 // Damage one field of a subject that is not selected. Every panel that could
@@ -88,11 +89,11 @@ assert.throws(() => shelf.open(1000), /Game 1000 is not open/)
 
 // Two checks can overlap. Only the first one to finish adds its game.
 const [first, second] = await Promise.all([shelf.install(sled), shelf.install(sled)])
-assert.deepEqual(names(), ["Mote", "Crossing"])
+assert.deepEqual(names(), shipped)
 assert.deepEqual(first().games.map(item => [item.id, item.game, item.name]), [[1000, "Sled", "Night run"]])
 assert.throws(second, /already open/)
 await assert.rejects(shelf.install(sled), /Game 1000 is already open as Sled/)
-assert.deepEqual(names(), ["Mote", "Crossing", "Sled"])
+assert.deepEqual(names(), [...shipped, "Sled"])
 
 // The browser module and the native wake tool agree on every byte.
 const open = name => shelf.open(saved(name))
@@ -118,11 +119,11 @@ assert(own.close())
 assert.throws(() => shelf.failureList(saved("mote.fwcase"), "mote.fwcase"), /All cases passed/)
 
 // The built-in games keep their bytes with another game open beside them.
-for (const id of [1, 2]) {
+for (const {id} of builtin.games) {
     const a = builtin.open(id), b = shelf.open(id)
     assert.deepEqual(a.recording(), b.recording())
     const copy = shelf.open(a.recording())
     assert.equal(copy.scene.version.game, id)
     for (const project of [a, b, copy]) assert(project.close())
 }
-console.log("Studio opened Sled beside Mote and Crossing and refused every invalid module.")
+console.log("Studio opened Sled beside the built-in games and refused every invalid module.")

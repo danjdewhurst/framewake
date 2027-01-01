@@ -46,11 +46,11 @@ def studio(page, out, press, capture, small):
         press("#menuProjects")
     else:
         press("#browseProjects")
-    expect(games.locator("option")).to_have_text([re.compile("Mote"), re.compile("Crossing")])
+    expect(games.locator("option")).to_have_text([re.compile("Mote"), re.compile("Crossing"), re.compile("Fernway")])
     games.select_option("1")
     find("#deskScrub").fill("71")
     press("#deskButtons button:first-child")
-    count, selected = 2, "1"
+    count, selected = 3, "1"
 
     # Every refusal keeps the open project, its boundary and staged input.
     module = (out / "sled.wasm").read_bytes()
@@ -99,12 +99,12 @@ def studio(page, out, press, capture, small):
     choose("#deskOpen", out / "sled.wasm")
     expect(notice).to_contain_text("Sled opened from your module")
     expect(games).to_have_value("1000")
-    expect(games.locator("option")).to_have_count(3)
+    expect(games.locator("option")).to_have_count(4)
     expect(find("#deskButtons button")).to_have_text([re.compile("Push"), re.compile("Brake")])
     games.select_option("1")
     expect(at).to_have_value("71")
     expect(find("#deskPending")).to_contain_text("Staged")
-    count = 3
+    count = 4
     refuse(out / "sled.wasm", "Game 1000 is already open as Sled")
 
     choose("#deskOpen", out / "slick.fwtrial")
@@ -214,7 +214,7 @@ def delayed(page, out):
         page.wait_for_function("n => window.loaded === n + 2", arg=before)
         page.evaluate("() => new Promise(done => setTimeout(done, 0))")
         expect(page.locator("#projectDesk")).to_be_hidden()
-        expect(page.locator("#deskGames option")).to_have_count(2)
+        expect(page.locator("#deskGames option")).to_have_count(3)
         assert page.title() == title
 
 

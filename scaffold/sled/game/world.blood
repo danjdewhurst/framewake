@@ -2,7 +2,7 @@ namespace game
 
 // This file connects the rules to Studio, wake and the exported players.
 // Change GAME and NAME for your own game. Studio refuses two games with the
-// same number or name. It uses 1 and 2 for Mote and Crossing.
+// same number or name. Numbers below 1000 belong to Framewake.
 pub const GAME: u32 = 1000
 pub const NAME: str = "Sled"
 // Raise BUILD when a rule changes what an old recording would do. Raise

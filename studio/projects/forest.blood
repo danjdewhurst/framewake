@@ -1,0 +1,242 @@
+namespace projects
+
+// The camera, scenery and particles are settings here, so Studio can edit
+// them like any other field. None of them is a recorded observation.
+pub struct Forest {
+    priv world: fernway.World
+    priv walks: Vec<fernway.Walk>
+    priv look: fernway.Look
+    priv reel: fernway.Reel
+    priv art: fernway.Art
+}
+
+priv const PLATES: [str; 4] = ["Clouds", "Ridge", "Trees", "Ferns"]
+priv const SWARMS: [str; 3] = ["Leaves", "Fireflies", "Landing dust"]
+
+priv fn choice(field: u32, move component: str, move name: str) -> inspection.Field {
+    inspection.Field { id: field, component: move component, name: move name, unit: "", kind: .Bool, editable: true }
+}
+
+priv fn amount(field: u32, move component: str, move name: str, move unit: str, min: u32, max: u32) -> inspection.Field {
+    inspection.Field {
+        id: field, component: move component, name: move name, unit: move unit, kind: .U32 { min, max }, editable: true
+    }
+}
+
+pub fn forest_scene() -> workbench.Scene {
+    let walker = subject(1, "Walker", [
+        axis(1, "Position X"), axis(2, "Position Y"),
+        number(3, "Motion", "Velocity Y", "px/tick", std.i32.MIN, std.i32.MAX),
+        flag(4, "Controller", "Grounded"), flag(5, "Controller", "Jumped"),
+        flag(6, "Goal", "Fell"), flag(7, "Goal", "Arrived"),
+        number(11, "Rules", "Walking speed", "px/tick", 1, 12, true),
+        number(12, "Rules", "Jump speed", "px/tick", 1, 16, true)
+    ])
+    let camera = subject(10, "Camera", [
+        number(1, "Follow", "Zoom", "%", 50, 400, true),
+        number(2, "Follow", "Dead zone X", "px", 0, 200, true),
+        number(3, "Follow", "Dead zone Y", "px", 0, 120, true),
+        number(4, "Follow", "Catch-up", "%", 1, 100, true),
+        number(5, "Follow", "Look ahead", "px", -200, 200, true),
+        amount(6, "Follow", "Blend", "ticks", 0, 600),
+        choice(7, "Follow", "Stay inside the level"),
+        number(8, "Shake", "Shake", "%", 0, 100, true)
+    ])
+    let clearing = subject(11, "Clearing shot", [
+        choice(1, "Hold", "Enabled"),
+        number(2, "Hold", "Zoom", "%", 50, 400, true),
+        amount(3, "Hold", "Blend", "ticks", 0, 600)
+    ])
+    let plates: Vec<inspection.Subject> = []
+    for i in 0u64..fernway.LAYERS {
+        plates.push(subject(21+i, PLATES[i].clone(), [
+            choice(1, "Layer", "Visible"),
+            number(2, "Layer", "Depth", "%", 0, 400, true),
+            number(3, "Layer", "Order", "", -100, 100, true),
+            number(4, "Layer", "Drift", "px/1000 ticks", -10000, 10000, true)
+        ]))
+    }
+    let swarms: Vec<inspection.Subject> = []
+    for i in 0u64..fernway.EMITTERS {
+        let fields = [amount(1, "Emitter", "Seed", "", 0, std.u32.MAX)].to_vec()
+        // A landing starts the dust. The other two repeat.
+        if i != fernway.DUST { fields.push(amount(2, "Emitter", "Birth interval", "ticks", 1, 600)) }
+        fields.push(amount(3, "Emitter", "Burst", "", 1, 64))
+        fields.push(number(4, "Emitter", "Shortest life", "ticks", 1, view2d.MAX_LIFE, true))
+        fields.push(number(5, "Emitter", "Longest life", "ticks", 1, view2d.MAX_LIFE, true))
+        fields.push(choice(6, "Seek", "Rebuild after a seek"))
+        swarms.push(subject(31+i, SWARMS[i].clone(), move fields))
+    }
+    let effects = subject(40, "Effects", [
+        choice(1, "Effects", "All effects"),
+        amount(2, "Seek", "Preview a seek to", "boundary", 0, 1024)
+    ])
+    workbench.Scene {
+        version: inspection.Version { game: 401, build: 1, schema: 1, content: 1 }
+        game: "Fernway", name: "Mossy hollow", width: fernway.WIDTH.to_u32(), height: fernway.HEIGHT.to_u32()
+        buttons: ["Left", "Right", "Jump"], events: ["Jump", "Landing", "Fall", "Arrival"]
+        groups: [
+            workbench.Group { name: "Player", subjects: [move walker], hint: "These rules change the walk. Every setting below changes only the picture." }
+            workbench.Group { name: "Camera", subjects: [move camera, move clearing], hint: "The camera eases between its two shots at the clearing." }
+            workbench.Group { name: "Layers", subjects: move plates, hint: "Lower orders paint first. Negative orders stay behind the level. Depth 100% moves with it." }
+            workbench.Group { name: "Particles", subjects: move swarms, hint: "Together the emitters can hold 4,096 particles." }
+            workbench.Group { name: "Effects", subjects: [move effects], hint: "Turn all effects off to hide the layers and particles and stop the shake. A seek of 0 previews uninterrupted play." }
+        ]
+    }
+}
+
+priv fn whole(serial: u64, field: u32, n: u32) -> inspection.Row { inspection.Row { entity: id(serial), field, value: .U32(n) } }
+priv fn toggle(serial: u64, field: u32, on: bool) -> inspection.Row { inspection.Row { entity: id(serial), field, value: .Bool(on) } }
+
+pub fn forest_source() -> Option<workbench.Source> {
+    let look = fernway.Look.sample()
+    let settings: Vec<inspection.Row> = [
+        setting(1, 11, fernway.SPEED), setting(1, 12, fernway.JUMP)
+        setting(10, 1, look.walk.zoom/10), setting(10, 2, look.walk.dead.x), setting(10, 3, look.walk.dead.y)
+        setting(10, 4, look.walk.catch_up/10), setting(10, 5, look.walk.offset.x), whole(10, 6, look.walk.blend)
+        toggle(10, 7, look.bounded), setting(10, 8, look.shake/10)
+        toggle(11, 1, look.clearing), setting(11, 2, look.hollow.zoom/10), whole(11, 3, look.hollow.blend)
+    ]
+    for i in 0u64..fernway.LAYERS {
+        let l = look.layers[i]
+        settings.push(toggle(21+i, 1, l.visible))
+        settings.push(setting(21+i, 2, l.depth_x/10))
+        settings.push(setting(21+i, 3, l.order))
+        settings.push(setting(21+i, 4, l.drift))
+    }
+    for i in 0u64..fernway.EMITTERS {
+        let e = look.emitters[i]
+        settings.push(whole(31+i, 1, e.seed.to_u32()))
+        if i != fernway.DUST { settings.push(whole(31+i, 2, e.every)) }
+        settings.push(whole(31+i, 3, e.burst))
+        settings.push(setting(31+i, 4, e.life.lo))
+        settings.push(setting(31+i, 5, e.life.hi))
+        settings.push(toggle(31+i, 6, e.seek == .Rebuild))
+    }
+    settings.push(toggle(40, 1, look.effects))
+    settings.push(whole(40, 2, 0))
+    .Some(workbench.Source { settings: move settings, inputs: fernway.demo()? })
+}
+
+priv fn natural(data: workbench.Source, serial: u64, field: u32) -> Option<u32> {
+    let .U32(n) = data.get(id(serial), field)? else { return .None }
+    .Some(n)
+}
+
+priv fn on(data: workbench.Source, serial: u64, field: u32) -> Option<bool> {
+    let .Bool(yes) = data.get(id(serial), field)? else { return .None }
+    .Some(yes)
+}
+
+priv fn look(data: workbench.Source) -> Option<fernway.Look> {
+    let l = fernway.Look.sample()
+    l.walk.zoom = integer(data, 10, 1)?*10
+    l.walk.dead = framewake.Vec2 { x: integer(data, 10, 2)?, y: integer(data, 10, 3)? }
+    l.walk.catch_up = integer(data, 10, 4)?*10
+    l.walk.offset.x = integer(data, 10, 5)?
+    l.walk.blend = natural(data, 10, 6)?
+    l.bounded = on(data, 10, 7)?
+    l.shake = integer(data, 10, 8)?*10
+    l.clearing = on(data, 11, 1)?
+    l.hollow.zoom = integer(data, 11, 2)?*10
+    l.hollow.blend = natural(data, 11, 3)?
+    for i in 0u64..fernway.LAYERS {
+        l.layers[i].visible = on(data, 21+i, 1)?
+        l.layers[i].depth_x = integer(data, 21+i, 2)?*10
+        l.layers[i].order = integer(data, 21+i, 3)?
+        l.layers[i].drift = integer(data, 21+i, 4)?
+    }
+    for i in 0u64..fernway.EMITTERS {
+        l.emitters[i].seed = natural(data, 31+i, 1)?.to_u64()
+        if i != fernway.DUST { l.emitters[i].every = natural(data, 31+i, 2)? }
+        l.emitters[i].burst = natural(data, 31+i, 3)?
+        l.emitters[i].life = view2d.Span { lo: integer(data, 31+i, 4)?, hi: integer(data, 31+i, 5)? }
+        l.emitters[i].seek = if on(data, 31+i, 6)? { .Rebuild } else { .Restart }
+    }
+    l.effects = on(data, 40, 1)?
+    let at = natural(data, 40, 2)?
+    l.seek = if at == 0 { .None } else { .Some(at.to_u64()) }
+    if !l.valid() { return .None }
+    .Some(l)
+}
+
+priv fn now(g: Forest) -> fernway.Walk { g.walks[g.walks.len()-1] }
+
+impl workbench.Trace for Forest {
+    fn decision(g: Forest, tick: u64, mask: u8) -> Option<str> {
+        if tick >= g.walks.len()-1 { return .None }
+        let before = g.walks[tick]
+        let after = g.walks[tick+1]
+        let buttons = framewake.Buttons.from_mask(mask.to_u64())?
+        if g.world.step(before, buttons)? != after { return .None }
+        let outcome = if after.arrived { "Arrived" } else if after.fell { "Fell" } else { "Playing" }
+        g.world.trace(before, buttons)?.report(tick, before.at, before.control, buttons, outcome)
+    }
+}
+
+impl workbench.Game for Forest {
+    fn start(data: workbench.Source) -> Option<Self> {
+        let look = look(data)?
+        let world = fernway.World.new(integer(data, 1, 11)?, integer(data, 1, 12)?)?
+        let walks: Vec<fernway.Walk> = Vec.with_capacity(data.inputs.len()+1)
+        walks.push(world.start()?)
+        let reel = fernway.Reel.new(look, walks[0], data.inputs.len())?
+        .Some(Forest { world: move world, walks: move walks, look, reel: move reel, art: fernway.Art.new() })
+    }
+
+    fn step(mut g: Self, mask: u8, mut events: Vec<recording.Fact>) -> bool {
+        let .Some(buttons) = framewake.Buttons.from_mask(mask.to_u64()) else { return false }
+        let before = now(g)
+        let .Some(after) = g.world.step(before, buttons) else { return false }
+        if after.control.jumped { events.push(event(1, 1)) }
+        if after.control.motion.landed_from(before.control.motion) { events.push(event(2, 1)) }
+        if after.fell { events.push(event(3, 1)) }
+        if after.arrived { events.push(event(4, 1)) }
+        g.walks.push(after)
+        g.reel.follow(g.look, before, after)
+    }
+
+    fn ended(g: Self) -> bool { now(g).over() }
+
+    fn read(g: Self, entity: inspection.Entity, field: u32) -> Option<inspection.Value> {
+        if entity.serial != 1 { return .None }
+        let walk = now(g)
+        match field {
+            1 => .Some(.I32(walk.at.x))
+            2 => .Some(.I32(walk.at.y))
+            3 => .Some(.I32(walk.control.motion.velocity.y))
+            4 => .Some(.Bool(walk.control.motion.grounded))
+            5 => .Some(.Bool(walk.control.jumped))
+            6 => .Some(.Bool(walk.fell))
+            7 => .Some(.Bool(walk.arrived))
+            _ => .None
+        }
+    }
+
+    fn bounds(g: Self, at: u64, entity: inspection.Entity) -> Option<workbench.Rect> {
+        let rect = match entity.serial {
+            1 => {
+                let size = fernway.body()
+                draw.Rect { x: g.walks[at].at.x, y: g.walks[at].at.y, width: size.x, height: size.y }
+            }
+            31 | 32 => g.look.emitters[entity.serial-31].area
+            _ => return .None
+        }
+        let r = g.reel.project(g.look, at, framewake.Vec2 { x: fernway.WIDTH, y: fernway.HEIGHT }, rect)?
+        let layer = if entity.serial == 1 { 1u32 } else { 0u32 }
+        .Some(workbench.Rect { x: r.x, y: r.y, width: r.width, height: r.height, layer })
+    }
+
+    fn paint(g: Self, at: u64, mut pixels: [u32]) -> bool {
+        let .Some(pose) = g.reel.pose(g.look, at) else { return false }
+        let output = framewake.Vec2 { x: fernway.WIDTH, y: fernway.HEIGHT }
+        let .Some(stage) = fernway.Stage.new(output, pose.zoom) else { return false }
+        stage.paint(g.art, g.world, g.look, g.reel, g.walks[at], at, mut pixels)
+    }
+
+    fn status(g: Self, at: u64, mut out: str) {
+        let walk = g.walks[at]
+        out.push(if walk.arrived { "Arrived" } else if walk.fell { "Fell" }
+                 else if walk.control.motion.grounded { "Walking" } else { "Airborne" })
+    }
+}

@@ -1,0 +1,256 @@
+namespace fernway
+
+pub const TILES: u16 = 6
+
+fn ink(rgb: u32, alpha: u8 = 255) -> u32 {
+    draw.rgba((rgb >> 16).to_u8(), ((rgb >> 8) & 255).to_u8(), (rgb & 255).to_u8(), alpha)
+}
+
+fn mixed(a: u32, b: u32, n: i32, of: i32) -> u32 {
+    let out = 0u32
+    for shift in [0u32, 8, 16] {
+        let x = ((a >> shift) & 255).to_i32()
+        let y = ((b >> shift) & 255).to_i32()
+        out |= (x+(y-x)*std.num.clamp(n, 0, of)/of).to_u32() << shift
+    }
+    out
+}
+
+// A repeatable value for one texel. Art uses no gameplay random stream.
+@overflow(wrap)
+priv fn grain(x: i32, y: i32, limit: u32) -> i32 {
+    let r = framewake.Random.new((x.to_u32().to_u64() << 32) | y.to_u32().to_u64())
+    (r.below(limit) ?? 0).to_i32()
+}
+
+priv fn wave(x: i32, span: i32) -> i32 { std.i32.abs(x%(2*span)-span) }
+
+/// One image with its top left in layer coordinates.
+pub struct Plate { priv width: i32, priv height: i32, priv at: framewake.Vec2, priv pixels: Vec<u32> }
+
+priv fn Plate.new(width: i32, height: i32, at: framewake.Vec2) -> Plate {
+    Plate { width, height, at, pixels: Vec.filled<u32>(width.to_u64()*height.to_u64(), 0) }
+}
+
+// Wrap across the sides so a plate can repeat without a seam.
+priv fn Plate.put(mut p: Plate, x: i32, y: i32, w: i32, h: i32, rgb: u32) {
+    for row in std.num.max(y, 0)..std.num.min(y+h, p.height) {
+        for i in x..x+w {
+            let column = ((i%p.width)+p.width)%p.width
+            p.pixels[row.to_u64()*p.width.to_u64()+column.to_u64()] = ink(rgb)
+        }
+    }
+}
+
+priv fn Plate.disc(mut p: Plate, x: i32, y: i32, r: i32, rgb: u32) {
+    for dy in -r..=r {
+        let w = 0i32
+        while (w+1)*(w+1)+dy*dy <= r*r { w += 1 }
+        p.put(x-w, y+dy, 2*w+1, 1, rgb)
+    }
+}
+
+fn Plate.paint(p: Plate, v: draw.View, mut pixels: [u32], shift: i32 = 0) -> bool {
+    let source = draw.Rect { x: 0, y: 0, width: p.width, height: p.height }
+    v.sprite(mut pixels, p.pixels, p.width, p.height, source, framewake.Vec2 { x: p.at.x+shift, y: p.at.y }, false)
+}
+
+// The view usually centres on this world row. Lift a plate so that it
+// stands at the intended height there, whatever its vertical depth.
+priv fn lifted(row: i32, depth: i32) -> framewake.Vec2 {
+    let middle = ROWS*CELL/2
+    framewake.Vec2 { x: 0, y: row-middle+middle*depth/1000 }
+}
+
+priv fn clouds(depth: i32) -> Plate {
+    let p = Plate.new(480, 70, lifted(14, depth))
+    for cloud in [[60i32, 40, 15], [205, 22, 10], [330, 46, 18], [430, 18, 8]] {
+        let (x, y, r) = (cloud[0], cloud[1], cloud[2])
+        for (dx, dy, size) in [(0i32, 0i32, r), (-r, r/3, r*2/3), (r, r/3, r*3/4), (2*r, r/2, r/2), (-2*r, r/2, r/3)] {
+            p.disc(x+dx, y+dy, size, 0xe9f0d2)
+        }
+        p.put(x-2*r-r/3, y+r, 4*r+r/2, p.height, 0xe9f0d2)
+    }
+    // Cut each cloud flat underneath.
+    for cloud in [[60i32, 40, 15], [205, 22, 10], [330, 46, 18], [430, 18, 8]] {
+        let base = cloud[1]+cloud[2]*3/4
+        for row in base..p.height {
+            for x in cloud[0]-3*cloud[2]..cloud[0]+3*cloud[2] {
+                p.pixels[row.to_u64()*480+(((x%480)+480)%480).to_u64()] = 0
+            }
+        }
+    }
+    move p
+}
+
+priv fn ridge(depth: i32) -> Plate {
+    let p = Plate.new(480, 190, lifted(92, depth))
+    for x in 0i32..480 {
+        let far = 4+wave(x+40, 80)/3+wave(x, 30)/4+wave(x, 6)/3
+        p.put(x, far, 1, p.height, 0x8fbfa4)
+        let near = 34+wave(x+150, 120)/4+wave(x+10, 24)/3+wave(x, 5)/2
+        p.put(x, near, 1, p.height, 0x6fa58f)
+    }
+    move p
+}
+
+priv fn pine(mut p: Plate, x: i32, base: i32, height: i32, rgb: u32, lit: u32) {
+    p.put(x-2, base-height/4, 4, p.height, 0x2b4a45)
+    for row in 0..height {
+        // Each tier of branches starts narrow and hangs over the next.
+        let tier = height/5+1
+        let half = 1+(row/tier)*height/36+(row%tier)*height/(tier*9)
+        p.put(x-half, base-height+row, 2*half+1, 1, rgb)
+        if half > 3 { p.put(x-half, base-height+row, half/2, 1, lit) }
+    }
+}
+
+priv fn trees(depth: i32) -> Plate {
+    let p = Plate.new(320, 260, lifted(40, depth))
+    for i in 0i32..11 { pine(mut p, i*29+grain(i, 7, 12), 150, 62+grain(i, 1, 34), 0x4b8577, 0x5a9482) }
+    p.put(0, 146, 320, p.height, 0x4b8577)
+    for i in 0i32..7 { pine(mut p, 14+i*46+grain(i, 3, 14), 172, 98+grain(i, 2, 44), 0x2f6660, 0x3d776b) }
+    p.put(0, 168, 320, p.height, 0x2f6660)
+    move p
+}
+
+priv fn ferns(depth: i32) -> Plate {
+    let p = Plate.new(240, 90, lifted(222, depth))
+    for (root, reach, size) in [(34i32, 30i32, 5i32), (78, 20, 3), (168, 34, 6)] {
+        for frond in -size..=size {
+            // A frond climbs, leans away from the root and then droops.
+            for step in 0..reach {
+                let x = root+frond*step/4
+                let y = 50-step+frond*frond*step*step/(reach*18)
+                p.put(x, y, 2, 2, 0x12322f)
+                if step%4 == 0 && step > 4 { p.put(x-3, y+1, 8, 1, 0x1b443d) }
+            }
+        }
+    }
+    move p
+}
+
+priv fn turf() -> Plate {
+    let p = Plate.new(CELL*TILES.to_i32(), CELL, framewake.Vec2 {})
+    for frame in 0i32..TILES.to_i32() {
+        let left = frame*CELL
+        p.put(left, 0, CELL, CELL, 0x4a3b3a)
+        for y in 0..CELL {
+            for x in 0..CELL {
+                if grain(left+x, y, 11) == 0 { p.put(left+x, y, 1, 1, 0x5f4b43) }
+                if grain(left+x, y+40, 23) == 0 { p.put(left+x, y, 2, 1, 0x372d31) }
+            }
+        }
+        if frame < 3 {
+            for x in 0..CELL {
+                p.put(left+x, 0, 1, 4+grain(x, frame, 4), 0x3f7d4e)
+                p.put(left+x, 0, 1, 2+grain(x, frame+9, 2), 0x86bf5d)
+            }
+        }
+        if frame%3 == 1 { p.put(left, 1, 2, CELL, 0x2e262b) }
+        if frame%3 == 2 { p.put(left+CELL-2, 1, 2, CELL, 0x2e262b) }
+    }
+    move p
+}
+
+// The hollow tree and the lantern at the gate stand in world coordinates.
+priv fn hollow() -> Plate {
+    let p = Plate.new(200, 200, framewake.Vec2 { x: 79*CELL+8-100, y: 13*CELL-200 })
+    for (x, y, r) in [(60i32, 46i32, 30i32), (142, 44, 32), (100, 32, 31), (30, 62, 20), (172, 64, 20)] {
+        p.disc(x, y, r, 0x2c5f4c)
+        p.disc(x-4, y-5, r-6, 0x3d7a56)
+        p.disc(x-8, y-9, r/2, 0x5b9a5c)
+    }
+    for y in 56i32..200 {
+        // The trunk spreads into roots at the ground.
+        let half = 24+(if y > 170 { (y-170)*(y-170)/30 } else { 0 })+(if y < 80 { (80-y)/2 } else { 0 })
+        p.put(100-half, y, 2*half, 1, 0x5b4238)
+        p.put(100-half, y, half/2, 1, 0x745444)
+        p.put(100+half-6, y, 6, 1, 0x453230)
+    }
+    for i in 0i32..40 { p.put(80+grain(i, 1, 40), 84+grain(i, 2, 100), 1, 6+grain(i, 3, 8), 0x49352f) }
+    p.disc(100, 166, 13, 0x2a2024)
+    p.put(87, 166, 27, 34, 0x2a2024)
+    p.disc(100, 167, 10, 0xffce6b)
+    p.put(90, 167, 21, 33, 0xffce6b)
+    p.put(94, 172, 13, 28, 0xffe7a4)
+    p.disc(108, 118, 7, 0x2a2024)
+    p.disc(108, 118, 5, 0xffce6b)
+    p.put(108, 113, 1, 11, 0x2a2024)
+    p.put(103, 118, 11, 1, 0x2a2024)
+    move p
+}
+
+priv fn lantern() -> Plate {
+    let p = Plate.new(20, 44, framewake.Vec2 { x: GATE*CELL+4, y: 13*CELL-44 })
+    p.put(9, 6, 3, 38, 0x3a2c2f)
+    p.put(3, 4, 14, 3, 0x3a2c2f)
+    p.put(1, 7, 8, 11, 0x2a2024)
+    p.put(3, 9, 4, 7, 0xffce6b)
+    move p
+}
+
+const STEPS: i32 = 4
+
+priv fn sprites() -> Plate {
+    let p = Plate.new(body().x*STEPS, body().y, framewake.Vec2 {})
+    let cloak = [
+        "....RRRR....", "...RRRRRR...", "..RRRRRRRR..", "..RRrFFFFR..", "..RRFFKFKF..", "..RRFFFFFF..",
+        "..RRRFFFF...", "...RRRRR....", "..RRGGGRR...", ".RRRRRRRRR..", ".RRRRRRRRR..", ".RRRrRRRRRR.",
+        ".RRRrRRRRRR.", "RRRRrRRRRRR.", "RRRRrRRRRR..", ".rrrrrrrrr.."
+    ]
+    let legs = [
+        ["...BB.BB....", "...BB.BB....", "...BB.BB....", "...BB.BB....", "...BB.BB....", "...BBBBBB..."],
+        ["...BB.BB....", "..BB...BB...", "..BB...BB...", ".BB.....BB..", ".BB.....BB..", ".BBB....BBB."],
+        ["...BBBB.....", "....BBB.....", "....BB......", "...BBB......", "...BB.......", "...BBB......"],
+        ["...BB.BBB...", "..BB...BB...", "..BB..BBB...", ".BB...BB....", ".BB.........", "............"]
+    ]
+    for step in 0i32..STEPS {
+        for y in 0i32..body().y {
+            let line = if y < 16 { cloak[y.to_u64()] } else { legs[step.to_u64()][(y-16).to_u64()] }
+            for x in 0i32..body().x {
+                let rgb: Option<u32> = match line.byte(x.to_u64()) {
+                    'R' => .Some(0xc8493f)
+                    'r' => .Some(0x8f2f38)
+                    'F' => .Some(0xf3c9a0)
+                    'K' => .Some(0x2a2024)
+                    'G' => .Some(0xf0b84d)
+                    'B' => .Some(0x3a2c2f)
+                    _ => .None
+                }
+                if rgb is .Some(color) { p.put(step*body().x+x, y, 1, 1, color) }
+            }
+        }
+    }
+    move p
+}
+
+/// Every image, made once in code. Painting only reads it.
+pub struct Art {
+    priv layers: Vec<Plate>
+    priv turf: Plate
+    priv tree: Plate
+    priv lantern: Plate
+    priv walker: Plate
+}
+
+pub fn Art.new() -> Art {
+    let l = Look.sample().layers
+    Art {
+        layers: [clouds(l[0].depth_y), ridge(l[1].depth_y), trees(l[2].depth_y), ferns(l[3].depth_y)]
+        turf: turf(), tree: hollow(), lantern: lantern(), walker: sprites()
+    }
+}
+
+fn Art.walker(a: Art, v: draw.View, mut pixels: [u32], walk: Walk) -> bool {
+    let motion = walk.control.motion
+    let step = if !motion.grounded { 3 } else if motion.velocity.x == 0 { 0 } else { [1i32, 0, 2, 0][(walk.at.x/12%4).to_u64()] }
+    let source = draw.Rect { x: step*body().x, y: 0, width: body().x, height: body().y }
+    v.sprite(mut pixels, a.walker.pixels, a.walker.width, a.walker.height, source, walk.at, motion.velocity.x < 0)
+}
+
+fn Art.ground(a: Art, v: draw.View, mut pixels: [u32], world: World) -> bool {
+    let sheet = draw.Sheet { width: a.turf.width, height: a.turf.height, frame_width: CELL, frame_height: CELL }
+    a.tree.paint(v, mut pixels) && a.lantern.paint(v, mut pixels) &&
+        v.tiles(mut pixels, a.turf.pixels, sheet, world.map)
+}

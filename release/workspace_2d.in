@@ -2,7 +2,7 @@ Workspace {
     toolchain: "0.0.25"
     members: [
         "engine",
-        "saves", "saves/wasm", "saves/cli",
+        "saves", "saves/wasm", "saves/cli", "view2d", "view2d/fernway", "view2d/hollow",
         "typeset", "typeset/tables", "typeset/proof", "menus", "menus/demo", "menus/cli", "menus/web",
         "recording", "recording/pond", "scenes", "doors", "doors/cli",
         "clips", "pose2d", "studio/animation", "studio/animation/cli",
