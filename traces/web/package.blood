@@ -1,0 +1,6 @@
+Package {
+    name: "traceweb"
+    deps: [Dep { name: "traces" }, Dep { name: "murmuration" }, Dep { name: "framewake" }]
+    caps: []
+    ffi: Ffi { symbols: ["trace_*"] }
+}

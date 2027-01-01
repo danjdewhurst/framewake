@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#161a33">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Traces · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<header>
+  <strong>
+    <svg viewBox="-63 -72 126 144" aria-hidden="true">
+      <path d="M0-72 63-36 0 0-63-36Z" fill="#ffa58a"/>
+      <path d="M-63-36 0 0V72L-63 36Z" fill="#ff665c"/>
+      <path d="M63-36 0 0V72L63 36Z" fill="#bd3244"/>
+    </svg>
+    Framewake
+  </strong>
+  <h1>Traces</h1>
+  <div id="runs" role="radiogroup" aria-label="Run">
+    <label><input type="radio" name="run" value="0" checked><span>Run A</span></label>
+    <label><input type="radio" name="run" value="1"><span>Run B</span></label>
+    <label><input type="radio" name="run" value="2"><span>Compare</span></label>
+  </div>
+</header>
+<main>
+  <p id="boot" role="alert">Opening…</p>
+  <div class="top">
+    <figure>
+      <canvas id="flock" width="320" height="180" role="img" aria-label="Starlings over a marsh"></canvas>
+      <figcaption id="caption">4,096 starlings wait for a capture.</figcaption>
+    </figure>
+    <section aria-labelledby="named">
+      <h2 id="named">Run A</h2>
+      <div class="actions">
+        <label for="fault">Injected fault</label>
+        <select id="fault">
+          <option value="0">None</option>
+          <option value="1">CPU work at tick 300</option>
+          <option value="2">Drawing at tick 300</option>
+          <option value="3">Allocations at tick 300</option>
+        </select>
+        <button id="capture" type="button" class="primary">Capture</button>
+        <button id="open" type="button">Open trace</button>
+        <button id="save" type="button">Save trace</button>
+        <button id="events" type="button">Export JSON</button>
+        <input type="file" id="file" accept=".fwtc" aria-label="Trace file" hidden>
+      </div>
+      <p id="notice" role="status"></p>
+      <dl id="about"></dl>
+    </section>
+  </div>
+  <div id="results" hidden>
+    <section aria-labelledby="plotted">
+      <div class="title"><h2 id="plotted"></h2><p id="legend"></p></div>
+      <canvas id="plot" height="200" role="img"></canvas>
+      <div class="seek">
+        <button id="back" type="button" aria-label="Previous tick">◀</button>
+        <input id="tick" type="range" min="0" max="0" value="0" aria-label="Tick">
+        <button id="on" type="button" aria-label="Next tick">▶</button>
+        <output id="position" for="tick"></output>
+      </div>
+    </section>
+    <section aria-labelledby="around" id="near">
+      <div class="title"><h2 id="around"></h2><p id="key"></p></div>
+      <canvas id="lanes" height="120" role="img"></canvas>
+      <details><summary>These samples as a table</summary><div class="wide" tabindex="0" role="region" aria-label="Samples"><table id="samples"></table></div></details>
+    </section>
+    <section id="spiked" aria-labelledby="spikes-title">
+      <h2 id="spikes-title">What stands out</h2>
+      <ul id="spikes"></ul>
+    </section>
+    <section aria-labelledby="work-title">
+      <h2 id="work-title">All work</h2>
+      <div class="wide" tabindex="0" role="region" aria-label="All work"><table id="work"></table></div>
+    </section>
+    <section id="covered" aria-labelledby="coverage-title">
+      <h2 id="coverage-title">What was measured</h2>
+      <ul id="coverage"></ul>
+    </section>
+  </div>
+</main>
+<div id="tip" aria-hidden="true" hidden></div>
+<footer>
+  <p>Captures and files stay in this page. Nothing is uploaded.</p>
+  <details>
+    <summary>Licences and notices</summary>
+    <pre id="credits" tabindex="0"></pre>
+  </details>
+</footer>
+<script id="module" type="application/octet-stream">@@WASM@@</script>
+<script id="notices" type="text/plain">@@NOTICES@@</script>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>

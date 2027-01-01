@@ -3,7 +3,7 @@ Workspace {
     members: [
         "engine", "controller3d", "scene3d", "stage3d", "camera3d", "geometry3d", "renderer3d", "effects3d",
         "scenery3d", "scenery3d/tool", "scenery3d/probe", "lighting3d",
-        "saves", "saves/wasm", "saves/cli", "view2d", "view2d/fernway", "view2d/hollow",
+        "saves", "saves/wasm", "saves/cli", "traces", "traces/lab", "traces/cli", "traces/web", "view2d", "view2d/fernway", "view2d/hollow",
         "recording", "recording/pond", "scenes", "doors", "doors/cli",
         "clips", "pose2d", "studio/animation", "studio/animation/cli",
         "recording/watchpost", "recording/watchpost/cli", "studio/causes",

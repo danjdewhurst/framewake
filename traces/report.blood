@@ -1,0 +1,248 @@
+namespace traces
+
+/// The samples of one kind of work on one lane. Times leave out the samples
+/// whose duration never came. `unknown` counts those.
+@derive(Eq, std.Json)
+pub struct Stats {
+    pub lane: u32
+    pub name: u32
+    pub samples: u64 = 0
+    pub unknown: u64 = 0
+    pub median: u64 = 0
+    pub p99: u64 = 0
+    pub most: u64 = 0
+    pub total: u64 = 0
+    pub allocations: u64 = 0
+    pub copies: u64 = 0
+    pub bytes: u64 = 0
+    pub count: u64 = 0
+    /// The largest `bytes` of one sample. This is the peak on a memory lane.
+    pub peak: u64 = 0
+}
+
+/// Every lane and name that has a sample, in the order of lanes and names.
+/// Percentiles use the nearest rank.
+pub fn Trace.summary(t: Trace) -> Vec<Stats> {
+    let out: Vec<Stats> = []
+    let all = t.by_kind { s => if s.known { s.duration } else { 0 } }
+    let times: Vec<u64> = Vec.with_capacity(all.len())
+    for i in 0u64..all.len() {
+        let (slot, _, at) = all[i]
+        let k = t.ring[at]
+        let n = out.len()
+        if i == 0 || all[i-1].0 != slot { out.push(Stats { lane: k.lane, name: k.name }) }
+        let last = if i == 0 || all[i-1].0 != slot { n } else { n-1 }
+        let s = out[last].clone()
+        s.samples += 1
+        s.allocations += k.allocations.to_u64()
+        s.copies += k.copies.to_u64()
+        s.bytes = s.bytes.saturating_add(k.bytes)
+        s.peak = std.num.max(s.peak, k.bytes)
+        s.count += k.count.to_u64()
+        s.total += k.duration
+        if k.known { times.push(k.duration) } else { s.unknown += 1 }
+        if (i+1 == all.len() || all[i+1].0 != slot) && times.len() != 0 {
+            s.median = rank(times, 50)
+            s.p99 = rank(times, 99)
+            s.most = times[times.len()-1]
+        }
+        if i+1 == all.len() || all[i+1].0 != slot { times.clear() }
+        out[last] = move s
+    }
+    move out
+}
+
+// Every place in the ring with its kind and a value, sorted by both.
+priv fn Trace.by_kind(t: Trace, value: fn(Sample) -> u64) -> Vec<(u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64)> = Vec.with_capacity(t.ring.len())
+    for i in 0u64..t.ring.len() { let s = t.ring[i]; out.push((t.slot(s.lane, s.name), value(s), i)) }
+    out.sort()
+    move out
+}
+
+priv fn rank(sorted: [u64], percent: u64) -> u64 { sorted[(sorted.len*percent+99)/100-1] }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Cause { Time, Allocations, Memory }
+
+/// A sample that stands out. `usual` is the median of its kind. `index` is
+/// for `Trace.at`.
+@derive(Copy, Eq, std.Json)
+pub struct Spike { pub index: u64, pub cause: Cause, pub value: u64, pub usual: u64 }
+
+// Shorter work is too close to the clock and to the system's own noise.
+priv const LEAST: u64 = 100000
+priv const TIMES: u64 = 4
+
+/// The samples that took more than four times their median and more than
+/// 0.1 ms, or that allocated more than four times as often, or that
+/// raised the memory in use by a quarter. It returns up to `most` of each
+/// cause, in that order, with the largest excess first.
+pub fn Trace.spikes(t: Trace, most: u64) -> Vec<Spike> {
+    let out: Vec<Spike> = []
+    let n = t.lanes.len()*t.names.len()
+    let usual = Vec.filled(n, 0u64)
+    for s in t.summary() { usual[t.slot(s.lane, s.name)] = s.median }
+    let allocations = t.typical()
+    let before = Vec.filled(n, 0u64)
+    for i in 0u64..t.len() {
+        let s = t.at(i) ?? break
+        let k = t.slot(s.lane, s.name)
+        if t.lanes[s.lane.to_u64()].device == .Memory {
+            if before[k] != 0 && s.bytes > before[k].saturating_add(before[k]/4) { out.push(Spike { index: i, cause: .Memory, value: s.bytes, usual: before[k] }) }
+            before[k] = s.bytes
+            continue
+        }
+        if s.known && s.duration >= LEAST && s.duration > usual[k]*TIMES { out.push(Spike { index: i, cause: .Time, value: s.duration, usual: usual[k] }) }
+        let a = s.allocations.to_u64()
+        if a > 16 && a > allocations[k]*TIMES { out.push(Spike { index: i, cause: .Allocations, value: a, usual: allocations[k] }) }
+    }
+    out.sort_by { a, b => order(a, b) }
+    let (last, run) = (Cause.Time, 0u64)
+    out.retain { s =>
+        if s.cause == last { run += 1 } else { last = s.cause; run = 1 }
+        run <= most
+    }
+    move out
+}
+
+priv fn Trace.slot(t: Trace, lane: u32, name: u32) -> u64 { lane.to_u64()*t.names.len()+name.to_u64() }
+
+// Time first, then allocations, then memory. Within one cause, the largest
+// excess first. An earlier sample wins a tie.
+priv fn order(a: Spike, b: Spike) -> std.Ordering {
+    let (x, y) = (place(a.cause), place(b.cause))
+    if x != y { return x.cmp(y) }
+    let (p, q) = (a.value.saturating_sub(a.usual), b.value.saturating_sub(b.usual))
+    if p != q { q.cmp(p) } else { a.index.cmp(b.index) }
+}
+
+priv fn place(c: Cause) -> u32 { match c { .Time => 0, .Allocations => 1, .Memory => 2 } }
+
+// The median number of allocations of each kind of work.
+priv fn Trace.typical(t: Trace) -> Vec<u64> {
+    let out = Vec.filled(t.lanes.len()*t.names.len(), 0u64)
+    let all = t.by_kind { s => s.allocations.to_u64() }
+    let first = 0u64
+    for i in 0u64..all.len() {
+        if i+1 != all.len() && all[i+1].0 == all[i].0 { continue }
+        // The nearest rank, as in the summary.
+        out[all[i].0] = all[first+(i+1-first+1)/2-1].1
+        first = i+1
+    }
+    move out
+}
+
+/// The kept samples from some ticks before one tick to some after it, and
+/// the frames that contain them, in the order of their start.
+pub fn Trace.around(t: Trace, tick: u32, radius: u32) -> Vec<u64> {
+    let low = tick.saturating_sub(radius)
+    let high = tick.saturating_add(radius)
+    let (first, last) = (NONE, 0u32)
+    for s in t.ring {
+        if s.tick == NONE || s.tick < low || s.tick > high || s.frame == NONE { continue }
+        first = std.num.min(first, s.frame)
+        last = std.num.max(last, s.frame)
+    }
+    let out: Vec<u64> = []
+    for i in 0u64..t.len() {
+        let s = t.at(i) ?? break
+        let near = if s.tick == NONE { s.frame != NONE && s.frame >= first && s.frame <= last } else { s.tick >= low && s.tick <= high }
+        if near { out.push(i) }
+    }
+    // Samples arrive when they end, so an outer one comes after its parts.
+    let t2 = t
+    out.sort_by { a, b => start(t2, a).cmp(start(t2, b)) }
+    move out
+}
+
+priv fn start(t: Trace, i: u64) -> u64 { if t.at(i) is .Some(s) { s.start } else { 0 } }
+
+/// One kind of work in two traces. `tick` is where the right one took the
+/// most extra time, with both times. It looks at the ticks that both have, and
+/// at the longest sample of each. `ticks` counts them.
+@derive(Eq, std.Json)
+pub struct Change { pub left: Stats, pub right: Stats, pub ticks: u64, pub tick: Option<u32>, pub left_ns: u64, pub right_ns: u64 }
+
+@derive(std.Json)
+pub struct Comparison {
+    /// None when a trace does not say what it made.
+    pub same_output: Option<bool>
+    pub same_build: bool
+    pub same_host: bool
+    /// Samples that each trace lost. Its medians and totals leave those out.
+    pub left_dropped: u64
+    pub right_dropped: u64
+    pub changes: Vec<Change>
+    /// Kinds of work that only one trace has, as `lane / name`.
+    pub only_left: Vec<str>
+    pub only_right: Vec<str>
+}
+
+/// Compare two captures of one workload. Returns none when they ran different
+/// ones, since their ticks then mean different things. Lanes and names match
+/// by their text.
+pub fn Trace.compare(a: Trace, b: Trace) -> Option<Comparison> {
+    if a.about.workload.is_empty() || a.about.workload != b.about.workload { return .None }
+    let out = Comparison {
+        same_output: if a.about.output == 0 || b.about.output == 0 { .None } else { .Some(a.about.output == b.about.output) }
+        same_build: a.about.build == b.about.build, same_host: a.about.host == b.about.host
+        left_dropped: a.dropped(), right_dropped: b.dropped()
+        changes: [], only_left: [], only_right: []
+    }
+    let right = b.summary()
+    let used = Vec.filled(right.len(), false)
+    for s in a.summary() {
+        let found = false
+        for k in 0u64..right.len() {
+            let r = right[k]
+            if used[k] || a.title(s) != b.title(r) { continue }
+            used[k] = true
+            found = true
+            out.changes.push(change(a, b, s, r))
+            break
+        }
+        if !found { out.only_left.push(a.title(s)) }
+    }
+    for k in 0u64..right.len() { if !used[k] { out.only_right.push(b.title(right[k])) } }
+    .Some(move out)
+}
+
+priv fn Trace.title(t: Trace, s: Stats) -> str { "${t.lanes[s.lane.to_u64()].name} / ${t.names[s.name.to_u64()]}" }
+
+priv fn change(a: Trace, b: Trace, left: Stats, right: Stats) -> Change {
+    let out = Change { left: left.clone(), right: right.clone(), ticks: 0, tick: .None, left_ns: 0, right_ns: 0 }
+    let (x, y) = (a.per_tick(left), b.per_tick(right))
+    let worst = 0u64
+    let k = 0u64
+    for (tick, before) in x {
+        while k < y.len() && y[k].0 < tick { k += 1 }
+        if k == y.len() { break }
+        if y[k].0 != tick { continue }
+        out.ticks += 1
+        let after = y[k].1
+        if after > before && after-before > worst {
+            worst = after-before
+            out.tick = .Some(tick)
+            out.left_ns = before
+            out.right_ns = after
+        }
+    }
+    out
+}
+
+// The longest sample of each tick, in tick order. One tick can have several of
+// a kind, such as one for each chunk of work. If one of those has no time, the
+// longest is not known either.
+priv fn Trace.per_tick(t: Trace, kind: Stats) -> Vec<(u32, u64)> {
+    let all: Vec<(u32, u64)> = []
+    for s in t.ring { if s.lane == kind.lane && s.name == kind.name && s.tick != NONE { all.push((s.tick, if s.known { s.duration } else { std.u64.MAX })) } }
+    all.sort_by { a, b => a.0.cmp(b.0) }
+    let out: Vec<(u32, u64)> = []
+    for (tick, ns) in all {
+        let n = out.len()
+        if n != 0 && out[n-1].0 == tick { out[n-1].1 = std.num.max(out[n-1].1, ns) } else { out.push((tick, ns)) }
+    }
+    out.retain { k => k.1 != std.u64.MAX }
+    move out
+}

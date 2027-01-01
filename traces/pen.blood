@@ -1,0 +1,64 @@
+namespace traces
+
+/// Writes samples for the tick and frame at hand. While it is off it reads no
+/// clock and keeps nothing, so the same program runs with and without it.
+pub struct Pen {
+    trace: Trace
+    on: bool
+    origin: u64
+    tick: u32 = NONE
+    frame: u32 = NONE
+    // Samples that the trace refused. A correct host has none.
+    refused: u64 = 0
+    // The threads that have worked so far, in the order of their lanes.
+    threads: Vec<u64> = []
+}
+
+pub fn Pen.new(move trace: Trace, on: bool) -> Pen { Pen { trace: move trace, on, origin: if on { std.perf.now_ns() } else { 0 } } }
+pub fn Pen.on(p: Pen) -> bool { p.on }
+pub fn Pen.origin(p: Pen) -> u64 { p.origin }
+pub fn Pen.trace(p: Pen) -> view Trace { p.trace }
+pub fn Pen.into_trace(move p: Pen) -> Trace { move p.trace }
+pub fn Pen.refused(p: Pen) -> u64 { p.refused }
+pub fn Pen.describe(mut p: Pen, move about: About) -> bool { p.trace.describe(move about) }
+
+pub fn Pen.at(mut p: Pen, frame: u32, tick: u32) {
+    p.frame = frame
+    p.tick = tick
+}
+
+/// Forget a warmup and start the clock again.
+pub fn Pen.restart(mut p: Pen) {
+    p.trace.clear()
+    if p.on { p.origin = std.perf.now_ns() }
+}
+
+pub fn Pen.begin(p: Pen) -> Mark { if p.on { mark() } else { Mark { at: 0, allocations: 0, copies: 0, bytes: 0 } } }
+
+/// End the work that `from` began on this thread.
+pub fn Pen.end(mut p: Pen, from: Mark, lane: u32, name: u32, count: u32 = 0) {
+    if !p.on { return }
+    let s = from.sample(lane, name, p.origin)
+    s.count = count
+    let _ = p.add(s)
+}
+
+/// Keep a sample from elsewhere, such as a worker or a device, under the
+/// tick and frame at hand.
+pub fn Pen.add(mut p: Pen, s: Sample) -> Option<u64> {
+    if !p.on { return .None }
+    let number = p.trace.add(Sample { tick: p.tick, frame: p.frame, ..s })
+    if number is .None { p.refused += 1 }
+    number
+}
+
+/// The place of a thread among the workers, starting at 0. A new thread gets
+/// the next one. Returns none, and counts a refusal, past `most`.
+pub fn Pen.crew(mut p: Pen, thread: u64, most: u32) -> Option<u32> {
+    for i in 0u64..p.threads.len() { if p.threads[i] == thread { return .Some(i.to_u32()) } }
+    if p.threads.len() >= most.to_u64() { p.refused += 1; return .None }
+    p.threads.push(thread)
+    .Some((p.threads.len()-1).to_u32())
+}
+
+pub fn Pen.settle(mut p: Pen, number: u64, duration: u64) -> bool { p.trace.settle(number, duration) }

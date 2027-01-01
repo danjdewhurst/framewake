@@ -1,0 +1,140 @@
+namespace traces
+
+// Version 1. All numbers are little-endian. A CRC32 of everything before it
+// ends the file. It finds accidental damage and proves nothing else.
+/// The size of the largest trace file.
+pub const MAX_FILE: u64 = 4*1024*1024
+
+priv fn put(mut out: Vec<u8>, text: str) {
+    out.push_u32_le(text.len().to_u32())
+    let bytes: [u8] = text
+    out.push_bytes(bytes)
+}
+
+priv fn get(mut src: std.bytes.Reader, most: u64) -> Option<str> {
+    let n = src.u32_le()?.to_u64()
+    if n > most { return .None }
+    let bytes = src.take(n)?
+    .Some(std.text.from_utf8_slice(bytes) ?? return .None)
+}
+
+/// A file with every kept sample. `Trace.decode` reads it back.
+pub fn Trace.encode(t: Trace) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(4096+64*t.len())
+    out.push_bytes(b"FWTC")
+    out.push_u32_le(1)
+    for s in [t.about.workload.clone(), t.about.build.clone(), t.about.host.clone(), t.about.clock.clone()] { put(mut out, s) }
+    out.push_u64_le(t.about.output)
+    out.push_u32_le(t.lanes.len().to_u32())
+    for l in t.lanes {
+        put(mut out, l.name)
+        put(mut out, l.note)
+        out.push(match l.device { .Cpu => 0, .Gpu => 1, .Memory => 2, .Display => 3 })
+        let bits = 0u8
+        for (on, bit) in [(l.cover.time, 1u8), (l.cover.allocations, 2), (l.cover.copies, 4), (l.cover.bytes, 8)] { if on { bits |= bit } }
+        out.push(bits)
+    }
+    out.push_u32_le(t.names.len().to_u32())
+    for n in t.names { put(mut out, n) }
+    out.push_u32_le(t.most.to_u32())
+    out.push_u64_le(t.dropped())
+    out.push_u32_le(t.len().to_u32())
+    for i in 0u64..t.len() {
+        let s = t.at(i) ?? break
+        for x in [s.lane, s.name, s.tick, s.frame] { out.push_u32_le(x) }
+        out.push_u64_le(s.start)
+        out.push_u64_le(s.duration)
+        out.push(if s.known { 1 } else { 0 })
+        for x in [s.count, s.allocations, s.copies] { out.push_u32_le(x) }
+        out.push_u64_le(s.bytes)
+    }
+    out.push_u32_le(std.hash.crc32(out))
+    move out
+}
+
+/// Read a trace file. Returns none for a damaged file, another version or a
+/// sample that `Trace.add` would refuse.
+pub fn Trace.decode(bytes: [u8]) -> Option<Trace> {
+    if bytes.len < 12 || bytes.len > MAX_FILE { return .None }
+    let body = bytes[..bytes.len-4]
+    let tail = std.bytes.Reader.new(bytes[bytes.len-4..])
+    if tail.u32_le()? != std.hash.crc32(body) { return .None }
+    let src = std.bytes.Reader.new(body)
+    if src.take(4)? != b"FWTC" || src.u32_le()? != 1 { return .None }
+    let about = About { workload: get(mut src, 200)?, build: get(mut src, 200)?, host: get(mut src, 200)?, clock: get(mut src, 200)?, output: src.u64_le()? }
+    let lanes: Vec<Lane> = []
+    let count = src.u32_le()?.to_u64()
+    if count > MAX_LANES { return .None }
+    for _ in 0u64..count {
+        let name = get(mut src, 64)?
+        let note = get(mut src, 200)?
+        let device: Device = match src.u8()? { 0 => .Cpu, 1 => .Gpu, 2 => .Memory, 3 => .Display, _ => return .None }
+        let bits = src.u8()?
+        if bits > 15 { return .None }
+        lanes.push(Lane { name: move name, device, note: move note, cover: Cover { time: bits & 1 != 0, allocations: bits & 2 != 0, copies: bits & 4 != 0, bytes: bits & 8 != 0 } })
+    }
+    let names: Vec<str> = []
+    let n = src.u32_le()?.to_u64()
+    if n > MAX_NAMES { return .None }
+    for _ in 0u64..n { names.push(get(mut src, 64)?) }
+    let t = Trace.new(move lanes, move names, src.u32_le()?.to_u64())?
+    if !t.describe(move about) { return .None }
+    let dropped = src.u64_le()?
+    let kept = src.u32_le()?.to_u64()
+    if kept > t.most || dropped > 1u64 << 48 || (dropped != 0 && kept != t.most) { return .None }
+    for _ in 0u64..kept {
+        let (lane, name, tick, frame) = (src.u32_le()?, src.u32_le()?, src.u32_le()?, src.u32_le()?)
+        let (start, duration) = (src.u64_le()?, src.u64_le()?)
+        let known = match src.u8()? { 0 => false, 1 => true, _ => return .None }
+        let s = Sample { lane, name, tick, frame, start, duration, known, count: src.u32_le()?, allocations: src.u32_le()?, copies: src.u32_le()?, bytes: src.u64_le()? }
+        let _ = t.add(s)?
+    }
+    if src.remaining() != 0 { return .None }
+    // The oldest kept sample is the first in the ring, as if the lost ones had
+    // never been there. Only their number remains.
+    t.lost = dropped
+    .Some(move t)
+}
+
+/// The trace as Chrome's trace event JSON, for a viewer such as Perfetto.
+/// Each lane is a thread. A duration that never came is an instant event with
+/// `unknown` set, and a counter that a lane does not measure is left out.
+pub fn Trace.events(t: Trace) -> str {
+    let out = "{\"displayTimeUnit\":\"ms\",\"otherData\":"
+    out.push(std.json.encode(Other { workload: t.about.workload.clone(), build: t.about.build.clone(), host: t.about.host.clone(), clock: t.about.clock.clone(), dropped: t.dropped() }))
+    out.push(",\"traceEvents\":[")
+    for i in 0u64..t.lanes.len() {
+        if i > 0 { out.push(",\n") }
+        out.push("{\"ph\":\"M\",\"pid\":1,\"tid\":$i,\"name\":\"thread_name\",\"args\":{\"name\":${std.json.encode(t.lanes[i].name)}}}")
+    }
+    for i in 0u64..t.len() {
+        let s = t.at(i) ?? break
+        let l = t.lanes[s.lane.to_u64()].clone()
+        let name = std.json.encode(t.names[s.name.to_u64()])
+        let at = micros(s.start)
+        if l.device == .Memory {
+            out.push(",\n{\"ph\":\"C\",\"pid\":1,\"tid\":${s.lane},\"name\":$name,\"ts\":$at,\"args\":{\"bytes\":${s.bytes}}}")
+            continue
+        }
+        if s.known { out.push(",\n{\"ph\":\"X\",\"pid\":1,\"tid\":${s.lane},\"name\":$name,\"ts\":$at,\"dur\":${micros(s.duration)},\"args\":{\"count\":${s.count}") }
+        else { out.push(",\n{\"ph\":\"i\",\"s\":\"t\",\"pid\":1,\"tid\":${s.lane},\"name\":$name,\"ts\":$at,\"args\":{\"unknown\":true,\"count\":${s.count}") }
+        if s.tick != NONE { out.push(",\"tick\":${s.tick}") }
+        if s.frame != NONE { out.push(",\"frame\":${s.frame}") }
+        if l.cover.allocations { out.push(",\"allocations\":${s.allocations}") }
+        if l.cover.copies { out.push(",\"copies\":${s.copies}") }
+        if l.cover.bytes { out.push(",\"bytes\":${s.bytes}") }
+        out.push("}}")
+    }
+    out.push("]}\n")
+    move out
+}
+
+@derive(std.Json)
+priv struct Other { workload: str, build: str, host: str, clock: str, dropped: u64 }
+
+// Microseconds with three decimals, without a float.
+priv fn micros(ns: u64) -> str {
+    let rest = ns%1000
+    let pad = if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }
+    "${ns/1000}.$pad$rest"
+}

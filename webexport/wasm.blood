@@ -55,6 +55,10 @@ priv fn bridge(data: [u8], required: str) fails { Problem } {
 priv fn required_exports(game: str) -> str fails { Problem } {
     let names = "__wasm_call_ctors blood_alloc"
     match game {
+        "trace" => {
+            names.push(" trace_new trace_begin trace_abort trace_due trace_tick trace_check trace_draw trace_pixels trace_at trace_note")
+            names.push(" trace_settle trace_memory trace_finish trace_open trace_close trace_make trace_take trace_picture")
+        }
         "bay" => {
             names.push(" bay_new bay_info bay_key bay_button bay_axis bay_contact bay_hotplug bay_focus bay_advance")
             names.push(" bay_paint bay_presented bay_save bay_load bay_stored bay_help")

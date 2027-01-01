@@ -1,0 +1,120 @@
+namespace traceweb
+
+// Only the host carries the opaque session ID. The page owns one session for
+// its whole life.
+@export("trace_new")
+pub fn new() -> u64 { std.hot.box_new(Lens {}) }
+
+priv const UNKNOWN: u32 = std.u32.MAX
+
+/// Start a capture with fault 0 none, 1 CPU, 2 drawing or 3 allocation. It has
+/// its own ID, until `trace_finish` or `trace_abort`. `text` holds the host and
+/// the clock on two lines.
+@export("trace_begin")
+pub fn begin(fault: u32, gpu: bool, text: [u8]) -> u64 {
+    let kind: murmuration.Fault = match fault { 0 => .None, 1 => .Cpu, 2 => .Draw, 3 => .Allocation, _ => return 0 }
+    let .Ok(said) = try std.text.from_utf8_slice(text) else { return 0 }
+    let end = said.find("\n") ?? said.len()
+    let clock = if end < said.len() { said[end+1..].clone() } else { "" }
+    let .Some(live) = Live.new(kind, gpu, said[..end], clock) else { return 0 }
+    std.hot.box_new(move live)
+}
+
+@export("trace_abort")
+pub fn abort(live: u64) { let _ = std.hot.try_box_take<Live>(live) }
+
+/// Ticks to run in this frame, or -1 after the last one.
+@export("trace_due")
+pub fn due(live: u64, at: u32) -> i32 { std.hot.with_box_mut<Live, i32>(live) { l => if l.due(at) is .Some(n) { n.to_i32() } else { -1 } } }
+
+@export("trace_tick")
+pub fn tick(live: u64) { std.hot.with_box_mut<Live, ()>(live) { l => l.tick() } }
+
+@export("trace_check")
+pub fn check(live: u64) { std.hot.with_box_mut<Live, ()>(live) { l => l.check() } }
+
+@export("trace_draw")
+pub fn draw(live: u64, ticks: u32) -> u32 { std.hot.with_box_mut<Live, u32>(live) { l => l.paint(ticks) } }
+
+/// Copy the picture that `trace_draw` made.
+@export("trace_pixels")
+pub fn pixels(live: u64, mut out: [u32]) -> bool {
+    let .Some(l) = std.hot.try_box_take<Live>(live) else { return false }
+    defer std.hot.box_put(live, move l)
+    let from = l.pixels()
+    if from.len != out.len { return false }
+    for i in 0u64..out.len { out[i] = from[i] }
+    true
+}
+
+/// The live tick, and bit 31 during the warmup.
+@export("trace_at")
+pub fn at(live: u64) -> u32 { std.hot.with_box_mut<Live, u32>(live) { l => l.at() | (if l.warming() { 1u32 << 31 } else { 0 }) } }
+
+/// Keep a time in microseconds. `duration` is the largest number while it is
+/// unknown. Returns the sample's number, or -1.
+@export("trace_note")
+pub fn note(live: u64, lane: u32, name: u32, count: u32, start: u32, duration: u32) -> i32 {
+    std.hot.with_box_mut<Live, i32>(live) { l => if l.note(lane, name, count, start, if duration == UNKNOWN { .None } else { .Some(duration) }) is .Some(n) { n.to_i32() } else { -1 } }
+}
+
+@export("trace_settle")
+pub fn settle(live: u64, number: u32, ns: u32) -> bool { std.hot.with_box_mut<Live, bool>(live) { l => l.settle(number.to_u64(), ns.to_u64()) } }
+
+@export("trace_memory")
+pub fn memory(live: u64, start: u32, bytes: u32) -> bool { std.hot.with_box_mut<Live, bool>(live) { l => l.memory(start, bytes.to_u64()) } }
+
+/// Turn the finished capture into the first or second run.
+@export("trace_finish")
+pub fn finish(id: u64, live: u64, second: bool) -> bool {
+    let .Some(l) = std.hot.try_box_take<Live>(live) else { return false }
+    let .Some(t) = Live.finish(move l) else { return false }
+    keep(id, second, .Some(move t))
+}
+
+/// Open a file as a run. A damaged one changes nothing.
+@export("trace_open")
+pub fn open(id: u64, second: bool, bytes: [u8]) -> bool {
+    let .Some(t) = traces.Trace.decode(bytes) else { return false }
+    keep(id, second, .Some(move t))
+}
+
+@export("trace_close")
+pub fn close(id: u64, second: bool) { let _ = keep(id, second, .None) }
+
+priv fn keep(id: u64, second: bool, move run: Option<traces.Trace>) -> bool {
+    let .Some(l) = std.hot.try_box_take<Lens>(id) else { return false }
+    l.put(second, move run)
+    std.hot.box_put(id, move l)
+    true
+}
+
+/// Prepare a text or file, and return its size or -1. `what` is 0 for the
+/// overview, 1 the surroundings of tick `a` by `b` ticks, 2 the comparison, 3
+/// the events, 4 the file and 5 the series of lane `a` and name `b`.
+@export("trace_make")
+pub fn make(id: u64, what: u32, second: bool, a: u32, b: u32) -> i32 {
+    std.hot.with_box_mut<Lens, i32>(id) { l =>
+        let done = match what { 0 => l.overview(second), 1 => l.around(second, a, b), 2 => l.compare(), 3 => l.events(second), 4 => l.file(second), 5 => l.series(second, a, b), _ => false }
+        if done { l.text().len.to_i32() } else { -1 }
+    }
+}
+
+/// Copy a part of what `trace_make` prepared, from `offset`.
+@export("trace_take")
+pub fn take(id: u64, offset: u32, mut out: [u8]) -> i32 {
+    let .Some(l) = std.hot.try_box_take<Lens>(id) else { return -1 }
+    defer std.hot.box_put(id, move l)
+    let text = l.text()
+    let from = std.num.min(offset.to_u64(), text.len)
+    let n = std.num.min(out.len, text.len-from)
+    for i in 0u64..n { out[i] = text[from+i] }
+    n.to_i32()
+}
+
+@export("trace_picture")
+pub fn picture(id: u64, tick: u32, mut out: [u32]) -> bool {
+    let .Some(l) = std.hot.try_box_take<Lens>(id) else { return false }
+    defer std.hot.box_put(id, move l)
+    l.picture(tick, mut out)
+}

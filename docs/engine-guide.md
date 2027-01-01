@@ -61,6 +61,7 @@ failed jump offline and lists the checks for new development tools.
 | [Bitmap labels](labels.md) | Measure and paint a line of 5 × 7 text with clipping, scaling and alpha blending. |
 | [Sound effects](cues.md) | Schedule effects by tick, mix stereo audio in blocks and report missed starts. |
 | [Desktop host](../desktop/README.md) | Open an SDL2 window on Linux, read keyboard and focus changes, present RGBA pixels and queue stereo sound. |
+| [Traces](../traces/README.md) | Time ticks, frames, workers and drawing with allocations and memory. Open a spike at its tick, compare two runs and export the samples offline. |
 | [Schedule](../engine/schedule.blood) | Applies velocity changes before movement. A late change or stale handle rejects the whole batch for that tick. |
 | [Indexed replay](replay.md) | Store typed inputs and a game checkpoint every 120 ticks. [Firefly](../starter/game/session.blood) can seek to a boundary by replaying at most 119 inputs. |
 | [Recorded game runs](game-runs.md) | Keep game snapshots, ordered inputs, entity lifetimes, events and original field values across builds. Verify the run before seeking or branching. |
@@ -164,7 +165,7 @@ blood run movement.controller.main --release
 
 The [benchmark](../bench/main.blood) compares the production step with a serial packed array. Half of 100,000 entities move. It alternates run order and verifies all positions after each pair. It reports the median of ten timed batches of 100 ticks after two warmup batches. Setup, scheduling input and verification are outside the timer.
 
-The [Firefly benchmark](flight-benchmark.md) measures the same 1,200 ticks with simulation alone, recording enabled and one software frame per tick. It reports checkpoint ticks separately and checks both recordings at every boundary. It excludes audio, input polling and display time.
+The [Firefly benchmark](flight-benchmark.md) measures the same 1,200 ticks with simulation alone, recording enabled and one software frame per tick. It reports checkpoint ticks separately and checks both recordings at every boundary. It excludes audio, input polling and display time. To find which tick or draw made one frame slow, [capture a trace](../traces/README.md).
 
 The [sensor benchmark](sensors.md#measure-a-scan) checks ordered results in 14 layouts. It measures the scan separately from movement and game logic. The grid reduces work for separated actors. Overlapping crowds can still produce a pair for every two actors.
 

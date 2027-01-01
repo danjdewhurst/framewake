@@ -1,0 +1,31 @@
+namespace murmuration
+
+priv fn quiet() -> Option<traces.Pen> {
+    let lanes: Vec<traces.Lane> = [traces.Lane { name: "x", device: .Cpu, cover: traces.Cover { time: true } }]
+    .Some(traces.Pen.new(traces.Trace.new(move lanes, names(), 1)?, false))
+}
+
+test "workers, one thread, a copy and every fault make the same birds" {
+    provide { std.tasks.PoolTasks } {
+        let .Some(pen) = quiet() else { assert false; return }
+        let (shared, alone) = (Flock.new(), Flock.new())
+        let other = Flock.new()
+        for t in 0u32..120 {
+            let fault: Fault = if t == 30 { .Cpu } else if t == 60 { .Allocation } else if t == 90 { .Draw } else { .None }
+            shared.step(wind(t), .None, mut pen, Lanes { game: 0, workers: 0, most: 1 })
+            alone.step_alone(wind(t), fault)
+            if t == 50 { other = alone.fork() } else if t > 50 { other.step_alone(wind(t), .None) }
+            assert shared.digest() == alone.digest()
+        }
+        assert other.digest() == alone.digest() && other.tick() == 120
+    }
+}
+
+test "a drawing fault paints the same picture" {
+    let f = Flock.new()
+    for t in 0u32..20 { f.step_alone(wind(t), .None) }
+    let n = (WIDTH*HEIGHT).to_u64()
+    let (one, many) = (Vec.filled(n, 0u32), Vec.filled(n, 0u32))
+    assert f.paint(mut one, .None)*1000 == f.paint(mut many, .Draw) && one == many
+    assert f.paint(mut one[1..], .None) == 0
+}
