@@ -97,7 +97,7 @@ pub fn Menu.show(mut m: Menu, fonts: typeset.Fonts, move s: Screen, look: Look, 
     if opened { m.focus = KEYS+3 }
     m.settle_caret(fresh)
     // A remembered button can be off the screen. A new screen starts at its top.
-    if (fresh && known) || opened || (!same && m.held is .None) { m.reveal() }
+    if (fresh && known) || opened || (!fresh && !same && m.held is .None) { m.reveal() }
     if fresh { for r in mut m.plan.regions { r.shown = r.scroll } }
     true
 }

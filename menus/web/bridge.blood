@@ -1,0 +1,104 @@
+namespace lampweb
+
+// Fonts and messages arrive one file at a time. The page owns one loader and
+// then one session.
+priv struct Loader { fonts: Vec<typeset.Font> = [], words: Vec<typeset.Messages> = [] }
+
+@export("lamp_loader")
+pub fn loader() -> u64 { std.hot.box_new(Loader {}) }
+
+@export("lamp_font")
+pub fn font(id: u64, data: [u8]) -> bool {
+    let font = typeset.Font.open(data) ?? return false
+    std.hot.with_box_mut<Loader, bool>(id) { l => l.fonts.push(font.clone()); true }
+}
+
+@export("lamp_words")
+pub fn words(id: u64, data: [u8]) -> bool {
+    let text = std.text.from_utf8_slice(data) ?? return false
+    let one = typeset.Messages.decode(text) ?? return false
+    std.hot.with_box_mut<Loader, bool>(id) { l => l.words.push(one.clone()); true }
+}
+
+/// Turn the loader into a session. The loader is gone either way.
+@export("lamp_open")
+pub fn open(id: u64) -> u64 {
+    let .Some(l) = std.hot.try_box_take<Loader>(id) else { return 0 }
+    let Loader { fonts, words } = move l
+    let set = typeset.Fonts.new(move fonts) ?? return 0
+    let all = typeset.Catalogue.new(move words) ?? return 0
+    std.hot.box_new(lampmenu.Session.new(move set, move all))
+}
+
+/// Apply saved settings. Damaged ones leave the session as it was.
+/// `preferred` holds the browser's languages, separated by spaces.
+@export("lamp_configure")
+pub fn configure(id: u64, settings: [u8], preferred: [u8]) -> bool {
+    let text = std.text.from_utf8_slice(settings) ?? return false
+    let tags = std.text.from_utf8_slice(preferred) ?? return false
+    let next = lampmenu.Settings.decode(text) ?? return false
+    let .Some(s) = std.hot.try_box_take<lampmenu.Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    s.configure(move next, tags.split(" "))
+}
+
+@export("lamp_resize")
+pub fn resize(id: u64, width: i32, height: i32, density: u32) -> bool {
+    std.hot.with_box_mut<lampmenu.Session, bool>(id) { s => s.resize(width, height, density) }
+}
+
+@export("lamp_advance")
+pub fn advance(id: u64, ms: u32) -> bool {
+    std.hot.with_box_mut<lampmenu.Session, bool>(id) { s => s.advance(ms) }
+}
+
+@export("lamp_playing")
+pub fn playing(id: u64) -> bool { std.hot.with_box_mut<lampmenu.Session, bool>(id) { s => s.page() == .Play } }
+
+@export("lamp_pause")
+pub fn pause(id: u64) { std.hot.with_box_mut<lampmenu.Session, ()>(id) { s => s.pause() } }
+
+@export("lamp_release")
+pub fn release(id: u64) { std.hot.with_box_mut<lampmenu.Session, ()>(id) { s => s.release() } }
+
+/// Hold or release a direction: 0 left, 1 right, 2 up, 3 down.
+@export("lamp_hold")
+pub fn hold(id: u64, side: u32, down: bool) {
+    let key: menus.Key = match side { 0 => .Left, 1 => .Right, 2 => .Up, 3 => .Down, _ => return }
+    std.hot.with_box_mut<lampmenu.Session, ()>(id) { s => s.hold(key, down) }
+}
+
+@export("lamp_input")
+pub fn input(id: u64, data: [u8]) -> bool {
+    if data.len() > 65536 { return false }
+    let text = std.text.from_utf8_slice(data) ?? return false
+    let one = std.json.decode<menus.Input>(text) ?? return false
+    let .Some(s) = std.hot.try_box_take<lampmenu.Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    s.input(one)
+}
+
+@export("lamp_paint")
+pub fn paint(id: u64, mut pixels: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<lampmenu.Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    s.paint(mut pixels)
+}
+
+priv fn put(data: [u8], mut out: [u8]) -> i32 {
+    if data.len > out.len { return -1 }
+    for i in 0u64..data.len { out[i] = data[i] }
+    data.len.to_i32()
+}
+
+/// 0 is the page state and 1 the settings to keep.
+@export("lamp_query")
+pub fn query(id: u64, kind: u32, mut out: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<lampmenu.Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    match kind {
+        0 => put(s.describe(), mut out)
+        1 => put(s.settings().encode(), mut out)
+        _ => -1
+    }
+}

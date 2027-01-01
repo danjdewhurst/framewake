@@ -223,6 +223,17 @@ test "a drag scrolls without pressing and a full list passes the rest to the pag
     }
 }
 
+test "a long dialogue opens at its first line and Accept shows a button before it presses it" {
+    provide { std.sys.Host } {
+        let s = open("de", .Lamp { lit: 1 }, 568, 320, 200)?
+        assert s.menu().focus() == 1 && s.menu().report().items[0].visible && !item(s, 1).visible
+        press(mut s, .Accept)
+        assert s.page() == .Lamp { lit: 1 } && item(s, 1).visible
+        press(mut s, .Accept)
+        assert s.page() == .Play
+    }
+}
+
 test "text entry works by letter, caret, paste and controller and refuses the rest" {
     provide { std.sys.Host } {
         let s = open("en", .Settings, 390, 844)?

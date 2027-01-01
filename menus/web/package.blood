@@ -1,0 +1,8 @@
+Package {
+    name: "lampweb"
+    version: "0.1.0"
+    deps: [Dep { name: "lampmenu" }, Dep { name: "menus" }, Dep { name: "typeset" }]
+    caps: []
+    test_caps: [.Fs]
+    ffi: Ffi { symbols: ["lamp_*"] }
+}

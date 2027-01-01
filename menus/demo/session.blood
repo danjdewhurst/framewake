@@ -218,3 +218,13 @@ pub fn Session.missing(s: Session, text: str) -> u32 {
     }
     total
 }
+
+@derive(std.Json)
+priv struct State { locale: str, title: str, open: str, playing: bool, lit: u64, tick: u64, menu: menus.Report }
+
+/// Everything that a host shows outside the picture, as JSON.
+pub fn Session.describe(s: Session) -> str {
+    let now = s.tape.current()
+    std.json.encode(State { locale: s.locale(), title: s.say("title"), open: s.say("pause"), playing: s.page == .Play
+                            lit: count(now.lit).to_u64(), tick: now.tick, menu: s.menu.report() })
+}

@@ -3,6 +3,7 @@ Workspace {
     members: [
         "engine",
         "saves", "saves/wasm", "saves/cli",
+        "typeset", "typeset/tables", "typeset/proof", "menus", "menus/demo", "menus/cli", "menus/web",
         "recording", "recording/pond", "scenes", "doors", "doors/cli",
         "clips", "pose2d", "studio/animation", "studio/animation/cli",
         "recording/watchpost", "recording/watchpost/cli", "studio/causes",
