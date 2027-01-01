@@ -80,9 +80,9 @@ Use Studio’s **Open** button or **Open playtest** in Scene builder. Both check
 
 | Result | Meaning |
 | --- | --- |
-| Not affected | The recording already used this version of the scene. Nothing was replayed. |
+| Not affected | The recording already used this version of the scene. Studio checks the file but has no edit to compare. |
 | Pass | Every boundary and contact match. |
-| Pass · changed | A winning run takes a different path but still wins without extra resets. |
+| Pass · changed | The path or a contact differs, but the result holds. A winning run still wins without extra resets. A run saved without a win still ends the same way. |
 | Fails | A winning run loses its win or resets more often. A run saved without a win ends differently. The player cannot start. |
 | Unknown | The scene, the player or the recording is missing. |
 

@@ -188,3 +188,18 @@ test "missing scenes, other players, blocked starts and uncovered scenes are nev
     let torn = empty.report()
     assert torn.checks[0].reason == .File && torn.totals.unknown == 1 && torn.status() == 2
 }
+
+test "removing the only player of a scene without a playtest is a gap, and a template scene is not" {
+    let .Some(s) = stalls() else { assert false; return }
+    let .Some(quay) = walk(mut s,5,200) else { assert false; return }
+    let .Some(take) = Take.open(quay.view_of()) else { assert false; return }
+    assert act(mut s,.Scene { id: 11 })
+    let .Some(i) = s.project().index(11) else { assert false; return }
+    let player = 0u32
+    for e in s.project().scenes[i].entities { if e.kind == .Player { player = e.id } }
+    assert edit(mut s,.Delete { id: player })
+    let .Some(r) = s.review() else { assert false; return }
+    assert r.add("quay",take,false)
+    let report = r.report()
+    assert report.totals.unaffected == 1 && report.uncovered == [11u32] && report.status() == 2
+}

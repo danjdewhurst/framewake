@@ -248,6 +248,8 @@ pub fn Review.accepted(r: Review, name: str) -> Option<Vec<u8>> {
     .None
 }
 
+priv fn Scene.playable(s: Scene) -> bool { s.entities.any { o => o.kind == .Player } }
+
 pub fn Review.report(r: Review) -> Impact {
     let changes: Vec<ObjectChange> = []
     if r.base is .Some(base) {
@@ -271,9 +273,12 @@ pub fn Review.report(r: Review) -> Impact {
     let uncovered: Vec<u32> = []
     let untouched: Vec<u32> = []
     for e in changes {
-        // A scene that only holds templates has no player to test.
+        // A scene that only holds templates has no player to test. An edit that
+        // removes the only player still needs an answer.
         let .Some(i) = r.next.index(e.scene) else { continue }
-        if !e.collision || !(r.next.scenes[i].entities.any { o => o.kind == .Player }) { continue }
+        let played = r.next.scenes[i].playable()
+        if r.base is .Some(base) && base.index(e.scene) is .Some(k) { played = played || base.scenes[k].playable() }
+        if !e.collision || !played { continue }
         if !r.covered.contains(e.scene) {
             if !uncovered.contains(e.scene) { uncovered.push(e.scene) }
         } else if e.kind != .Player && !r.touched.contains(e.id) { untouched.push(e.id) }
