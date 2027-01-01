@@ -44,16 +44,15 @@ fn Status.sample(s: Status, input: u8) -> PlaySample {
                  collected: s.collected, falls: s.falls }
 }
 
-/// The objects that shaped one tick. X and Y name the wall that stopped
-/// each move. Zero means none. The lowest ID stands for several objects, so
-/// paint order never changes the evidence.
-@derive(Copy, Eq, std.Json)
+/// Every object that shaped one tick. X and Y name the walls that stopped
+/// each move. IDs ascend, so paint order never changes the evidence.
+@derive(Eq, std.Json)
 pub struct Contact {
-    pub x: u32 = 0
-    pub y: u32 = 0
-    pub thorns: u32 = 0
-    pub crystal: u32 = 0
-    pub gate: u32 = 0
+    pub x: Vec<u32> = []
+    pub y: Vec<u32> = []
+    pub thorns: Vec<u32> = []
+    pub crystal: Vec<u32> = []
+    pub gate: Vec<u32> = []
 }
 
 struct Play {
@@ -64,6 +63,8 @@ struct Play {
     recordable: bool = false
     taken: Vec<bool> = []
     touched: Vec<bool> = []
+    // Only a comparison reads contacts. Live play leaves them empty.
+    traced: bool = false
     contact: Contact = Contact {}
     spawn: Rect
     clock: framewake.Clock = framewake.Clock {}
@@ -140,20 +141,20 @@ priv fn axis(input: u8, negative: u8, positive: u8) -> i32 {
     if a == b { 0 } else if a { -2 } else { 2 }
 }
 
-priv fn lowest(a: u32, b: u32) -> u32 { if a == 0 || b < a { b } else { a } }
-
 // Mark every obstacle in the area. A run that only brushes a wall still
 // covers it.
-priv fn Play.obstacle(mut g: Play, area: Rect, hazards: bool) -> u32 {
-    let first = 0u32
+priv fn Play.obstacle(mut g: Play, area: Rect, hazards: bool, mut ids: Vec<u32>) -> bool {
+    let hit = false
     for i in 0u64..g.scene.entities.len() {
         let e = g.scene.entities[i]
         if (e.kind == .Wall || (hazards && e.kind == .Thorns)) && area.overlaps(e.rect) {
             g.touched[i] = true
-            first = lowest(first,e.id)
+            if g.traced { ids.push(e.id) }
+            hit = true
         }
     }
-    first
+    ids.sort()
+    hit
 }
 
 // One tick. Move on X, then Y, so a held diagonal slides along a wall.
@@ -163,14 +164,11 @@ fn Play.step(mut g: Play, input: u8) {
     let contact = Contact {}
     let x = r.x
     r.x = std.num.clamp(x+axis(input,1,2), 0, WIDTH-r.width)
-    contact.x = g.obstacle(r,false)
-    if contact.x != 0 { r.x = x }
+    if g.obstacle(r,false,mut contact.x) { r.x = x }
     let y = r.y
     r.y = std.num.clamp(y+axis(input,4,8), 0, HEIGHT-r.height)
-    contact.y = g.obstacle(r,false)
-    if contact.y != 0 { r.y = y }
-    contact.thorns = g.obstacle(r,true)
-    if contact.thorns != 0 {
+    if g.obstacle(r,false,mut contact.y) { r.y = y }
+    if g.obstacle(r,true,mut contact.thorns) {
         r = g.spawn
         g.status.falls += 1
     } else {
@@ -179,20 +177,22 @@ fn Play.step(mut g: Play, input: u8) {
             let e = g.scene.entities[i]
             if (e.kind == .Gate || e.kind == .SealedGate) && e.rect.overlaps(r) {
                 g.touched[i] = true
-                contact.gate = lowest(contact.gate,e.id)
+                if g.traced { contact.gate.push(e.id) }
                 if e.kind == .Gate { goal = true }
             }
             if e.kind == .Crystal && !g.taken[i] && e.rect.overlaps(r) {
                 g.taken[i] = true
                 g.touched[i] = true
-                contact.crystal = lowest(contact.crystal,e.id)
+                if g.traced { contact.crystal.push(e.id) }
                 g.status.collected += 1
             }
         }
+        contact.gate.sort()
+        contact.crystal.sort()
         g.status.unlock()
         if goal && g.status.gate == .Open { g.status.mode = .Won }
     }
-    g.contact = contact
+    g.contact = move contact
     g.status.tick += 1
     g.status.position = r
     g.scene.entities[g.actor].rect = r

@@ -156,13 +156,18 @@ priv fn Editor.travel(mut s: Editor, redo: bool) -> bool {
     true
 }
 
+/// Whether an edit separates the draft from the last opened or saved project.
+pub fn Editor.can_revert(s: Editor) -> bool {
+    s.editing() && s.clean is .Some(p) && !p.same(s.draft.project)
+}
+
 // Return to the last opened or saved project in one undo step. IDs issued
 // since then stay retired.
 priv fn Editor.revert(mut s: Editor) -> bool {
+    if !s.can_revert() { return false }
     let next = s.draft.clone()
     next.project = s.clean.clone() ?? return false
     next.project.next_id = std.num.max(next.project.next_id,s.draft.project.next_id)
-    if next.project == s.draft.project { return false }
     let here = s.draft.project.scenes[s.draft.active].id
     next.active = next.project.index(here) ?? (next.project.index(next.project.start) ?? 0)
     if next.project.scenes[next.active].index(next.selected) is .None { next.selected = 0 }

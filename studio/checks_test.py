@@ -82,7 +82,30 @@ def exercise(page, touch):
     expect(loc("#lvSaved")).to_have_text("Saved here")
     saved = download(page)
 
-    # Scenery keeps every boundary. Nothing covers the second scene.
+    # Accept asks first when an edited scene has no playtest.
+    click("#lvScenes button:nth-child(2)")
+    place(8, "#lvY", 72)
+    check("Not affected")
+    expect(loc("#lvImpactReport")).to_contain_text("No playtest covers Wharf.")
+    expect(loc("#lvAccept")).to_have_text("Accept anyway & save")
+    click("#lvAccept")
+    expect(loc("#lvPrompt")).to_contain_text("No playtest covers Wharf.")
+    click("#lvPromptCancel")
+    expect(loc("#lvSaved")).to_have_text("Unsaved")
+    click("#lvDiscardEdits")
+    click("#lvScenes button:nth-child(1)")
+
+    # A project edit outside the scenes can be reverted too.
+    click("#lvScenes button:nth-child(2)")
+    loc("#lvFileActions").evaluate("d => { d.open = true }")
+    click("#lvSetStart")
+    expect(loc("#lvDiscardEdits")).to_be_visible()
+    click("#lvDiscardEdits")
+    expect(loc("#lvDiscardEdits")).to_be_hidden()
+    assert download(page) == saved
+    click("#lvScenes button:nth-child(1)")
+
+    # Scenery keeps every boundary.
     place(4, "#lvX", 136)
     check("Pass")
     expect(loc("#lvCheckList")).to_contain_text("No collision edits. All ")
@@ -99,8 +122,8 @@ def exercise(page, touch):
     layout(page)
     loc("#lvChecks").evaluate("d => d.scrollIntoView({block: 'start'})")
     capture(page, f"checks-{width}-after")
-    before = replay("Replay the recording of Quay", "Recorded revision", "Won")
-    after = replay("Replay the edited scene with Quay", "Edited revision", "X 80 Y 40")
+    before = replay("Before: replay the recording of Quay", "Recorded revision", "Won")
+    after = replay("After: replay the edited scene with Quay", "Edited revision", "X 80 Y 40")
     assert before[0].startswith(f"Tick {hit} /") and after[0].startswith(f"Tick {hit} /")
     assert before[2] != after[2]
 
@@ -126,12 +149,29 @@ def exercise(page, touch):
     page.reload()
     expect(loc("#tick")).to_have_value("38")
     enter(page, touch)
+    # One transaction reads the project and its playtests. With two, another
+    # tab could save in between.
+    page.evaluate("""() => {
+        const open = IDBDatabase.prototype.transaction
+        window.reads = []
+        IDBDatabase.prototype.transaction = function (...args) {
+            const tx = open.apply(this, args), store = tx.objectStore.bind(tx), keys = []
+            window.reads.push(keys)
+            tx.objectStore = name => {
+                const s = store(name), get = s.get.bind(s)
+                s.get = key => { keys.push(key); return get(key) }
+                return s
+            }
+            return tx
+        }
+    }""")
     open_saved(page, "Salt market")
+    assert page.evaluate("reads.filter(keys => keys.length)") == [["Salt market", ["playtests", "Salt market"]]]
     assert download(page) == accepted
     unfold()
     expect(loc("#lvCheckCount")).to_have_text("1")
     check("Not affected")
-    earlier = replay("Replay the previous recording of Quay", "Earlier revision", "Won")
+    earlier = replay("Earlier: replay the previous recording of Quay", "Earlier revision", "Won")
     assert earlier[1:] == before[1:]
     with page.expect_file_chooser() as chooser:
         click("#lvAddCheck")
@@ -144,6 +184,27 @@ def exercise(page, touch):
     chooser.value.set_files(dict(name="first.fwrn", mimeType="application/octet-stream", buffer=take))
     expect(loc("#lvCheckCount")).to_have_text("2")
     layout(page)
+    with page.expect_file_chooser() as chooser:
+        click("#lvAddCheck")
+    chooser.value.set_files([dict(name=f"{i}.fwrn", mimeType="application/octet-stream", buffer=b"?") for i in range(31)])
+    expect(loc("#lvNotice")).to_contain_text("A project can keep 32 playtests")
+    expect(loc("#lvCheckCount")).to_have_text("2")
+
+    # A change to the recordings keeps a position that is still being typed,
+    # valid or not.
+    click("#lvNodes [data-focus=node4]")
+    for value, count in (("133", 3), ("", 2)):
+        loc("#lvX").fill(value)
+        if count == 3:
+            with page.expect_file_chooser() as chooser:
+                click("#lvAddCheck")
+            chooser.value.set_files(dict(name="extra.fwrn", mimeType="application/octet-stream", buffer=take))
+        else:
+            button("Remove extra")
+        expect(loc("#lvCheckCount")).to_have_text(str(count))
+        expect(loc("#lvX")).to_have_value(value)
+        expect(loc("#lvUpdate")).to_be_enabled()
+    click("#lvReset")
 
     # Another tab saved this project's playtests first.
     other = page.context.new_page()

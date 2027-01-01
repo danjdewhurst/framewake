@@ -7,7 +7,8 @@ function levelChecks({get, takes, beginOpen, flush, edited, accept, revert, tell
     const names = new Map()
     const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s")
     const same = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i])
-    const object = id => id ? (names.has(id) ? names.get(id) + " #" + id : "#" + id) : "none"
+    const object = id => names.has(id) ? names.get(id) + " #" + id : "#" + id
+    const objects = ids => ids.map(object).join(", ") || "none"
     const place = o => o.won ? "won at tick " + o.tick : "tick " + o.tick + " at X " + o.x + " Y " + o.y
     function clear() {
         answer?.review.close()
@@ -44,8 +45,8 @@ function levelChecks({get, takes, beginOpen, flush, edited, accept, revert, tell
             if (c.first !== null && c.first !== contact?.boundary) lines.push("First change at boundary " + c.first + ".")
             if (contact) lines.push("Contact changes at boundary " + contact.boundary + ". " +
                 [["x", "X stop"], ["y", "Y stop"], ["thorns", "Thorns"], ["crystal", "Crystal"], ["gate", "Gate"]]
-                    .filter(([key]) => contact.before[key] !== contact.after[key])
-                    .map(([key, title]) => title + " · " + object(contact.before[key]) + " → " + object(contact.after[key]))
+                    .filter(([key]) => String(contact.before[key]) !== String(contact.after[key]))
+                    .map(([key, title]) => title + " · " + objects(contact.before[key]) + " → " + objects(contact.after[key]))
                     .join(". ") + ".")
             lines.push("Before · " + place(c.before) + ". After · " + place(c.after) + ".")
         }
@@ -63,29 +64,31 @@ function levelChecks({get, takes, beginOpen, flush, edited, accept, revert, tell
             badge.dataset.verdict = check.verdict
             head.append(badge)
         }
+        // Start each name with the visible text, so speech input can use it.
         function button(text, label, run) {
             const node = make("button", text)
             node.className = "small"
-            node.setAttribute("aria-label", label + " " + item.name)
+            node.setAttribute("aria-label", text + label + " " + item.name)
             node.onclick = () => { try { run() } catch (error) { warn(error) } }
             tools.append(node)
         }
         const at = check?.contact?.boundary ?? check?.first ?? 0
-        button("Before", "Replay the recording of", () => takes.open(item.data, at, "Recorded revision "))
-        if (check?.after) button("After", "Replay the edited scene with", () => {
-            const trial = answer.review.trial(item.data)
+        button("Before", ": replay the recording of", () => takes.open(item.data, at, "Recorded revision "))
+        if (check?.after) button("After", ": replay the edited scene with", () => {
+            const trial = answer.review.trial(item.name)
             if (!trial) throw new Error("This playtest cannot start on the edited scene.")
             takes.open(trial, at, "Edited revision ")
         })
-        if (item.earlier) button("Earlier", "Replay the previous recording of",
+        if (item.earlier) button("Earlier", ": replay the previous recording of",
             () => takes.open(item.earlier, 0, "Earlier revision "))
-        button("Download", "Download", () => download(item.data, "application/octet-stream",
+        button("Download", "", () => download(item.data, "application/octet-stream",
             (item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "playtest") + ".fwrn"))
-        button("Remove", "Remove", () => {
+        button("Remove", "", () => {
             clear()
             items = items.filter(other => other !== item)
             changed = true
             edited()
+            panel.querySelector("summary").focus()
             tell("Removed " + item.name + ". Save here to keep this change.")
         })
         box.append(head)
@@ -93,15 +96,17 @@ function levelChecks({get, takes, beginOpen, flush, edited, accept, revert, tell
         box.append(tools)
         return box
     }
+    function scene(id) {
+        return get().state.files.find(f => f.id === id)?.name ?? "Scene #" + id
+    }
+    const uncovered = report => report.uncovered.map(scene).join(", ")
     function summary() {
         const box = el("lvImpactReport"), {report} = answer
         const {failed, unknown} = report.totals, count = items.length
         box.replaceChildren(make("h3", failed ? plural(failed, "playtest") + (failed === 1 ? " fails" : " fail") :
             unknown ? plural(unknown, "playtest") + " without an answer" : "All " + plural(count, "playtest") + (count === 1 ? " passes" : " pass")))
-        const files = new Map(get().state.files.map(f => [f.id, f.name]))
-        const scene = id => files.get(id) ?? "Scene #" + id
         const lines = []
-        if (report.uncovered.length) lines.push("No playtest covers " + report.uncovered.map(scene).join(", ") + ".")
+        if (report.uncovered.length) lines.push("No playtest covers " + uncovered(report) + ".")
         if (report.untouched.length) lines.push("No playtest touches " + report.untouched.map(object).join(", ") + ".")
         if (!report.based) lines.push("Save this project to list its edits.")
         for (const line of lines) {
@@ -135,7 +140,8 @@ function levelChecks({get, takes, beginOpen, flush, edited, accept, revert, tell
         list.replaceChildren(...items.map(item => row(item, checks.get(item.name))))
         el("lvImpactReport").hidden = !answer
         if (answer) summary()
-        const risky = answer ? answer.report.totals.failed + answer.report.totals.unknown : 0
+        // The same rule as the command line. Missing coverage is no pass.
+        const risky = answer && answer.report.totals.failed + answer.report.totals.unknown + answer.report.uncovered.length > 0
         el("lvAccept").hidden = !answer || !state.dirty
         el("lvAccept").classList.toggle("mintButton", !risky)
         el("lvAccept").textContent = risky ? "Accept anyway & save" : "Accept & save"
@@ -163,10 +169,10 @@ function levelChecks({get, takes, beginOpen, flush, edited, accept, revert, tell
             // A passing playtest moves to the new scene and keeps its previous
             // recording. A failing one stays as evidence.
             const next = items.map(item => {
-                const data = review.accepted(item)
+                const data = review.accepted(item.name)
                 return data && !same(data, item.data) ? {name: item.name, data, earlier: item.data} : item
             })
-            await accept(next, report.totals.failed + report.totals.unknown)
+            await accept(next, report.totals.failed + report.totals.unknown, uncovered(report))
         } catch (error) { warn(error) }
     })
     on("lvDiscardEdits", () => {
@@ -187,9 +193,11 @@ function levelChecks({get, takes, beginOpen, flush, edited, accept, revert, tell
     file.onchange = async () => {
         const current = beginOpen(), chosen = [...file.files]
         try {
+            // Refuse the whole batch before reading any of it.
+            if (items.length + chosen.length > limit) throw new Error("A project can keep 32 playtests.")
+            if (chosen.some(one => one.size > LEVEL_FILE_LIMIT)) throw new Error("Choose playtests up to 1 MiB each.")
             const loaded = []
             for (const one of chosen) {
-                if (one.size > LEVEL_FILE_LIMIT) throw new Error("Choose playtests up to 1 MiB each.")
                 loaded.push({name: one.name.replace(/\.fwrn$/, ""), data: new Uint8Array(await one.arrayBuffer())})
             }
             if (!current() || !el("levelDesk").open) return

@@ -205,9 +205,10 @@ else {
     pier.edit({Transform: {id: deck, rect: {...pier.state.nodes.find(n => n.id === deck).rect, y: 48}}})
     const trial = pier.review([{name: "pier", data: win}], true)
     const [hit] = trial.report.checks
-    assert.deepEqual([hit.verdict, hit.contact.before.x, hit.contact.after.x], ["Failed", 0, deck])
-    assert.equal(trial.accepted({name: "pier", data: win}), null)
-    const blocked = levels.replay(trial.trial(win)), kept = levels.replay(win)
+    assert.deepEqual([hit.verdict, hit.contact.before.x, hit.contact.after.x], ["Failed", [], [deck]])
+    assert.equal(trial.accepted("pier"), null)
+    assert.equal(trial.trial("another"), null)
+    const blocked = levels.replay(trial.trial("pier")), kept = levels.replay(win)
     const view = new Uint8ClampedArray(pixels.length), end = kept.seek(0, view).end
     assert.notEqual(blocked.seek(end, view).status.mode, "Won")
     assert.equal(kept.seek(end, view).status.mode, "Won")

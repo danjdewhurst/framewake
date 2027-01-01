@@ -140,10 +140,10 @@ export async function createProjects(wasm) {
     function review(editor, items, all) {
         const id = api.project_review_open(editor)
         if (!id) throw new Error("Stop the playtest before checking edits.")
-        const bytesOf = (data, name) => withTake(data, take => {
-            const size = api.project_review_replay(id, take, input, writeLevel(name), scratch, LEVEL_FILE_LIMIT)
+        const replay = (name, accepted) => {
+            const size = api.project_review_replay(id, accepted, input, writeLevel(name), scratch, LEVEL_FILE_LIMIT)
             return size > 0 ? read(size).slice() : null
-        })
+        }
         try {
             for (const {name, data} of items) {
                 if (!withTake(data, take => api.project_review_add(id, take, all, input, writeLevel(name))))
@@ -151,10 +151,11 @@ export async function createProjects(wasm) {
             }
             return {
                 report: json(api.project_review_report(id, scratch, PROJECT_FILE_LIMIT)),
-                // The recorded inputs on the edited scene, even if they fail.
-                trial: data => bytesOf(data, ""),
+                // Both replay the recording added under this name.
+                // A trial is the edited scene's run, even if it fails.
+                trial: name => replay(name, false),
                 // The recording to keep with an accepted edit, or null.
-                accepted: ({name, data}) => bytesOf(data, name),
+                accepted: name => replay(name, true),
                 close: () => Boolean(api.project_review_close(id))
             }
         } catch (error) {

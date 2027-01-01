@@ -28,7 +28,7 @@ pub struct ObjectChange {
 @derive(Copy, Eq, std.Json)
 pub struct Outcome { pub won: bool, pub tick: u64, pub x: i32, pub y: i32, pub collected: u32, pub falls: u32 }
 
-@derive(Copy, Eq, std.Json)
+@derive(Eq, std.Json)
 pub struct ContactChange { pub boundary: u64, pub before: Contact, pub after: Contact }
 
 @derive(std.Json)
@@ -81,6 +81,9 @@ pub struct Review {
     priv base: Option<Project>
     priv next: Project
     priv checks: Vec<Check> = []
+    // The inputs behind each check, in the same order. An answer can only
+    // ever replay the recording it was given.
+    priv runs: Vec<Option<Vec<u8>>> = []
     priv covered: Set<u32>
     priv touched: Set<u32>
 }
@@ -143,6 +146,8 @@ priv fn Review.saved(r: Review, scene: Scene) -> bool {
 priv fn Review.compare(mut r: Review, mut c: Check, t: Take, scene: Scene) {
     let .Some(old) = Play.start(t.source) else { c.verdict = .Unknown; c.reason = .Start; return }
     let .Some(new) = Play.start(scene) else { c.verdict = .Failed; c.reason = .Start; return }
+    old.traced = true
+    new.traced = true
     for i in 0u64..t.end()+1 {
         if i != 0 {
             let input = t.controls[i-1]
@@ -153,7 +158,7 @@ priv fn Review.compare(mut r: Review, mut c: Check, t: Take, scene: Scene) {
         }
         c.compared += 1
         if old.contact != new.contact && c.contact is .None {
-            c.contact = .Some(ContactChange { boundary: i, before: old.contact, after: new.contact })
+            c.contact = .Some(ContactChange { boundary: i, before: old.contact.clone(), after: new.contact.clone() })
         }
         if c.first is .None && (old.status.sample(0) != new.status.sample(0) || old.contact != new.contact) {
             c.first = .Some(i)
@@ -164,6 +169,11 @@ priv fn Review.compare(mut r: Review, mut c: Check, t: Take, scene: Scene) {
     c.after = .Some(after)
     if !t.final_status().outcome().kept(after) { c.verdict = .Failed; c.reason = .Result }
     else if c.first is .Some || c.unpaired != 0 { c.verdict = .Changed }
+}
+
+priv fn Review.push(mut r: Review, move c: Check, move run: Option<Vec<u8>>) {
+    r.checks.push(move c)
+    r.runs.push(move run)
 }
 
 /// Add one verified recording under a distinct name. Recordings whose scene
@@ -177,7 +187,7 @@ pub fn Review.add(mut r: Review, name: str, t: Take, all: bool) -> bool {
     let .Some(i) = r.next.index(t.source.id) else {
         c.verdict = .Unknown
         c.reason = .Scene
-        r.checks.push(move c)
+        r.push(move c,.None)
         return true
     }
     let scene = r.next.scenes[i].clone()
@@ -188,7 +198,7 @@ pub fn Review.add(mut r: Review, name: str, t: Take, all: bool) -> bool {
     if !here {
         c.verdict = .Unknown
         c.reason = .Player
-        r.checks.push(move c)
+        r.push(move c,.None)
         return true
     }
     for e in t.source.edits(scene) {
@@ -198,7 +208,7 @@ pub fn Review.add(mut r: Review, name: str, t: Take, all: bool) -> bool {
     let _ = r.covered.insert(scene.id)
     for id in t.touched { let _ = r.touched.insert(id) }
     if scene == t.source && !all { c.verdict = .Unaffected } else { r.compare(mut c,t,scene) }
-    r.checks.push(move c)
+    r.push(move c,.Some(t.controls.clone()))
     true
 }
 
@@ -206,29 +216,34 @@ pub fn Review.add(mut r: Review, name: str, t: Take, all: bool) -> bool {
 /// from the result.
 pub fn Review.missing(mut r: Review, name: str) -> bool {
     if r.checks.len() == MAX_CHECKS || name.is_empty() || (r.checks.any { c => c.name == name }) { return false }
-    r.checks.push(Check { name: name.clone(), scene: 0, title: "", verdict: .Unknown, reason: .File })
+    r.push(Check { name: name.clone(), scene: 0, title: "", verdict: .Unknown, reason: .File },.None)
     true
 }
 
-/// Play the recorded inputs on the edited scene and record the result,
+/// Play a checked recording on the edited scene and record the result,
 /// including a failure. Inputs after an earlier win are left out.
-pub fn Review.replay(r: Review, t: Take) -> Option<Vec<u8>> {
-    let scene = r.next.scenes[r.next.index(t.source.id)?]
-    let probe = Play.start(scene)?
-    let used = 0u64
-    while used < t.end() && probe.status.mode != .Won {
-        probe.step(t.controls[used])
-        used += 1
+pub fn Review.trial(r: Review, name: str) -> Option<Vec<u8>> {
+    for i in 0u64..r.checks.len() {
+        if r.checks[i].name != name { continue }
+        let .Some(controls) = r.runs[i] else { return .None }
+        let scene = r.next.scenes[r.next.index(r.checks[i].scene)?]
+        let probe = Play.start(scene)?
+        let used = 0u64
+        while used < controls.len() && probe.status.mode != .Won {
+            probe.step(controls[used])
+            used += 1
+        }
+        let game = Play.start(scene)?
+        return recorded_scene(scene,controls.view_of()[..used],[],mut game)
     }
-    let game = Play.start(scene)?
-    recorded_scene(scene,t.controls.view_of()[..used],[],mut game)
+    .None
 }
 
 /// The recording to keep with an accepted edit. A passing playtest moves to
 /// the new scene. Any other keeps its evidence and fails again next time.
-pub fn Review.accepted(r: Review, name: str, t: Take) -> Option<Vec<u8>> {
+pub fn Review.accepted(r: Review, name: str) -> Option<Vec<u8>> {
     for c in r.checks {
-        if c.name == name && (c.verdict == .Same || c.verdict == .Changed) { return r.replay(t) }
+        if c.name == name && (c.verdict == .Same || c.verdict == .Changed) { return r.trial(name) }
     }
     .None
 }

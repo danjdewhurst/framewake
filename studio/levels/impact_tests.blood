@@ -68,14 +68,15 @@ test "a cosmetic edit keeps every boundary and a collider edit names the wall th
     assert hit.verdict == .Failed && hit.reason == .Result && hit.collision
     // The player is 16 wide and starts at 16. Tick 33 would enter X 96.
     let .Some(change) = hit.contact else { assert false; return }
-    assert change.boundary == 33 && change.before == Contact {} && change.after == Contact { x: 8 }
+    assert change.boundary == 33 && change.before == Contact {} && change.after == Contact { x: [8] }
     assert hit.first == .Some(33) && hit.before is .Some(was) && was.won
     let .Some(after) = hit.after else { assert false; return }
     assert !after.won && after.x == 80
     // The short run stops before the deck. It passes without covering it.
     assert result.checks[1].verdict == .Same && result.untouched.contains(14) && !result.untouched.contains(8)
     assert result.status() == 1 && result.totals.failed == 1
-    assert trial.accepted("quay",win) is .None && trial.accepted("wharf",short).is_some()
+    assert trial.accepted("quay") is .None && trial.accepted("wharf").is_some()
+    assert trial.trial("quay").is_some() && trial.trial("other") is .None
     // The stored scene and run survive the edit.
     let .Some(again) = Take.open(quay.view_of()) else { assert false; return }
     assert again.status() == win.status() && again.scene() == win.scene()
@@ -97,7 +98,7 @@ test "accept moves passing playtests to the new scene and revert restores the sa
     let report = review.report()
     let c = report.checks[0]
     assert c.verdict == .Changed && c.unpaired == 16 && c.compared+c.unpaired == win.end()+1
-    let .Some(next) = review.accepted("quay",win) else { assert false; return }
+    let .Some(next) = review.accepted("quay") else { assert false; return }
     let .Some(moved) = Take.open(next.view_of()) else { assert false; return }
     assert moved.end() == win.end()-16 && moved.status().mode == .Won
     let .Some(later) = s.review() else { assert false; return }
@@ -107,6 +108,48 @@ test "accept moves passing playtests to the new scene and revert restores the sa
     assert act(mut s,.Revert) && s.project().scenes == saved && !act(mut s,.Revert)
     assert act(mut s,.Undo) && s.project().scenes != saved
     assert act(mut s,.Redo) && s.project().scenes == saved
+}
+
+test "one of two objects at the same contact cannot hide the other" {
+    let .Some(s) = stalls() else { assert false; return }
+    assert act(mut s,.Scene { id: 5 }) && add(mut s,.Gate,200,32) && add(mut s,.Gate,200,32)
+    let gates = [e.id for e in s.scene().entities if e.kind == .Gate]
+    assert act(mut s,.Scene { id: 11 }) && add(mut s,.Wall,120,40) && add(mut s,.Wall,120,40)
+    let walls = [e.id for e in s.scene().entities if e.kind == .Wall && e.rect.x == 120]
+    assert gates.len() == 3 && walls.len() == 2
+    let .Some(quay) = walk(mut s,5,200) else { assert false; return }
+    let .Some(wharf) = walk(mut s,11,60) else { assert false; return }
+    let .Some(win) = Take.open(quay.view_of()) else { assert false; return }
+    let .Some(stop) = Take.open(wharf.view_of()) else { assert false; return }
+    // The lowest ID still touches the player after each edit.
+    assert act(mut s,.Scene { id: 5 }) && edit(mut s,.Delete { id: gates[2] })
+    assert act(mut s,.Scene { id: 11 }) && edit(mut s,.Delete { id: walls[1] })
+    let .Some(review) = s.review() else { assert false; return }
+    assert review.add("quay",win,false) && review.add("wharf",stop,false)
+    let report = review.report()
+    assert report.totals.changed == 2 && report.status() == 0
+    let .Some(goal) = report.checks[0].contact else { assert false; return }
+    assert goal.before.gate == gates && goal.after.gate.view_of() == gates[..2] && goal.boundary == win.end()
+    let .Some(wall) = report.checks[1].contact else { assert false; return }
+    assert wall.before.x == walls && wall.after.x.view_of() == walls[..1]
+}
+
+test "revert covers the start scene, templates and placements, and undo brings each edit back" {
+    let .Some(s) = stalls() else { assert false; return }
+    assert !s.can_revert()
+    for i in 0u64..3 {
+        let .Some(saved) = s.project().encode() else { assert false; return }
+        match i {
+            0 => { assert act(mut s,.Scene { id: 5 }) && edit(mut s,.StartScene) }
+            1 => { assert act(mut s,.Scene { id: 1 }) && edit(mut s,.Publish { id: 3, enabled: true }) }
+            _ => { assert act(mut s,.Scene { id: 5 }) && edit(mut s,.Detach { id: 7 }) }
+        }
+        let .Some(edited) = s.project().encode() else { assert false; return }
+        assert edited != saved && s.can_revert()
+        assert act(mut s,.Revert) && !s.can_revert() && s.project().encode() == .Some(saved)
+        assert act(mut s,.Undo) && s.can_revert() && s.project().encode() == .Some(edited)
+        assert act(mut s,.Redo) && !s.can_revert()
+    }
 }
 
 test "missing scenes, other players, blocked starts and uncovered scenes are never reported as a pass" {

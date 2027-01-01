@@ -29,10 +29,10 @@ test "check finds the blocked playtest and accept writes a revision that leaves 
         assert result.status == 1 && result.json.contains("\"same\":1") && result.json.contains("\"failed\":1")
         // Y stops at 168 after four moves of two pixels. Shelf #36 blocks the fifth.
         assert result.json.contains("\"contact\":{\"boundary\":5,")
-        assert result.json.contains("\"after\":{\"x\":0,\"y\":36,")
+        assert result.json.contains("\"after\":{\"x\":[],\"y\":[36],")
         assert level(["accept", "/saved.fwproject.json", "/edited.fwproject.json", "/plays", "/next"]).status == 1 && !std.sys.Fs.exists("/next")?
-        assert level(["accept", "/saved.fwproject.json", "/edited.fwproject.json", "/plays", "/next", "--keep-failures"]).status == 0
-        assert level(["accept", "/saved.fwproject.json", "/edited.fwproject.json", "/plays", "/next", "--keep-failures"]).status == 2
+        assert level(["accept", "/saved.fwproject.json", "/edited.fwproject.json", "/plays", "/next", "--anyway"]).status == 0
+        assert level(["accept", "/saved.fwproject.json", "/edited.fwproject.json", "/plays", "/next", "--anyway"]).status == 2
         assert text_of("/next/before/project.fwproject.json") == saved && text_of("/saved.fwproject.json") == saved
         let original = std.sys.Fs.read("/plays/along.fwrn")?
         assert std.sys.Fs.read("/next/before/playtests/along.fwrn")? == original
@@ -46,5 +46,87 @@ test "check finds the blocked playtest and accept writes a revision that leaves 
         let torn = level(["check", "/saved.fwproject.json", "/saved.fwproject.json", "/plays"])
         assert torn.status == 2 && torn.json.contains("\"reason\":\"File\"")
         assert level(["accept", "/saved.fwproject.json", "/saved.fwproject.json", "/plays", "/torn"]).status == 2 && !std.sys.Fs.exists("/torn")?
+    }
+}
+
+// Fail on the file with this text. Earlier files are complete.
+priv layer FullDisk(mark: str): std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        if (try std.text.from_utf8_slice(bytes)) is .Ok(text) && text.contains(mark) {
+            std.sys.Fs.write_all(fd, bytes[..bytes.len/2])?
+            fail std.sys.IoError { kind: .Other { code: std.os.ENOSPC }, path: "/next" }
+        }
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    ..
+}
+
+priv fn two_scenes() needs { std.sys.Fs } fails { std.sys.IoError } {
+    assert level(["example", "/saved.fwproject.json"]).status == 0
+    std.sys.write_text("/up.json", "{\"version\":1,\"scene\":34,\"inputs\":[4,4]}")?
+    std.sys.Fs.create_dir_mode("/plays", 0o700)?
+    assert level(["record", "/saved.fwproject.json", "/up.json", "/plays/up.fwrn"]).status == 0
+}
+
+test "an interrupted accept publishes nothing and leaves the directory name free" {
+    provide { std.sys.MemFs } {
+        two_scenes()?
+        let args = ["accept", "/saved.fwproject.json", "/saved.fwproject.json", "/plays", "/next"]
+        let entries = std.sys.Fs.list("/")?.len()
+        provide { FullDisk("\"totals\"") } {
+            let broken = level(args)
+            assert broken.status == 2 && broken.json.contains("\"code\":\"write\"")
+        }
+        assert !std.sys.Fs.exists("/next")? && std.sys.Fs.list("/")?.len() == entries
+        assert level(args).status == 0 && std.sys.Fs.list("/")?.len() == entries+1
+        assert std.sys.Fs.exists("/next/report.json")? && std.sys.Fs.exists("/next/before/playtests/up.fwrn")?
+        std.sys.Fs.symlink("/gone", "/link")?
+        for out in ["/next", "/link", "/plays", "/missing/next", "/", "/new/", "/.."] {
+            assert level(["accept", "/saved.fwproject.json", "/saved.fwproject.json", "/plays", out.clone()]).status == 2
+        }
+        assert std.sys.Fs.list("/plays")?.len() == 1 && std.sys.Fs.read_link("/link")? == "/gone"
+    }
+}
+
+test "accept needs an override for an edited scene without a playtest" {
+    provide { std.sys.MemFs } {
+        two_scenes()?
+        let saved = text_of("/saved.fwproject.json")
+        // Move the first wall of another scene.
+        let .Some(p) = levels.Project.decode(saved) else { assert false; return }
+        for scene in mut p.scenes {
+            if scene.id == 34 { continue }
+            for e in mut scene.entities { if e.kind == .Wall { e.rect.width += 8; break } }
+            break
+        }
+        let .Some(text) = p.encode() else { assert false; return }
+        assert text != saved
+        std.sys.write_text("/edited.fwproject.json", text)?
+        let check = level(["check", "/saved.fwproject.json", "/edited.fwproject.json", "/plays"])
+        assert check.status == 2 && !check.json.contains("\"uncovered\":[]") && check.json.contains("\"failed\":0")
+        assert level(["accept", "/saved.fwproject.json", "/edited.fwproject.json", "/plays", "/next"]).status == 2
+        assert !std.sys.Fs.exists("/next")?
+        assert level(["accept", "/saved.fwproject.json", "/edited.fwproject.json", "/plays", "/next", "--anyway"]).status == 0
+        assert text_of("/next/project.fwproject.json") == text
+    }
+}
+
+priv layer NoReads: std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        assert !path.ends_with(".fwrn")
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+test "too many playtests are refused before any of them is read" {
+    provide { std.sys.MemFs } {
+        assert level(["example", "/saved.fwproject.json"]).status == 0
+        std.sys.Fs.create_dir_mode("/plays", 0o700)?
+        for i in 0u64..levels.MAX_CHECKS+1 { std.sys.write_text("/plays/$i.fwrn", "FWRN")? }
+        provide { NoReads } {
+            let many = level(["check", "/saved.fwproject.json", "/saved.fwproject.json", "/plays"])
+            assert many.status == 2 && many.json.contains("\"code\":\"playtests\"")
+        }
     }
 }

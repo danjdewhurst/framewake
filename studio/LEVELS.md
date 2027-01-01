@@ -88,9 +88,9 @@ Use Studio’s **Open** button or **Open playtest** in Scene builder. Both check
 
 A recording holds its whole scene, so that scene is its full list of dependencies. Studio finds linked copies through the saved and edited projects. It names edited scenes that no playtest covers, and edited colliders that no playtest touches. A pass says nothing about those. **Replay every playtest** ignores this selection and runs them all.
 
-Accept saves the project and its playtests in one transaction. A passing playtest moves to the new scene and keeps one **Earlier** recording with the original content. A failing playtest stays as it was. If another tab saved first, nothing changes. Project downloads leave playtests out. Use **Download** beside each one.
+Accept saves the project and its playtests in one transaction. A passing playtest moves to the new scene and keeps one **Earlier** recording with the original content. A failing playtest stays as it was. Studio asks first if a playtest fails or an edited scene has none. If another tab saved first, nothing changes. Project downloads leave playtests out. Use **Download** beside each one.
 
-The same check runs without a browser. Exit status 0 means a pass, 1 a failure and 2 a missing answer or an error. `accept` writes a new directory with the edited project, its playtests, the report and the previous revision under `before`. It stops on a failure unless you add `--keep-failures`. Your sources stay unchanged.
+The same check runs without a browser. Exit status 0 means a pass, 1 a failure and 2 a missing answer or an error. `accept` writes a new directory with the edited project, its playtests, the report and the previous revision under `before`. It writes nothing unless the check exits with 0. Add `--anyway` to keep a failure or an uncovered scene. The directory appears once it is complete. Your sources stay unchanged.
 
 ```sh
 wake level example saved.fwproject.json

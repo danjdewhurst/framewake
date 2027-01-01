@@ -161,17 +161,15 @@ pub fn review_report(handle: u64, mut out: [u8]) -> i32 {
     copy(std.json.encode(r.report()),mut out)
 }
 
-/// Without a name, return the replay even if it failed. With one, return
+/// Replay a checked recording by name, even if it failed. `accepted` returns
 /// only the recording that an accepted edit keeps.
 @export("project_review_replay")
-pub fn review_replay(handle: u64, take: u64, data: [u8], mut out: [u8]) -> i32 {
+pub fn review_replay(handle: u64, accepted: bool, data: [u8], mut out: [u8]) -> i32 {
     if data.len() > 255 { return -1 }
     let name = std.text.from_utf8_slice(data) ?? return -1
     let .Some(r) = std.hot.try_box_take<levels.Review>(handle) else { return -1 }
     defer std.hot.box_put(handle,move r)
-    let .Some(t) = std.hot.try_box_take<levels.Take>(take) else { return -1 }
-    defer std.hot.box_put(take,move t)
-    let bytes = if name.is_empty() { r.replay(t) } else { r.accepted(name,t) }
+    let bytes = if accepted { r.accepted(name) } else { r.trial(name) }
     let .Some(file) = move bytes else { return 0 }
     copy(file.view_of(),mut out)
 }

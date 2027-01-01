@@ -124,6 +124,6 @@ pub fn Editor.report(s: Editor) -> str {
         linked: !s.project().library.instances.is_empty()
         dirty: s.dirty(), stored: s.stored(), undo: s.editing() && !s.past.is_empty()
         redo: s.editing() && !s.future.is_empty(), status: s.status(), changes: s.changes(), can_save_take: s.can_save_take()
-        can_revert: s.editing() && s.clean is .Some(p) && p.scenes != s.draft.project.scenes
+        can_revert: s.can_revert()
     })
 }

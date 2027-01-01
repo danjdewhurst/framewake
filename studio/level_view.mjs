@@ -17,11 +17,18 @@ function setupLevels(player, beginOpen, projectsEngine) {
     const templates = levelTemplates({get: () => editor, selected, send, edit, flush, ask, beginOpen, tell, pending: () => draft})
     const takes = levelTakes({get: () => editor, engine: () => engine, beginOpen, warn, tell})
     const checks = levelChecks({get: () => editor, takes, beginOpen, flush, tell, warn,
-        edited: () => dispatch(() => {}),
-        accept: async (items, risky) => {
+        // A recording is not an edit. Leave the inspector and its draft alone.
+        edited: () => {
             beginOpen()
-            if (risky && await ask("Accept with failing playtests?", "Studio saves the edits and keeps " +
-                (risky === 1 ? "the failing recording" : "the " + risky + " failing recordings") + " unchanged.", "Accept & save") === null) return
+            savedBadge()
+            checks.render()
+        },
+        accept: async (items, failing, uncovered) => {
+            beginOpen()
+            if ((failing || uncovered) && await ask(failing ? "Accept with failing playtests?" : "Accept without a playtest?",
+                "Studio saves the edits." + (failing ? " It keeps " + (failing === 1 ? "the failing recording" :
+                    "the " + failing + " failing recordings") + " unchanged." : "") +
+                (uncovered ? " No playtest covers " + uncovered + "." : ""), "Accept & save") === null) return
             await save(false, items)
         },
         revert: () => { if (send("Revert")) tell("Back to the saved project. Undo restores your edits.") }})
@@ -330,13 +337,16 @@ function setupLevels(player, beginOpen, projectsEngine) {
         if (s.mode === "Won") el("lvTime").textContent =
             s.tick + (s.tick === 1 ? " tick · " : " ticks · ") + s.collected + crystals
     }
+    function savedBadge() {
+        el("lvSaved").textContent = unsaved() ? "Unsaved" : state().stored ? "Saved here" : "In memory"
+        el("lvSaved").dataset.dirty = unsaved()
+    }
     function render() {
         const s = state(), mode = s.status.mode, author = editing(), playing = mode === "Playing"
         desk.dataset.live = !author
         document.title = s.name + " · Scene builder · Framewake Studio"
         el("lvName").textContent = el("lvName").title = s.name
-        el("lvSaved").textContent = unsaved() ? "Unsaved" : s.stored ? "Saved here" : "In memory"
-        el("lvSaved").dataset.dirty = unsaved()
+        savedBadge()
         el("lvScene").textContent = el("lvScene").title = label(scene(), s.files)
         el("lvMode").textContent = mode
         el("lvGrid").value = s.grid
@@ -565,7 +575,7 @@ function setupLevels(player, beginOpen, projectsEngine) {
         picker.close()
         const current = beginOpen()
         try {
-            const file = await store.read(name)
+            const {file, kept} = await store.read(name)
             if (!current() || !desk.open) return
             if (typeof file !== "string") throw new Error("That save is no longer available.")
             const candidate = engine.open(file, true)
@@ -573,9 +583,6 @@ function setupLevels(player, beginOpen, projectsEngine) {
                 candidate.close()
                 throw new Error("The project name does not match this save.")
             }
-            let kept
-            try { kept = await store.playtests(name) }
-            catch (error) { candidate.close(); throw error }
             await replace(candidate, current, kept)
         } catch (error) { if (current()) warn(error) }
     }

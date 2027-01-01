@@ -27,13 +27,13 @@ export function levelStore() {
         })
         return opening
     }
-    async function read(name) {
+    async function read(requests) {
         const db = await connect()
         return new Promise((resolve, reject) => {
-            const store = db.transaction("projects").objectStore("projects")
-            const request = name === undefined ? store.getAllKeys() : store.get(name)
-            request.onerror = () => reject(new Error("Cannot read the local projects."))
-            request.onsuccess = () => resolve(request.result)
+            const tx = db.transaction("projects")
+            const pending = requests(tx.objectStore("projects"))
+            tx.onabort = () => reject(new Error("Cannot read the local projects."))
+            tx.oncomplete = () => resolve(pending.map(request => request.result))
         })
     }
     async function save(editor, kept, fresh = false) {
@@ -75,7 +75,12 @@ export function levelStore() {
         return ticket.number
     }
     return {
-        list: async () => (await read()).filter(key => typeof key === "string"),
-        read, save, playtests: name => read(checks(name))
+        list: async () => (await read(store => [store.getAllKeys()]))[0].filter(key => typeof key === "string"),
+        // One transaction, so another tab cannot save between the two reads.
+        async read(name) {
+            const [file, kept] = await read(store => [store.get(name), store.get(checks(name))])
+            return {file, kept}
+        },
+        save
     }
 }
