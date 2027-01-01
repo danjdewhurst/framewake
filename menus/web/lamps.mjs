@@ -204,7 +204,25 @@ function start(api) {
             if (target.type === "text") place(target, state.menu.caret)
         }
     }
+    let previous = null
+    // Time up to an input belongs to what was open before it.
+    function pass(time) {
+        const ms = previous === null ? 0 : Math.max(0, Math.round(time - previous))
+        previous = previous === null ? time : previous + ms
+        if (!api.lamp_advance(id, ms)) return
+        dirty = true
+        // A lamp can open a dialogue. A moving menu moves its controls.
+        // Play alone leaves the page and its focus as they are.
+        if (!state.playing || !api.lamp_playing(id)) sync()
+    }
+    // Returns false if that time opened a menu. The input was not meant for it.
+    function settle() {
+        const playing = state.playing
+        pass(performance.now())
+        return state.playing === playing
+    }
     function send(input) {
+        if (!settle()) return false
         const data = encoder.encode(JSON.stringify(input))
         const changed = api.lamp_input(id, scratch, put(data))
         sync()
@@ -224,6 +242,7 @@ function start(api) {
     window.addEventListener("keydown", event => { if (!event.repeat) { pressed.add(event.code); stale.delete(event.code) } }, true)
     window.addEventListener("keyup", event => { pressed.delete(event.code); stale.delete(event.code) }, true)
     function pause() {
+        if (!settle()) return
         api.lamp_pause(id)
         sync()
     }
@@ -236,7 +255,7 @@ function start(api) {
             const side = sides[event.code]
             if (side === undefined) return
             event.preventDefault()
-            if (!event.repeat) api.lamp_hold(id, side, true)
+            if (!event.repeat && settle()) api.lamp_hold(id, side, true)
             return
         }
         const key = keys[event.code]
@@ -249,7 +268,7 @@ function start(api) {
         send({Key: {key}})
     })
     window.addEventListener("keyup", event => {
-        if (sides[event.code] !== undefined) api.lamp_hold(id, sides[event.code], false)
+        if (sides[event.code] !== undefined && settle()) api.lamp_hold(id, sides[event.code], false)
         // Buttons act on key down. Stop the browser's own click on key up.
         if (!state.playing && event.code === "Space" && event.target.localName === "button") event.preventDefault()
     })
@@ -339,18 +358,10 @@ function start(api) {
         }
     }
 
-    let previous = null
     function frame(time) {
         try {
+            pass(time)
             pollPads(time)
-            const ms = previous === null ? 0 : Math.max(0, Math.round(time - previous))
-            previous = previous === null ? time : previous + ms
-            if (api.lamp_advance(id, ms)) {
-                dirty = true
-                // A lamp can open a dialogue. A moving menu moves its controls.
-                // Play alone leaves the page and its focus as they are.
-                if (!state.playing || !api.lamp_playing(id)) sync()
-            }
             if (dirty && width) {
                 if (!api.lamp_paint(id, pixels, width * height)) throw Error("Cannot paint")
                 context.putImageData(new ImageData(new Uint8ClampedArray(api.memory.buffer, pixels, width * height * 4), width, height), 0, 0)

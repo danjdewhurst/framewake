@@ -16,11 +16,27 @@ navigator.getGamepads = () => [window.pad]
 """
 
 
+# Record how much time the page gives to the game and to its menus.
+TIMES = """
+window.passed = {play: 0, menu: 0}
+const instantiate = WebAssembly.instantiate
+WebAssembly.instantiate = async (...args) => {
+    const {instance} = await instantiate(...args), api = {...instance.exports}
+    api.lamp_advance = (id, ms) => {
+        passed[api.lamp_playing(id) ? "play" : "menu"] += ms
+        return instance.exports.lamp_advance(id, ms)
+    }
+    return {instance: {exports: api}}
+}
+"""
+
+
 class Game:
     def __init__(self, browser, width, height, shots=None, touch=False, **options):
         self.context = browser.new_context(offline=True, viewport=dict(width=width, height=height), has_touch=touch,
                                            is_mobile=touch, device_scale_factor=2 if touch else 1, **options)
         self.context.add_init_script(PAD)
+        self.context.add_init_script(TIMES)
         self.page = self.context.new_page()
         self.errors, self.shots, self.touch = [], shots, touch
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
@@ -214,6 +230,18 @@ def controller(browser):
                   "await new Promise(r => setTimeout(r, 100)); "
                   "pad.buttons[9].pressed = pad.buttons[13].pressed = false }")
     game.focused("Continue")
+    # The page stalls for a second. A button then closes the menu. That second
+    # belongs to the menu, whichever device closes it.
+    stall = ("async act => { const end = performance.now() + 1000; passed.play = passed.menu = 0; while (performance.now() < end); "
+             "act === 'pad' ? pad.buttons[1].pressed = true : document.activeElement.dispatchEvent("
+             "new KeyboardEvent('keydown', {code: 'Escape', bubbles: true})); "
+             "await new Promise(r => setTimeout(r, 100)); pad.buttons[1].pressed = false; return passed }")
+    for act in ("pad", "key"):
+        passed = page.evaluate(stall, act)
+        assert passed["menu"] >= 1000 and passed["play"] < 500, passed
+        game.focused("Lamp pond")
+        game.press(9)
+        game.focused("Continue")
     game.close()
 
 

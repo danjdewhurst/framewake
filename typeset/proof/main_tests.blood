@@ -90,6 +90,27 @@ test "a soft hyphen shows only where a line breaks at it and never leaves the li
     }
 }
 
+test "no line is wider than its limit unless it is one letter" {
+    provide { std.sys.Host } {
+        // A ligature gives its whole width to its first letter. A break inside
+        // it makes the rest wider than it was.
+        let set = fonts(["latin"])?
+        for text in ["ffi\u{ad}A", "office ffi\u{ad}ffl AVAVAV To", "ffiffiffiffi", "fi", "ŵ\u{301}ffi"] {
+            for width in 10u32..420 {
+                let .Some(p) = set.layout(text, typeset.Style { size: 100, width }) else { assert false; return }
+                let at = 0u64
+                for line in p.lines {
+                    assert line.start >= at && text[at..line.start].trim().is_empty()
+                    let rest = text[line.start..line.end]
+                    assert line.width <= width.to_i32() || std.text.next_grapheme(text, line.start) >= line.end || rest.ends_with("\u{ad}") && rest.len() <= 4
+                    at = line.end
+                }
+                assert text[at..].trim().is_empty()
+            }
+        }
+    }
+}
+
 test "fallback keeps each run in one font and the first font's box marks a gap" {
     provide { std.sys.Host } {
         let alone = fonts(["latin"])?

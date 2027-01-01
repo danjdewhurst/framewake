@@ -53,7 +53,7 @@ priv fn Font.multiple(f: Font, mut run: Run, sub: u64, at: u64) -> Option<u64> {
     // Move the rest once. One insertion for each glyph is slow in a long text.
     let end = run.glyphs.len()
     for _ in 1u64..count { run.glyphs.push(first) }
-    for back in 1u64..end-at { run.glyphs[end+count-1-back] = run.glyphs[end-back] }
+    if count > 1 { for back in 1u64..end-at { run.glyphs[end+count-1-back] = run.glyphs[end-back] } }
     for i in 0u64..count {
         let id = f.u16(set+2+i*2)
         run.glyphs[at+i] = Glyph { id, class: f.kind(id), ..first }

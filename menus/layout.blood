@@ -45,8 +45,8 @@ priv const TITLE: u32 = 26
 // The smallest target for a finger, in layout pixels.
 pub const TARGET: i32 = 44
 const KNOB: i32 = 20
-// The narrowest text beside another part.
-priv const LEAST: i32 = 48
+// The narrowest text beside another part, and the narrowest value.
+priv const LEAST: i32 = 56
 // Whether the arrows of a choice this wide go below its value.
 fn Look.low_arrows(l: Look, width: i32) -> bool { width-2*l.px(TARGET) < l.px(LEAST) }
 
@@ -61,12 +61,13 @@ priv fn Builder.natural(b: Builder, fonts: typeset.Fonts, s: Screen, i: u64) -> 
         return .Some(most)
     }
     let wide = fonts.layout(n.text, typeset.Style { size: b.look.size(BODY) })?.width
-    .Some(match n.kind {
+    let most = match n.kind {
         .Toggle => wide+b.look.px(52+12)+2*pad
         .Slider | .Choice | .Field => std.num.max(wide, b.look.px(180))+2*pad
-        .Key => std.num.max(wide+b.look.px(16), b.look.px(TARGET))
+        .Key => wide+b.look.px(16)
         _ => wide+2*pad
-    })
+    }
+    .Some(std.num.max(most, b.look.px(TARGET)))
 }
 
 // Place one node and its children. Return its height.
@@ -76,6 +77,9 @@ priv fn Builder.place(mut b: Builder, fonts: typeset.Fonts, s: Screen, i: u64, x
     let gap = look.px(12)
     let pad = look.px(14)
     let inner = width-2*pad
+    // Deep lists in a narrow view can leave a control no room.
+    let least = match n.kind { .Toggle | .Slider | .Choice | .Field => look.px(LEAST)+2*pad, _ => look.px(TARGET) }
+    if width < least { return .None }
     let at = b.plan.spots.len()
     b.plan.spots.push(Spot { rect: draw.Rect { x, y, width, height: 0 }, home, part: no_rect() })
     let spot = b.plan.spots[at]
@@ -180,8 +184,6 @@ priv fn Builder.place(mut b: Builder, fonts: typeset.Fonts, s: Screen, i: u64, x
             tall
         }
         .Slider => {
-            // Deep lists in a narrow view can leave the track no room.
-            if inner < look.px(KNOB) { return .None }
             // The value goes below the name when they do not fit side by side.
             let style = typeset.Style { size: look.size(BODY) }
             let own = fonts.layout(n.value, style)?.width+1
@@ -223,7 +225,7 @@ priv fn Builder.place(mut b: Builder, fonts: typeset.Fonts, s: Screen, i: u64, x
 priv fn mirror(mut r: draw.Rect, panel: draw.Rect) { if r.width != 0 { r.x = 2*panel.x+panel.width-r.x-r.width } }
 
 /// Lay a screen out in a view of this size. Return none if its text cannot be
-/// laid out, a slider has no room or the view is smaller than 160 layout
+/// laid out, a control has no room or the view is smaller than 160 layout
 /// pixels.
 fn arrange(fonts: typeset.Fonts, s: Screen, look: Look, view: framewake.Vec2) -> Option<Plan> {
     if !s.valid() || !look.valid() || view.x < look.px(160) || view.y < look.px(160) || view.x > 16384 || view.y > 16384 { return .None }

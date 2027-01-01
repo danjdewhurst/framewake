@@ -96,7 +96,7 @@ show every control.
 
 `Screen.valid` refuses controls without a name, repeated IDs and values out of
 range. `Menu.show` then returns false and keeps the old screen. It also refuses
-a view under 160 layout pixels or a slider in lists too deep for the width.
+a view under 160 layout pixels or lists too deep for the width.
 
 ## Keep menus out of the replay
 

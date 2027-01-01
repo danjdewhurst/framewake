@@ -165,25 +165,24 @@ priv fn Fonts.paragraph(f: Fonts, text: str, chars: [u32], offsets: [u64], wraps
         let to = n
         let before = over
         let whole = true
-        let cut = n
-        for tries in 0u32..16 {
-            if over == n { let _ = f.line(chars, offsets, level, forms, items, base, from, n, false, style, mut out); break }
-            // Prefer a place between words. After eight of them, cut a word.
-            let chance: Option<u64> = if whole && tries < 8 { last_chance(wraps, from, before) } else { .None }
-            if whole && chance is .None { whole = false; before = over }
-            let next = chance ?? cluster(text, offsets, from, before)
-            let stuck = !whole && next == cut
-            if !whole { cut = next }
-            to = next
+        // A line holds at least one cluster, however wide.
+        let least = cluster(text, offsets, from, from+1)
+        for tries in 0u32..40 {
+            // The rest of the text, if it fits. Otherwise prefer a place
+            // between words. After eight of them, cut a word.
+            let chance: Option<u64> = if tries == 0 && over == n { .Some(n) } else if whole && tries < 8 { last_chance(wraps, from, before) } else { .None }
+            if whole && chance is .None { whole = false; before = std.num.min(over, n-1) }
+            to = chance ?? cluster(text, offsets, from, before)
             let (marks, cells, lines) = (out.marks.len(), out.cells.len(), out.lines.len())
-            let ink = f.line(chars, offsets, level, forms, items, base, from, to, whole && chars[to-1] == 0xad, style, mut out)
-            // A hyphen takes room, and the letter before a break loses its
-            // kerning. Such a line can be too long. Then end it earlier.
-            if ink <= limit || stuck || tries == 15 { break }
+            let ink = f.line(chars, offsets, level, forms, items, base, from, to, whole && to != n && chars[to-1] == 0xad, style, mut out)
+            // A hyphen takes room. A break can also undo kerning or a ligature
+            // that made the letters narrower. End such a line earlier.
+            if limit == 0 || ink <= limit || to <= least { break }
             out.marks.truncate(marks)
             out.cells.truncate(cells)
             out.lines.truncate(lines)
-            before = std.num.max(to-1, from+1)
+            // Halve a cut that stays too long, so that it ends in time.
+            before = if whole || tries < 16 { to-1 } else { from+(to-from)/2 }
         }
         if !whole { out.split += 1 }
         from = to

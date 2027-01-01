@@ -183,6 +183,7 @@ test "time moves the game and its menus the same in one step or many" {
             route.push(input)
         }
         let runs: Vec<lampmenu.Session> = []
+        let high: Vec<i32> = []
         for parts in [[50u32, 0, 0], [17, 33, 0], [1, 16, 33], [25, 24, 1]] {
             let s = open("en", .Play, 960, 540)?
             assert s.configure(lampmenu.Settings {}, [])
@@ -190,6 +191,9 @@ test "time moves the game and its menus the same in one step or many" {
             s.hold(.Right, true)
             for ms in parts { let _ = s.advance(ms) }
             assert s.page() == .Lamp { lit: 1 } && s.tape().end() == route.len()
+            // The dialogue has risen for the same time too.
+            high.push(item(s, 1).y)
+            assert high[high.len()-1] == high[0]
             press(mut s, .Back)
             runs.push(move s)
         }
@@ -241,8 +245,12 @@ test "a moving panel takes a tap where it is drawn" {
         let under = item(s, 5)
         let _ = s.input(.Down { x: 195, y: 200, touch: true })
         assert !s.advance(50) && item(s, 5).y == under.y
-        let _ = s.input(.Cancel)
-        assert s.advance(50) && item(s, 5).y != under.y
+        // It scrolls on from where it is, not from where it was going.
+        let _ = s.input(.Move { x: 195, y: 180 })
+        let _ = s.input(.Move { x: 195, y: 190 })
+        assert item(s, 5).y == under.y-10
+        let _ = s.input(.Up { x: 195, y: 190 })
+        assert !s.advance(50) && item(s, 5).y == under.y-10
         while s.advance(16) {}
         assert s.resize(960, 540, 100) && s.preview(.Play)
         s.pause()
@@ -293,11 +301,39 @@ test "the widest slider, the longest page and the narrowest list stay in range" 
         for id in 1u32..9 { short.button(id, "+") }
         short.close()
         assert short.valid() && m.show(set, move short, menus.Look {}, 160, 400) && m.report().items.len() == 8
+        for i in m.report().items { assert i.width >= menus.TARGET && i.height >= menus.TARGET }
         let deep = menus.Screen.new(3, "Deep")
         for id in 10u32..13 { deep.list(id, "List") }
         deep.slider(1, "Value", 5, 0, 10, 1, "5")
         for _ in 0u32..3 { deep.close() }
         assert deep.valid() && !m.show(set, move deep, menus.Look {}, 176, 300) && m.report().screen == 5
+        // Every control in a list either has room to work or refuses the view.
+        for kind in 0u64..5 {
+            let shown = 0u32
+            for lists in 1u32..5 {
+                for width in [160i32, 180, 200, 240, 300] {
+                    let s = menus.Screen.new(6+lists, "Nested")
+                    for id in 10u32..10+lists { s.list(id, "List") }
+                    match kind {
+                        0 => s.button(1, "One"), 1 => s.toggle(1, "One", true), 2 => s.slider(1, "One", 5, 0, 10, 1, "5")
+                        3 => s.choice(1, "One", ["a", "b", "c"], 1), _ => s.field(1, "One", "", 9)
+                    }
+                    for _ in 0u32..lists { s.close() }
+                    let fresh = menus.Menu.new()
+                    if !fresh.show(set, move s, menus.Look { still: true }, width, 1200) { continue }
+                    shown += 1
+                    let i = fresh.report().items[lists.to_u64()]
+                    assert i.id == 1 && i.width >= menus.TARGET && i.x >= 0 && i.x+i.width <= width
+                    if kind != 3 { continue }
+                    for (x, want) in [(i.x+14+20, 0i32), (i.x+i.width-14-20, 2)] {
+                        let y = i.y+i.height-30
+                        let _ = fresh.input(.Down { x, y })
+                        assert fresh.input(.Up { x, y }) == .Change { id: 1, value: want }
+                    }
+                }
+            }
+            assert shown > 3 && shown < 20
+        }
     }
 }
 

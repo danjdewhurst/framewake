@@ -15,6 +15,8 @@ pub struct Session {
     held_up: u32 = 0
     tape: motetape.Tape
     clock: framewake.Clock = framewake.Clock {}
+    // Time since the last tick, in units of 1/60 ns. A tick takes 10^9.
+    since: u64 = 0
     keys: mote.Input = mote.Input {}
     target: Option<framewake.Vec2> = .None
     scene: Vec<u32>
@@ -117,12 +119,23 @@ pub fn Session.advance(mut s: Session, ms: u32) -> bool {
     if s.page != .Play { return s.menu.advance(ms) }
     // A long stall leaves its ticks in the clock for the next calls.
     let due = s.clock.advance(ms.to_u64()*1000000, 8)
+    s.since += ms.to_u64()*60000000
     for _ in 0u64..due {
         let _ = s.tick(s.steer())
+        s.since -= 1000000000
+        if s.page == .Play { continue }
         // The rest of this time belongs to the menu that the tick opened.
-        if s.page != .Play { s.clock = framewake.Clock {}; break }
+        let rest = s.since/60000000
+        s.restart()
+        let _ = s.menu.advance(std.num.min(rest, 1000).to_u32())
+        break
     }
     due != 0
+}
+
+priv fn Session.restart(mut s: Session) {
+    s.clock = framewake.Clock {}
+    s.since = 0
 }
 
 // A finger or a mouse button pulls Mote toward it.
@@ -201,7 +214,7 @@ priv fn Session.press(mut s: Session, id: u32) {
         AGAIN => { s.from = s.page; s.open(.Again) }
         BACK => s.back()
         MORE => s.open(.Story)
-        YES => { s.tape.reset(); s.clock = framewake.Clock {}; s.open(.Play) }
+        YES => { s.tape.reset(); s.restart(); s.open(.Play) }
         _ => if id >= ITEMS && id < ITEMS+items().len.to_u32() { s.held_up = id }
     }
 }

@@ -219,8 +219,10 @@ priv fn Menu.over(m: Menu, x: i32, y: i32) -> u64 {
     found
 }
 
-// Scroll the innermost box that still has room, then the ones around it.
+// Scroll the innermost box that still has room, then the ones around it. With
+// `now` the player moves it directly, from the place that the picture shows.
 priv fn Menu.drag(mut m: Menu, from: u64, by: i32, now: bool) -> bool {
+    if now { for r in mut m.plan.regions { r.scroll = r.shown } }
     let home = from
     while true {
         let r = m.plan.regions[home]
@@ -535,8 +537,10 @@ priv fn Menu.up(mut m: Menu, x: i32, y: i32) -> Event {
         .Choice => {
             // The first third goes back. Options wrap at both ends.
             let n = m.screen.nodes[i]
-            let early = x < spot.part.x+spot.part.width/3
-            let late = x >= spot.part.x+spot.part.width*2/3
+            // Each half belongs to one arrow when they are below the value.
+            let side = if m.look.low_arrows(spot.part.width) { spot.part.width/2 } else { spot.part.width/3 }
+            let early = x < spot.part.x+side
+            let late = x >= spot.part.x+spot.part.width-side
             if n.disabled { return .Shown }
             if if m.look.right { late } else { early } {
                 return .Change { id, value: if n.now == 0 { n.hi } else { n.now-1 } }
