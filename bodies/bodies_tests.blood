@@ -251,6 +251,7 @@ test "every boundary can be saved, loaded, branched and stepped to the same futu
     }
 }
 
+@timeout(ms: 120000)
 test "damaged and oversized files are refused and accepted ones are canonical" {
     let w = yard()?
     run(mut w, 100)
@@ -273,6 +274,15 @@ test "damaged and oversized files are refused and accepted ones are canonical" {
         for _ in 0u32..4 { let _ = w.step() }
     }
     assert kept > 100
+    // Extreme numbers in every two neighbouring fields.
+    for x in [1i64 << 31, -(1i64 << 31), std.i64.MAX, std.i64.MIN, 1i64 << 44, 0] {
+        for i in 0u64..good.len()-16 {
+            let bad = good.clone()
+            for k in 0u64..16 { bad[i+k] = ((x >> (k%8*8).to_i64()) & 255).to_u8() }
+            let .Some(w) = World.decode(bad, 64, 512) else { continue }
+            let _ = w.step()
+        }
+    }
 }
 
 test "filters, joints and fixed pairs decide what can touch" {

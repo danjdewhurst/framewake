@@ -94,7 +94,7 @@ priv fn get_slot(mut src: std.bytes.Reader) -> Option<Slot> {
     out.velocity = get_point(mut src)?
     out.spin = get(mut src)?
     let q = out.facing
-    if !inside(out.at) || !within(q.x, 2*ONE) || !within(q.y, 2*ONE) || ((q.x*q.x+q.y*q.y-ONE*ONE).abs() >> 30) > 16 ||
+    if !inside(out.at) || !within(q.x, ONE+16) || !within(q.y, ONE+16) || ((q.x*q.x+q.y*q.y-ONE*ONE).abs() >> 30) > 16 ||
         !within(out.velocity.x, SPEED) || !within(out.velocity.y, SPEED) || !within(out.spin, SPIN) ||
         (motion == .Fixed && (out.velocity != Point {} || out.spin != 0)) { return .None }
     .Some(move out)
