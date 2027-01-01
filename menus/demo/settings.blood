@@ -1,0 +1,28 @@
+namespace lampmenu
+
+/// A player's choices, kept apart from the game and its recording.
+@derive(Eq, std.Json)
+pub struct Settings {
+    pub lampmenu_settings: u32 = 1
+    pub language: str = ""
+    pub text: u32 = 100
+    pub contrast: bool = false
+    pub still: bool = false
+    pub name: str = ""
+}
+
+pub const MAX_NAME: i32 = 20
+
+pub fn Settings.encode(s: Settings) -> str { std.json.encode(s) }
+
+/// Read saved settings. Return none for anything damaged or out of range.
+pub fn Settings.decode(text: str) -> Option<Settings> {
+    if text.len() > 4096 { return .None }
+    let .Ok(s) = try std.json.decode<Settings>(text) else { return .None }
+    if s.lampmenu_settings != 1 || s.text < 100 || s.text > 200 || s.text%25 != 0 || s.language.len() > 32 { return .None }
+    // A field refuses a name that it could not have produced.
+    let probe = menus.Screen.new(1, "name")
+    probe.field(1, "name", s.name, MAX_NAME)
+    if !probe.valid() { return .None }
+    .Some(move s)
+}

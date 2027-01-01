@@ -59,7 +59,8 @@ pub struct Line { pub start: u64, pub end: u64, pub width: i32, pub right: bool 
 
 /// Laid-out text. `missing` counts characters that no font has. They show
 /// as the first font's empty box. `unsupported` counts letters whose script
-/// needs shaping rules that this package lacks.
+/// needs shaping rules that this package lacks. `split` counts words that were
+/// too wide for a line of their own.
 pub struct Paragraph {
     priv marks: Vec<Mark>
     priv cells: Vec<Cell>
@@ -71,6 +72,7 @@ pub struct Paragraph {
     priv baseline: i32
     pub missing: u32
     pub unsupported: u32
+    pub split: u32
 }
 
 @derive(Copy, Eq)
@@ -102,7 +104,7 @@ pub fn Fonts.layout(f: Fonts, text: str, style: Style) -> Option<Paragraph> {
     let out = Paragraph {
         marks: Vec.with_capacity(chars.len()), cells: Vec.with_capacity(chars.len()), lines: [], size: style.size
         width: style.width.to_i32(), height: 0, line_height: line_height.to_i32()
-        baseline: ((line_height.to_i64()*64-ascent-descent)/2+ascent).to_i32(), missing: 0, unsupported: 0
+        baseline: ((line_height.to_i64()*64-ascent-descent)/2+ascent).to_i32(), missing: 0, unsupported: 0, split: 0
     }
     let from = 0u64
     while from < chars.len() {
@@ -156,6 +158,7 @@ priv fn Fonts.paragraph(f: Fonts, text: str, chars: [u32], offsets: [u64], wraps
                 if i > from && wraps[i] != .No { chance = .Some(i) }
                 let space = lookup(LINES, chars[i])&127 == 5 || separator(chars[i])
                 if !space && used+widths[i] > limit && i > from {
+                    if chance is .None { out.split += 1 }
                     to = chance ?? cluster(text, offsets, from, i)
                     break
                 }

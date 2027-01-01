@@ -1,0 +1,83 @@
+{
+  "framewake_messages": 1,
+  "locale": "pl",
+  "name": "Polski",
+  "text": {
+    "title": "Staw latarni",
+    "paused": "Pauza",
+    "resume": "Graj dalej",
+    "satchel": "Torba",
+    "settings": "Ustawienia",
+    "again": "Zacznij od nowa",
+    "again_ask": "Zacząć od nowa?",
+    "again_note": "Latarnie zgasną, a ta próba się skończy.",
+    "back": "Wróć",
+    "language": "Język",
+    "text_size": "Rozmiar tekstu",
+    "percent": "{n}%",
+    "contrast": "Wysoki kontrast",
+    "still": "Ogranicz ruch",
+    "name": "Twoje imię",
+    "name_hint": "Oona zwraca się do ciebie tym imieniem.",
+    "reading": "Menu nigdy nie zmienia gry w tle. Staw czeka na twój powrót.",
+    "speaker": "Oona, opiekunka latarni",
+    "talk_first": "To pierwsza latarnia, {name}. Dwie są jeszcze ciemne. Spójrz w prawo, za wodę.",
+    "talk_more": "Świetnie, {name}. Została jedna latarnia. Wisi wysoko w trzcinach.",
+    "talk_last": "Wszystkie trzy latarnie świecą, {name}. Łodzie mogą wrócić do domu.",
+    "won_thanks": "Nie ma za co, Oono",
+    "thanks": "Dziękuję",
+    "tell_more": "Opowiedz więcej",
+    "more": "Moja babcia zawiesiła te latarnie, zanim powstał port. Każda świeci do rana. Kto zapali wszystkie trzy, widzi cały staw naraz.",
+    "satchel_hint": "Wybierz coś, aby to unieść.",
+    "held": "Mote unosi: {item}.",
+    "nobody": "przyjacielu",
+    "space": "Spacja",
+    "erase": "Usuń",
+    "keys_done": "Gotowe",
+    "keys": "aąbcćdeęfghij|klłmnńoópqrs|śtuvwxyzźż"
+  },
+  "counts": {
+    "letter": {
+      "one": "{n} list",
+      "few": "{n} listy",
+      "many": "{n} listów",
+      "other": "{n} listów"
+    },
+    "match": {
+      "one": "{n} zapałka",
+      "few": "{n} zapałki",
+      "many": "{n} zapałek",
+      "other": "{n} zapałek"
+    },
+    "candle": {
+      "one": "{n} świeca",
+      "few": "{n} świece",
+      "many": "{n} świec",
+      "other": "{n} świec"
+    },
+    "firefly": {
+      "one": "{n} świetlik",
+      "few": "{n} świetliki",
+      "many": "{n} świetlików",
+      "other": "{n} świetlików"
+    },
+    "shell": {
+      "one": "{n} muszla",
+      "few": "{n} muszle",
+      "many": "{n} muszli",
+      "other": "{n} muszli"
+    },
+    "ribbon": {
+      "one": "{n} wstążka",
+      "few": "{n} wstążki",
+      "many": "{n} wstążek",
+      "other": "{n} wstążek"
+    },
+    "seconds": {
+      "one": "Zajęło to {n} sekundę.",
+      "few": "Zajęło to {n} sekundy.",
+      "many": "Zajęło to {n} sekund.",
+      "other": "Zajęło to {n} sekund."
+    }
+  }
+}

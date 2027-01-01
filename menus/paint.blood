@@ -1,0 +1,156 @@
+namespace menus
+
+// Draw on some rows of the view only, so that a scrolled box stays inside
+// its frame.
+@derive(Copy)
+priv struct Brush { width: i32, top: i32, bottom: i32 }
+
+priv fn Brush.fill(b: Brush, mut pixels: [u32], r: draw.Rect, color: u32) {
+    let y = std.num.max(r.y, b.top)
+    let end = std.num.min(r.y+r.height, b.bottom)
+    if end <= y || r.width <= 0 { return }
+    let view = draw.View { width: b.width, height: (pixels.len()/b.width.to_u64()).to_i32() }
+    let _ = view.fill(mut pixels, draw.Rect { y, height: end-y, ..r }, color)
+}
+
+// A filled box with round corners.
+priv fn Brush.round(b: Brush, mut pixels: [u32], r: draw.Rect, radius: i32, color: u32) {
+    let c = std.num.min(radius, std.num.min(r.width, r.height)/2)
+    for i in 0i32..c {
+        // The widest run of whole pixels inside the corner's circle.
+        let y = c-i
+        let x = 0i32
+        while (x+1)*(x+1)+y*y <= c*c+c { x += 1 }
+        let inset = c-std.num.min(x, c)
+        b.fill(mut pixels, draw.Rect { x: r.x+inset, y: r.y+i, width: r.width-2*inset, height: 1 }, color)
+        b.fill(mut pixels, draw.Rect { x: r.x+inset, y: r.y+r.height-1-i, width: r.width-2*inset, height: 1 }, color)
+    }
+    b.fill(mut pixels, draw.Rect { y: r.y+c, height: r.height-2*c, ..r }, color)
+}
+
+priv fn grow(r: draw.Rect, by: i32) -> draw.Rect {
+    draw.Rect { x: r.x-by, y: r.y-by, width: r.width+2*by, height: r.height+2*by }
+}
+
+priv fn Brush.framed(b: Brush, mut pixels: [u32], r: draw.Rect, radius: i32, line: i32, edge: u32, fill: u32) {
+    b.round(mut pixels, r, radius, edge)
+    b.round(mut pixels, grow(r, -line), radius-line, fill)
+}
+
+priv fn Brush.text(b: Brush, mut fonts: typeset.Fonts, mut pixels: [u32], at: framewake.Vec2, p: typeset.Paragraph, color: u32) {
+    if b.bottom <= b.top || at.y >= b.bottom || at.y+p.height <= b.top { return }
+    let w = b.width.to_u64()
+    let view = draw.View { width: b.width, height: b.bottom-b.top }
+    let _ = fonts.paint(view, mut pixels[b.top.to_u64()*w..b.bottom.to_u64()*w], framewake.Vec2 { x: at.x, y: at.y-b.top }, p, color)
+}
+
+// A triangle that points along X.
+priv fn Brush.arrow(b: Brush, mut pixels: [u32], x: i32, y: i32, size: i32, right: bool, color: u32) {
+    for i in 0i32..size {
+        let tall = 2*(if right { size-i } else { i+1 })-1
+        b.fill(mut pixels, draw.Rect { x: x-size/2+i, y: y-tall/2, width: 1, height: tall }, color)
+    }
+}
+
+priv fn shift(r: draw.Rect, by: i32) -> draw.Rect { draw.Rect { y: r.y+by, ..r } }
+
+/// Draw the menu over a finished game picture. Everything outside the panel
+/// stays as it was. Returns false for a wrong buffer size or before `show`.
+pub fn Menu.paint(m: Menu, mut fonts: typeset.Fonts, mut pixels: [u32]) -> bool {
+    if m.screen.id == 0 || pixels.len() != m.view.x.to_u64()*m.view.y.to_u64() { return false }
+    let look = m.look
+    let ink = look.palette()
+    // The panel rises by a few pixels as it opens.
+    let lift = look.px(20)*m.opening*m.opening/(OPENING*OPENING)
+    let panel = shift(m.plan.regions[0].rect, lift)
+    let line = look.px(2)
+    let all = Brush { width: m.view.x, top: 0, bottom: m.view.y }
+    all.framed(mut pixels, panel, look.px(12), line, ink.edge, ink.back)
+    for i in 0u64..m.screen.nodes.len() {
+        let n = m.screen.nodes[i]
+        let spot = m.plan.spots[i]
+        let w = m.plan.window(spot.home, m.view.y)
+        let frame = m.plan.regions[spot.home].rect
+        // Leave the frame's own line alone.
+        let b = Brush { width: m.view.x, top: std.num.clamp(w.top+lift+line, 0, m.view.y), bottom: std.num.clamp(w.bottom+lift-line, 0, m.view.y) }
+        let move_y = lift-w.scroll
+        let r = shift(spot.rect, move_y)
+        if r.y >= b.bottom || r.y+r.height+frame.height <= b.top { continue }
+        let part = shift(spot.part, move_y)
+        let focused = n.id == m.focus && n.kind.control()
+        let held = m.held is .Some(h) && h.id != 0 && h.id == n.id && !h.scrolling
+        let fill = if held && !n.disabled { ink.accent } else { ink.button }
+        let text = if n.disabled || n.kind == .Label { ink.soft } else if held && (n.kind == .Button || n.kind == .Key) { ink.on_accent } else { ink.text }
+        let round = look.px(8)
+        if focused {
+            // The ring sits outside the control, over the panel's colour.
+            b.round(mut pixels, grow(r, look.px(5)), round+look.px(5), ink.accent)
+            b.round(mut pixels, grow(r, look.px(2)), round+look.px(2), ink.back)
+        }
+        match n.kind {
+            .List => {
+                let inner = shift(draw.Rect { x: spot.rect.x, y: spot.rect.y, width: spot.rect.width, height: spot.rect.height }, move_y)
+                b.framed(mut pixels, inner, round, line, ink.edge, ink.back)
+            }
+            // A disabled control has no box, so that colour is not its only sign.
+            .Button | .Key | .Toggle => if !n.disabled { b.framed(mut pixels, r, round, line, ink.edge, if n.kind == .Toggle { ink.button } else { fill }) }
+            .Slider | .Choice | .Field => b.round(mut pixels, r, round, ink.button)
+            _ => {}
+        }
+        match n.kind {
+            .Toggle => {
+                let on = n.now != 0
+                let half = part.height/2
+                b.framed(mut pixels, part, half, line, if on { ink.accent } else { ink.edge }, if on { ink.accent } else { ink.back })
+                let inset = look.px(5)
+                let side = part.height-2*inset
+                let far = on != look.right
+                let x = if far { part.x+part.width-inset-side } else { part.x+inset }
+                b.round(mut pixels, draw.Rect { x, y: part.y+inset, width: side, height: side }, side/2, if on { ink.on_accent } else { ink.edge })
+            }
+            .Slider => {
+                let knob = look.px(20)
+                let track = draw.Rect { x: part.x, y: part.y+part.height/2-look.px(3), width: part.width, height: look.px(6) }
+                b.round(mut pixels, track, look.px(3), ink.edge)
+                let span = std.num.max(n.hi-n.lo, 1).to_i64()
+                let along = ((part.width-knob).to_i64()*(n.now-n.lo).to_i64()/span).to_i32()
+                let x = if look.right { part.x+part.width-knob-along } else { part.x+along }
+                let done = if look.right { draw.Rect { x: x+knob/2, width: part.x+part.width-x-knob/2, ..track } } else { draw.Rect { width: along+knob/2, ..track } }
+                b.round(mut pixels, done, look.px(3), ink.accent)
+                b.round(mut pixels, draw.Rect { x, y: part.y+(part.height-knob)/2, width: knob, height: knob }, knob/2, ink.accent)
+            }
+            .Choice => {
+                b.framed(mut pixels, part, look.px(6), line, ink.edge, ink.back)
+                let y = part.y+part.height/2
+                let size = look.px(8)
+                b.arrow(mut pixels, part.x+look.px(20), y, size, false, ink.accent)
+                b.arrow(mut pixels, part.x+part.width-look.px(20), y, size, true, ink.accent)
+            }
+            .Field => b.framed(mut pixels, part, look.px(6), line, ink.edge, ink.back)
+            _ => {}
+        }
+        if spot.label is .Some(t) { b.text(mut fonts, mut pixels, framewake.Vec2 { x: spot.label_at.x, y: spot.label_at.y+move_y }, m.plan.texts[t], text) }
+        if spot.value is .Some(t) {
+            let at = framewake.Vec2 { x: spot.value_at.x, y: spot.value_at.y+move_y }
+            b.text(mut fonts, mut pixels, at, m.plan.texts[t], ink.text)
+            if n.kind == .Field && (focused || n.id == m.keys) {
+                let c = m.plan.texts[t].caret(m.caret)
+                b.fill(mut pixels, draw.Rect { x: at.x+c.x, y: at.y+c.y, width: line, height: c.height }, ink.accent)
+            }
+        }
+    }
+    // A bar shows how much of a long box is hidden.
+    for i in 0u64..m.plan.regions.len() {
+        let r = m.plan.regions[i]
+        if r.limit() == 0 { continue }
+        let w = m.plan.window(r.parent, m.view.y)
+        let y = r.rect.y+lift-(if i == 0 { 0 } else { w.scroll })
+        let b = Brush { width: m.view.x, top: if i == 0 { 0 } else { std.num.clamp(w.top+lift, 0, m.view.y) }, bottom: if i == 0 { m.view.y } else { std.num.clamp(w.bottom+lift, 0, m.view.y) } }
+        let room = r.rect.height-look.px(24)
+        let size = std.num.max(room*r.rect.height/r.content, look.px(16))
+        let at = y+look.px(12)+(room-size)*r.shown/r.limit()
+        let side = if look.right { r.rect.x+look.px(4) } else { r.rect.x+r.rect.width-look.px(8) }
+        b.round(mut pixels, draw.Rect { x: side, y: at, width: look.px(4), height: size }, look.px(2), ink.edge)
+    }
+    true
+}

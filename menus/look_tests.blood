@@ -1,0 +1,37 @@
+namespace menus
+
+test "every colour pair that carries meaning has enough contrast" {
+    assert (contrast(0xff000000, 0xffffffff)-21.0).abs() < 0.001 && (contrast(0xff777777, 0xffffffff)-4.478).abs() < 0.01
+    for high in [false, true] {
+        let p = Look { contrast: high }.palette()
+        let text = if high { 7.0f64 } else { 4.5 }
+        for (ink, under) in [(p.text, p.back), (p.text, p.button), (p.soft, p.back), (p.soft, p.button), (p.on_accent, p.accent)] {
+            assert contrast(ink, under) >= text
+        }
+        // Edges, the focus ring and the parts of a control.
+        for (ink, under) in [(p.edge, p.back), (p.edge, p.button), (p.accent, p.back), (p.accent, p.button)] {
+            assert contrast(ink, under) >= 3.0
+        }
+    }
+}
+
+test "a screen refuses unnamed controls, repeated IDs, open groups and values out of range" {
+    let fine = Screen.new(1, "Menu")
+    fine.row()
+    fine.button(1, "One")
+    fine.close()
+    assert fine.valid() && !Screen.new(1, "Menu").valid()
+    for i in 0u64..9 {
+        let s = Screen.new(1, if i == 8 { "" } else { "Menu" })
+        s.button(1, "One")
+        match i {
+            0 => s.button(1, "Two"), 1 => s.button(2, ""), 2 => s.column(), 3 => s.close()
+            4 => s.slider(2, "Size", 9, 0, 5, 1, "9"), 5 => s.choice(2, "Pick", [], 0), 6 => s.field(2, "Name", "a\nb", 9)
+            7 => s.button(KEYS, "Key"), _ => {}
+        }
+        assert !s.valid()
+    }
+    let many = Screen.new(1, "Menu")
+    for i in 0u32..257 { many.button(i+1, "One") }
+    assert !many.valid()
+}

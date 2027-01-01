@@ -1,0 +1,170 @@
+namespace menus
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Kind { Column, Row, Flow, List, Heading, Label, Button, Toggle, Slider, Choice, Field, Key }
+
+/// One part of a screen. `text` is both the visible label and the accessible
+/// name, so the two cannot drift apart. `value` is what a slider, a choice or
+/// a field shows.
+@derive(Eq)
+pub struct Node {
+    pub id: u32 = 0
+    pub kind: Kind
+    pub text: str = ""
+    pub value: str = ""
+    pub now: i32 = 0
+    pub lo: i32 = 0
+    pub hi: i32 = 0
+    pub step: i32 = 1
+    pub disabled: bool = false
+    // One past the last descendant.
+    end: u64 = 0
+}
+
+/// `Centre` covers the middle of the view. `Bottom` keeps the game visible
+/// above a dialogue.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Place { Centre, Bottom }
+
+/// A description of one menu, in reading order. The game builds a new one
+/// from its own state after each event. Nothing here changes by itself.
+@derive(Eq)
+pub struct Screen {
+    pub id: u32
+    pub title: str
+    pub place: Place = .Centre
+    priv nodes: Vec<Node> = []
+    priv open: Vec<u64> = []
+    priv bad: bool = false
+}
+
+pub const MAX_NODES: u64 = 256
+/// Your control IDs stay below this. On-screen keys use the rest.
+pub const KEYS: u32 = 0x10000000
+priv const MAX_FIELD: i32 = 64
+
+pub fn Screen.new(id: u32, title: str, place: Place = .Centre) -> Screen {
+    Screen { id, title: title.clone(), place }
+}
+
+pub fn Screen.nodes(s: Screen) -> [Node] from { s } { s.nodes }
+
+fn Kind.holds(k: Kind) -> bool { k == .Column || k == .Row || k == .Flow || k == .List }
+/// Whether a player can move the focus to this part.
+pub fn Kind.control(k: Kind) -> bool { !k.holds() && k != .Heading && k != .Label }
+
+priv fn Screen.add(mut s: Screen, move n: Node) {
+    if s.nodes.len() == MAX_NODES || (n.kind != .List && n.kind.control() && (n.id == 0 || s.find(n.id) is .Some(_))) ||
+       (!n.kind.holds() && n.text.is_empty()) { s.bad = true; return }
+    n.end = s.nodes.len()+1
+    s.nodes.push(move n)
+}
+
+fn Screen.find(s: Screen, id: u32) -> Option<u64> {
+    if id == 0 { return .None }
+    for i in 0u64..s.nodes.len() { if s.nodes[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// A screen with a title, closed groups, distinct IDs and values in range.
+pub fn Screen.valid(s: Screen) -> bool { !s.bad && s.open.is_empty() && !s.title.is_empty() && !s.nodes.is_empty() }
+
+priv fn Screen.begin(mut s: Screen, move n: Node) {
+    s.open.push(s.nodes.len())
+    s.add(move n)
+}
+
+/// Children from here to `close` stack from top to bottom.
+pub fn Screen.column(mut s: Screen) { s.begin(Node { kind: .Column }) }
+/// Children share the width. They stack when one of them would not fit.
+pub fn Screen.row(mut s: Screen) { s.begin(Node { kind: .Row }) }
+/// Children keep their own width and wrap onto more lines.
+pub fn Screen.flow(mut s: Screen) { s.begin(Node { kind: .Flow }) }
+/// A box that scrolls its children. The name is for a screen reader.
+pub fn Screen.list(mut s: Screen, id: u32, name: str) {
+    if id == 0 || id >= KEYS || name.is_empty() || s.find(id) is .Some(_) { s.bad = true }
+    s.begin(Node { id, kind: .List, text: name.clone() })
+}
+pub fn Screen.close(mut s: Screen) {
+    let .Ok(at) = try s.open.pop() else { s.bad = true; return }
+    if at < s.nodes.len() { s.nodes[at].end = s.nodes.len() }
+}
+
+pub fn Screen.heading(mut s: Screen, text: str) { s.add(Node { kind: .Heading, text: text.clone() }) }
+pub fn Screen.label(mut s: Screen, text: str) { s.add(Node { kind: .Label, text: text.clone() }) }
+
+priv fn Screen.control(mut s: Screen, move n: Node) {
+    if n.id >= KEYS || n.lo > n.now || n.now > n.hi || n.step < 1 { s.bad = true }
+    s.add(move n)
+}
+
+pub fn Screen.button(mut s: Screen, id: u32, text: str, disabled: bool = false) {
+    s.control(Node { id, kind: .Button, text: text.clone(), disabled })
+}
+pub fn Screen.toggle(mut s: Screen, id: u32, text: str, on: bool) {
+    s.control(Node { id, kind: .Toggle, text: text.clone(), now: if on { 1 } else { 0 }, hi: 1 })
+}
+/// `shown` is the value as a player reads and hears it, such as "150%".
+pub fn Screen.slider(mut s: Screen, id: u32, text: str, now: i32, lo: i32, hi: i32, step: i32, shown: str) {
+    s.control(Node { id, kind: .Slider, text: text.clone(), value: shown.clone(), now, lo, hi, step })
+}
+/// One of several options, by index.
+pub fn Screen.choice(mut s: Screen, id: u32, text: str, options: [str], at: u64) {
+    if at >= options.len() || options.len() > 256 { s.bad = true; return }
+    s.control(Node { id, kind: .Choice, text: text.clone(), value: options[at].clone(), now: at.to_i32(), hi: options.len().to_i32()-1 })
+}
+/// One line of text with at most `limit` characters.
+pub fn Screen.field(mut s: Screen, id: u32, text: str, value: str, limit: i32) {
+    if limit < 1 || limit > MAX_FIELD || clean(value, limit) != value { s.bad = true }
+    s.control(Node { id, kind: .Field, text: text.clone(), value: value.clone(), hi: limit })
+}
+
+/// An on-screen keyboard for a controller. Show it while `Menu.typing` names a
+/// field on this screen. Each string holds the keys of one row.
+pub fn Screen.keys(mut s: Screen, rows: [str], space: str, erase: str, done: str) {
+    let id = KEYS+3
+    for row in rows {
+        s.begin(Node { kind: .Flow })
+        let at = 0u64
+        while at < row.len() {
+            let end = std.text.next_grapheme(row, at)
+            let key = row[at..end].clone()
+            s.add(Node { id, kind: .Key, text: key.clone(), value: move key })
+            id += 1
+            at = end
+        }
+        s.close()
+    }
+    s.begin(Node { kind: .Flow })
+    s.add(Node { id: KEYS, kind: .Key, text: space.clone(), value: " " })
+    s.add(Node { id: KEYS+1, kind: .Key, text: erase.clone() })
+    s.add(Node { id: KEYS+2, kind: .Key, text: done.clone() })
+    s.close()
+}
+
+fn letters(text: str) -> i32 {
+    let n = 0i32
+    let at = 0u64
+    while at < text.len() { at = std.text.next_grapheme(text, at); n += 1 }
+    n
+}
+
+// Keep one line without control characters or direction overrides. Joiners
+// stay, because Persian and emoji need them.
+fn clean(text: str, limit: i32) -> str {
+    let out = ""
+    for c in text.chars() {
+        let n: u32 = c
+        if n < 0x20 || (n >= 0x7f && n < 0xa0) || n == 0x2028 || n == 0x2029 || (n >= 0x202a && n <= 0x202e) ||
+           (n >= 0x2066 && n <= 0x2069) || n == 0xfeff { continue }
+        std.text.push_char(mut out, c)
+    }
+    let at = 0u64
+    for _ in 0i32..limit {
+        if at >= out.len() { return move out }
+        at = std.text.next_grapheme(out, at)
+    }
+    // Many marks can share one letter. Keep a name short in bytes too.
+    while at > 512 { at = std.text.prev_grapheme(out, at) }
+    out[..at].clone()
+}

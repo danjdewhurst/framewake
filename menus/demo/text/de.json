@@ -1,0 +1,69 @@
+{
+  "framewake_messages": 1,
+  "locale": "de",
+  "name": "Deutsch",
+  "text": {
+    "title": "Laternenteich",
+    "paused": "Pause",
+    "resume": "Weiterspielen",
+    "satchel": "Umhängetasche",
+    "settings": "Einstellungen",
+    "again": "Von vorn beginnen",
+    "again_ask": "Wirklich von vorn beginnen?",
+    "again_note": "Die Laternen erlöschen und dieser Durchgang endet.",
+    "back": "Zurück",
+    "language": "Sprache",
+    "text_size": "Schriftgröße",
+    "percent": "{n} %",
+    "contrast": "Hoher Kontrast",
+    "still": "Bewegung verringern",
+    "name": "Dein Name",
+    "name_hint": "Oona spricht dich mit diesem Namen an.",
+    "reading": "Menüs verändern das Spiel dahinter nie. Der Teich wartet, bis du zurückkommst.",
+    "speaker": "Oona, Laternenwärterin",
+    "talk_first": "Das ist die erste Laterne, {name}. Zwei sind noch dunkel. Schau rechts über das Wasser.",
+    "talk_more": "Gut gemacht, {name}. Eine Laterne fehlt noch. Sie hängt hoch im Schilf.",
+    "talk_last": "Alle drei Laternen leuchten, {name}. Jetzt finden die Boote nach Hause.",
+    "won_thanks": "Gern geschehen, Oona",
+    "thanks": "Danke",
+    "tell_more": "Erzähl mir mehr",
+    "more": "Meine Großmutter hat diese Laternen aufgehängt, bevor es einen Hafen gab. Jede brennt bis zum Morgen. Wer alle drei anzündet, sieht den ganzen Teich auf einmal.",
+    "satchel_hint": "Wähle etwas aus, um es hochzuhalten.",
+    "held": "Mote hält Folgendes hoch: {item}.",
+    "nobody": "Freund",
+    "space": "Leerzeichen",
+    "erase": "Löschen",
+    "keys_done": "Fertig",
+    "keys": "abcdefghijklm|nopqrstuvwxyz|äöüß"
+  },
+  "counts": {
+    "letter": {
+      "one": "{n} Brief",
+      "other": "{n} Briefe"
+    },
+    "match": {
+      "one": "{n} Streichholz",
+      "other": "{n} Streichhölzer"
+    },
+    "candle": {
+      "one": "{n} Kerze",
+      "other": "{n} Kerzen"
+    },
+    "firefly": {
+      "one": "{n} Glühwürmchen",
+      "other": "{n} Glühwürmchen"
+    },
+    "shell": {
+      "one": "{n} Muschel",
+      "other": "{n} Muscheln"
+    },
+    "ribbon": {
+      "one": "{n} Band",
+      "other": "{n} Bänder"
+    },
+    "seconds": {
+      "one": "Es hat {n} Sekunde gedauert.",
+      "other": "Es hat {n} Sekunden gedauert."
+    }
+  }
+}

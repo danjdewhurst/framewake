@@ -1,0 +1,63 @@
+namespace menus
+
+/// What a screen reader needs for one part, with its place on screen.
+/// `group` is the ID of the list around it, or 0.
+@derive(Eq, std.Json)
+pub struct Item {
+    pub id: u32
+    pub kind: Kind
+    pub text: str
+    pub value: str
+    pub now: i32
+    pub lo: i32
+    pub hi: i32
+    pub step: i32
+    pub disabled: bool
+    pub group: u32
+    pub x: i32
+    pub y: i32
+    pub width: i32
+    pub height: i32
+    /// False while scrolling hides all of it.
+    pub visible: bool
+}
+
+@derive(Eq, std.Json)
+pub struct Report {
+    pub screen: u32
+    pub title: str
+    pub focus: u32
+    pub caret: u64
+    pub typing: u32
+    pub right: bool
+    /// The panel. Everything outside it still shows the game.
+    pub x: i32
+    pub y: i32
+    pub width: i32
+    pub height: i32
+    pub items: Vec<Item>
+}
+
+/// The accessible tree in reading order. A host copies it into its platform's
+/// own controls and sends their events back through `input`.
+pub fn Menu.report(m: Menu) -> Report {
+    let items: Vec<Item> = []
+    if m.screen.id == 0 {
+        return Report { screen: 0, title: "", focus: 0, caret: 0, typing: 0, right: false, x: 0, y: 0, width: 0, height: 0, items: move items }
+    }
+    for i in 0u64..m.screen.nodes.len() {
+        let n = m.screen.nodes[i]
+        if n.kind == .Column || n.kind == .Row || n.kind == .Flow { continue }
+        let spot = m.plan.spots[i]
+        // A list's own spot sits in the box around it.
+        let w = m.plan.window(spot.home, m.view.y)
+        items.push(Item {
+            id: n.id, kind: n.kind, text: n.text.clone(), value: n.value.clone(), now: n.now, lo: n.lo, hi: n.hi, step: n.step
+            disabled: n.disabled, group: m.plan.regions[spot.home].id, x: spot.rect.x, y: spot.rect.y-w.scroll
+            width: spot.rect.width, height: spot.rect.height, visible: m.visible(i)
+        })
+    }
+    let p = m.plan.regions[0].rect
+    Report { screen: m.screen.id, title: m.screen.title.clone(), focus: m.focus, caret: m.caret, typing: m.keys
+             right: m.look.right, x: p.x, y: p.y, width: p.width, height: p.height, items: move items }
+}

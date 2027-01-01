@@ -1,0 +1,266 @@
+namespace menus
+
+// Positions ignore scrolling. `frame` turns them into positions on screen.
+struct Spot {
+    rect: draw.Rect
+    home: u64
+    // Indices into the texts, and where their top left goes.
+    label: Option<u64> = .None
+    label_at: framewake.Vec2 = framewake.Vec2 { x: 0, y: 0 }
+    value: Option<u64> = .None
+    value_at: framewake.Vec2 = framewake.Vec2 { x: 0, y: 0 }
+    // The part that shows the value: a track, a switch or a box.
+    part: draw.Rect
+}
+
+// A box that can scroll. Region 0 is the whole panel.
+@derive(Copy)
+struct Region { id: u32, rect: draw.Rect, content: i32, parent: u64, scroll: i32, shown: i32 }
+
+fn Region.limit(r: Region) -> i32 { std.num.max(r.content-r.rect.height, 0) }
+
+struct Plan {
+    spots: Vec<Spot>
+    regions: Vec<Region>
+    texts: Vec<typeset.Paragraph>
+    missing: u32 = 0
+}
+
+priv fn no_rect() -> draw.Rect { draw.Rect { x: 0, y: 0, width: 0, height: 0 } }
+
+priv struct Builder { plan: Plan, look: Look, view: framewake.Vec2 }
+
+priv fn Builder.text(mut b: Builder, fonts: typeset.Fonts, text: str, width: i32, size: u32, align: typeset.Align, own: bool) -> Option<u64> {
+    let direction: typeset.Direction = if own { .Auto } else if b.look.right { .Right } else { .Left }
+    let p = fonts.layout(text, typeset.Style { size: b.look.size(size), width: std.num.clamp(width, 1, 16384).to_u32(), align, direction })?
+    b.plan.missing += p.missing
+    b.plan.texts.push(move p)
+    .Some(b.plan.texts.len()-1)
+}
+
+priv fn Builder.tall(b: Builder, at: u64) -> i32 { b.plan.texts[at].height }
+
+priv const BODY: u32 = 18
+priv const TITLE: u32 = 26
+// The smallest target for a finger, in layout pixels.
+pub const TARGET: i32 = 44
+
+// The width that keeps a control on its preferred number of lines.
+priv fn Builder.natural(b: Builder, fonts: typeset.Fonts, s: Screen, i: u64) -> Option<i32> {
+    let n = s.nodes[i]
+    let pad = b.look.px(14)
+    if n.kind.holds() {
+        let most = 0
+        let k = i+1
+        while k < n.end { most = std.num.max(most, b.natural(fonts, s, k)?); k = s.nodes[k].end }
+        return .Some(most)
+    }
+    let wide = fonts.layout(n.text, typeset.Style { size: b.look.size(BODY) })?.width
+    .Some(match n.kind {
+        .Toggle => wide+b.look.px(52+12)+2*pad
+        .Slider | .Choice | .Field => std.num.max(wide, b.look.px(180))+2*pad
+        .Key => std.num.max(wide+b.look.px(16), b.look.px(TARGET))
+        _ => wide+2*pad
+    })
+}
+
+// Place one node and its children. Return its height.
+priv fn Builder.place(mut b: Builder, fonts: typeset.Fonts, s: Screen, i: u64, x: i32, y: i32, width: i32, home: u64) -> Option<i32> {
+    let n = s.nodes[i]
+    let look = b.look
+    let gap = look.px(12)
+    let pad = look.px(14)
+    let inner = width-2*pad
+    let at = b.plan.spots.len()
+    b.plan.spots.push(Spot { rect: draw.Rect { x, y, width, height: 0 }, home, part: no_rect() })
+    let spot = b.plan.spots[at]
+    let height = match n.kind {
+        .Column | .List => {
+            let list = n.kind == .List
+            let inset = if list { look.px(14) } else { 0 }
+            let inside = home
+            if list {
+                inside = b.plan.regions.len()
+                b.plan.regions.push(Region { id: n.id, rect: no_rect(), content: 0, parent: home, scroll: 0, shown: 0 })
+            }
+            let down = inset
+            let k = i+1
+            while k < n.end {
+                if k != i+1 { down += gap }
+                down += b.place(fonts, s, k, x+inset, y+down, width-2*inset, inside)?
+                k = s.nodes[k].end
+            }
+            down += inset
+            if list {
+                // A short list stays whole. A long one leaves room around it.
+                let most = std.num.max(b.view.y*2/5, look.px(3*TARGET))
+                let tall = std.num.min(down, most)
+                b.plan.regions[inside].rect = draw.Rect { x, y, width, height: tall }
+                b.plan.regions[inside].content = down
+                tall
+            } else { down }
+        }
+        .Row => {
+            let count = 0i32
+            let need = 0
+            let k = i+1
+            while k < n.end {
+                count += 1
+                need = std.num.max(need, b.natural(fonts, s, k)?)
+                k = s.nodes[k].end
+            }
+            let share = if count == 0 { width } else { (width-gap*(count-1))/count }
+            let beside = need <= share
+            let down = 0
+            let across = 0
+            k = i+1
+            while k < n.end {
+                if beside {
+                    down = std.num.max(down, b.place(fonts, s, k, x+across, y, share, home)?)
+                    across += share+gap
+                } else {
+                    if k != i+1 { down += gap }
+                    down += b.place(fonts, s, k, x, y+down, width, home)?
+                }
+                k = s.nodes[k].end
+            }
+            down
+        }
+        .Flow => {
+            let small = look.px(6)
+            let down = 0
+            let across = 0
+            let tall = 0
+            let k = i+1
+            while k < n.end {
+                let own = std.num.min(b.natural(fonts, s, k)?, width)
+                if across != 0 && across+own > width { across = 0; down += tall+small; tall = 0 }
+                tall = std.num.max(tall, b.place(fonts, s, k, x+across, y+down, own, home)?)
+                across += own+small
+                k = s.nodes[k].end
+            }
+            down+tall
+        }
+        .Heading | .Label => {
+            let size = BODY
+            if n.kind == .Heading {
+                // Shrink a title before breaking one of its words.
+                size = TITLE
+                while size > BODY && fonts.layout(n.text, typeset.Style { size: look.size(size), width: width.to_u32() })?.split != 0 { size -= 2 }
+            }
+            let t = b.text(fonts, n.text, width, size, .Start, false)?
+            spot.label = .Some(t)
+            spot.label_at = framewake.Vec2 { x, y }
+            b.tall(t)
+        }
+        .Button | .Key => {
+            let side = if n.kind == .Key { look.px(2) } else { pad }
+            let t = b.text(fonts, n.text, width-2*side, BODY, .Centre, false)?
+            let tall = std.num.max(b.tall(t)+look.px(14), look.px(TARGET))
+            spot.label = .Some(t)
+            spot.label_at = framewake.Vec2 { x: x+side, y: y+(tall-b.tall(t))/2 }
+            tall
+        }
+        .Toggle => {
+            let knob = look.px(52)
+            let t = b.text(fonts, n.text, inner-knob-gap, BODY, .Start, false)?
+            let tall = std.num.max(b.tall(t)+look.px(14), look.px(TARGET))
+            spot.label = .Some(t)
+            spot.label_at = framewake.Vec2 { x: x+pad, y: y+(tall-b.tall(t))/2 }
+            spot.part = draw.Rect { x: x+width-pad-knob, y: y+(tall-look.px(28))/2, width: knob, height: look.px(28) }
+            tall
+        }
+        .Slider => {
+            // The value goes below the name when they do not fit side by side.
+            let style = typeset.Style { size: look.size(BODY) }
+            let own = fonts.layout(n.value, style)?.width+1
+            let beside = fonts.layout(n.text, style)?.width+gap+own <= inner
+            let side = if beside { own } else { inner }
+            let t = b.text(fonts, n.text, if beside { inner-side-gap } else { inner }, BODY, .Start, false)?
+            let v = b.text(fonts, n.value, side, BODY, .End, false)?
+            let top = look.px(6)
+            let tall = if beside { std.num.max(b.tall(t), b.tall(v)) } else { b.tall(t)+b.tall(v) }
+            spot.label = .Some(t)
+            spot.label_at = framewake.Vec2 { x: x+pad, y: y+top }
+            spot.value = .Some(v)
+            spot.value_at = framewake.Vec2 { x: x+width-pad-side, y: y+top+tall-b.tall(v) }
+            spot.part = draw.Rect { x: x+pad, y: y+top+tall, width: inner, height: look.px(32) }
+            top+tall+look.px(32+4)
+        }
+        .Choice | .Field => {
+            let t = b.text(fonts, n.text, inner, BODY, .Start, false)?
+            let arrow = if n.kind == .Choice { look.px(TARGET) } else { look.px(12) }
+            let own = n.kind == .Field && !n.value.is_empty()
+            let v = b.text(fonts, n.value, inner-2*arrow, BODY, if n.kind == .Choice { .Centre } else { .Start }, own)?
+            let top = look.px(6)+b.tall(t)+look.px(4)
+            let tall = std.num.max(b.tall(v)+look.px(12), look.px(TARGET))
+            spot.label = .Some(t)
+            spot.label_at = framewake.Vec2 { x: x+pad, y: y+look.px(6) }
+            spot.value = .Some(v)
+            spot.value_at = framewake.Vec2 { x: x+pad+arrow, y: y+top+(tall-b.tall(v))/2 }
+            spot.part = draw.Rect { x: x+pad, y: y+top, width: inner, height: tall }
+            top+tall+look.px(12)
+        }
+    }
+    spot.rect.height = height
+    b.plan.spots[at] = spot
+    .Some(height)
+}
+
+priv fn mirror(mut r: draw.Rect, panel: draw.Rect) { if r.width != 0 { r.x = 2*panel.x+panel.width-r.x-r.width } }
+
+/// Lay a screen out in a view of this size. Return none if its text cannot be
+/// laid out or the view is smaller than 160 layout pixels.
+fn arrange(fonts: typeset.Fonts, s: Screen, look: Look, view: framewake.Vec2) -> Option<Plan> {
+    if !s.valid() || !look.valid() || view.x < look.px(160) || view.y < look.px(160) || view.x > 16384 || view.y > 16384 { return .None }
+    let margin = look.px(12)
+    let pad = look.px(20)
+    let gap = look.px(12)
+    // Wider lines are hard to read. Larger text needs a wider panel.
+    let width = std.num.min(view.x-2*margin, look.px(460+(look.text.to_i32()-100)*2))
+    let x = (view.x-width)/2
+    let b = Builder { plan: Plan { spots: Vec.with_capacity(s.nodes.len()), regions: [], texts: [] }, look, view }
+    b.plan.regions.push(Region { id: 0, rect: no_rect(), content: 0, parent: 0, scroll: 0, shown: 0 })
+    let down = pad
+    let k = 0u64
+    while k < s.nodes.len() {
+        if k != 0 { down += gap }
+        down += b.place(fonts, s, k, x+pad, down, width-2*pad, 0)?
+        k = s.nodes[k].end
+    }
+    down += pad
+    let room = if s.place == .Bottom { view.y*3/5 } else { view.y-2*margin }
+    let tall = std.num.min(down, std.num.max(room, look.px(160-24)))
+    let y = if s.place == .Bottom { view.y-margin-tall } else { (view.y-tall)/2 }
+    let panel = draw.Rect { x, y, width, height: tall }
+    b.plan.regions[0].rect = panel
+    b.plan.regions[0].content = down
+    for i in 1u64..b.plan.regions.len() {
+        b.plan.regions[i].rect.y += y
+        if look.right { mirror(mut b.plan.regions[i].rect, panel) }
+    }
+    for spot in mut b.plan.spots {
+        spot.rect.y += y
+        spot.part.y += y
+        spot.label_at.y += y
+        spot.value_at.y += y
+        if look.right {
+            mirror(mut spot.rect, panel)
+            mirror(mut spot.part, panel)
+            if spot.label is .Some(t) { spot.label_at.x = 2*x+width-spot.label_at.x-b.plan.texts[t].width }
+            if spot.value is .Some(t) { spot.value_at.x = 2*x+width-spot.value_at.x-b.plan.texts[t].width }
+        }
+    }
+    .Some(move b.plan)
+}
+
+/// The scroll offset of a region and the rows that it can draw on.
+@derive(Copy)
+struct Window { scroll: i32, top: i32, bottom: i32 }
+
+fn Plan.window(p: Plan, home: u64, height: i32) -> Window {
+    let r = p.regions[home]
+    let outer = if home == 0 { Window { scroll: 0, top: 0, bottom: height } } else { p.window(r.parent, height) }
+    let y = r.rect.y-outer.scroll
+    Window { scroll: outer.scroll+r.shown, top: std.num.max(outer.top, y), bottom: std.num.min(outer.bottom, y+r.rect.height) }
+}

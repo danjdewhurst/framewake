@@ -1,0 +1,550 @@
+namespace menus
+
+/// A move that any device can make. A controller sends the same keys as a
+/// keyboard. Its host sets `pad`, so that Accept opens the on-screen keys.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Key { Up, Down, Left, Right, Next, Previous, Accept, Back, Home, End, PageUp, PageDown, Erase, Delete }
+
+/// Positions are view pixels. `Focus`, `Activate`, `Set` and `Write` serve a
+/// host that has real controls beside the picture, such as a web page.
+@derive(Eq, std.Json)
+pub enum Input {
+    Key { key: Key, pad: bool = false }
+    Text { text: str }
+    Down { x: i32, y: i32, touch: bool = false }
+    Move { x: i32, y: i32 }
+    Up { x: i32, y: i32 }
+    Cancel
+    Wheel { x: i32, y: i32, by: i32 }
+    Focus { id: u32 }
+    Activate { id: u32 }
+    Set { id: u32, value: i32 }
+    Write { id: u32, text: str, caret: u64 }
+}
+
+/// What the game should do. `Shown` only needs a new picture.
+@derive(Eq, Show, std.Json)
+pub enum Event {
+    Ignored
+    Shown
+    Press { id: u32 }
+    Toggle { id: u32, on: bool }
+    Change { id: u32, value: i32 }
+    Edit { id: u32, text: str }
+    Back
+}
+
+@derive(Copy)
+priv struct Press { id: u32, home: u64, x: i32, y: i32, last: i32, touch: bool, scrolling: bool = false
+                    // Where a slider's track was when the drag began. The value under
+                    // the finger can change the layout, as a text size does.
+                    track: Option<(i32, i32)> = .None }
+
+/// The player's place in a menu: focus, scroll and caret. This is view state.
+/// Keep it out of saved games and recordings.
+pub struct Menu {
+    priv screen: Screen = Screen { id: 0, title: "" }
+    priv look: Look = Look {}
+    priv view: framewake.Vec2 = framewake.Vec2 { x: 0, y: 0 }
+    priv plan: Plan = Plan { spots: [], regions: [], texts: [] }
+    priv focus: u32 = 0
+    priv caret: u64 = 0
+    priv keys: u32 = 0
+    priv held: Option<Press> = .None
+    priv opening: i32 = 0
+    // The last focus of each screen, so that Back returns to its button.
+    priv places: Vec<(u32, u32)> = []
+}
+
+const OPENING: i32 = 160
+
+pub fn Menu.new() -> Menu { Menu {} }
+
+/// Show a screen. Call this after every event, and when the language, the
+/// look or the view changes. It lays out again only for a difference.
+/// Returns false and keeps the old screen if the new one is not valid.
+pub fn Menu.show(mut m: Menu, fonts: typeset.Fonts, move s: Screen, look: Look, width: i32, height: i32) -> bool {
+    let view = framewake.Vec2 { x: width, y: height }
+    if s == m.screen && look == m.look && view == m.view { return true }
+    let plan = arrange(fonts, s, look, view) ?? return false
+    let fresh = s.id != m.screen.id
+    if fresh { m.remember() } else {
+        for r in mut plan.regions {
+            for old in m.plan.regions {
+                if old.id != r.id { continue }
+                r.scroll = std.num.min(old.scroll, r.limit())
+                r.shown = std.num.min(old.shown, r.limit())
+            }
+        }
+    }
+    let opened = m.keys != 0 && m.focus == m.keys && m.screen.find(KEYS) is .None && s.find(KEYS) is .Some(_)
+    let same = s.place == m.screen.place && view == m.view && look == m.look
+    m.screen = move s
+    m.look = look
+    m.view = view
+    m.plan = move plan
+    // A drag survives a new layout of the same screen, but not a lost control.
+    if m.held is .Some(h) && (fresh || h.home >= m.plan.regions.len() || (h.id != 0 && m.screen.find(h.id) is .None)) { m.held = .None }
+    if fresh {
+        m.keys = 0
+        m.opening = if look.still { 0 } else { OPENING }
+        m.focus = 0
+        for (id, at) in m.places { if id == m.screen.id { m.focus = at } }
+    }
+    let known = m.screen.find(m.focus) is .Some(i) && m.screen.nodes[i].kind.control()
+    if !known { m.focus = m.first() }
+    if m.keys != 0 && (m.screen.find(m.keys) is .None) { m.keys = 0 }
+    if opened { m.focus = KEYS+3 }
+    m.settle_caret(fresh)
+    // A remembered button can be off the screen. A new screen starts at its top.
+    if (fresh && known) || opened || (!same && m.held is .None) { m.reveal() }
+    if fresh { for r in mut m.plan.regions { r.shown = r.scroll } }
+    true
+}
+
+priv fn Menu.remember(mut m: Menu) {
+    if m.screen.id == 0 { return }
+    let now = (m.screen.id, if m.focus >= KEYS { m.keys } else { m.focus })
+    for i in 0u64..m.places.len() { if m.places[i].0 == m.screen.id { m.places[i] = now; return } }
+    if m.places.len() < 32 { m.places.push(now) }
+}
+
+priv fn Menu.first(m: Menu) -> u32 {
+    for n in m.screen.nodes { if n.kind.control() { return n.id } }
+    0
+}
+
+priv fn Menu.at(m: Menu) -> Option<u64> { m.screen.find(m.focus) }
+
+priv fn Menu.field(m: Menu) -> Option<u64> {
+    let i = m.screen.find(if m.keys != 0 { m.keys } else { m.focus })?
+    if m.screen.nodes[i].kind == .Field { .Some(i) } else { .None }
+}
+
+priv fn Menu.settle_caret(mut m: Menu, end: bool) {
+    let .Some(i) = m.field() else { m.caret = 0; return }
+    let text = m.screen.nodes[i].value
+    if end || m.caret > text.len() { m.caret = text.len(); return }
+    while m.caret > 0 && !text.is_char_boundary(m.caret) { m.caret -= 1 }
+}
+
+pub fn Menu.focus(m: Menu) -> u32 { m.focus }
+/// The field that the on-screen keys fill, while they are open.
+pub fn Menu.typing(m: Menu) -> Option<u32> { if m.keys == 0 { .None } else { .Some(m.keys) } }
+/// Characters on this screen that no font has.
+pub fn Menu.missing(m: Menu) -> u32 { m.plan.missing }
+
+priv fn Menu.move_to(mut m: Menu, id: u32) {
+    if m.focus != id {
+        m.focus = id
+        // The on-screen keys keep the caret of the field that they fill.
+        if m.keys == 0 || (id < KEYS && id != m.keys) { m.keys = 0; m.settle_caret(true) }
+    }
+    m.reveal()
+}
+
+// Scroll each box until the focused control is inside it.
+priv fn Menu.reveal(mut m: Menu) {
+    let .Some(i) = m.at() else { return }
+    let spot = m.plan.spots[i]
+    let home = spot.home
+    let top = spot.rect.y
+    let margin = m.look.px(8)
+    while true {
+        let r = m.plan.regions[home]
+        let above = top-margin-r.rect.y
+        let below = top+spot.rect.height+margin-r.rect.y-r.rect.height
+        let to = if r.scroll > above { above } else if r.scroll < below { std.num.min(below, above) } else { r.scroll }
+        m.scroll(home, std.num.clamp(to, 0, r.limit()))
+        top -= m.plan.regions[home].scroll
+        if home == 0 { break }
+        home = r.parent
+    }
+}
+
+priv fn Menu.scroll(mut m: Menu, home: u64, to: i32) {
+    m.plan.regions[home].scroll = to
+    if m.look.still { m.plan.regions[home].shown = to }
+}
+
+/// Move the presentation on by some milliseconds. Returns whether another
+/// frame would differ. Simulation ticks never depend on this.
+pub fn Menu.advance(mut m: Menu, ms: u32) -> bool {
+    let step = std.num.min(ms, 100).to_i32()
+    let more = false
+    m.opening = if m.look.still { 0 } else { std.num.max(m.opening-step, 0) }
+    for r in mut m.plan.regions {
+        let left = r.scroll-r.shown
+        if left == 0 { continue }
+        // Cover the distance in about a tenth of a second.
+        let part = left*std.num.min(step, 60)/60
+        r.shown = if part == 0 || left.abs() <= 2 { r.scroll } else { r.shown+part }
+        more = more || r.shown != r.scroll
+    }
+    more || m.opening != 0
+}
+
+// Whether a node is at least partly inside every box around it.
+fn Menu.visible(m: Menu, i: u64) -> bool {
+    let spot = m.plan.spots[i]
+    let w = m.plan.window(spot.home, m.view.y)
+    spot.rect.y-w.scroll < w.bottom && spot.rect.y+spot.rect.height-w.scroll > w.top
+}
+
+priv fn inside(r: draw.Rect, x: i32, y: i32) -> bool { x >= r.x && x < r.x+r.width && y >= r.y && y < r.y+r.height }
+
+priv fn Menu.hit(m: Menu, x: i32, y: i32) -> Option<u64> {
+    for i in 0u64..m.screen.nodes.len() {
+        if !m.screen.nodes[i].kind.control() { continue }
+        let spot = m.plan.spots[i]
+        let w = m.plan.window(spot.home, m.view.y)
+        if y >= w.top && y < w.bottom && inside(spot.rect, x, y+w.scroll) { return .Some(i) }
+    }
+    .None
+}
+
+// The innermost box under a point.
+priv fn Menu.over(m: Menu, x: i32, y: i32) -> u64 {
+    let found = 0u64
+    for i in 1u64..m.plan.regions.len() {
+        let w = m.plan.window(i, m.view.y)
+        let r = m.plan.regions[i].rect
+        if x >= r.x && x < r.x+r.width && y >= w.top && y < w.bottom { found = i }
+    }
+    found
+}
+
+// Scroll the innermost box that still has room, then the ones around it.
+priv fn Menu.drag(mut m: Menu, from: u64, by: i32, now: bool) -> bool {
+    let home = from
+    while true {
+        let r = m.plan.regions[home]
+        let to = std.num.clamp(r.scroll+by, 0, r.limit())
+        if to != r.scroll {
+            m.scroll(home, to)
+            if now { m.plan.regions[home].shown = to }
+            return true
+        }
+        if home == 0 { return false }
+        home = r.parent
+    }
+    false
+}
+
+/// Apply one input to the screen that was last shown.
+pub fn Menu.input(mut m: Menu, input: Input) -> Event {
+    if m.screen.id == 0 { return .Ignored }
+    match input {
+        .Key { key, pad } => m.key(key, pad)
+        .Text { text } => m.insert(text)
+        .Down { x, y, touch } => m.down(x, y, touch)
+        .Move { x, y } => m.move_pointer(x, y)
+        .Up { x, y } => m.up(x, y)
+        .Cancel => { m.held = .None; .Shown }
+        .Wheel { x, y, by } => if m.drag(m.over(x, y), by, true) { .Shown } else { .Ignored }
+        .Focus { id } => {
+            let .Some(i) = m.screen.find(id) else { return .Ignored }
+            if !m.screen.nodes[i].kind.control() { return .Ignored }
+            m.move_to(id)
+            .Shown
+        }
+        .Activate { id } => {
+            let .Some(i) = m.screen.find(id) else { return .Ignored }
+            if !m.screen.nodes[i].kind.control() { return .Ignored }
+            m.move_to(id)
+            m.activate(i, false)
+        }
+        .Set { id, value } => {
+            let .Some(i) = m.screen.find(id) else { return .Ignored }
+            let kind = m.screen.nodes[i].kind
+            if kind != .Slider && kind != .Choice { return .Ignored }
+            m.move_to(id)
+            m.change(i, value)
+        }
+        .Write { id, text, caret } => {
+            let .Some(i) = m.screen.find(id) else { return .Ignored }
+            if m.screen.nodes[i].kind != .Field || m.screen.nodes[i].disabled { return .Ignored }
+            m.move_to(id)
+            let next = clean(text, m.screen.nodes[i].hi)
+            m.caret = caret
+            if next == m.screen.nodes[i].value { m.settle_caret(false); return .Shown }
+            .Edit { id, text: move next }
+        }
+    }
+}
+
+priv fn Menu.change(mut m: Menu, i: u64, value: i32) -> Event {
+    let n = m.screen.nodes[i]
+    // Count steps from the low end, so that every device reaches the same values.
+    let to = n.lo+(std.num.clamp(value, n.lo, n.hi)-n.lo+n.step/2)/n.step*n.step
+    if to > n.hi { to = n.hi }
+    if n.disabled || to == n.now { return .Shown }
+    .Change { id: n.id, value: to }
+}
+
+priv fn Menu.activate(mut m: Menu, i: u64, pad: bool) -> Event {
+    let n = m.screen.nodes[i]
+    if n.disabled { return .Shown }
+    match n.kind {
+        .Button => .Press { id: n.id }
+        .Toggle => .Toggle { id: n.id, on: n.now == 0 }
+        .Choice => .Change { id: n.id, value: if n.now == n.hi { 0 } else { n.now+1 } }
+        .Field => { if pad { m.keys = n.id; m.caret = n.value.len() }; .Shown }
+        .Key => {
+            if n.id == KEYS+2 {
+                let field = m.keys
+                m.move_to(field)
+                m.keys = 0
+                return .Shown
+            }
+            if n.id == KEYS+1 { return m.erase(true) }
+            let text = n.value.clone()
+            m.insert(text)
+        }
+        _ => .Shown
+    }
+}
+
+priv fn Menu.insert(mut m: Menu, text: str) -> Event {
+    let .Some(i) = m.field() else { return .Ignored }
+    let n = m.screen.nodes[i]
+    if n.disabled { return .Ignored }
+    let old = n.value
+    let room = n.hi-letters(old)
+    let added = if room > 0 { clean(text, room) } else { "" }
+    if added.is_empty() { return .Shown }
+    let next = "${old[..m.caret]}$added${old[m.caret..]}"
+    // Two parts can join into one letter or push the whole past its limit.
+    if clean(next, n.hi) != next { return .Shown }
+    m.caret += added.len()
+    .Edit { id: n.id, text: move next }
+}
+
+priv fn Menu.erase(mut m: Menu, before: bool) -> Event {
+    let .Some(i) = m.field() else { return .Ignored }
+    let n = m.screen.nodes[i]
+    let text = n.value
+    let from = if before { if m.caret == 0 { 0 } else { std.text.prev_grapheme(text, m.caret) } } else { m.caret }
+    let to = if before { m.caret } else if m.caret == text.len() { m.caret } else { std.text.next_grapheme(text, m.caret) }
+    if from == to || n.disabled { return .Shown }
+    let next = "${text[..from]}${text[to..]}"
+    let id = n.id
+    m.caret = from
+    .Edit { id, text: move next }
+}
+
+priv fn Menu.key(mut m: Menu, key: Key, pad: bool) -> Event {
+    if key == .Back {
+        if m.keys != 0 {
+            let field = m.keys
+            m.move_to(field)
+            m.keys = 0
+            return .Shown
+        }
+        return .Back
+    }
+    if key == .Erase || key == .Delete { return m.erase(key == .Erase) }
+    let .Some(i) = m.at() else {
+        // Text without a control still scrolls.
+        return if key == .Down || key == .PageDown { m.page(1) } else if key == .Up || key == .PageUp { m.page(-1) } else { .Ignored }
+    }
+    let n = m.screen.nodes[i]
+    let (kind, now, lo, hi, step) = (n.kind, n.now, n.lo, n.hi, n.step)
+    let value = kind == .Slider || kind == .Choice
+    match key {
+        .Next => m.step(i, true)
+        .Previous => m.step(i, false)
+        .Down => m.vertical(i, true)
+        .Up => m.vertical(i, false)
+        .Accept => {
+            if !m.visible(i) { m.reveal(); return .Shown }
+            m.activate(i, pad)
+        }
+        .Left | .Right => {
+            let ahead = (key == .Right) != m.look.right
+            if value { return m.change(i, if ahead { now+step } else { now-step }) }
+            if kind == .Field {
+                let text = m.screen.nodes[i].value
+                if ahead && m.caret < text.len() { m.caret = std.text.next_grapheme(text, m.caret) }
+                if !ahead && m.caret > 0 { m.caret = std.text.prev_grapheme(text, m.caret) }
+                return .Shown
+            }
+            m.across(i, key == .Right)
+        }
+        .Home | .End => {
+            if value { return m.change(i, if key == .Home { lo } else { hi }) }
+            if kind == .Field { m.caret = if key == .Home { 0 } else { m.screen.nodes[i].value.len() }; return .Shown }
+            let to: Option<u64> = .None
+            for k in 0u64..m.screen.nodes.len() {
+                if m.screen.nodes[k].kind.control() && (to is .None || key == .End) { to = .Some(k) }
+            }
+            if to is .Some(k) { let id = m.screen.nodes[k].id; m.move_to(id) }
+            .Shown
+        }
+        .PageUp | .PageDown => {
+            let by = if key == .PageDown { 1 } else { -1 }
+            if kind == .Slider { return m.change(i, now-by*std.num.max((hi-lo)/5, step)) }
+            m.page(by)
+        }
+        _ => .Ignored
+    }
+}
+
+priv fn Menu.page(mut m: Menu, by: i32) -> Event {
+    if m.drag(0, by*m.plan.regions[0].rect.height*3/4, false) { .Shown } else { .Ignored }
+}
+
+priv fn Menu.step(mut m: Menu, i: u64, ahead: bool) -> Event {
+    let n = m.screen.nodes.len()
+    let k = i
+    for _ in 0u64..n {
+        k = if ahead { (k+1)%n } else { (k+n-1)%n }
+        if m.screen.nodes[k].kind.control() { break }
+    }
+    let id = m.screen.nodes[k].id
+    m.move_to(id)
+    .Shown
+}
+
+priv fn middle(r: draw.Rect) -> i32 { r.x+r.width/2 }
+
+// Move to the next line of controls. Choose the nearest one on that line.
+priv fn Menu.vertical(mut m: Menu, i: u64, down: bool) -> Event {
+    let here = m.plan.spots[i]
+    let frame = m.plan.regions[0].rect.height
+    let w = m.plan.window(0, m.view.y)
+    // Read long text a part at a time before the focus leaves it behind.
+    if here.home == 0 && down && here.rect.y-m.plan.regions[0].scroll >= w.bottom { return m.nudge(frame/2) }
+    let n = m.screen.nodes.len()
+    let best: Option<u64> = .None
+    for d in 1u64..n {
+        if (down && i+d >= n) || (!down && d > i) { break }
+        let k = if down { i+d } else { i-d }
+        if !m.screen.nodes[k].kind.control() { continue }
+        let s = m.plan.spots[k]
+        let .Some(b) = best else {
+            let clear = if down { s.rect.y >= here.rect.y+here.rect.height } else { s.rect.y+s.rect.height <= here.rect.y }
+            if s.home != here.home { best = .Some(k); break }
+            if clear { best = .Some(k) }
+            continue
+        }
+        let line = m.plan.spots[b]
+        if s.home != line.home || s.rect.y >= line.rect.y+line.rect.height || s.rect.y+s.rect.height <= line.rect.y { break }
+        if (middle(s.rect)-middle(here.rect)).abs() < (middle(line.rect)-middle(here.rect)).abs() { best = .Some(k) }
+    }
+    let .Some(k) = best else { return m.nudge(if down { frame/2 } else { -frame/2 }) }
+    let to = m.plan.spots[k]
+    if here.home == 0 && to.home == 0 {
+        let space = if down { to.rect.y-here.rect.y-here.rect.height } else { here.rect.y-to.rect.y-to.rect.height }
+        let out = if down { to.rect.y-m.plan.regions[0].scroll >= w.bottom } else { to.rect.y+to.rect.height-m.plan.regions[0].scroll <= w.top }
+        if space > frame/2 && out { return m.nudge(if down { frame/2 } else { -frame/2 }) }
+    }
+    let id = m.screen.nodes[k].id
+    m.move_to(id)
+    .Shown
+}
+
+priv fn Menu.nudge(mut m: Menu, by: i32) -> Event { if m.drag(0, by, false) { .Shown } else { .Ignored } }
+
+priv fn Menu.across(mut m: Menu, i: u64, right: bool) -> Event {
+    let here = m.plan.spots[i]
+    let best: Option<u64> = .None
+    for k in 0u64..m.screen.nodes.len() {
+        let s = m.plan.spots[k]
+        if k == i || !m.screen.nodes[k].kind.control() || s.home != here.home ||
+           s.rect.y >= here.rect.y+here.rect.height || s.rect.y+s.rect.height <= here.rect.y { continue }
+        let away = if right { s.rect.x-here.rect.x } else { here.rect.x-s.rect.x }
+        if away <= 0 { continue }
+        if best is .Some(b) && away >= (m.plan.spots[b].rect.x-here.rect.x).abs() { continue }
+        best = .Some(k)
+    }
+    let .Some(k) = best else { return .Ignored }
+    let id = m.screen.nodes[k].id
+    m.move_to(id)
+    .Shown
+}
+
+priv fn Menu.down(mut m: Menu, x: i32, y: i32, touch: bool) -> Event {
+    let node = m.hit(x, y)
+    let panel = inside(m.plan.regions[0].rect, x, y)
+    if !panel { m.held = .None; return .Ignored }
+    let id = if node is .Some(i) { m.screen.nodes[i].id } else { 0 }
+    m.held = .Some(Press { id, home: m.over(x, y), x, y, last: y, touch })
+    let .Some(i) = node else { return .Shown }
+    // A finger might be about to scroll. A mouse button is already a choice.
+    if !touch {
+        m.focus_here(id)
+        if m.screen.nodes[i].kind == .Slider { return m.slide(i, x) }
+    }
+    .Shown
+}
+
+// The control is under the pointer, so do not scroll it away.
+priv fn Menu.focus_here(mut m: Menu, id: u32) {
+    if m.focus == id { return }
+    m.focus = id
+    if m.keys == 0 || (id < KEYS && id != m.keys) { m.keys = 0; m.settle_caret(true) }
+}
+
+priv fn Menu.slide(mut m: Menu, i: u64, x: i32) -> Event {
+    let part = m.plan.spots[i].part
+    let (left, width) = (part.x, part.width)
+    if m.held is .Some(h) {
+        if h.track is .Some(t) { left = t.0; width = t.1 } else { m.held = .Some(Press { track: .Some((left, width)), ..h }) }
+    }
+    let n = m.screen.nodes[i]
+    let along = std.num.clamp(if m.look.right { left+width-x } else { x-left }, 0, width)
+    let value = n.lo.to_i64()+(along.to_i64()*(n.hi.to_i64()-n.lo.to_i64())+width.to_i64()/2)/width.to_i64()
+    m.change(i, value.to_i32())
+}
+
+priv fn Menu.move_pointer(mut m: Menu, x: i32, y: i32) -> Event {
+    let .Some(h) = m.held else { return .Ignored }
+    let node = m.screen.find(h.id)
+    if h.track is .Some(_) && node is .Some(i) { return m.slide(i, x) }
+    let slack = m.look.px(8)
+    let (dx, dy) = ((x-h.x).abs(), (y-h.y).abs())
+    if !h.scrolling {
+        if dx <= slack && dy <= slack { return .Ignored }
+        if h.touch && dx > dy && node is .Some(i) && m.screen.nodes[i].kind == .Slider {
+            let id = m.screen.nodes[i].id
+            m.focus_here(id)
+            return m.slide(i, x)
+        }
+    }
+    m.held = .Some(Press { scrolling: true, last: y, ..h })
+    if h.touch && m.drag(h.home, h.last-y, true) { .Shown } else { .Ignored }
+}
+
+priv fn Menu.up(mut m: Menu, x: i32, y: i32) -> Event {
+    let .Some(h) = m.held else { return .Ignored }
+    m.held = .None
+    let .Some(i) = m.screen.find(h.id) else { return .Shown }
+    if h.track is .Some(_) || (h.scrolling && h.touch) || m.hit(x, y) != .Some(i) { return .Shown }
+    let id = m.screen.nodes[i].id
+    m.focus_here(id)
+    let spot = m.plan.spots[i]
+    let w = m.plan.window(spot.home, m.view.y)
+    match m.screen.nodes[i].kind {
+        .Slider => m.slide(i, x)
+        .Choice => {
+            // The first third goes back. Options wrap at both ends.
+            let n = m.screen.nodes[i]
+            let early = x < spot.part.x+spot.part.width/3
+            let late = x >= spot.part.x+spot.part.width*2/3
+            if n.disabled { return .Shown }
+            if if m.look.right { late } else { early } {
+                return .Change { id, value: if n.now == 0 { n.hi } else { n.now-1 } }
+            }
+            m.activate(i, false)
+        }
+        .Field => {
+            if spot.value is .Some(t) {
+                m.caret = m.plan.texts[t].offset_at(framewake.Vec2 { x: x-spot.value_at.x, y: y+w.scroll-spot.value_at.y })
+            }
+            m.settle_caret(false)
+            .Shown
+        }
+        _ => m.activate(i, false)
+    }
+}

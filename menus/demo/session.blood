@@ -1,0 +1,220 @@
+namespace lampmenu
+
+/// Mote's pond with a pause menu, settings, a satchel and a lamp keeper who
+/// talks. Only `tick` changes the game or its recording. Everything else here
+/// is presentation.
+pub struct Session {
+    fonts: typeset.Fonts
+    words: typeset.Catalogue
+    settings: Settings = Settings {}
+    language: u64 = 0
+    menu: menus.Menu
+    page: Page = .Play
+    // Where Back leads from a page that two others open.
+    from: Page = .Play
+    held_up: u32 = 0
+    tape: motetape.Tape
+    clock: framewake.Clock = framewake.Clock {}
+    keys: mote.Input = mote.Input {}
+    target: Option<framewake.Vec2> = .None
+    scene: Vec<u32>
+    width: i32 = 960
+    height: i32 = 540
+    density: u32 = 100
+}
+
+pub fn Session.new(move fonts: typeset.Fonts, move words: typeset.Catalogue) -> Session {
+    Session { fonts: move fonts, words: move words, menu: menus.Menu.new(), tape: motetape.Tape.new()
+              scene: Vec.filled((mote.WIDTH*mote.HEIGHT).to_u64(), 0) }
+}
+
+pub fn Session.page(s: Session) -> Page { s.page }
+pub fn Session.tape(s: Session) -> view motetape.Tape { s.tape }
+pub fn Session.menu(s: Session) -> view menus.Menu { s.menu }
+pub fn Session.settings(s: Session) -> view Settings { s.settings }
+pub fn Session.locale(s: Session) -> str { s.words.languages()[s.language].locale() }
+
+/// The view in device pixels. `density` is device pixels for 100 layout pixels.
+pub fn Session.resize(mut s: Session, width: i32, height: i32, density: u32) -> bool {
+    if width < 160 || height < 160 || width > 8192 || height > 8192 || density < 100 || density > 400 { return false }
+    let (w, h, d) = (s.width, s.height, s.density)
+    s.width = width
+    s.height = height
+    s.density = density
+    if s.refresh() { return true }
+    s.width = w
+    s.height = h
+    s.density = d
+    false
+}
+
+/// Use saved settings, or the player's preferred languages without any.
+pub fn Session.configure(mut s: Session, move settings: Settings, preferred: [str]) -> bool {
+    let wanted = settings.language.clone()
+    s.language = if wanted.is_empty() { s.words.choose(preferred) } else { s.words.choose([wanted]) }
+    s.settings = move settings
+    s.refresh()
+}
+
+fn Session.look(s: Session) -> menus.Look {
+    let locale = typeset.language(s.locale())
+    menus.Look { text: s.settings.text, density: s.density, contrast: s.settings.contrast, still: s.settings.still
+                 right: locale == "ar" || locale == "he" }
+}
+
+priv fn Session.refresh(mut s: Session) -> bool {
+    let .Some(screen) = s.screen() else { return true }
+    s.menu.show(s.fonts, move screen, s.look(), s.width, s.height)
+}
+
+priv fn Session.open(mut s: Session, page: Page) {
+    s.page = page
+    // A key held while a menu opens must not move Mote when it closes.
+    s.release()
+    s.held_up = 0
+    if page == .Play { s.menu = menus.Menu.new() }
+    let _ = s.refresh()
+}
+
+pub fn Session.release(mut s: Session) {
+    s.keys = mote.Input {}
+    s.target = .None
+}
+
+/// Advance the game once. A menu stops the game, so this then does nothing.
+pub fn Session.tick(mut s: Session, input: mote.Input) -> bool {
+    if s.page != .Play { return false }
+    let state = s.tape.current()
+    let before = state.lit
+    if !state.step(input) || !s.tape.record(input, state) { return false }
+    if state.lit != before {
+        s.open(if state.won() { .Won } else { .Lamp { lit: count(state.lit) } })
+    }
+    true
+}
+
+priv fn count(lit: u64) -> u32 {
+    let n = 0u32
+    for i in 0u64..mote.LAMPS { if lit & (1u64 << i) != 0 { n += 1 } }
+    n
+}
+
+/// Pass real time on. Returns whether the picture changed.
+pub fn Session.advance(mut s: Session, ms: u32) -> bool {
+    if s.page != .Play { s.clock = framewake.Clock {}; return s.menu.advance(ms) }
+    let due = s.clock.advance(std.num.min(ms, 1000).to_u64()*1000000, 8)
+    for _ in 0u64..due { if !s.tick(s.steer()) { break } }
+    due != 0
+}
+
+// A finger or a mouse button pulls Mote toward it.
+priv fn Session.steer(s: Session) -> mote.Input {
+    let .Some(to) = s.target else { return s.keys }
+    let at = s.tape.current().position
+    mote.Input { left: to.x < at.x-2, right: to.x > at.x+2, up: to.y < at.y-2, down: to.y > at.y+2 }
+}
+
+/// Hold or release one direction during play.
+pub fn Session.hold(mut s: Session, key: menus.Key, down: bool) {
+    if s.page != .Play { return }
+    match key { .Left => s.keys.left = down, .Right => s.keys.right = down, .Up => s.keys.up = down, .Down => s.keys.down = down, _ => {} }
+}
+
+/// Open the pause menu during play. An open menu answers through `input`.
+pub fn Session.pause(mut s: Session) { if s.page == .Play { s.open(.Paused) } }
+
+// The scene keeps its shape and sits in the middle of the view.
+priv fn Session.stage(s: Session) -> draw.Rect {
+    let width = std.num.min(s.width, s.height*mote.WIDTH/mote.HEIGHT)
+    let height = width*mote.HEIGHT/mote.WIDTH
+    draw.Rect { x: (s.width-width)/2, y: (s.height-height)/2, width, height }
+}
+
+/// Send an input to the open menu, or a pointer to the game.
+pub fn Session.input(mut s: Session, input: menus.Input) -> bool {
+    if s.page == .Play {
+        let area = s.stage()
+        match input {
+            .Down { x, y, .. } => s.target = .Some(framewake.Vec2 { x: (x-area.x)*mote.WIDTH/area.width, y: (y-area.y)*mote.HEIGHT/area.height })
+            .Move { x, y } => if s.target is .Some(_) {
+                s.target = .Some(framewake.Vec2 { x: (x-area.x)*mote.WIDTH/area.width, y: (y-area.y)*mote.HEIGHT/area.height })
+            }
+            .Up { .. } | .Cancel => s.target = .None
+            _ => return false
+        }
+        return true
+    }
+    let event = s.menu.input(input)
+    match event {
+        .Ignored => return false
+        .Shown => {}
+        .Back => s.back()
+        .Press { id } => s.press(id)
+        .Toggle { id, on } => if id == CONTRAST { s.settings.contrast = on } else if id == STILL { s.settings.still = on }
+        .Change { id, value } => {
+            if id == TEXT { s.settings.text = value.to_u32() }
+            if id == LANGUAGE { s.language = value.to_u64(); s.settings.language = s.locale() }
+        }
+        .Edit { id, text } => if id == NAME { s.settings.name = text.clone() }
+    }
+    let _ = s.refresh()
+    true
+}
+
+priv fn Session.back(mut s: Session) {
+    let to: Page = match s.page {
+        .Settings | .Satchel => .Paused
+        .Again => s.from
+        _ => .Play
+    }
+    // A won game has nothing to continue. Its pause menu offers a new run.
+    s.open(to)
+}
+
+priv fn Session.press(mut s: Session, id: u32) {
+    match id {
+        RESUME => s.open(.Play)
+        SATCHEL => s.open(.Satchel)
+        SETTINGS => s.open(.Settings)
+        AGAIN => { s.from = s.page; s.open(.Again) }
+        BACK => s.back()
+        MORE => s.open(.Story)
+        YES => { s.tape.reset(); s.open(.Play) }
+        _ => if id >= ITEMS && id < ITEMS+items().len.to_u32() { s.held_up = id }
+    }
+}
+
+/// Draw the scene and any open menu into straight RGBA8 pixels.
+pub fn Session.paint(mut s: Session, mut pixels: [u32]) -> bool {
+    if pixels.len() != s.width.to_u64()*s.height.to_u64() || !motescene.paint(s.tape.current(), mut s.scene) { return false }
+    let area = s.stage()
+    let view = draw.View { width: s.width, height: s.height }
+    if !view.clear(mut pixels, draw.rgba(11, 12, 28, 255)) { return false }
+    for y in 0i32..area.height {
+        let from = (y*mote.HEIGHT/area.height*mote.WIDTH).to_u64()
+        let to = ((area.y+y)*s.width+area.x).to_u64()
+        for x in 0i32..area.width { pixels[to+x.to_u64()] = s.scene[from+(x*mote.WIDTH/area.width).to_u64()] }
+    }
+    s.page == .Play || s.menu.paint(mut s.fonts, mut pixels)
+}
+
+/// Draw the open menu alone, over whatever the pixels hold.
+pub fn Session.paint_menu(mut s: Session, mut pixels: [u32]) -> bool { s.page != .Play && s.menu.paint(mut s.fonts, mut pixels) }
+
+/// Open a page without playing to it, for a picture or a test. The recording
+/// stays empty.
+pub fn Session.preview(mut s: Session, page: Page) -> bool {
+    s.open(page)
+    page == .Play || s.menu.focus() != 0
+}
+
+/// How many of these characters no font has.
+pub fn Session.missing(s: Session, text: str) -> u32 {
+    let total = 0u32
+    for c in text.chars() {
+        let one = ""
+        std.text.push_char(mut one, c)
+        if s.fonts.layout(one, typeset.Style {}) is .Some(p) { total += p.missing } else { total += 1 }
+    }
+    total
+}

@@ -1,0 +1,10 @@
+Package {
+    name: "lampcli"
+    version: "0.1.0"
+    entry: "lampcli.main"
+    deps: [
+        Dep { name: "framewake" }, Dep { name: "draw" }, Dep { name: "typeset" }, Dep { name: "menus" }
+        Dep { name: "mote" }, Dep { name: "motetape" }, Dep { name: "lampmenu" }
+    ]
+    caps: [.Env, .Fs, .Stdio]
+}
