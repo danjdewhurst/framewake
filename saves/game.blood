@@ -1,0 +1,67 @@
+namespace saves
+
+// The lighthouse game owns its content IDs, inventory limits and migrations.
+// Settings belong to the host and never enter this value.
+@derive(Copy, Eq)
+pub struct World {
+    pub scene: u8 = 1
+    pub checkpoint: i32 = 0
+    pub keys: u8 = 0
+    pub oil: u8 = 0
+    pub beacon_lit: bool = false
+}
+
+pub fn start() -> World { World {} }
+
+pub fn play(world: World) -> World {
+    if world.checkpoint == 0 { return World { checkpoint: 1, keys: 1, oil: 3 } }
+    if world.checkpoint == 1 && world.keys > 0 && world.oil > 0 {
+        return World { scene: 2, checkpoint: 2, keys: world.keys-1, oil: world.oil-1, beacon_lit: true }
+    }
+    world
+}
+
+priv fn decode(data: [u8]) -> Option<World> {
+    if data.len < 10 || data[..4] != b"LAMP" { return .None }
+    let scene = data[6]
+    let oil = data[9]
+    // The first edition used 10 and 20 for the quay and tower. Its oil
+    // was counted in half measures. Never silently round a player's stock.
+    let lit = false
+    if data.len == 10 && data[4] == 1 && data[5] == 1 {
+        scene = match scene { 10 => 1, 20 => 2, _ => return .None }
+        if oil % 2 != 0 { return .None }
+        oil = oil/2
+        lit = scene == 2
+    } else {
+        if data.len != 11 || data[4] != 2 || data[5] != 3 || data[10] > 1 { return .None }
+        lit = data[10] == 1
+    }
+    let checkpoint = data[7].to_i32()
+    if checkpoint > 2 || scene != (if checkpoint == 2 { 2u8 } else { 1 }) ||
+        data[8] > 4 || oil > 12 { return .None }
+    .Some(World { scene, checkpoint, keys: data[8], oil, beacon_lit: lit })
+}
+
+priv fn accepts(data: [u8]) -> bool { decode(data) is .Some }
+
+pub struct Loaded { pub bank: i32, pub world: World }
+
+pub fn open_slot(a: Vec<u8>, b: Vec<u8>) -> Option<Loaded> {
+    let bank = select(a, b, accepts)?.bank
+    let world = if bank == 0 { decode(a[12..a.len()-4])? } else { decode(b[12..b.len()-4])? }
+    .Some(Loaded { bank, world })
+}
+
+pub fn load(a: Vec<u8>, b: Vec<u8>) -> Option<World> {
+    .Some(open_slot(a, b)?.world)
+}
+
+pub fn save(a: Vec<u8>, b: Vec<u8>, world: World) -> Option<Write> {
+    if world.checkpoint < 0 || world.checkpoint > 2 { return .None }
+    let data: Vec<u8> = []
+    data.push_bytes(b"LAMP")
+    for n in [2u8, 3, world.scene, world.checkpoint.to_u8(), world.keys, world.oil] { data.push(n) }
+    data.push(if world.beacon_lit { 1 } else { 0 })
+    prepare(a, b, data, accepts)
+}

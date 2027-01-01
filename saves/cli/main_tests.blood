@@ -1,0 +1,47 @@
+namespace savegame
+
+test "slot names are local and new never replaces an existing slot" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/slots")?
+        for name in ["", "3", "_a", "-a", "A", "a.b", "a/b", "../x", "abcdefghijklmnopqrstuvwxyz1234567"] {
+            assert command(["new", "/slots", name.clone()]) is .None
+        }
+        assert command(["new", "/slots", "slot_1-a"]) == .Some(0)
+        assert command(["play", "/slots", "slot_1-a"]) == .Some(1)
+        assert command(["new", "/slots", "slot_1-a"]) is .None
+        assert command(["new", "/slots", "slot_1-b"]) == .Some(0)
+        assert command(["load", "/slots", "slot_1-a"]) == .Some(1)
+    }
+}
+
+test "a torn bank falls back and the next save repairs only that bank" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/slots")?
+        assert command(["new", "/slots", "trip"]) == .Some(0)
+        let original = std.sys.Fs.read("/slots/trip.a")?
+        for len in [0u64, 6, 129] {
+            assert command(["play", "/slots", "trip"]) == .Some(1)
+            std.sys.Fs.write("/slots/trip.b", Vec.filled(len, 0u8))?
+            assert command(["load", "/slots", "trip"]) == .Some(0)
+            assert std.sys.Fs.read("/slots/trip.a")? == original
+        }
+        assert command(["play", "/slots", "trip"]) == .Some(1)
+        assert command(["play", "/slots", "trip"]) == .Some(2)
+        assert command(["load", "/slots", "trip"]) == .Some(2)
+    }
+}
+
+test "a storage error aborts the write and corrupt data cannot create a new slot" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/slots")?
+        assert command(["new", "/slots", "trip"]) == .Some(0)
+        let original = std.sys.Fs.read("/slots/trip.a")?
+        std.sys.Fs.make_dir_all("/slots/trip.b")?
+        assert command(["play", "/slots", "trip"]) is .None
+        assert std.sys.Fs.read("/slots/trip.a")? == original
+        std.sys.Fs.write("/slots/other.a", [])?
+        assert command(["new", "/slots", "other"]) is .None
+        assert command(["play", "/slots", "other"]) is .None
+        assert std.sys.Fs.read("/slots/other.a")?.is_empty()
+    }
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "saveweb"
+    deps: [Dep { name: "saves" }]
+    caps: []
+    ffi: Ffi { symbols: ["slot_*"] }
+}

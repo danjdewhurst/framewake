@@ -1,0 +1,55 @@
+namespace savegame
+
+priv fn valid_slot(name: str) -> bool {
+    if name.is_empty() || name.len() > 32 { return false }
+    for i in 0u64..name.len() {
+        let c = name.byte(i)
+        if c >= 'a' && c <= 'z' { continue }
+        if i == 0 || !((c >= '0' && c <= '9') || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+// Only an absent file is a free bank. Treat invalid lengths as corrupt
+// without reading large files. Abort on I/O errors before choosing a target.
+priv fn bank(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    match try std.sys.Fs.lstat(path) {
+        .Err(e) => if e.kind == .NotFound { .Some([]) } else { .None }
+        .Ok(info) => {
+            if info.kind != .File { return .None }
+            if info.len == 0 || info.len > saves.LIMIT { return .Some([0u8]) }
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, saves.LIMIT) ?? return .None
+            if bytes.len() != info.len { return .None }
+            .Some(std.bytes.Bytes.into_vec(move bytes))
+        }
+    }
+}
+
+priv fn command(args: [str]) -> Option<i32> needs { std.sys.Fs } {
+    if args.len() != 3 || args[1].is_empty() || !valid_slot(args[2]) { return .None }
+    let base = "${args[1]}/${args[2]}"
+    let a = bank("${base}.a")?
+    let b = bank("${base}.b")?
+    let world = match args[0] {
+        "new" => {
+            if !a.is_empty() || !b.is_empty() { return .None }
+            saves.start()
+        }
+        "play" => saves.play(saves.load(a, b)?)
+        "load" => return .Some(saves.load(a, b)?.checkpoint)
+        _ => return .None
+    }
+    let write = saves.save(a, b, world)?
+    let path = if write.bank == 0 { "${base}.a" } else { "${base}.b" }
+    std.sys.Fs.write(path, write.bytes) ?? return .None
+    .Some(world.checkpoint)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let .Some(checkpoint) = command(std.os.args()) else {
+        std.sys.Stdio.eprintln("Cannot open or save slot. Usage: savegame (new|play|load) DIR SLOT")
+        return 1
+    }
+    std.sys.Stdio.write_out("checkpoint $checkpoint\n") ?? return 2
+    0
+}
