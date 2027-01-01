@@ -1,0 +1,272 @@
+namespace rig3d
+
+// A rig by hand: a root, an arm on top of it, four points and one shape. The
+// numbers of its poses are easy to know without this package.
+
+priv struct Maker { accessors: str, views: str, data: std.bytes.Bytes, count: u64 }
+priv fn Maker.add(mut m: Maker, kind: str, code: u64, values: [f64]) -> u64 {
+    let at = m.data.len()
+    for v in values { if code == 5126 { m.data.push_u32_le(v.to_f32().to_bits()) } else if code == 5123 { m.data.push_u16_le(v.to_u16()) } else { m.data.push_byte(v.to_u8()) } }
+    let size = m.data.len()-at
+    while m.data.len()%4 != 0 { m.data.push_byte(0) }
+    let width = match kind { "SCALAR" => 1u64, "VEC3" => 3, "VEC4" => 4, _ => 16 }
+    let comma = if m.count == 0 { "" } else { "," }
+    m.accessors = "${m.accessors}$comma{\"bufferView\":${m.count},\"componentType\":$code,\"type\":\"$kind\",\"count\":${values.len()/width}}"
+    m.views = "${m.views}$comma{\"buffer\":0,\"byteOffset\":$at,\"byteLength\":$size}"
+    m.count += 1
+    m.count-1
+}
+
+priv const HALF: f64 = 0.70710678118654757
+priv const NODES: str = "{\"name\":\"Rig\",\"children\":[1,3]},{\"name\":\"root\",\"children\":[2]},{\"name\":\"arm\",\"translation\":[0,1,0]},{\"name\":\"Body\",\"mesh\":0,\"skin\":0}"
+
+// `swap` changes the text of the file, and `bytes` its data.
+priv fn file(swap: [(str, str)], at: u64, byte: u8) -> Vec<u8> {
+    let m = Maker { accessors: "", views: "", data: std.bytes.Bytes.new(), count: 0 }
+    let points = m.add("VEC3",5126,[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 1.0, 0.0, 0.0])
+    let normals = m.add("VEC3",5126,[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0])
+    let joints = m.add("VEC4",5121,[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    let weights = m.add("VEC4",5126,[1.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
+    let corners = m.add("SCALAR",5123,[0.0, 3.0, 1.0, 1.0, 3.0, 2.0])
+    let grow = m.add("VEC3",5126,[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+    let bend = m.add("VEC3",5126,Vec.filled(12,0.0f64))
+    let binds = m.add("MAT4",5126,[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 1.0])
+    let clips = ""
+    for (name, ticks, travel, extras) in [("idle", 4u64, 0.0f64, "\"fw_loop\":true"), ("walk", 16, 0.8, "\"fw_loop\":true,\"fw_travel\":true,\"fw_marks\":[0,1,8,2]"), ("run", 8, 1.6, "\"fw_loop\":true,\"fw_travel\":true,\"fw_marks\":[0,1,4,2]"), ("wave", 20, 0.0, "\"fw_marks\":[1,3]"), ("leap", 20, 0.5, "\"fw_travel\":true,\"fw_marks\":[19,4]")] {
+        let time = m.add("SCALAR",5126,[0.0, ticks.to_f64()/60.0])
+        let way = m.add("VEC3",5126,[0.0, 0.0, 0.0, 0.0, 0.0, travel])
+        let turn = m.add("VEC4",5126,if name == "wave" { [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, HALF, HALF] } else { [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] })
+        let shape = m.add("SCALAR",5126,if name == "wave" { [0.0, 1.0] } else { [0.0, 0.0] })
+        let comma = if clips.is_empty() { "" } else { "," }
+        clips = "$clips$comma{\"name\":\"$name\",\"extras\":{$extras},\"samplers\":[{\"input\":$time,\"output\":$way},{\"input\":$time,\"output\":$turn},{\"input\":$time,\"output\":$shape}],\"channels\":[{\"sampler\":0,\"target\":{\"node\":1,\"path\":\"translation\"}},{\"sampler\":1,\"target\":{\"node\":2,\"path\":\"rotation\"}},{\"sampler\":2,\"target\":{\"node\":3,\"path\":\"weights\"}}]}"
+    }
+    let text = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0],\"extras\":{\"fw_project\":1,\"fw_id\":2,\"fw_source\":\"test\",\"fw_licence\":\"CC0-1.0\",\"fw_credit\":\"Framewake\"}}],\"nodes\":[$NODES],\"meshes\":[{\"extras\":{\"targetNames\":[\"grow\"]},\"primitives\":[{\"attributes\":{\"POSITION\":$points,\"NORMAL\":$normals,\"JOINTS_0\":$joints,\"WEIGHTS_0\":$weights},\"indices\":$corners,\"material\":0,\"targets\":[{\"POSITION\":$grow,\"NORMAL\":$bend}]}]}],\"materials\":[{\"extras\":{\"fw_id\":6}}],\"skins\":[{\"joints\":[1,2],\"inverseBindMatrices\":$binds}],\"animations\":[$clips],\"accessors\":[${m.accessors}],\"bufferViews\":[${m.views}],\"buffers\":[{\"byteLength\":${m.data.len()}}]}"
+    for (from, to) in swap { assert text.contains(from); text = text.replace(from,to) }
+    while text.len()%4 != 0 { text = "$text " }
+    let out = std.bytes.Bytes.new()
+    for n in [0x46546c67u32, 2, (28+text.len()+m.data.len()).to_u32(), text.len().to_u32(), 0x4e4f534a] { out.push_u32_le(n) }
+    out.push_bytes(std.bytes.of_str(text))
+    out.push_u32_le(m.data.len().to_u32())
+    out.push_u32_le(0x004e4942)
+    for i in 0u64..m.data.len() { out.push_byte(if i+1 == at { byte } else { m.data.view_of()[i] }) }
+    out.into_vec()
+}
+
+priv fn made() -> Character fails { Invalid } { load(convert(file([],0,0))?)? }
+priv fn reason(swap: [(str, str)]) -> str { if (try convert(file(swap,0,0))) is .Err(e) { e.reason.clone() } else { "" } }
+priv fn near(a: camera3d.Vec3, x: f64, y: f64, z: f64) -> bool { (a.x-x).abs() < 1e-6 && (a.y-y).abs() < 1e-6 && (a.z-z).abs() < 1e-6 }
+priv fn blank(n: u64) -> Vec<geometry3d.Vertex> { let out: Vec<geometry3d.Vertex> = []; for _ in 0u64..n { out.push(geometry3d.Vertex { position: camera3d.vec(0.0,0.0,0.0) }) }; out }
+
+test "a rig stands and moves as its numbers say" {
+    let c = made()?
+    let s = c.summary()
+    assert s.joints == ["root", "arm"] && s.shapes == ["grow"] && s.vertices == 4 && s.triangles == 2 && s.clips.len() == 5
+    assert s.clips[1].travel == 28_800 && s.clips[3].ticks == 21 && s.clips[0].ticks == 4
+    let f = Figure.new(c)
+    let v = blank(4)
+    let .Some(still) = f.skin(c,mut v) else { assert false; return }
+    assert near(still.min,0.0,0.0,0.0) && near(still.max,1.0,2.0,0.0) && near(v[1].position,0.0,1.0,0.0) && v[0].custom_u32 == 6
+    // The arm turns a quarter to the left. The middle point is half of each.
+    let wave = c.clip("wave") ?? 99
+    assert f.clip(c,wave,20)
+    let .Some(box) = f.skin(c,mut v) else { assert false; return }
+    assert near(v[2].position,-1.0,1.0,0.0) && near(v[1].position,0.0,1.0,0.0) && near(v[3].position,2.0,0.0,0.0) && near(v[2].normal,0.0,1.0,0.0)
+    assert near(box.min,-1.0,0.0,0.0) && near(box.max,2.0,1.0,0.0) && f.shape(0) == .Some(1.0)
+    let .Some(arm) = f.joint(1) else { assert false; return }
+    assert near(arm.at,0.0,1.0,0.0) && near(arm.x,0.0,1.0,0.0) && near(arm.y,-1.0,0.0,0.0)
+    // Half way is an even turn, and after the end the last pose stays.
+    let root = 2.0f64.sqrt()
+    assert f.clip(c,wave,10) && f.skin(c,mut v) is .Some(_) && near(v[2].position,-1.0/root,1.0+1.0/root,0.0)
+    assert f.clip(c,wave,9_000) && f.skin(c,mut v) is .Some(_) && near(v[2].position,-1.0,1.0,0.0)
+    // The poses do not hold the way that the clip goes.
+    let walk = c.clip("walk") ?? 99
+    assert f.clip(c,walk,7) && f.joint(0) is .Some(j) && near(j.at,0.0,0.0,0.0)
+    assert c.clips()[walk.to_u64()].travelled(8) == 14_400 && c.clips()[walk.to_u64()].stride() == 28_800
+    assert !f.clip(c,77,0) && f.skin(c,mut v[..3]) is .None && f.joint(2) is .None
+    // Another character, also a newer one with the same key, does not fit.
+    let other = load(convert(file([("\"fw_id\":6", "\"fw_id\":7")],0,0))?)?
+    assert !f.clip(other,0,0) && !f.rest(other) && f.skin(other,mut v) is .None
+}
+
+test "a skeleton or skin that cannot work is refused with a reason" {
+    for (from, to, why) in [
+        // Two roots, a joint with two parents, a circle and a loose joint.
+        (NODES, "{\"name\":\"Rig\",\"children\":[1,2,3]},{\"name\":\"root\"},{\"name\":\"arm\",\"translation\":[0,1,0]},{\"name\":\"Body\",\"mesh\":0,\"skin\":0}", "both roots")
+        (NODES, "{\"name\":\"Rig\",\"children\":[1,2,3]},{\"name\":\"root\",\"children\":[2]},{\"name\":\"arm\"},{\"name\":\"Body\",\"mesh\":0,\"skin\":0}", "arm has two parents")
+        (NODES, "{\"name\":\"Rig\",\"children\":[3]},{\"name\":\"root\",\"children\":[2]},{\"name\":\"arm\",\"children\":[1]},{\"name\":\"Body\",\"mesh\":0,\"skin\":0}", "Expected one skin")
+        (NODES, "{\"name\":\"Rig\",\"children\":[1,3]},{\"name\":\"root\"},{\"name\":\"arm\"},{\"name\":\"Body\",\"mesh\":0,\"skin\":0}", "1 joints are not connected")
+        (NODES, "{\"name\":\"Rig\",\"children\":[1,3],\"scale\":[2,2,2]},{\"name\":\"root\",\"children\":[2]},{\"name\":\"arm\"},{\"name\":\"Body\",\"mesh\":0,\"skin\":0}", "not moved, turned or scaled")
+        ("\"name\":\"arm\"", "\"name\":\"root\"", "name of another"), ("\"name\":\"arm\",", "", "has no name")
+        ("\"translation\":[0,1,0]", "\"scale\":[1,-1,1]", "is mirrored"), ("\"translation\":[0,1,0]", "\"scale\":[1,0,1]", "is mirrored"), ("\"translation\":[0,1,0]", "\"rotation\":[0,0,0,0]", "rest place")
+        ("\"joints\":[1,2]", "\"joints\":[1,1]", "twice"), ("\"joints\":[1,2]", "\"joints\":[1,9]", "not there"), ("\"joints\":[1,2]", "\"joints\":[1]", "1 joints and 2 bind"), ("\"joints\":[1,2]", "\"joints\":[1,2],\"extras\":{}", "1 to 128")
+        ("\"mesh\":0,\"skin\":0", "\"mesh\":0", "no skinned mesh")
+        ("\"fw_marks\":[1,3]", "\"fw_marks\":[21,3]", "marks outside"), ("\"fw_marks\":[1,3]", "\"fw_marks\":[1]", "fw_marks"), ("\"fw_marks\":[1,3]", "\"other\":1", "extras that are not"), ("\"fw_marks\":[1,3]", "\"fw_loop\":true", "last frame is not its first")
+        ("\"node\":2,\"path\":\"rotation\"", "\"node\":3,\"path\":\"rotation\"", "not supported"), ("\"node\":2,\"path\":\"rotation\"", "\"node\":1,\"path\":\"translation\"", "not supported")
+        ("\"samplers\":[", "\"samplers\":[{\"input\":0,\"output\":0},", "not supported"), ("\"extras\":{\"fw_id\":6}", "\"extras\":{\"fw_id\":6},\"alphaMode\":\"BLEND\"", "plain opaque")
+        ("\"path\":\"rotation\"", "\"path\":\"pointer\"", "not supported"), ("\"version\":\"2.0\"", "\"version\":\"1.0\"", "no bounded glTF"), ("\"targetNames\":[\"grow\"]", "\"targetNames\":[]", "named shapes")
+    ] {
+        let got = reason([(from.clone(),to.clone())])
+        assert got.contains(why)
+    }
+    // Numbers in the data: a joint that is not there and a point that is no
+    // number. Joints start at byte 97, after the points and the normals.
+    let good = file([],0,0)
+    assert (try convert(good)) is .Ok(_)
+    for (at, byte, why) in [(97u64, 9u8, "not supported"), (4, 0x7f, "not finite"), (96, 0x7f, "strange length")] {
+        let .Err(e) = try convert(file([],at,byte)) else { assert false; return }
+        assert e.reason.contains(why)
+    }
+    for n in 0u64..good.len() { if n%7 == 0 { assert (try convert(good[..n])) is .Err(_) } }
+}
+
+test "a damaged pack is refused and the one in use stays" {
+    let pack = convert(file([],0,0))?
+    let c = load(pack)?
+    let before = c.summary()
+    for n in 0u64..pack.len() { if n%5 == 0 { assert (try load(pack[..n])) is .Err(_) } }
+    // A right checksum does not make a wrong number good.
+    let r = 11u64
+    let refused = 0u64
+    for _ in 0u32..6000 {
+        r = r^(r << 13)
+        r = r^(r >> 7)
+        r = r^(r << 17)
+        let bad = pack.clone()
+        bad[8+r%(pack.len()-12)] = (r >> 40).to_u8()
+        let sum = std.hash.crc32(bad[..bad.len()-4])
+        for k in 0u64..4 { bad[bad.len()-4+k] = (sum >> (8*k.to_u32())&255).to_u8() }
+        match try load(bad) {
+            .Ok(odd) => {
+                // What is accepted works, whatever it looks like.
+                let f = Figure.new(odd)
+                let v = blank(odd.vertex_count())
+                for k in 0u64..odd.clips().len() { assert f.clip(odd,k.to_u32(),3) && f.skin(odd,mut v) is .Some(box) && box.min.finite() && box.max.finite() }
+            }
+            .Err(_) => refused += 1
+        }
+    }
+    assert refused > 1000 && std.json.encode(c.summary()) == std.json.encode(before)
+}
+
+priv fn moves(c: Character) -> Moves fails { Invalid } {
+    let s = Moves.new(c,"idle","walk","run")?
+    assert s.action(c,"wave",.Some("arm"))? == 1 && s.action(c,"leap",.None)? == 2
+    s
+}
+priv fn go(s: Moves, m: Motion, walked: i32, start: u32) -> Step { s.step(m,walked,start) ?? Step { motion: m, events: [99u32; 8], count: 8, started: false } }
+
+test "legs follow the distance and not the time" {
+    let c = made()?
+    let s = moves(c)?
+    // Walking is 1,800 units for each tick and running 7,200.
+    let (m, told): (Motion, Vec<u32>) = (Motion {}, [])
+    for _ in 0u32..40 { let n = go(s,m,1800,0); m = n.motion; for i in 0u64..n.count { told.push(n.events[i]) } }
+    assert m.pace == 1000 && s.weights(m).list[1].weight == 1000 && s.weights(m).list[0].weight == 0
+    // Feet down in turns, each once.
+    assert told.len() == 4
+    for i in 1u64..told.len() { assert told[i] != told[i-1] && told[i] < 3 }
+    let from = m
+    for _ in 0u32..16 { m = go(s,m,1800,0).motion }
+    assert m.phase.wrapping_sub(from.phase) < 16 || from.phase.wrapping_sub(m.phase) < 16
+    // A wall. The feet stop at once, and the legs go back to standing.
+    let held = m.phase
+    for k in 0u32..40 { m = go(s,m,0,0).motion; assert m.phase == held && m.pace == 1000-std.num.min(1000,60*(k+1)) }
+    // Between the two clips, one cycle is a distance between the two.
+    for _ in 0u32..60 { m = go(s,m,4500,0).motion }
+    assert m.pace == 1500 && s.weights(m).list[1].weight == 500 && s.weights(m).list[2].weight == 500
+    let way = 0u64
+    from = m
+    for _ in 0u32..100 { let n = go(s,m,4500,0).motion; way += n.phase.wrapping_sub(m.phase).to_u64(); m = n }
+    // 450,000 units at 43,200 for each cycle.
+    assert (way.to_f64()/4294967296.0-450_000.0/43_200.0).abs() < 1e-6
+    for _ in 0u32..60 { m = go(s,m,15_000,0).motion }
+    assert m.pace == 2000
+    // Backwards gives the same marks in the other order.
+    let (there, back): (Vec<u32>, Vec<u32>) = ([], [])
+    m = Motion { phase: 1000, pace: 1000 }
+    for _ in 0u32..32 { let n = go(s,m,1800,0); m = n.motion; for i in 0u64..n.count { there.push(n.events[i]) } }
+    for _ in 0u32..32 { let n = go(s,m,-1800,0); m = n.motion; for i in 0u64..n.count { back.push(n.events[i]) } }
+    assert there == [2, 1, 2, 1] && back == [1, 2, 1, 2] && m.phase == 1000
+}
+
+test "an action covers its part, gives its mark once and asks for its way" {
+    let c = made()?
+    let s = moves(c)?
+    let (m, told, waved): (Motion, Vec<u32>, u32) = (Motion {}, [], 0)
+    let n = go(s,m,0,1)
+    assert n.started && n.count == 0
+    m = n.motion
+    for k in 1u32..30 {
+        let w = s.weights(m)
+        if w.count > 3 { assert w.list[3].part && w.list[3].tick == k-1 && w.list[3].weight == 125*std.num.min(8,std.num.min(k,22-k)) }
+        else { assert k > 21 }
+        let n = go(s,m,0,0)
+        m = n.motion
+        if n.count != 0 { assert n.count == 1 && n.events[0] == 3; waved += 1 }
+    }
+    assert waved == 1 && m.lower == (Layer {}) && m.idle == 30%4
+    // The leap asks for half a metre in all. The game may give less.
+    m = go(s,m,0,2).motion
+    let asked = 0i32
+    for k in 0u32..40 { asked += s.asks(m); let n = go(s,m,0,0); m = n.motion; if n.count != 0 { assert n.events[0] == 4 && k == 18; told.push(4) } }
+    assert asked == 18_000 && told.len() == 1
+    // A second action sends the first away. That one says nothing more, and a
+    // third has to wait.
+    m = go(s,Motion {},0,1).motion
+    let both = go(s,m,0,2)
+    assert both.started && both.count == 0 && both.motion.lower == (Layer { action: 1, age: 1, left: 8 }) && both.motion.upper.action == 2
+    assert !go(s,both.motion,0,1).started
+    m = both.motion
+    for _ in 0u32..8 { let n = go(s,m,0,0); assert n.count == 0 && s.accepts(n.motion); m = n.motion }
+    assert m.lower == (Layer { action: 2, age: 8, left: 13 }) && m.upper == (Layer {})
+    assert s.step(m,0,3) is .None && s.step(m,40_000_000,0) is .None
+    for odd in [Motion { idle: 4 }, Motion { pace: 2001 }, Motion { upper: Layer { action: 1, age: 0, left: 1 } }, Motion { lower: Layer { action: 1, age: 21, left: 1 } }, Motion { lower: Layer { action: 9, age: 0, left: 1 } }, Motion { lower: Layer { action: 1, age: 20, left: 2 } }, Motion { lower: Layer { age: 1 } }] {
+        assert !s.accepts(odd) && s.step(odd,0,0) is .None && s.asks(odd) == 0 && s.weights(odd).count == 0
+    }
+}
+
+test "a mask keeps the legs and blends the rest" {
+    let c = made()?
+    let s = moves(c)?
+    let f = Figure.new(c)
+    let m = Motion { pace: 1000, lower: Layer { action: 1, age: 10, left: 11 } }
+    // The arm is where its mask begins, so it takes half of an eighth turn.
+    assert f.show(c,s,m)
+    let .Some(arm) = f.joint(1) else { assert false; return }
+    let angle = (-arm.y.x).atan2(arm.y.y)
+    assert (angle-std.f64.PI/8.0).abs() < 1e-3 && f.shape(0) is .Some(w) && (w-0.5).abs() < 1e-6
+    let whole = Moves.new(c,"idle","walk","run")?
+    assert whole.action(c,"wave",.None)? == 1 && f.show(c,whole,m) && f.joint(1) is .Some(all) && ((-all.y.x).atan2(all.y.y)-std.f64.PI/4.0).abs() < 1e-6
+    for (idle, walk, run) in [("wave", "walk", "run"), ("idle", "idle", "run"), ("idle", "run", "walk"), ("idle", "walk", "none")] { assert (try Moves.new(c,idle,walk,run)) is .Err(_) }
+    for (name, over) in [("walk", "arm"), ("none", "arm"), ("wave", "leg")] { assert (try s.action(c,name,.Some(over.clone()))) is .Err(_) }
+    let uneven = load(convert(file([("\"fw_marks\":[0,1,4,2]", "\"fw_marks\":[0,1,3,2]")],0,0))?)?
+    assert (try Moves.new(uneven,"idle","walk","run")) is .Err(e) && e.reason.contains("same marks")
+}
+
+priv fn print(f: Figure) -> u64 {
+    let h = 0xcbf29ce484222325u64
+    for list in [f.world.view_of(),f.skin.view_of(),f.pose.shapes.view_of()] { for x in list { h = (h^x.to_bits()).wrapping_mul(0x100000001b3) } }
+    h
+}
+
+test "going back shows the same poses and tells no event again" {
+    let c = made()?
+    let s = moves(c)?
+    let f = Figure.new(c)
+    let (kept, prints, told): (Vec<Motion>, Vec<u64>, Vec<u64>) = ([Motion {}], [], [0])
+    for t in 0u64..400 {
+        let n = go(s,kept[t],(t%130*50).to_i32(),if t%37 == 0 { 1+(t/37%2).to_u32() } else { 0 })
+        kept.push(n.motion)
+        told.push(told[t]+n.count)
+    }
+    for m in kept { assert f.show(c,s,m); prints.push(print(f)) }
+    assert told[400] > 20
+    for t in 0u64..401 { let back = 400-t; assert f.show(c,s,kept[back]) && print(f) == prints[back] }
+    // Jump about, and play on from the middle. All is as it was.
+    for t in [399u64, 3, 200, 7, 200] { assert f.show(c,s,kept[t]) && print(f) == prints[t] }
+    for t in 200u64..400 { let n = go(s,kept[t],(t%130*50).to_i32(),if t%37 == 0 { 1+(t/37%2).to_u32() } else { 0 }); assert n.motion == kept[t+1] && told[t]+n.count == told[t+1] }
+    // A figure of another character shows nothing.
+    let other = load(convert(file([("\"fw_id\":6", "\"fw_id\":7")],0,0))?)?
+    let fresh = Figure.new(other)
+    assert !f.show(other,s,Motion {}) && !fresh.show(other,s,Motion {})
+}

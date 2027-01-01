@@ -12,8 +12,9 @@ includes the three parcel exports and the lighthouse.
 
 This small FWA1 profile still caps each scene at 256 submitted triangles.
 For larger static environments with shared meshes and material maps, use
-the [FWS2 scene importer](../../scenery3d/README.md). The two readers
-use separate formats.
+the [FWS2 scene importer](../../scenery3d/README.md). For a character with a
+skeleton and clips, use the [character importer](../../rig3d/README.md). Each
+reader uses its own format.
 
 ![After · A red and ivory lighthouse on a quay with two mint arrows](after/beacon.png)
 

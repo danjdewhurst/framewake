@@ -1,0 +1,244 @@
+namespace rig3d
+
+// Which clips play, and how strongly. This is part of the simulation: whole
+// numbers that a game saves, compares and replays. It knows no joints. A
+// figure turns the numbers into a pose and can do so for any tick in any
+// order, because it never changes them.
+//
+// The simulation owns where the character is. Legs follow the distance that it
+// really went, so a wall stops the feet too. A clip that goes somewhere, such
+// as a leap, can only ask for a distance. The game decides and moves.
+
+/// Ticks for an action to come and to go.
+pub const FADE: u32 = 8
+/// Marks that walking and running can have.
+pub const MAX_STEPS: u64 = 4
+/// How fast the legs take on a new speed, in thousandths for each tick.
+const EASE: u32 = 60
+const FULL: u32 = 1000
+// An eighth of a cycle. Faster legs would only flicker.
+const FASTEST: u64 = 536_870_912
+
+priv struct Gait { clip: u32, ticks: u32, stride: u64, marks: Vec<clips.Marker> }
+priv struct Action { clip: u32, timing: clips.Timing, marks: Vec<clips.Marker>, travel: Vec<i32>, mask: Vec<f64> }
+
+/// The clips that a game picked from a character, with what the simulation
+/// needs to know of them.
+pub struct Moves { priv key: inspection.Asset, priv idle: Gait, priv walk: Gait, priv run: Gait, priv actions: Vec<Action> }
+
+/// An action that plays. `action` is its number and zero is none. `left`
+/// counts the ticks with this one until it is gone.
+@derive(Copy, Eq, std.Json)
+pub struct Layer { pub action: u32 = 0, pub age: u32 = 0, pub left: u32 = 0 }
+
+/// `phase` is the part of a step cycle, from 0 to 2^32. `pace` is 0 to stand,
+/// 1000 to walk and 2000 to run. The later action is the upper one.
+@derive(Copy, Eq, std.Json)
+pub struct Motion { pub phase: u32 = 0, pub idle: u32 = 0, pub pace: u32 = 0, pub lower: Layer = Layer {}, pub upper: Layer = Layer {} }
+
+/// One tick further. `events` are the marks that it reached, in order. Keep
+/// them with the tick. Nobody finds them again by looking at a pose.
+pub struct Step { pub motion: Motion, pub events: [u32; 8], pub count: u64, pub started: bool }
+
+priv fn gait(c: Character, name: str) -> Gait fails { Invalid } {
+    let clip = c.clip(name) ?? fail invalid("There is no clip $name.")
+    let k = c.clips[clip.to_u64()]
+    if !k.timing.looping { fail invalid("Clip $name has no fw_loop, so nobody can walk in it.") }
+    Gait { clip, ticks: k.timing.ticks, stride: std.num.max(k.stride(),0).to_u64(), marks: k.marks.clone() }
+}
+
+/// Pick the clips for standing, walking and running. The legs of the last two
+/// share one phase, so both must set down the same foot at the same part of
+/// their cycle. Their marks show that.
+pub fn Moves.new(c: Character, idle: str, walk: str, run: str) -> Moves fails { Invalid } {
+    let s = Moves { key: c.key, idle: gait(c,idle)?, walk: gait(c,walk)?, run: gait(c,run)?, actions: [] }
+    if s.walk.stride == 0 || s.run.stride == 0 { fail invalid("$walk and $run need fw_travel and a root that goes ahead.") }
+    if s.walk.ticks < 8 || s.run.ticks < 8 { fail invalid("$walk and $run need 8 ticks for a cycle. Faster legs only flicker.") }
+    if s.run.stride*s.walk.ticks.to_u64() <= s.walk.stride*s.run.ticks.to_u64() { fail invalid("$run is not faster than $walk.") }
+    let alike = s.walk.marks.len() == s.run.marks.len() && s.walk.marks.len() <= MAX_STEPS
+    if alike { for i in 0u64..s.walk.marks.len() {
+        let (a, b) = (s.walk.marks[i], s.run.marks[i])
+        if a.event != b.event || a.tick.to_u64()*s.run.ticks.to_u64() != b.tick.to_u64()*s.walk.ticks.to_u64() { alike = false }
+    } }
+    if !alike { fail invalid("$walk and $run need the same marks at the same parts of their cycles, and at most $MAX_STEPS.") }
+    s
+}
+
+/// Add a clip that plays once over the others, and get its number. `over` is
+/// the joint where it begins. That joint takes half of it and everything below
+/// takes all, so the body does not break there. Without one it is the whole
+/// body.
+pub fn Moves.action(mut s: Moves, c: Character, name: str, over: Option<str>) -> u32 fails { Invalid } {
+    if s.key != c.key { fail invalid("These moves belong to another character.") }
+    let clip = c.clip(name) ?? fail invalid("There is no clip $name.")
+    let k = c.clips[clip.to_u64()]
+    if k.timing.looping { fail invalid("Clip $name is a loop, so it has no end.") }
+    let mask: Vec<f64> = []
+    if over is .Some(joint) {
+        let root = c.joint(joint) ?? fail invalid("There is no joint $joint.")
+        mask = Vec.filled(c.joints.len(),0.0f64)
+        mask[root.to_u64()] = 0.5
+        for j in 0u64..c.joints.len() { let up = c.joints[j].parent.to_u64(); if up != 0 && mask[up-1] > 0.0 { mask[j] = 1.0 } }
+    }
+    s.actions.push(Action { clip, timing: k.timing, marks: k.marks.clone(), travel: k.travel.clone(), mask: move mask })
+    s.actions.len().to_u32()
+}
+
+/// False for a motion that these moves cannot be in, such as one from a save
+/// of another version.
+pub fn Moves.accepts(s: Moves, m: Motion) -> bool {
+    if m.idle >= s.idle.ticks || m.pace > 2*FULL || (m.lower.action == 0 && m.upper.action != 0) { return false }
+    for l in [m.lower,m.upper] {
+        if l.action == 0 { if l != (Layer {}) { return false }; continue }
+        if l.action.to_u64() > s.actions.len() { return false }
+        let ticks = s.actions[l.action.to_u64()-1].timing.ticks
+        if l.age >= ticks || l.left == 0 || l.left > ticks-l.age { return false }
+    }
+    true
+}
+
+// The pace for a distance in one tick. Between two clips it is in proportion.
+priv fn Moves.wanted(s: Moves, distance: u64) -> u32 {
+    let (w, r) = (s.walk.ticks.to_u64(), s.run.ticks.to_u64())
+    // All three speeds as a distance in w*r ticks.
+    let (v, slow, fast) = (distance*w*r, s.walk.stride*r, s.run.stride*w)
+    if v >= fast { 2*FULL } else if v >= slow { (1000+1000*(v-slow)/(fast-slow)).to_u32() } else { (1000*v/slow).to_u32() }
+}
+
+/// The distance that the clips ask for in the next tick, straight ahead. Zero
+/// unless the latest action goes somewhere. Apply the rules of the game to it,
+/// move the character yourself, and do not count it as `walked`.
+pub fn Moves.asks(s: Moves, m: Motion) -> i32 {
+    if !s.accepts(m) { return 0 }
+    let l = if m.upper.action != 0 { m.upper } else { m.lower }
+    if l.action == 0 { return 0 }
+    let a = s.actions[l.action.to_u64()-1]
+    let next = l.age.to_u64()+1
+    if next >= a.travel.len() || l.left != a.timing.ticks-l.age { 0 } else { a.travel[next]-a.travel[next-1] }
+}
+
+/// One tick of the simulation. `walked` is how far the legs carried the
+/// character in this tick, and less than zero is backwards. `start` begins an
+/// action, and zero begins none. An action that plays already goes first, and
+/// a third one at once does not start.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Moves.step(s: Moves, m: Motion, walked: i32, start: u32) -> Option<Step> {
+    if !s.accepts(m) || start.to_u64() > s.actions.len() || walked.to_i64().abs() > 36_000_000 { return .None }
+    let out = Step { motion: m, events: [0u32; 8], count: 0, started: false }
+    out.motion.idle = (m.idle+1)%s.idle.ticks
+    let distance = walked.to_i64().abs().to_u64()
+    let wanted = s.wanted(distance)
+    let pace = if wanted > m.pace { m.pace+std.num.min(EASE,wanted-m.pace) } else { m.pace-std.num.min(EASE,m.pace-wanted) }
+    out.motion.pace = pace
+    // Small steps are short ones at the same rhythm. Below a quarter of a
+    // step the legs hardly move, and the rhythm must not run away.
+    let length = if pace <= FULL { s.walk.stride*std.num.max(pace,250).to_u64()/1000 } else { s.walk.stride+(s.run.stride-s.walk.stride)*(pace-FULL).to_u64()/1000 }
+    let turn = if distance == 0 { 0u64 } else { std.num.min((distance << 32)/std.num.max(length,1),FASTEST) }.to_u32()
+    out.motion.phase = if walked < 0 { m.phase.wrapping_sub(turn) } else { m.phase.wrapping_add(turn) }
+    // The steps of a faint walk are no steps.
+    if pace >= FULL/2 { s.steps(m.phase,turn,walked < 0,mut out) }
+    s.layers(start,mut out)
+    .Some(move out)
+}
+
+priv fn Step.event(mut out: Step, event: u32) { if event != 0 && out.count < 8 { out.events[out.count] = event; out.count += 1 } }
+
+// The marks that the phase reached on its way, the nearest first. One where it
+// began was reached in an earlier tick.
+priv fn Moves.steps(s: Moves, from: u32, turn: u32, back: bool, mut out: Step) {
+    let done = 0u32
+    for _ in 0u64..s.walk.marks.len() {
+        let (next, event) = (std.u32.MAX, 0u32)
+        for k in s.walk.marks {
+            let at = ((k.tick.to_u64() << 32)/s.walk.ticks.to_u64()).to_u32()
+            let way = if back { from.wrapping_sub(at) } else { at.wrapping_sub(from) }
+            if way > done && way <= turn && way < next { next = way; event = k.event }
+        }
+        if event == 0 { break }
+        done = next
+        out.event(event)
+    }
+}
+
+priv fn Moves.layers(s: Moves, start: u32, mut out: Step) {
+    let l = [out.motion.lower,out.motion.upper]
+    for i in 0u64..2 {
+        if l[i].action == 0 { continue }
+        l[i].age += 1
+        l[i].left -= 1
+        if l[i].left == 0 { l[i] = Layer {} }
+    }
+    if l[0].action == 0 { l[0] = l[1]; l[1] = Layer {} }
+    if start != 0 && l[1].action == 0 {
+        let fresh = Layer { action: start, age: 0, left: s.actions[start.to_u64()-1].timing.ticks }
+        if l[0].action == 0 { l[0] = fresh } else { l[0].left = std.num.min(l[0].left,FADE); l[1] = fresh }
+        out.started = true
+    }
+    for i in 0u64..2 {
+        if l[i].action == 0 { continue }
+        let a = s.actions[l[i].action.to_u64()-1]
+        // One that has to go early has lost its say.
+        if l[i].left != a.timing.ticks-l[i].age { continue }
+        if a.timing.at(l[i].age.to_u64()) is .Some(now) { out.event(now.event(a.marks)) }
+    }
+    out.motion.lower = l[0]
+    out.motion.upper = l[1]
+}
+
+/// How strongly a clip plays, in thousandths. An action covers that share of
+/// all before it in the list, in the part of the body that it has.
+@derive(Copy, Eq, std.Json)
+pub struct Weight { pub clip: u32 = 0, pub tick: u32 = 0, pub weight: u32 = 0, pub part: bool = false }
+pub struct Weights { pub list: [Weight; 5], pub count: u64 }
+
+priv fn Layer.weight(l: Layer) -> u32 { std.num.min(clips.weight(l.age.to_u64(),FADE),FULL*std.num.min(l.left,FADE)/FADE) }
+priv fn along(phase: u32, ticks: u32) -> u64 { phase.to_u64()*ticks.to_u64() }
+
+pub fn Moves.weights(s: Moves, m: Motion) -> Weights {
+    let out = Weights { list: [Weight {}; 5], count: 0 }
+    if !s.accepts(m) { return out }
+    let low = std.num.min(m.pace,FULL)
+    for (g, tick, weight) in [(s.idle.clip, m.idle, FULL-low), (s.walk.clip, (along(m.phase,s.walk.ticks) >> 32).to_u32(), if m.pace > FULL { 2*FULL-m.pace } else { m.pace }), (s.run.clip, (along(m.phase,s.run.ticks) >> 32).to_u32(), m.pace-low)] {
+        out.list[out.count] = Weight { clip: g, tick, weight }
+        out.count += 1
+    }
+    for l in [m.lower,m.upper] {
+        if l.action == 0 { continue }
+        let a = s.actions[l.action.to_u64()-1]
+        out.list[out.count] = Weight { clip: a.clip, tick: l.age, weight: l.weight(), part: !a.mask.is_empty() }
+        out.count += 1
+    }
+    out
+}
+
+priv fn Pose.stride(mut p: Pose, c: Character, g: Gait, phase: u32) {
+    let way = along(phase,g.ticks)
+    let tick = (way >> 32).to_u32()
+    p.read(c,c.clips[g.clip.to_u64()],tick,(tick+1)%g.ticks,(way&0xffffffff).to_f64()/4294967296.0)
+}
+
+/// Show a motion. Any tick in any order gives the same pose for the same
+/// motion, and no events.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Figure.show(mut f: Figure, c: Character, s: Moves, m: Motion) -> bool {
+    if f.key != c.key || s.key != c.key || !s.accepts(m) { return false }
+    if m.pace <= FULL {
+        f.pose.read(c,c.clips[s.idle.clip.to_u64()],m.idle,m.idle,0.0)
+        if m.pace > 0 {
+            f.other.stride(c,s.walk,m.phase)
+            f.pose.mix(f.other,m.pace.to_f64()/1000.0,[])
+        }
+    } else {
+        f.pose.stride(c,s.walk,m.phase)
+        f.other.stride(c,s.run,m.phase)
+        f.pose.mix(f.other,(m.pace-FULL).to_f64()/1000.0,[])
+    }
+    for l in [m.lower,m.upper] {
+        if l.action == 0 { continue }
+        let a = s.actions[l.action.to_u64()-1]
+        f.other.read(c,c.clips[a.clip.to_u64()],l.age,l.age,0.0)
+        f.pose.mix(f.other,l.weight().to_f64()/1000.0,a.mask)
+    }
+    f.place(c)
+    true
+}
