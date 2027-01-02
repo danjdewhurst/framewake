@@ -31,7 +31,7 @@ pub fn Mesh.gauge(m: Mesh, feet: controller3d.V3, legs: [Leg], most: i32) -> Opt
     let _ = m.ground.area.square(feet.x,feet.z)?
     if feet.y.to_i64() < -FAR || feet.y.to_i64() > FAR { return .None }
     let here = feet
-    let g = Gauge { slope: m.ground.begin(feet)?.slope, headroom: m.ground.headroom(feet,most) }
+    let g = Gauge { slope: m.ground.begin(feet,m.rooms)?.slope, headroom: m.ground.headroom(feet,most) }
     for leg in legs {
         if leg.ferry == 0 { m.paced(mut g,here,leg.to,[],m.rooms,most)?; here = leg.to; continue }
         let n = m.ferry(leg.ferry)?
@@ -52,6 +52,8 @@ pub fn Mesh.gauge(m: Mesh, feet: controller3d.V3, legs: [Leg], most: i32) -> Opt
 priv fn Mesh.paced(m: Mesh, mut g: Gauge, from: controller3d.V3, to: controller3d.V3, decks: [controller3d.Body], walls: [controller3d.Body], most: i32) -> Option<()> {
     let (w, here) = (m.ground.walker, from)
     let n = w.strides(from,to)
+    // Who gets off a narrow ferry can stand on a slope beside it.
+    g.slope = high(g.slope,m.ground.stand(w.body(here),here.y,here.y,decks)?.slope)
     for k in 1i64..n+1 {
         let (x, z) = along(from,to,k,n)
         let .Ok(next) = try m.ground.stride(here,x,z,decks,walls) else { return .None }
@@ -167,10 +169,10 @@ pub fn Planner.plan(mut p: Planner, m: Mesh, feet: controller3d.V3, goal: u32, t
 // The same for walls that all count.
 fn Planner.planned(mut p: Planner, m: Mesh, feet: controller3d.V3, goal: u32, tick: u64, met: [controller3d.Body]) -> Option<Route> {
     if goal.to_u64() >= m.cells.len() || m.cells[goal.to_u64()].verdict != .Open { return .None }
-    let _ = m.ground.begin(feet)?
+    let solid = all(m.rooms,met)
+    let _ = m.ground.begin(feet,solid)?
     p.ready(m,met)
     if p.shut[goal.to_u64()] { return .None }
-    let solid = all(m.rooms,met)
     let (first, lead) = p.start(m,feet,solid)?
     let w = m.ground.walker
     let end = m.cells[goal.to_u64()].feet

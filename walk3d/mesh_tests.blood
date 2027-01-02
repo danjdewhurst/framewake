@@ -327,6 +327,49 @@ test "no way begins on ground that is too steep, or on none" {
     }
 }
 
+test "no way begins inside a solid, a wall or the room of a ferry" {
+    // A step of 10 cm from x = 18,000. Who goes up it lifts the whole body first.
+    let l = Level { area: Area { west: 0, north: 0, cell: 18_000, columns: 2, rows: 1 }, boxes: [block(1,0,-40,0,4,0,2), block(2,2,0,0,4,4,2)] }
+    let (m, p) = (baked(l), Planner.new())
+    let end = at(27_000,3_600,9_000)
+    let .Some(goal) = m.nearest(end) else { assert false }
+    for (x, can) in [(9_000i32,true),(9_001,false),(10_800,false),(8_999,false)] {
+        let a = at(x,0,9_000)
+        // The strides alone would allow all but the one that is over the edge now.
+        assert (try m.ground.walk(a,end,[],[])) is .Ok(_)
+        assert p.plan(m,a,goal,0,[]).is_some() == can && m.gauge(a,[Leg { to: end }],90_000).is_some() == can && m.gauge(a,[],90_000).is_some() == can
+    }
+    // A low cart is in the same place as the walker, or only touches it.
+    for (x, can) in [(18_000i32,true),(17_999,false)] {
+        let cart = controller3d.Body { id: 9, bounds: controller3d.Bounds { lo: at(x,0,0), hi: at(x+900,900,18_000) } }
+        assert p.plan(m,at(9_000,0,9_000),goal,0,[cart]).is_some() == can
+    }
+    let f = floor()
+    f.ferries.push(narrow(8,198_000))
+    let deep = baked(f)
+    assert deep.gauge(at(180_000,0,126_000),[],9) is .Some(_) && deep.gauge(at(180_001,0,126_000),[],9) is .None
+}
+
+test "the slope beside a narrow ferry counts for who gets on and who gets off" {
+    let l = floor()
+    l.ferries.push(narrow(8,198_000))
+    // The upper floor ends before the room of a rider.
+    l.boxes.push(controller3d.Body { id: 2, bounds: controller3d.Bounds { lo: at(0,88_000,0), hi: at(432_000,93_600,116_000) } })
+    l.ramps.push(controller3d.Ramp { id: 3, bounds: controller3d.Bounds { lo: at(206_500,0,120_000), hi: at(218_500,3_600,132_000) }, uphill: .NegativeX })
+    let m = baked(l)
+    let seen = 0u32
+    for a in m.docks { for b in m.docks {
+        let (low, top) = (m.cells[a.cell.to_u64()].feet, m.cells[b.cell.to_u64()].feet)
+        // To the west, so that the first stride off the deck leaves the slope at its side.
+        if a.stop != 0 || b.stop != 1 || low.x >= 189_000 { continue }
+        let .Some(up) = m.gauge(low,[Leg { to: top, ferry: 8, stop: 0 }],90_000) else { assert false }
+        let .Some(down) = m.gauge(top,[Leg { to: low, ferry: 8, stop: 1 }],90_000) else { assert false }
+        assert up.slope == 30 && down.slope == 30
+        seen += 1
+    } }
+    assert seen > 0
+}
+
 test "a door over a lip shuts the way between two cells" {
     let l = Level { area: Area { west: 0, north: 0, cell: 36_000, columns: 2, rows: 1 }, boxes: [block(1,0,-40,0,8,0,8)] }
     l.boxes.push(controller3d.Body { id: 2, bounds: controller3d.Bounds { lo: at(34_000,0,0), hi: at(38_000,3_600,36_000) } })
