@@ -172,7 +172,7 @@ test "a longer lead near the end of the window does not take the keys from a cor
             for i in until+1..c.ahead() { went[i.to_u64()] = went[until.to_u64()]; pressed[i.to_u64()] = pressed[until.to_u64()] }
             if c.ahead() > until { until = c.ahead(); went[until.to_u64()] = t; pressed[until.to_u64()] = keys }
             if c.tick == was || a.id == 0 || a.last < c.tick || !c.spoil(X,16) { continue }
-            let (last, old, g) = (a.last, a.now.slots[a.seat()].clone(), game(0))
+            let (last, old, g) = (a.last, a.now.slots[a.seat()], game(0))
             a.notes.clear()
             let _ = a.follow(c,keys)
             if a.notes.is_empty() { continue }
