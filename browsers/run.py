@@ -10,11 +10,13 @@ was simulated, and no report from here is about a phone.
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
 import tempfile
 from threading import Thread
+import time
 
 from playwright.sync_api import sync_playwright
 
@@ -29,7 +31,7 @@ class Site:
         class Quiet(SimpleHTTPRequestHandler):
             def log_message(self, *_):
                 pass
-        self.folder = folder
+        self.folder, self.age = folder, time.time()
         shutil.copytree(ROOT / "browsers/app", folder)
         shutil.copy(TARGET / "check.html", folder / "game.html")
         for name in ("crossing.html", "pocket.html"):
@@ -37,6 +39,13 @@ class Site:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=folder))
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def put(self, page):
+        """A new version. The server tells versions apart by the second, so each has its own."""
+        path = self.folder / "game.html"
+        self.age += 10
+        path.write_text(page)
+        os.utime(path, (self.age, self.age))
 
     def stop(self):
         self.server.shutdown()
@@ -89,7 +98,7 @@ def newer(browser, site):
     """The app shows what it kept, and the version of the server at the start after that."""
     page, old = browser.page, (site.folder / "game.html").read_text()
     marked = "() => document.querySelector('header b').textContent === 'Newer'"
-    (site.folder / "game.html").write_text(old.replace("<b>Framewake</b>", "<b>Newer</b>", 1))
+    site.put(old.replace("<b>Framewake</b>", "<b>Newer</b>", 1))
     browser.go(site.url + "/game.html")
     assert not page.evaluate(marked), (browser.name, "a new version is there too early")
     # It comes in the background.
@@ -103,7 +112,7 @@ def newer(browser, site):
     for _ in range(3):
         browser.go(site.url + "/game.html")
         assert page.evaluate(marked), (browser.name, "an error replaced the game")
-    (site.folder / "game.html").write_text(old)
+    site.put(old)
     for _ in range(40):
         browser.go(site.url + "/game.html")
         if not page.evaluate(marked):
