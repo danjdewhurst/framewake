@@ -1,0 +1,206 @@
+namespace hoist
+
+// One interface for the Linux window and the web page. The host owns the solver.
+// It asks for a job, does it, and says what came out.
+
+priv struct Live { s: Session, words: Vec<u32>, bytes: Vec<u8> }
+
+/// `solver` is the name of the solver, or nothing if there is none.
+@export("hst_open")
+pub fn open(solver: [u8]) -> u64 {
+    let .Ok(name) = try std.bytes.to_str(solver) else { return 0 }
+    let s = session(name)
+    if name.is_empty() { s.done(0,false,[],[]) }
+    std.hot.box_new(Live { s: move s, words: [], bytes: [] })
+}
+@export("hst_drop")
+pub fn close(id: u64) { std.hot.box_drop<Live>(id) }
+
+/// The next job for the solver. `hst_words` and `hst_bytes` have what it needs.
+@export("hst_job")
+pub fn job(id: u64) -> u32 {
+    let l = std.hot.try_box_take<Live>(id) ?? return 0
+    defer std.hot.box_put(id,move l)
+    l.s.job(mut l.words,mut l.bytes)
+}
+@export("hst_words")
+pub fn words(id: u64, mut out: [u32]) -> i32 {
+    let l = std.hot.try_box_take<Live>(id) ?? return -1
+    defer std.hot.box_put(id,move l)
+    if l.words.len() <= out.len() { for i in 0u64..l.words.len() { out[i] = l.words[i] } }
+    l.words.len().to_i32()
+}
+@export("hst_bytes")
+pub fn bytes(id: u64, mut out: [u8]) -> i32 {
+    let l = std.hot.try_box_take<Live>(id) ?? return -1
+    defer std.hot.box_put(id,move l)
+    if l.bytes.len() <= out.len() { for i in 0u64..l.bytes.len() { out[i] = l.bytes[i] } }
+    l.bytes.len().to_i32()
+}
+/// What the job gave: the words of a tick, or the bytes of a saved state.
+@export("hst_done")
+pub fn done(id: u64, job: u32, well: bool, words: [u32], bytes: [u8]) {
+    let l = std.hot.try_box_take<Live>(id) ?? return
+    defer std.hot.box_put(id,move l)
+    l.s.done(job,well,words,bytes)
+}
+
+@export("hst_seek")
+pub fn seek(id: u64, take: u32, tick: u32) -> bool {
+    let l = std.hot.try_box_take<Live>(id) ?? return false
+    defer std.hot.box_put(id,move l)
+    l.s.seek(take.to_u64(),tick)
+}
+@export("hst_press")
+pub fn press(id: u64, keys: u32) -> bool {
+    let l = std.hot.try_box_take<Live>(id) ?? return false
+    defer std.hot.box_put(id,move l)
+    l.s.press(keys)
+}
+@export("hst_again")
+pub fn again(id: u64, start: bool) -> bool {
+    let l = std.hot.try_box_take<Live>(id) ?? return false
+    defer std.hot.box_put(id,move l)
+    l.s.again(start)
+}
+@export("hst_live")
+pub fn live(id: u64, on: bool) -> bool {
+    let l = std.hot.try_box_take<Live>(id) ?? return false
+    defer std.hot.box_put(id,move l)
+    l.s.turn(on)
+}
+
+priv fn text(value: str, mut out: [u8]) -> i32 {
+    let bytes = std.bytes.of_str(value)
+    if bytes.len() <= out.len() { for i in 0u64..bytes.len() { out[i] = bytes[i] } }
+    bytes.len().to_i32()
+}
+@export("hst_write")
+pub fn write(id: u64, mut out: [u8]) -> i32 {
+    let l = std.hot.try_box_take<Live>(id) ?? return -1
+    defer std.hot.box_put(id,move l)
+    text(l.s.write(),mut out)
+}
+/// Zero if the file was good, or the length of the reason.
+@export("hst_load")
+pub fn load(id: u64, bytes: [u8], mut out: [u8]) -> i32 {
+    let l = std.hot.try_box_take<Live>(id) ?? return -1
+    defer std.hot.box_put(id,move l)
+    text(l.s.read(bytes) ?? "",mut out)
+}
+
+pub const HEAD: u64 = 40
+pub const ROW: u64 = 4
+/// What the page writes beside the picture.
+///  0 take, 1 tick, 2 last tick, 3 whether the solver is at work, 4 whether it is
+///  in use, 5 to 7 feet, 8 what they stand on, 9 to 10 where they look, 11 trolley,
+///  12 whether the load hangs, 13 bolts fired, 14 what they look at, 15 bodies that
+///  rest, 16 awake, 17 touches, 18 ticks up to which a solver made this take, 19
+///  ticks played again, 20 from where, 21 the first that was not the same or -1,
+///  22 the tick from which a file went on alone or -1, 23 last tick of the other
+///  take, 24 first tick at which both takes differ or -1, 25 bytes of the saved
+///  states, 26 how many, 27 whether this tick came from a solver, 28 up to which tick
+///  the take should be played again, 29 whether the solver failed at that.
+/// From 40 on each body that can rest has 4: its ID, why it is solid or not, or -1
+/// without a result, how often it is touched, and its lean in tenths of a degree.
+@export("hst_read")
+pub fn read(id: u64, mut out: [i32]) -> bool {
+    let l = std.hot.try_box_take<Live>(id) ?? return false
+    defer std.hot.box_put(id,move l)
+    let free: Vec<Part> = []
+    for p in parts() { if can_rest(p) { free.push(p) } }
+    if out.len() != HEAD+ROW*free.len() { return false }
+    for i in 0u64..out.len() { out[i] = 0 }
+    let s = l.s
+    let t = s.takes[s.take]
+    let n = s.tick.to_u64()
+    let g = t.games[n].clone()
+    let feet = g.feet()
+    let saved = 0u64
+    for c in t.copies { saved += c.bytes.len() }
+    let r = result(t.results[n])
+    let report = if s.report.take == s.take { s.report } else { Report {} }
+    let on = controller3d.inspect(g.person.bounds,walk_rules().filter,ground(g.rests))
+    let head = [
+        s.take.to_i32(), s.tick.to_i32(), t.end().to_i32(), if s.busy() { 1 } else { 0 }, if s.live { 1 } else { 0 }, feet.x, feet.y, feet.z
+        if on is .Some(o) { o.id.to_i32() } else { 0 }, g.face_x, g.face_z, g.trolley, if g.hooked { 1 } else { 0 }, g.fired.to_i32(), g.sees.to_i32(), g.rests.len().to_i32()
+        if r is .Some(x) { x.awake.to_i32() } else { 0 }, if r is .Some(x) { (x.touches.len()/TOUCH).to_i32() } else { 0 }, t.known().to_i32()
+        report.ticks.to_i32(), report.from.to_i32(), if report.first is .Some(v) { v.to_i32() } else { -1 }, if s.parted is .Some(v) { v.to_i32() } else { -1 }
+        s.takes[1-s.take].end().to_i32(), if s.differs() is .Some(v) { v.to_i32() } else { -1 }, saved.to_i32(), t.copies.len().to_i32(), if r is .Some(_) { 1 } else { 0 }
+        report.to.to_i32(), if report.failed { 1 } else { 0 }
+    ]
+    for i in 0u64..head.len() { out[i] = head[i] }
+    for k in 0u64..free.len() {
+        let row = [free[k].id.to_i32(), -1, 0, 0]
+        if r is .Some(x) && x.body(free[k].id) is .Some(w) {
+            row[1] = match g.verdict(free[k],w).0 { .Solid => 0, .Moves => 1, .Leans => 2, .Round => 3, .Near => 4 }
+            for i in 0u64..x.touches.len()/TOUCH { if x.touches[i*TOUCH] == free[k].id || x.touches[i*TOUCH+1] == free[k].id { row[2] += 1 } }
+            row[3] = (lean(w)*10.0).round().to_i32()
+        } else if g.rests.any(|o| o.id == free[k].id) { row[1] = 0 }
+        for i in 0u64..ROW { out[HEAD+ROW*k+i] = row[i] }
+    }
+    true
+}
+/// What happened up to this tick, the newest first: tick, what and which body.
+@export("hst_log")
+pub fn log(id: u64, mut out: [i32]) -> i32 {
+    let l = std.hot.try_box_take<Live>(id) ?? return -1
+    defer std.hot.box_put(id,move l)
+    let t = l.s.takes[l.s.take]
+    let (n, k) = (0u64, t.log.len())
+    while k > 0 && (n+1)*3 <= out.len() {
+        k -= 1
+        let v = t.log[k]
+        if v.tick > l.s.tick { continue }
+        let what = match v.what { .Rests => 0i32, .Moves => 1, .Shoves => 2, .Fires => 3, .Drops => 4, .Hits => 5, .Falls => 6, .Misses => 7 }
+        for (i, x) in [(0u64,v.tick.to_i32()), (1,what), (2,v.id.to_i32())] { out[3*n+i] = x }
+        n += 1
+    }
+    n.to_i32()
+}
+/// Every number of the game at this tick, without what only the solver gets.
+@export("hst_state")
+pub fn state(id: u64, mut out: [i32]) -> i32 {
+    let l = std.hot.try_box_take<Live>(id) ?? return -1
+    defer std.hot.box_put(id,move l)
+    let v = l.s.takes[l.s.take].games[l.s.tick.to_u64()].words()
+    if v.len() <= out.len() { for i in 0u64..v.len() { out[i] = v[i] } }
+    v.len().to_i32()
+}
+/// The result of the solver at this tick, or nothing. For a test.
+@export("hst_result")
+pub fn result_of(id: u64, mut out: [u32]) -> i32 {
+    let l = std.hot.try_box_take<Live>(id) ?? return -1
+    defer std.hot.box_put(id,move l)
+    let r = l.s.takes[l.s.take].results[l.s.tick.to_u64()].clone()
+    if r.len() <= out.len() { for i in 0u64..r.len() { out[i] = r[i] } }
+    r.len().to_i32()
+}
+
+/// Ask the collision of the person instead of a solver. `kind` is 0 for a ray, 1 for
+/// a box on its way and 2 for a box that stands. `at`, `way` and `half` are in the
+/// units of the game. Each hit has its ID and a millionth part of the way.
+@export("hst_ask")
+pub fn ask(id: u64, kind: u32, layer: u32, mask: u32, exclude: u32, v: [i32], mut out: [i32]) -> i32 {
+    let l = std.hot.try_box_take<Live>(id) ?? return -1
+    defer std.hot.box_put(id,move l)
+    if v.len() != 9 { return -1 }
+    let (at, way) = (controller3d.V3 { x: v[0], y: v[1], z: v[2] }, controller3d.V3 { x: v[3], y: v[4], z: v[5] })
+    let bounds = controller3d.Bounds { lo: controller3d.V3 { x: v[0]-v[6], y: v[1]-v[7], z: v[2]-v[8] }, hi: controller3d.V3 { x: v[0]+v[6], y: v[1]+v[7], z: v[2]+v[8] } }
+    let shape = match kind { 0 => controller3d.ShapeQuery.Ray { start: at, end: controller3d.V3 { x: at.x+way.x, y: at.y+way.y, z: at.z+way.z } }, 1 => controller3d.ShapeQuery.Sweep { bounds, delta: way }, _ => controller3d.ShapeQuery.Overlap { bounds } }
+    let probe = controller3d.Probe { filter: controller3d.Filter { layer, mask }, exclude }
+    let hits = [controller3d.Hit {}; 32]
+    let rest = [controller3d.Hit {}; 32]
+    let .Some(r) = probe.query(shape,ground(l.s.takes[l.s.take].games[l.s.tick.to_u64()].rests),mut hits[..],mut rest[..]) else { return -1 }
+    if r.accepted > 32 || r.accepted*2 > out.len() { return -1 }
+    for i in 0u64..r.accepted { out[2*i] = hits[i].id.to_i32(); out[2*i+1] = (hits[i].at.numerator.to_u64()*1_000_000/hits[i].at.denominator.to_u64()).to_i32() }
+    r.accepted.to_i32()
+}
+
+/// The picture of this tick, for any angle. It returns its corners, or -1.
+@export("hst_frame")
+pub fn frame(id: u64, aspect: f64, yaw: f64, pitch: f64, near: f64, solid: bool, mut out: [f32]) -> i32 {
+    let l = std.hot.try_box_take<Live>(id) ?? return -1
+    defer std.hot.box_put(id,move l)
+    l.s.frame(Look { aspect, yaw, pitch, near, solid },mut out)
+}

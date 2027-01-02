@@ -37,6 +37,7 @@ failed jump offline and lists the checks for new development tools.
 | [2D lights, materials and batches](../canvas2d/README.md) | Draw sprites and tiles in batches with lights, shadows, effects and GLSL materials. OpenGL on Linux, WebGL 2 and a software painter draw the same plan. |
 | [2D cameras, layers and particles](../view2d/README.md) | Follow a target, blend between shots and fit any display. Scroll ordered layers and rebuild seeded particles at any boundary. Nothing feeds back into the game. |
 | [3D character controller](../controller3d/README.md) | Ride a moving box, jump, sweep against solids and inspect crossed triggers. Gantry and Skyhook use this optional Blood package. |
+| [A physics solver beside it](../experiments/hoist/README.md) | Let a person climb a stack that a swinging load knocked over. See what a solver may decide, what it costs, and how a run plays without it. It is an experiment and no part of the engine. |
 | [Spatial queries](../controller3d/README.md#inspect-a-boundary) | In [Clearance](../experiments/clearance/README.md), inspect accepted and rejected hits, edit a trigger and replay its removal. |
 | [3D scenes](../scene3d/README.md) | Reserve a scene, keep identities across seeks and reject stale handles. |
 | [3D collision stage](../stage3d/README.md) | Move a character and its platforms together. Try an edit on a fork and restore the original. |

@@ -98,6 +98,8 @@ priv fn viewer(app: str) -> Viewer fails { Problem } {
             scripts: ["viewer.mjs"] },
         "porters" => Viewer { prefix: "por", define: "PORTERS", start: "startPorters",
             scripts: ["viewer.mjs"] },
+        "hoist" => Viewer { prefix: "hst", define: "HOIST", start: "startHoist",
+            scripts: ["solver.mjs", "viewer.mjs"] },
         "bloodrush" => Viewer { prefix: "rush", define: "RUSH_SCENE", start: "startRush",
             scripts: ["../material3d/shadow.mjs", "bridge.mjs", "controls.mjs", "play.mjs"] },
         _ => fail Problem { message: "unknown viewer: $app" }
@@ -106,7 +108,7 @@ priv fn viewer(app: str) -> Viewer fails { Problem } {
 
 priv fn shaders(here: str, app: str, define: str) -> (str, str) needs { std.sys.Fs } fails { Problem } {
     let base = match app {
-        "skyview" | "bloodrush" | "lookout" | "lamplighter" | "towpath" | "porters" => here.clone(),
+        "skyview" | "bloodrush" | "lookout" | "lamplighter" | "towpath" | "porters" | "hoist" => here.clone(),
         "clearance" => "$here/../lookout",
         _ => "$here/../gantryart"
     }
@@ -150,6 +152,9 @@ priv fn script(here: str, work: str, spec: Viewer, vert: str, frag: str, mut hea
         for name in ["original", "visual", "trial"] {
             sample(mut code, mut header, work, name, name)?
         }
+    } else if spec.prefix == "hst" {
+        // Only the page needs the solver as Wasm. The window has its own library.
+        code.push_str("\"solver\": \"${encoded("$work/solver.wasm", b"\x00asm\x01\x00\x00\x00")?}\", ")
     } else if spec.prefix == "lamp" { sample(mut code, mut header, work, "walker", "walker")? }
     else {
         let files: Vec<str> = match spec.prefix {
@@ -210,6 +215,7 @@ priv fn pack(args: [str]) needs { std.sys.Fs } fails { Problem } {
     let spec = viewer(app)?
     let fonts = "$here/../../site/public"
     let credits = notices(here, if native { "" } else { fonts.clone() }, args[3])?
+    if app == "hoist" { credits.push(read("$work/solver-license.txt")?) }
     let (vert, frag) = shaders(here, app, spec.define)?
     let prefix = spec.prefix
     // Keep the original owner-only Blood Rush outputs. Other viewers use the host umask.

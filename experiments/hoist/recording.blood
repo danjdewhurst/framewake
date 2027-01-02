@@ -1,0 +1,15 @@
+namespace hoist
+
+/// The keys of the recording. A door, a bolt and a swing into a stack. Then the
+/// person climbs what is left of it. The load falls, and the pile goes from under
+/// their feet.
+pub const LENGTH_RECORDED: u32 = 960
+pub fn recording(tick: u32) -> u32 {
+    let keys = 0u32
+    for (from, to, k) in [
+        (10u32,24u32,DOWN), (26,27,SHOVE), (30,200,CRANE_RIGHT), (60,66,UP), (66,172,RIGHT), (180,181,FIRE), (230,330,CRANE_LEFT)
+        (290,350,UP), (290,294,JUMP), (325,329,JUMP), (380,520,CRANE_RIGHT), (640,641,DROP)
+        (740,788,UP), (792,826,LEFT), (834,835,SHOVE)
+    ] { if tick >= from && tick < to { keys |= k } }
+    keys
+}
