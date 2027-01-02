@@ -154,6 +154,7 @@ test "revert covers the start scene, templates and placements, and undo brings e
 
 test "missing scenes, other players, blocked starts and uncovered scenes are never reported as a pass" {
     let .Some(s) = stalls() else { assert false; return }
+    let started = s.project().encode()
     let .Some(quay) = walk(mut s,5,200) else { assert false; return }
     let .Some(win) = Take.open(quay.view_of()) else { assert false; return }
     assert lower(mut s,40)
@@ -176,6 +177,24 @@ test "missing scenes, other players, blocked starts and uncovered scenes are nev
     assert other.add("quay",win,true)
     let changed = other.report()
     assert changed.checks[0].verdict == .Unknown && changed.checks[0].reason == .Player && changed.status() == 2
+    // The saved project no longer has the player or the scene, and somebody else has one with its number.
+    let .Some(old) = Project.decode(started ?? "") else { assert false; return }
+    for (at, reason) in [(1u64, Reason.Player), (2, .Scene)] {
+        let (base, next) = (old.clone(), old.clone())
+        let i = base.index(5) ?? 0
+        if at == 1 { base.scenes[i].entities = [e.clone() for e in base.scenes[i].entities if e.id != player] } else { let _ = base.scenes.remove(i)? }
+        for same in [true, false] {
+            if !same { next.scenes[i].name = "Another" }
+            let r = Review.new(.Some(base.clone()),next.clone())
+            assert r.add("quay",win,true)
+            let c = r.report().checks[0].clone()
+            assert if same { c.verdict == .Same } else { c.verdict == .Unknown && c.reason == reason }
+        }
+        // A scene that is not saved yet is new, and can change after its run.
+        base.next_id = if at == 1 { player } else { 5 }
+        let r = Review.new(.Some(base.clone()),next.clone())
+        assert r.add("quay",win,true) && r.report().checks[0].verdict == .Same
+    }
     assert edit(mut s,.DeleteScene)
     let .Some(gone) = s.review() else { assert false; return }
     assert gone.add("quay",win,false)

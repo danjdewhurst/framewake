@@ -84,7 +84,7 @@ Use Studio’s **Open** button or **Open playtest** in Scene builder. Both check
 | Pass | Every boundary and contact match. |
 | Pass · changed | The path or a contact differs, but the result holds. A winning run still wins without extra resets. A run saved without a win still ends the same way. |
 | Fails | A winning run loses its win or resets more often. A run saved without a win ends differently. The player cannot start. |
-| Unknown | The scene, the player or the recording is missing. |
+| Unknown | The scene, the player or the recording is missing. Or the saved project no longer has that scene or player, and the edited one has another with the same number. |
 
 A recording holds its whole scene, so that scene is its full list of dependencies. Studio finds linked copies through the saved and edited projects. It names edited scenes that no playtest covers, and edited colliders that no playtest touches. A pass says nothing about those. **Replay every playtest** ignores this selection and runs them all.
 

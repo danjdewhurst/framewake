@@ -35,11 +35,16 @@ priv fn Version.find(v: Version, id: u32) -> Option<view Entity> { if v.at.looku
 priv fn Version.home(v: Version, id: u32) -> u32 { if v.at.lookup(id) is .Some(a) { v.p.scenes[a.file].id } else { 0 } }
 priv fn Version.place(v: Version, id: u32) -> Option<Vec<u32>> { if v.find(id) is .Some(e) { .Some([v.home(id), e.parent]) } else { .None } }
 priv fn Version.link(v: Version, id: u32) -> Option<Binding> { if v.p.library.binding(id) is .Some(a) { .Some(v.p.library.instances[a.file].members[a.row].clone()) } else { .None } }
+priv fn Version.source(v: Version, id: u32) -> u32 { if v.link(id) is .Some(k) { k.source } else { 0 } }
 priv fn Version.instance(v: Version, root: u32) -> Option<view Instance> {
     for i in 0u64..v.p.library.instances.len() { if v.p.library.instances[i].members[0].id == root { return .Some(v.p.library.instances[i]) } }
     .None
 }
 priv fn Instance.sources(i: Instance) -> Vec<Vec<u32>> { [[k.source, k.id] for k in i.members] }
+// What a copy has of its own. The list of its fields stays when one of them gets another value.
+priv fn Version.same_copy(v: Version, old: Version, i: Instance) -> bool {
+    i.members.all { k => v.link(k.id) == old.link(k.id) && PROPERTIES.all { key => v.authored(k.id,key) == old.authored(k.id,key) } }
+}
 // A field has a value of its own, or takes the one of its source. Only the first is authored.
 priv fn Version.authored(v: Version, id: u32, key: Property) -> Option<str> {
     let e = v.find(id)?
@@ -61,6 +66,7 @@ priv fn shown(key: Property, value: Option<str>) -> Option<str> { if value is .S
 priv fn Property.word(key: Property) -> str { match key { .Name => "name", .X => "x", .Y => "y", .Width => "width", .Height => "height", .Locked => "locked" } }
 priv fn Version.same(v: Version, old: Version, id: u32) -> bool {
     if v.place(id) != old.place(id) || v.p.library.templates.contains(id) && !old.p.library.templates.contains(id) { return false }
+    if v.source(id) != old.source(id) { return false }
     for key in PROPERTIES { if v.authored(id,key) != old.authored(id,key) { return false } }
     true
 }
@@ -281,13 +287,14 @@ priv fn combine(b: Version, o: Version, t: Version, next: u32, mut m: threeway.M
         again = false
         for id in everything {
             let parent = if o.find(id) is .Some(e) { e.parent } else if t.find(id) is .Some(e) { e.parent } else { 0u32 }
-            if !keep.left.contains(id) || keep.objects.contains(id) || !keep.chosen.contains(parent) { continue }
+            if !keep.left.contains(id) || keep.objects.contains(id) || !keep.chosen.contains(parent) || !keep.objects.contains(parent) { continue }
             again = true
             let _ = keep.objects.insert(id)
             let _ = keep.chosen.insert(id)
             places.insert(id,(if o.find(id) is .Some(_) { o.home(id) } else { t.home(id) }, parent))
             all.push(id)
         }
+        let more: Vec<u32> = []
         for id in all {
             if !keep.objects.contains(id) { continue }
             let .Some((scene, parent)) = places.lookup(id) else { continue }
@@ -316,11 +323,17 @@ priv fn combine(b: Version, o: Version, t: Version, next: u32, mut m: threeway.M
                 places.insert(id,(at[0], at[1]))
                 continue
             }
-            let _ = keep.objects.insert(parent)
-            places.insert(parent,(home, group.parent))
-            all.push(parent)
+            // The groups around it stay too. That is no second question.
+            let at = parent
+            while at != 0 && keep.objects.insert(at) {
+                let .Some(e) = (if mine { o.find(at) } else { t.find(at) }) else { break }
+                places.insert(at,(home, e.parent))
+                more.push(at)
+                at = e.parent
+            }
             break
         }
+        for id in more { all.push(id) }
     }
     all = [id for id in all if keep.objects.contains(id)]
     all.sort()
@@ -349,8 +362,8 @@ priv fn combine(b: Version, o: Version, t: Version, next: u32, mut m: threeway.M
         let .Some(one) = (if y is .Some(_) { y } else { z }) else { continue }
         if (y is .None || z is .None) && x is .Some(old) && o.find(id) is .Some(_) && t.find(id) is .Some(_) {
             let ours = y is .Some(_)
-            if one == old { if ours { m.theirs += 1 } else { m.ours += 1 }; continue }
-            let name = if o.find(id) is .Some(e) { e.name.clone() } else { "" }
+            if one.members.len() == old.members.len() && (if ours { o } else { t }).same_copy(b,one) { if ours { m.theirs += 1 } else { m.ours += 1 }; continue }
+            let name = (if ours { o.name(id) } else { t.name(id) }) ?? ""
             if !gone(mut m,"link/$id",b.name(id),name,ours) { continue }
         }
         let one = one.to_owned()

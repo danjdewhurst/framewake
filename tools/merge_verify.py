@@ -155,6 +155,13 @@ def a_folder(tmp, want):
         mine = tree()
         assert name in run("sh", script, "yard", cwd=where, status=2, errors=True) and tree() == mine
         (where / name).write_bytes(before[name]) if name in before else (where / name).unlink()
+    # The same if the change is in the index.
+    (where / "yard/level.json").write_bytes(before["yard/level.json"] + b" ")
+    git("add", "yard/level.json")
+    mine, index = tree(), git("ls-files", "-s")
+    assert "yard/level.json" in run("sh", script, "yard", cwd=where, status=2, errors=True) and (tree(), git("ls-files", "-s")) == (mine, index)
+    (where / "yard/level.json").write_bytes(before["yard/level.json"])
+    git("add", "yard/level.json")
     # Git cannot take the result. Then the old folder comes back, whole.
     mine, lock = tree(), where / ".git/index.lock"
     lock.touch()
@@ -169,6 +176,18 @@ def a_folder(tmp, want):
     git("merge", "-q", "--no-commit", "--no-ff", "rival", status=1)
     assert "<<<<<<<" in (where / "yard/scenes/34/35.json").read_text()
     run(wake, "level", "join", "yard", tmp / "no", cwd=where, status=2)
+    # Somebody starts to solve a file by hand. That is work too, in the folder and in the index.
+    hand = where / "yard/scenes/34/35.json"
+    marks, index = hand.read_bytes(), git("ls-files", "-s")
+    for change in (marks + b"\n", marks.replace(b"=======\n", b"")):
+        hand.write_bytes(change)
+        assert "scenes/34/35.json" in run("sh", script, "yard", cwd=where, status=2, errors=True) and hand.read_bytes() == change and git("ls-files", "-s") == index
+    git("add", "yard/scenes/34/35.json")
+    solved = git("ls-files", "-s")
+    assert "scenes/34/35.json" in run("sh", script, "yard", cwd=where, status=2, errors=True) and hand.read_bytes() == change and git("ls-files", "-s") == solved
+    git("merge", "--abort")
+    git("merge", "-q", "--no-commit", "--no-ff", "rival", status=1)
+    assert hand.read_bytes() == marks
     run("sh", script, "yard", cwd=where, status=1)
     assert "<<<<<<<" in (where / "yard/scenes/34/35.json").read_text() and not (tmp / "no").exists()
     run("sh", script, "yard", *[w for at in ("object/3/name", "object/36/x", "object/36/width") for w in ("--take", f"{at}=theirs")], cwd=where)
@@ -193,6 +212,9 @@ def sounds(tmp):
         assert tree(home / "one") == tree(home / "two")
         # The merge opens, and its packs are complete.
         make("sync", home / "one")
+        # The words of the guide, with short names.
+        run(assets, "merge", "base", "ours", "theirs", "merged", cwd=home)
+        assert json.loads((home / "merged/project.json").read_text()) == json.loads((home / "two/project.json").read_text())
         make("export", home / "one", home / "packs")
         assert (home / "packs/index.json").exists()
         # Now both have another version of the same sound.
