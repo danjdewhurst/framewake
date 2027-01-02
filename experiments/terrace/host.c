@@ -165,10 +165,11 @@ static int check(void) {
     fprintf(stderr,"Renderer %s\n",glGetString(RENDERER));
     for (int i=0;i<6;i++) {
         mesh=i%2==0;
-        if (i==4 && ter_tool(run,1,5*18+1,5*18+2,(uint8_t *)said,sizeof said)) return 0;
+        if (i==4) {
+            seek(0,1);
+            if (ter_tool(run,1,5*18+1,5*18+2,(uint8_t *)said,sizeof said)) return 0;
+        }
         seek(ticks[i],1);
-        // The edit is at tick 0, so both hosts have to begin there.
-        if (i==3) seek(0,1);
         if (!draw()) return 0;
         glReadPixels(0,0,640,360,RGBA,UNSIGNED_BYTE,pixels);
         if (glGetError() || fwrite(pixels,1,sizeof pixels,stdout)!=sizeof pixels) return 0;

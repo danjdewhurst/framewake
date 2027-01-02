@@ -2,11 +2,29 @@ namespace terrace
 
 fn ready() -> Session { match try session() { .Ok(s) => s, .Err(e) => { dbg(e.reason); assert false } } }
 
-test "x" {
+test "in the recording the gardeners turn, wait, ride and get there, and every check agrees" {
     let s = ready()
     let t = s.takes[0]
-    let w = ["start","turn","wait","board","leave","arrive","lost","missed"]
-    for n in t.log { dbg("${n.tick} ${NAMES[(n.who-1).to_u64()]} ${w[n.what.to_u64()]} ${n.by}") }
-    assert t.bad is .None
-    assert false
+    assert t.bad is .None && t.checks > 0
+    for what in 0u32..6 { assert t.log.any(|n| n.what == what) }
+    assert s.differs() is .None
+}
+
+test "an edit changes nothing before its tick, and what is refused changes nothing at all" {
+    let s = ready()
+    assert s.seek(1,400)
+    let old = s.save()
+    assert (try s.gate()) is .Ok(_)
+    assert s.differs() == .Some(400)
+    // A hedge over the lift, and a place outside the garden.
+    for (tool, at) in [(7u32,11u32+4*WIDE), (7u32,TILES.to_u32())] {
+        let plan = s.save()
+        assert (try s.tool(tool,at,at)) is .Err(_)
+        assert s.save() == plan
+    }
+    assert s.undo() && s.save() == old && s.differs() is .None
+    assert s.redo() && s.differs() == .Some(400)
+    assert s.undo() && !s.undo()
+    // The recording takes no change.
+    assert s.seek(0,400) && (try s.gate()) is .Err(_)
 }
