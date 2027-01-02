@@ -332,9 +332,8 @@ def refusals(pw, ends):
     chrome = Chrome(pw, *BOTH)
     page = chrome.open("#webgpu", "const get = HTMLCanvasElement.prototype.getContext, write = GPUQueue.prototype.writeBuffer; window.broken = false; HTMLCanvasElement.prototype.getContext = function(t,o) { return t === 'webgl2' ? null : get.call(this,t,o) }; GPUQueue.prototype.writeBuffer = function(...a) { if (broken) throw new RangeError('no room now'); return write.apply(this,a) }")
     assert backend(page) == "WebGPU"
-    page.evaluate("end => { const b = document.querySelector('#step'); for (let i = 1; i < end; i++) b.click() }", END)
-    page.evaluate("broken = true")
-    page.click("#step")
+    # A software device can take half a minute for so many pictures, and a click of the mouse would wait for it.
+    page.evaluate("end => { const b = document.querySelector('#step'); for (let i = 1; i <= end; i++) { broken = i === end; b.click() } }", END)
     settled(page, "none")
     assert state(page) == ends[0] and page.locator("#now").inner_text() == str(END) and page.locator("#step").is_disabled() and page.locator("#play").is_disabled()
     expect(page.locator("#notice")).to_contain_text("no room now")
