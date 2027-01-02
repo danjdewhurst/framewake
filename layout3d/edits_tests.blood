@@ -1,0 +1,176 @@
+namespace layout3d
+
+priv fn shift(path: [u32], world: bool, by: Delta, step: f64) -> Edit { .Shift { path: path.to_vec(), world, by, step } }
+
+test "a scene opens with its copies inside it, each on its own path" {
+    let e = open()
+    assert e.stage().pieces.len() == 12
+    assert near(e.at([3]),1.0,0.0,5.0)
+    // A quarter turn about Y takes X to minus Z.
+    assert near(e.at([4,22]),10.0,1.0,-3.0) && near(e.at([5,22]),-7.0,1.0,0.0)
+    assert near(e.at([4,23,31]),10.0,3.5,-3.0)
+    assert e.stage().find([22]) is .None && e.stage().find([4,31]) is .None
+}
+
+test "move, turn and size on both kinds of axes" {
+    let e = open()
+    assert e.does(shift([4],true,.Move(vector(0.0,0.0,1.3)),0.5)) is .None
+    // On the world the thing itself lands on a line. On its own axes it goes whole steps.
+    assert near(e.at([4]),10.0,0.0,1.5)
+    assert e.does(shift([4],false,.Move(vector(1.3,0.0,0.0)),0.5)) is .None
+    assert near(e.at([4]),10.0,0.0,0.0)
+    assert e.does(shift([4],true,.Turn { axis: .Y, degrees: 52.0 },15.0)) is .None
+    assert near(e.place([4]).turn.degrees(),0.0,135.0,0.0)
+    assert e.does(shift([4],false,.Size(vector(1.0,2.2,1.0)),0.25)) is .None
+    assert e.place([4]).size == vector(1.0,2.25,1.0)
+    // A step never shrinks a thing to nothing.
+    assert e.does(shift([4],false,.Size(vector(1.0,0.001,1.0)),0.25)) is .None
+    assert e.place([4]).size == vector(1.0,0.25,1.0)
+    // A turn about X of the world differs from one about its own X.
+    assert e.does(shift([4],true,.Turn { axis: .X, degrees: 90.0 },0.0)) is .None
+    let world = e.place([4]).turn
+    assert e.acts(.Undo) is .None && e.does(shift([4],false,.Turn { axis: .X, degrees: 90.0 },0.0)) is .None
+    assert world != e.place([4]).turn
+}
+
+test "an edit that would bend a thing is refused and changes nothing" {
+    let e = open()
+    assert e.does(.Set(Change { path: [2], size: .Some(vector(3.0,1.0,1.0)) })) is .None
+    let (was,revision) = (e.draft.clone(),e.revision())
+    for bad in [
+        shift([3],true,.Turn { axis: .Y, degrees: 30.0 },0.0)
+        shift([4,22],true,.Size(vector(std.f64.NAN,1.0,1.0)),0.0), shift([3],true,.Move(vector(std.f64.INFINITY,0.0,0.0)),0.0)
+        shift([3],true,.Move(vector(1.0,0.0,0.0)),-1.0), shift([3],false,.Size(vector(0.0,1.0,1.0)),0.0), shift([99],true,.Move(vector(1.0,0.0,0.0)),0.0)
+        .Set(Change { path: [3], at: .Some(vector(1e6,0.0,0.0)) }), .Set(Change { path: [3], turn: .Some(Turn { w: 2.0 }) })
+        .Set(Change { path: [3], name: .Some(" ") }), .Set(Change { path: [3], shape: .Some("moon") }), .Set(Change { path: [2], shape: .Some("box") })
+        .Set(Change { path: [3] })
+    ] {
+        assert e.does(bad.clone()) is .Some(_)
+        assert e.draft == was && e.revision() == revision
+    }
+    assert e.does(shift([3],true,.Turn { axis: .Y, degrees: 30.0 },0.0)) == .Some(.Shear)
+    // A quarter turn stays square. The long side goes to the other axis.
+    assert e.does(shift([3],true,.Turn { axis: .Y, degrees: 90.0 },0.0)) is .None
+    assert near(e.place([3]).size,3.0,1.0,1.0/3.0)
+    // Its own axes always work.
+    assert e.does(shift([3],false,.Turn { axis: .Y, degrees: 30.0 },0.0)) is .None
+}
+
+test "a new parent keeps the place in the world or the numbers, and never makes a loop" {
+    let e = open()
+    assert e.does(.Set(Change { path: [2], turn: .Some(Turn.about(Axis.Y.unit(),40.0)), size: .Some(vector(2.0,2.0,2.0)) })) is .None
+    let before = e.at([5,23,31])
+    assert e.does(.Parent { id: 5, parent: 3, stay: true }) is .None
+    assert near(e.at([5,23,31]),before.x,before.y,before.z)
+    assert e.scene().things[2].id == 5 && e.scene().things[2].parent == 3
+    let place = e.place([5])
+    assert e.does(.Parent { id: 5, parent: 0, stay: false }) is .None
+    assert e.place([5]) == place
+    assert e.does(.Parent { id: 2, parent: 3, stay: true }) == .Some(.Cycle)
+    assert e.does(.Parent { id: 2, parent: 2, stay: true }) == .Some(.Cycle)
+    assert e.does(.Parent { id: 2, parent: 22, stay: true }) == .Some(.Gone)
+    assert e.does(.Parent { id: 3, parent: 2, stay: true }) == .Some(.Nothing)
+}
+
+test "copy, delete and undo keep every identity" {
+    let e = open()
+    let start = e.project().scenes.clone()
+    assert e.does(.Duplicate { id: 2 }) is .None
+    assert e.selected() == [40] && e.scene().things[3].id == 41 && e.scene().things[3].parent == 40
+    assert e.does(.Delete { id: 2 }) is .None
+    assert e.stage().find([2]) is .None && e.stage().find([3]) is .None && near(e.at([41]),1.0,0.0,5.0)
+    assert e.acts(.Undo) is .None && e.acts(.Undo) is .None
+    assert e.project().scenes == start
+    // The next copy takes new numbers, so an old pick of 40 finds nothing.
+    assert e.does(.Duplicate { id: 2 }) is .None
+    assert e.selected() == [42] && e.acts(.Select { path: [40] }) == .Some(.Gone)
+    assert e.acts(.Undo) is .None && e.acts(.Redo) is .None && e.selected() == [42]
+    assert e.acts(.Redo) == .Some(.Nothing)
+}
+
+test "one copy differs and follows its source in all else" {
+    let e = open()
+    let far = vector(3.0,0.0,4.0)
+    assert e.does(.Set(Change { path: [4,22], name: .Some("Box 22"), at: .Some(far), shape: .Some("ball") })) is .None
+    assert e.place([4,22]).at == far && e.place([5,22]).at == vector(3.0,0.0,0.0)
+    let .Some(c) = e.change([4,22]) else { assert false }
+    // The name was the same, so the copy still follows it.
+    assert c.name is .None && c.at is .Some(_) && c.turn is .None
+    assert e.does(.Set(Change { path: [4,23,31], hidden: .Some(true) })) is .None
+    // Now change the source. Both copies follow, apart from the two values.
+    assert e.acts(.Open { scene: 20 }) is .None
+    assert e.does(.Set(Change { path: [22], name: .Some("Long box"), at: .Some(vector(5.0,0.0,0.0)), size: .Some(vector(4.0,1.0,1.0)) })) is .None
+    assert e.acts(.Open { scene: 1 }) is .None
+    assert e.place([4,22]).at == far && e.place([4,22]).size.x == 4.0 && e.place([5,22]).at.x == 5.0
+    let .Some(i) = e.stage().find([4,22]) else { assert false }
+    assert e.stage().pieces[i].name == "Long box" && e.stage().pieces[i].what == (.Shape { key: "ball" })
+    let .Some(lit) = e.stage().find([5,23,31]) else { assert false }
+    let .Some(dark) = e.stage().find([4,23,31]) else { assert false }
+    assert e.stage().shown(lit) && !e.stage().shown(dark)
+    // Save and open again.
+    let .Some(text) = e.project().encode() else { assert false }
+    let .Ok(again) = try Editor.open(kit(),text) else { assert false }
+    assert again.project() == e.project() && again.place([4,22]).at == far
+    assert e.does(.Revert { path: [4,22], fields: [.Size] }) == .Some(.Nothing)
+    assert e.does(.Revert { path: [4,22], fields: [.At,.Shape] }) is .None
+    assert e.place([4,22]).at.x == 5.0 && e.change([4,22]) is .None
+    // A part that goes takes its differences with it, and undo brings both back.
+    let before = e.project().scenes.clone()
+    assert e.acts(.Open { scene: 30 }) is .None && e.does(.Delete { id: 31 }) is .None
+    assert e.project().scenes[0].things[2].changes.is_empty()
+    assert e.acts(.Undo) is .None && e.project().scenes == before
+}
+
+test "scenes cannot hold each other, and a part belongs to its own scene" {
+    let e = open()
+    assert e.acts(.Open { scene: 30 }) is .None
+    assert e.does(loop_of(30)) == .Some(.Cycle) && e.does(loop_of(20)) == .Some(.Cycle) && e.does(loop_of(1)) == .Some(.Cycle)
+    assert e.does(loop_of(77)) == .Some(.Gone)
+    assert e.does(.DeleteScene) == .Some(.Used)
+    assert e.acts(.Open { scene: 1 }) is .None
+    assert e.does(.DeleteScene) == .Some(.Used)
+    assert e.does(.Delete { id: 22 }) == .Some(.Gone) && e.does(.Duplicate { id: 22 }) == .Some(.Gone)
+    assert e.project() == yard()
+}
+
+test "a branch becomes a scene and all copies look the same as before" {
+    let e = open()
+    assert e.acts(.Open { scene: 1 }) is .None
+    assert e.does(.Set(Change { path: [4,22], name: .Some("Mine"), at: .Some(vector(2.0,2.0,2.0)), shape: .Some("ball") })) is .None
+    assert e.does(.Set(Change { path: [4,23,31], hidden: .Some(true) })) is .None
+    let before: Vec<scene3d.Vector> = []
+    let paths: Vec<Vec<u32>> = [[4,22],[4,23,31],[5,22],[5,23,31]]
+    for path in paths { before.push(e.at(path)) }
+    assert e.acts(.Open { scene: 20 }) is .None
+    assert e.does(.Share { id: 22, name: "Table" }) is .None
+    let copy = e.selected()[0]
+    assert e.acts(.Open { scene: 1 }) is .None
+    let i = 0u64
+    let after: Vec<Vec<u32>> = [[4,copy,22],[4,copy,23,31],[5,copy,22],[5,copy,23,31]]
+    for path in after {
+        let at = e.at(path)
+        assert near(at,before[i].x,before[i].y,before[i].z)
+        i += 1
+    }
+    let .Some(p) = e.stage().find([4,copy,22]) else { assert false }
+    let .Some(q) = e.stage().find([4,copy]) else { assert false }
+    let .Some(r) = e.stage().find([4,copy,23,31]) else { assert false }
+    assert e.stage().pieces[p].what == (.Shape { key: "ball" }) && e.stage().pieces[q].name == "Mine" && !e.stage().shown(r)
+}
+
+test "a try shows the edit and leaves the project alone" {
+    let e = open()
+    let revision = e.revision()
+    assert e.acts(.Try(shift([5],true,.Move(vector(1.0,0.0,0.0)),0.0))) is .None
+    assert near(e.at([5]),-9.0,0.0,0.0) && e.revision() == revision && e.project() == yard() && e.trying()
+    assert e.acts(.Try(shift([5],true,.Move(vector(2.0,0.0,0.0)),0.0))) is .None
+    assert near(e.at([5]),-8.0,0.0,0.0)
+    e.cancel()
+    assert near(e.at([5]),-10.0,0.0,0.0) && !e.undoable()
+    // Somebody undid or edited in between, so this one is too old.
+    assert e.does(shift([5],true,.Move(vector(2.0,0.0,0.0)),0.0)) is .None
+    let late = Command { at: revision, action: .Edit(.Delete { id: 5 }) }
+    assert (try e.apply(late)) is .Err(r) && r == .Stale
+    assert near(e.at([5]),-8.0,0.0,0.0) && e.dirty()
+    assert !e.keep(revision) && e.keep(e.revision()) && !e.dirty()
+}

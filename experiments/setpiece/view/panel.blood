@@ -1,0 +1,99 @@
+namespace setpiece
+
+// What the page shows around the picture, as one JSON text.
+
+@derive(std.Json)
+struct SceneRow { id: u32, name: str, start: bool, open: bool, copies: u32 }
+@derive(std.Json)
+struct Row { path: Vec<u32>, depth: u32, name: str, kind: str, hidden: bool, shown: bool, changed: bool, own: bool }
+@derive(std.Json)
+struct Chosen {
+    path: Vec<u32>, name: str, kind: str, shape: str, scene: u32, parent: u32, hidden: bool
+    at: scene3d.Vector, angles: scene3d.Vector, size: scene3d.Vector
+    /// Values that this copy has of its own.
+    own: Vec<layout3d.Field>
+    world: scene3d.Vector
+}
+@derive(std.Json)
+struct ShapeRow { key: str, label: str }
+@derive(std.Json)
+struct Panel {
+    revision: u64, game: str, name: str, dirty: bool, undo: bool, redo: bool, trying: bool
+    /// On the ground below the middle of the picture, for a new thing.
+    spot: scene3d.Vector
+    scenes: Vec<SceneRow>, rows: Vec<Row>, chosen: Option<Chosen>, shapes: Vec<ShapeRow>
+}
+
+priv fn kind(p: layout3d.Project, w: layout3d.What, kit: layout3d.Kit) -> str {
+    match w {
+        .Group => "Group"
+        .Shape { key } => {
+            for s in kit.shapes { if s.key == key { return s.label.clone() } }
+            key.clone()
+        }
+        .Scene { id } => { let i = p.index(id) ?? return "Scene"; p.scenes[i].name.clone() }
+    }
+}
+
+fn Viewer.chosen(v: Viewer) -> Option<Chosen> {
+    let path = v.editor.selected()
+    let i = v.editor.stage().find(path)?
+    let x = v.editor.stage().pieces[i]
+    let own: Vec<layout3d.Field> = []
+    if v.editor.change(path) is .Some(c) {
+        if c.name is .Some(_) { own.push(.Name) }
+        if c.at is .Some(_) { own.push(.At) }
+        if c.turn is .Some(_) { own.push(.Turn) }
+        if c.size is .Some(_) { own.push(.Size) }
+        if c.shape is .Some(_) { own.push(.Shape) }
+        if c.hidden is .Some(_) { own.push(.Hidden) }
+    }
+    let parent = if x.parent == 0 { 0 } else { let up = v.editor.stage().pieces[x.parent.to_u64()-1].path; if up.len() == path.len() { up[up.len()-1] } else { 0 } }
+    .Some(Chosen {
+        path: path.to_vec(), name: x.name.clone(), kind: kind(v.editor.project(),x.what,v.editor.kit)
+        shape: if x.what is .Shape { key: k } { k.clone() } else { "" }, scene: if x.what is .Scene { id } { id } else { 0 }, parent, hidden: x.hidden
+        at: x.place.at, angles: x.place.turn.degrees(), size: x.place.size, own: move own, world: v.editor.stage().pose(i)?.t
+    })
+}
+
+pub fn Viewer.panel(v: Viewer) -> str {
+    let p = v.editor.project()
+    let (scenes,rows,shapes): (Vec<SceneRow>,Vec<Row>,Vec<ShapeRow>) = ([],[],[])
+    for s in p.scenes {
+        let copies = 0u32
+        for other in p.scenes { for t in other.things { if t.what == (.Scene { id: s.id }) { copies += 1 } } }
+        scenes.push(SceneRow { id: s.id, name: s.name.clone(), start: s.id == p.start, open: s.id == v.editor.scene().id, copies })
+    }
+    let depths: Vec<u32> = []
+    let pieces = v.editor.stage().pieces.view_of()
+    for i in 0u64..pieces.len() {
+        let x = pieces[i]
+        let depth = if x.parent == 0 { 0 } else { depths[x.parent.to_u64()-1]+1 }
+        depths.push(depth)
+        rows.push(Row {
+            path: x.path.clone(), depth, name: x.name.clone(), kind: kind(p,x.what,v.editor.kit), hidden: x.hidden, shown: v.editor.stage().shown(i)
+            changed: v.editor.change(x.path) is .Some(_), own: x.path.len() == 1
+        })
+    }
+    for s in v.editor.kit.shapes { shapes.push(ShapeRow { key: s.key.clone(), label: s.label.clone() }) }
+    std.json.encode(Panel {
+        revision: v.editor.revision(), game: p.game.clone(), name: p.name.clone(), dirty: v.editor.dirty(), undo: v.editor.undoable(), redo: v.editor.redoable(), trying: v.editor.trying()
+        spot: layout3d.vector((v.orbit.at.x*2.0).round()*0.5,0.0,(v.orbit.at.z*2.0).round()*0.5)
+        scenes: move scenes, rows: move rows, chosen: v.chosen(), shapes: move shapes
+    })
+}
+
+@derive(Copy, std.Json)
+struct Score { tick: u64, won: bool, done: u32, all: u32, tries: u32, x: f64, y: f64, z: f64 }
+pub fn Viewer.score(v: Viewer) -> str {
+    let .Some(g) = v.live else { return "null" }
+    std.json.encode(match g {
+        .Causeway(c) => {
+            let done = 0u32
+            for on in c.state.lit { if on { done += 1 } }
+            let p = c.feet()
+            Score { tick: c.state.tick, won: c.state.won, done, all: c.state.lit.len().to_u32(), tries: c.state.falls+1, x: p.x.to_f64()/36_000.0, y: p.y.to_f64()/36_000.0, z: p.z.to_f64()/36_000.0 }
+        }
+        .Swift(s) => Score { tick: s.state.tick.to_u64(), won: s.state.won, done: s.state.hoop, all: s.level.hoops.len().to_u32(), tries: s.state.crashes+1, x: s.state.at.x, y: s.state.at.y, z: s.state.at.z }
+    })
+}

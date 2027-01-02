@@ -1,0 +1,6 @@
+Package {
+    name: "causeway"
+    version: "0.1.0"
+    deps: [Dep { name: "layout3d" }, Dep { name: "scene3d" }, Dep { name: "controller3d" }]
+    caps: []
+}

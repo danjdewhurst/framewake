@@ -1,0 +1,120 @@
+namespace layout3d
+
+// Where a thing is, next to its parent. A place has no shear, so a tool can
+// show it as three numbers each for position, turn and size.
+
+/// A unit quaternion. Saved with nine decimals and made unit again on use.
+@derive(Copy, Eq, std.Json, Show)
+@std.Json(deny_unknown_fields)
+pub struct Turn { pub x: f64 = 0.0, pub y: f64 = 0.0, pub z: f64 = 0.0, pub w: f64 = 1.0 }
+
+/// Metres, a turn and a size on each own axis. A negative size mirrors.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Place {
+    pub at: scene3d.Vector = scene3d.Vector {}
+    pub turn: Turn = Turn {}
+    pub size: scene3d.Vector = scene3d.Vector { x: 1.0, y: 1.0, z: 1.0 }
+}
+
+@derive(Copy, Eq, std.Json, Show)
+pub enum Axis { X, Y, Z }
+
+/// The furthest that a thing may be from its parent, in metres.
+pub const REACH: f64 = 10_000.0
+pub const SMALLEST: f64 = 0.01
+pub const LARGEST: f64 = 1000.0
+
+pub fn vector(x: f64, y: f64, z: f64) -> scene3d.Vector { scene3d.Vector { x, y, z } }
+
+pub fn Axis.unit(a: Axis) -> scene3d.Vector {
+    match a { .X => vector(1.0,0.0,0.0), .Y => vector(0.0,1.0,0.0), .Z => vector(0.0,0.0,1.0) }
+}
+
+// Adding zero turns a minus zero into zero, so that equal places save equally.
+priv fn round(v: f64, steps: f64) -> f64 { (v*steps).round()/steps+0.0 }
+fn micron(v: scene3d.Vector) -> scene3d.Vector { vector(round(v.x,1e6),round(v.y,1e6),round(v.z,1e6)) }
+
+/// Turn by this many degrees, seen against the axis. So X to Y about Z.
+pub fn Turn.about(axis: scene3d.Vector, degrees: f64) -> Turn {
+    let (s,c) = (degrees*std.f64.PI/360.0).sin_cos()
+    Turn { x: axis.x*s, y: axis.y*s, z: axis.z*s, w: c }
+}
+
+/// First `b`, then `a`.
+pub fn Turn.after(a: Turn, b: Turn) -> Turn {
+    Turn {
+        x: a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y
+        y: a.w*b.y-a.x*b.z+a.y*b.w+a.z*b.x
+        z: a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w
+        w: a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z
+    }.tidy()
+}
+
+priv fn Turn.square(q: Turn) -> f64 { q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w }
+
+// Both signs are the same turn. Keep the one with a positive first number.
+priv fn Turn.tidy(q: Turn) -> Turn {
+    let n = q.square().sqrt()
+    let sign = if q.w < 0.0 || (q.w == 0.0 && (q.y < 0.0 || (q.y == 0.0 && (q.x < 0.0 || (q.x == 0.0 && q.z < 0.0))))) { -n } else { n }
+    Turn { x: round(q.x/sign,1e9), y: round(q.y/sign,1e9), z: round(q.z/sign,1e9), w: round(q.w/sign,1e9) }
+}
+
+/// Three angles in degrees: about Z, then about X, then about Y.
+pub fn Turn.angles(tilt: f64, heading: f64, roll: f64) -> Turn {
+    Turn.about(Axis.Y.unit(),heading).after(Turn.about(Axis.X.unit(),tilt)).after(Turn.about(Axis.Z.unit(),roll))
+}
+
+/// The angles of `angles`, as (tilt, heading, roll). Straight up or down has
+/// no roll of its own.
+pub fn Turn.degrees(q: Turn) -> scene3d.Vector {
+    let m = Place { turn: q }.affine()
+    let k = 180.0/std.f64.PI
+    let up = std.num.clamp(-m.z.y,-1.0,1.0)
+    if up.abs() > 0.9999999 {
+        return vector(round(up.asin()*k,1e4),round((-m.x.z).atan2(m.x.x)*k,1e4),0.0)
+    }
+    vector(round(up.asin()*k,1e4),round(m.z.x.atan2(m.z.z)*k,1e4),round(m.x.y.atan2(m.y.y)*k,1e4))
+}
+
+pub fn Place.valid(p: Place) -> bool {
+    for v in [p.at.x,p.at.y,p.at.z] { if !(v.abs() <= REACH) { return false } }
+    for v in [p.size.x,p.size.y,p.size.z] { if !(v.abs() >= SMALLEST && v.abs() <= LARGEST) { return false } }
+    (p.turn.square()-1.0).abs() < 1e-6
+}
+
+/// Only sums, products and one division, so both hosts get the same bits.
+pub fn Place.affine(p: Place) -> scene3d.Affine {
+    let q = p.turn
+    let k = 2.0/q.square()
+    let (x,y,z,w) = (q.x,q.y,q.z,q.w)
+    scene3d.Affine {
+        x: vector(1.0-k*(y*y+z*z),k*(x*y+z*w),k*(x*z-y*w)).times(p.size.x)
+        y: vector(k*(x*y-z*w),1.0-k*(x*x+z*z),k*(y*z+x*w)).times(p.size.y)
+        z: vector(k*(x*z+y*w),k*(y*z-x*w),1.0-k*(x*x+y*y)).times(p.size.z)
+        t: p.at
+    }
+}
+
+/// The place with this matrix. `.None` if a place cannot show it, which is so
+/// when the axes are no longer square to each other.
+pub fn Place.of(a: scene3d.Affine) -> Option<Place> {
+    if !a.finite() { return .None }
+    let size = vector(a.x.dot(a.x).sqrt(),a.y.dot(a.y).sqrt(),a.z.dot(a.z).sqrt())
+    if !(size.x > 0.0 && size.y > 0.0 && size.z > 0.0) { return .None }
+    if a.mirrored() { size.x = -size.x }
+    let (x,y,z) = (a.x.times(1.0/size.x),a.y.times(1.0/size.y),a.z.times(1.0/size.z))
+    // Divide by the largest of the four, which is never near zero.
+    let q = if x.x+y.y+z.z > 0.0 { Turn { x: y.z-z.y, y: z.x-x.z, z: x.y-y.x, w: 1.0+x.x+y.y+z.z } }
+        else if x.x >= y.y && x.x >= z.z { Turn { x: 1.0+x.x-y.y-z.z, y: x.y+y.x, z: z.x+x.z, w: y.z-z.y } }
+        else if y.y >= z.z { Turn { x: x.y+y.x, y: 1.0+y.y-x.x-z.z, z: y.z+z.y, w: z.x-x.z } }
+        else { Turn { x: z.x+x.z, y: y.z+z.y, z: 1.0+z.z-x.x-y.y, w: x.y-y.x } }
+    if !(q.square() > 0.0) { return .None }
+    let p = Place { at: micron(a.t), turn: q.tidy(), size: micron(size) }
+    let b = p.affine()
+    for (want,got) in [(a.x,b.x),(a.y,b.y),(a.z,b.z)] {
+        let slip = want.plus(got.times(-1.0))
+        if !(slip.dot(slip) <= 1e-10*want.dot(want)+1e-11) { return .None }
+    }
+    .Some(p)
+}

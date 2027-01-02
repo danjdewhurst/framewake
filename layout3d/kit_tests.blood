@@ -1,0 +1,53 @@
+namespace layout3d
+
+// A small yard for the other tests. Scene 1 has a cart (2) and two copies of
+// the stall, scene 20. The stall has a copy of the lamp, scene 30, inside.
+
+fn kit() -> Kit { Kit { game: "yard", shapes: [Shape { key: "box", label: "Box" }, Shape { key: "ball", label: "Ball" }] } }
+
+fn box(id: u32, parent: u32, at: scene3d.Vector) -> Thing {
+    Thing { id, parent, name: "Box $id", what: .Shape { key: "box" }, place: Place { at }, hidden: false, changes: [] }
+}
+
+fn yard() -> Project {
+    let first = Thing { what: .Scene { id: 20 }, ..box(4,0,vector(10.0,0.0,0.0)) }
+    first.place.turn = Turn.about(Axis.Y.unit(),90.0)
+    let second = Thing { what: .Scene { id: 20 }, ..box(5,0,vector(-10.0,0.0,0.0)) }
+    let lamp = Thing { what: .Scene { id: 30 }, ..box(23,22,vector(0.0,2.0,0.0)) }
+    Project {
+        framewake_layout: 1, game: "yard", name: "Yard", next_id: 40, start: 1
+        scenes: [
+            Scene { id: 1, name: "Square", things: [Thing { what: .Group, ..box(2,0,vector(0.0,0.0,5.0)) }, box(3,2,vector(1.0,0.0,0.0)), move first, move second] }
+            Scene { id: 20, name: "Stall", things: [box(21,0,vector(0.0,1.0,0.0)), box(22,21,vector(3.0,0.0,0.0)), move lamp] }
+            Scene { id: 30, name: "Lamp", things: [Thing { what: .Shape { key: "ball" }, ..box(31,0,vector(0.0,0.5,0.0)) }] }
+        ]
+    }
+}
+
+fn open() -> Editor {
+    let text = yard().encode() ?? ""
+    let .Ok(e) = try Editor.open(kit(),text) else { assert false }
+    move e
+}
+
+fn Editor.does(mut e: Editor, edit: Edit) -> Option<Refusal> {
+    let c = Command { at: e.revision(), action: .Edit(edit.clone()) }
+    match try e.apply(c) { .Ok(_) => .None, .Err(r) => .Some(r) }
+}
+fn Editor.acts(mut e: Editor, action: Action) -> Option<Refusal> {
+    let c = Command { at: e.revision(), action: action.clone() }
+    match try e.apply(c) { .Ok(_) => .None, .Err(r) => .Some(r) }
+}
+
+fn near(a: scene3d.Vector, x: f64, y: f64, z: f64) -> bool { (a.x-x).abs() < 2e-6 && (a.y-y).abs() < 2e-6 && (a.z-z).abs() < 2e-6 }
+fn Editor.at(e: Editor, path: [u32]) -> scene3d.Vector {
+    let .Some(i) = e.stage().find(path) else { assert false }
+    let .Some(m) = e.stage().pose(i) else { assert false }
+    m.t
+}
+fn Editor.place(e: Editor, path: [u32]) -> Place {
+    let .Some(i) = e.stage().find(path) else { assert false }
+    e.stage().pieces[i].place
+}
+
+fn loop_of(id: u32) -> Edit { .Add { what: .Scene { id }, name: "Loop", parent: 0, place: Place {} } }

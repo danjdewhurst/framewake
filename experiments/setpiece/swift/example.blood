@@ -1,0 +1,36 @@
+namespace swift
+
+// The course that comes with the game. A gate is a scene with a hoop between
+// two pillars. A double gate is a scene with two gates. One gate of the course
+// has its hoop higher, wider and at a slant.
+
+priv fn thing(id: u32, name: str, what: layout3d.What, at: [f64; 3], size: [f64; 3], angles: [f64; 3] = [0.0; 3]) -> layout3d.Thing {
+    layout3d.Thing {
+        id, parent: 0, name: name.clone(), what: what.clone(), hidden: false, changes: []
+        place: layout3d.Place { at: layout3d.vector(at[0],at[1],at[2]), size: layout3d.vector(size[0],size[1],size[2]), turn: layout3d.Turn.angles(angles[0],angles[1],angles[2]) }
+    }
+}
+
+pub fn example() -> layout3d.Project {
+    let high = thing(13,"High gate",.Scene { id: 3 },[58.0,0.0,6.0],[1.0,1.0,1.0],[0.0,-25.0,0.0])
+    high.changes = [
+        layout3d.Change { path: [33], at: .Some(layout3d.vector(0.0,6.2,0.0)), turn: .Some(layout3d.Turn.angles(20.0,90.0,0.0)), size: .Some(layout3d.vector(2.1,1.6,1.6)) }
+        layout3d.Change { path: [31], size: .Some(layout3d.vector(0.8,8.5,0.8)) }, layout3d.Change { path: [32], size: .Some(layout3d.vector(0.8,8.5,0.8)) }
+    ]
+    layout3d.Project {
+        framewake_layout: layout3d.FORMAT, game: "swift", name: "Round the crags", next_id: 50, start: 1
+        scenes: [
+            layout3d.Scene { id: 1, name: "Course", things: [
+                thing(10,"Start",.Shape { key: "start" },[0.0,3.0,0.0],[1.0,1.0,1.0],[0.0,-90.0,0.0])
+                thing(11,"First gate",.Scene { id: 3 },[16.0,0.0,0.0],[1.0,1.0,1.0]), thing(12,"Double gate",.Scene { id: 4 },[36.0,0.0,2.0],[1.0,1.0,1.0],[0.0,-8.0,0.0]), move high
+                thing(14,"Left crag",.Shape { key: "crag" },[24.0,0.0,-9.0],[5.0,4.0,3.0],[0.0,30.0,0.0]), thing(15,"Right crag",.Shape { key: "crag" },[47.0,0.0,13.0],[4.0,7.0,4.0])
+                thing(16,"Cloud",.Shape { key: "cloud" },[30.0,11.0,-6.0],[4.0,1.5,2.5]), thing(17,"Cloud 2",.Shape { key: "cloud" },[52.0,13.0,2.0],[5.0,1.5,3.0])
+            ] }
+            layout3d.Scene { id: 3, name: "Gate", things: [
+                thing(31,"Left pillar",.Shape { key: "pillar" },[0.0,0.0,-2.6],[0.8,5.5,0.8]), thing(32,"Right pillar",.Shape { key: "pillar" },[0.0,0.0,2.6],[0.8,5.5,0.8])
+                thing(33,"Gate hoop",.Shape { key: "hoop" },[0.0,3.2,0.0],[1.6,1.6,1.6],[0.0,90.0,0.0])
+            ] }
+            layout3d.Scene { id: 4, name: "Double gate", things: [thing(41,"Front",.Scene { id: 3 },[-3.0,0.0,0.0],[1.0,1.0,1.0]), thing(42,"Back",.Scene { id: 3 },[3.0,0.0,0.0],[1.0,1.0,1.0])] }
+        ]
+    }
+}

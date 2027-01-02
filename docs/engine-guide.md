@@ -47,6 +47,7 @@ failed jump offline and lists the checks for new development tools.
 | [3D characters](../rig3d/README.md) | Import a rigged Blender character. Blend idle, walk and run with an upper-body action, and step back through its marks [in Lamplighter](../experiments/lamplighter/README.md). |
 | [3D effects](../effects3d/README.md) | Bind a game shader and sample a second camera’s colour and depth [in Signal](../experiments/signal/README.md). |
 | [3D particles](../particles3d/README.md) | Give two games the same smoke, sparks and trail. Seek, branch and change the pool limits [in Cinders](../experiments/cinders/README.md). |
+| [3D scenes to edit and reuse](../layout3d/README.md) | Build scenes from copies, edit them with handles and undo, and play the saved file. Change two games in one studio page [in Setpiece](../experiments/setpiece/README.md). |
 | [3D levels in regions](../regions3d/README.md) | Load a large level in squares under a budget, and draw it with few calls. Slow the disk and fly the camera away [in Longshore](../experiments/longshore/README.md). |
 | [Studio lighting](../lighting3d/README.md) | Edit materials, lamps and shadow casters in Gantry and Skyhook. Replay the same camera path on Linux and in the browser. |
 | [Environment lighting](../lighting3d/README.md#add-an-environment) | Follow a [Tideglass recording](../experiments/tideglass/README.md) from a foggy pier into a reflective hall. Blend two local captures with a skybox. |

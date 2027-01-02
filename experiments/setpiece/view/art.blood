@@ -1,0 +1,137 @@
+namespace setpiece
+
+// What each shape looks like. All are made here, about one metre large, so a
+// size of two is two metres. A list of triangles serves drawing and picking.
+
+struct Mesh { words: Vec<f32> = [] }
+
+priv fn v(x: f64, y: f64, z: f64) -> camera3d.Vec3 { camera3d.vec(x,y,z) }
+priv fn Mesh.corner(mut m: Mesh, p: camera3d.Vec3, n: camera3d.Vec3, tint: camera3d.Vec3, kind: f64) {
+    for x in [p.x,p.y,p.z,n.x,n.y,n.z,tint.x,tint.y,tint.z,kind] { m.words.push(x.to_f32()) }
+}
+// Corners go around against the clock, as seen from outside.
+priv fn Mesh.face(mut m: Mesh, ring: [camera3d.Vec3], tint: u32, kind: f64 = 0.0) {
+    let n = ring[1].sub(ring[0]).cross(ring[2].sub(ring[0])).unit()
+    let colour = geometry3d.rgb(tint)
+    for i in 2u64..ring.len() { for p in [ring[0],ring[i-1],ring[i]] { m.corner(p,n,colour,kind) } }
+}
+priv fn Mesh.box(mut m: Mesh, a: camera3d.Vec3, b: camera3d.Vec3, tint: u32, top: u32, kind: f64 = 0.0) {
+    m.face([v(a.x,b.y,a.z),v(a.x,b.y,b.z),v(b.x,b.y,b.z),v(b.x,b.y,a.z)],top,kind)
+    m.face([v(a.x,a.y,a.z),v(b.x,a.y,a.z),v(b.x,a.y,b.z),v(a.x,a.y,b.z)],tint,kind)
+    m.face([v(a.x,a.y,b.z),v(b.x,a.y,b.z),v(b.x,b.y,b.z),v(a.x,b.y,b.z)],tint,kind)
+    m.face([v(b.x,a.y,a.z),v(a.x,a.y,a.z),v(a.x,b.y,a.z),v(b.x,b.y,a.z)],tint,kind)
+    m.face([v(b.x,a.y,b.z),v(b.x,a.y,a.z),v(b.x,b.y,a.z),v(b.x,b.y,b.z)],tint,kind)
+    m.face([v(a.x,a.y,a.z),v(a.x,a.y,b.z),v(a.x,b.y,b.z),v(a.x,b.y,a.z)],tint,kind)
+}
+priv fn around(i: u64, sides: u64, r: f64, y: f64) -> camera3d.Vec3 {
+    let (s,c) = (i.to_f64()*2.0*std.f64.PI/sides.to_f64()).sin_cos()
+    v(c*r,y,s*r)
+}
+priv fn Mesh.turned(mut m: Mesh, sides: u64, low: (f64,f64), high: (f64,f64), tint: u32, kind: f64 = 0.0) {
+    let (base,top): (Vec<camera3d.Vec3>,Vec<camera3d.Vec3>) = ([],[])
+    for i in 0u64..sides {
+        let (a,b) = (around(i,sides,low.0,low.1),around(i+1,sides,low.0,low.1))
+        let (c,d) = (around(i,sides,high.0,high.1),around(i+1,sides,high.0,high.1))
+        if high.0 == 0.0 { m.face([a,c,b],tint,kind) } else if low.0 == 0.0 { m.face([a,c,d],tint,kind) } else { m.face([a,c,d,b],tint,kind) }
+        base.push(a)
+        top.push(c)
+    }
+    top.reverse()
+    if low.0 > 0.0 { m.face(base,tint,kind) }
+    if high.0 > 0.0 { m.face(top,tint,kind) }
+}
+// The ball that the rules know, with each face a little inside it.
+priv fn Mesh.ball(mut m: Mesh, a: camera3d.Vec3, b: camera3d.Vec3, c: camera3d.Vec3, split: u32, tints: [u32]) {
+    if split == 0 {
+        let high = (a.y+b.y+c.y)/3.0
+        let i = ((a.x*3.7+b.z*5.3+c.y*7.1).abs()*10.0).to_u64()%2
+        m.face([a,b,c],if high > 0.55 { tints[2] } else { tints[i] })
+        return
+    }
+    let (d,e,f) = (a.add(b).unit(),b.add(c).unit(),c.add(a).unit())
+    for (p,q,r) in [(a,d,f),(d,b,e),(f,e,c),(d,e,f)] { m.ball(p,q,r,split-1,tints) }
+}
+priv fn Mesh.globe(mut m: Mesh, split: u32, tints: [u32]) {
+    let all = [v(1.0,0.0,0.0),v(0.0,0.0,-1.0),v(-1.0,0.0,0.0),v(0.0,0.0,1.0)]
+    for i in 0u64..4 {
+        let (a,b) = (all[i],all[(i+1)%4])
+        m.ball(a,b,v(0.0,1.0,0.0),split,tints)
+        m.ball(b,a,v(0.0,-1.0,0.0),split,tints)
+    }
+}
+priv fn tube(i: u64, j: u64) -> camera3d.Vec3 {
+    let (s,c) = (i.to_f64()*2.0*std.f64.PI/32.0).sin_cos()
+    let (q,p) = (j.to_f64()*2.0*std.f64.PI/8.0).sin_cos()
+    let r = 1.1-0.1*p
+    v(c*r,s*r,q*0.1)
+}
+// Around the axis Z, with the clear middle one metre from the centre.
+priv fn Mesh.ring(mut m: Mesh, kind: f64) {
+    let (n,k) = (32u64,8u64)
+    for i in 0u64..n { for j in 0u64..k { m.face([tube(i,j),tube(i,j+1),tube(i+1,j+1),tube(i+1,j)],if i/4%2 == 0 { 0xf2b134 } else { 0xfff3d6 },kind) } }
+}
+
+fn shape(key: str) -> Mesh {
+    let m = Mesh {}
+    match key {
+        "start" => {
+            m.turned(20,(0.55,0.0),(0.5,0.06),0x2f7f79)
+            m.face([v(0.0,0.07,-0.42),v(-0.24,0.07,0.1),v(0.24,0.07,0.1)],0xfff3d6)
+            m.box(v(-0.08,0.0611,0.1),v(0.08,0.07,0.38),0xfff3d6,0xfff3d6)
+        }
+        "stone" => {
+            m.box(v(-0.5,0.0,-0.5),v(0.5,0.86,0.5),0x7d8a8c,0x7d8a8c)
+            m.box(v(-0.5,0.86,-0.5),v(0.5,1.0,0.5),0x6f9460,0x86ab6c)
+        }
+        "plank" => for i in 0u64..4 {
+            let x = i.to_f64()*0.25-0.5
+            m.box(v(x+0.006,0.0,-0.5),v(x+0.244,0.12,0.5),0x8a5c3b,if i%2 == 0 { 0xb98557 } else { 0xad7a4e })
+        }
+        "crate" => {
+            m.box(v(-0.46,0.02,-0.46),v(0.46,0.98,0.46),0xa8743f,0xb98557)
+            for (x,z) in [(-0.5f64,-0.5f64),(0.4,-0.5),(-0.5,0.4),(0.4,0.4)] { m.box(v(x,0.0,z),v(x+0.1,1.0,z+0.1),0x6d4526,0x6d4526) }
+            for y in [0.0f64,0.9] { for z in [-0.49f64,0.39] { m.box(v(-0.4,y,z),v(0.4,y+0.1,z+0.1),0x7b5030,0x7b5030) } }
+        }
+        "post" => m.turned(8,(0.12,0.0),(0.1,2.0),0x5e4632)
+        "beacon" => {
+            m.turned(8,(0.16,0.0),(0.2,0.06),0x3b3f46)
+            m.turned(8,(0.14,0.06),(0.18,0.34),0xffc65c,1.0)
+            m.turned(8,(0.24,0.34),(0.0,0.56),0x3b3f46)
+        }
+        "gate" => {
+            for x in [-1.0f64,0.8] { m.box(v(x,0.0,-0.12),v(x+0.2,2.5,0.12),0xb4483a,0xb4483a) }
+            m.box(v(-1.25,2.5,-0.16),v(1.25,2.72,0.16),0x9c3b30,0x9c3b30)
+            m.box(v(-1.0,2.1,-0.08),v(1.0,2.24,0.08),0xb4483a,0xb4483a)
+        }
+        "reeds" => for i in 0u64..9 {
+            let (s,c) = (i.to_f64()*2.4).sin_cos()
+            let r = 0.06+0.04*i.to_f64()
+            let (x,z) = (c*r,s*r)
+            let h = 0.5+0.06*(i*5%7).to_f64()
+            m.face([v(x-0.03,0.0,z),v(x+0.03,0.0,z),v(x+c*0.1,h,z+s*0.1)],0x5f8a4c)
+            m.face([v(x,0.0,z-0.03),v(x,0.0,z+0.03),v(x+c*0.1,h,z+s*0.1)],0x77a35c)
+        }
+        "hoop" => m.ring(0.0)
+        "pillar" => {
+            m.box(v(-0.5,0.0,-0.5),v(0.5,0.93,0.5),0xcfc3ad,0xcfc3ad)
+            m.box(v(-0.5,0.93,-0.5),v(0.5,1.0,0.5),0xb4483a,0xc9574a)
+        }
+        "crag" => m.globe(3,[0x7c7468,0x8b8375,0x8fae6b])
+        "cloud" => m.globe(2,[0xe3ecf2,0xeef4f7,0xffffff])
+        "walker" => {
+            for z in [-0.11f64,0.11] { m.box(v(-0.09,0.0,z-0.08),v(0.09,0.72,z+0.08),0x2f4858,0x2f4858) }
+            m.box(v(-0.15,0.7,-0.22),v(0.15,1.25,0.22),0xe08a3c,0xe08a3c)
+            m.box(v(-0.13,1.27,-0.13),v(0.13,1.55,0.13),0xe9c2a0,0x3b2a22)
+        }
+        _ => {
+            // The bird flies towards minus Z.
+            m.face([v(0.0,0.05,-0.5),v(-0.12,0.0,0.3),v(0.12,0.0,0.3)],0x26323f)
+            m.face([v(0.0,-0.08,-0.4),v(0.12,0.0,0.3),v(-0.12,0.0,0.3)],0xf4efe4)
+            for s in [-1.0f64,1.0] {
+                m.face([v(0.0,0.03,-0.25),v(0.95*s,0.16,0.18),v(0.0,0.02,0.12)],0x33475b)
+                m.face([v(0.06*s,0.0,0.25),v(0.2*s,0.02,0.62),v(0.0,0.0,0.34)],0xb4483a)
+            }
+        }
+    }
+    move m
+}

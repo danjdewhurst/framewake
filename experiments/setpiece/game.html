@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Framewake</title>
+<style>
+:root { color-scheme: dark; font: 15px/1.4 system-ui, sans-serif; color: #eef0f7; background: #10131d }
+* { box-sizing: border-box }
+body { margin: 0; height: 100dvh; display: flex; flex-direction: column }
+canvas { flex: 1; min-height: 0; width: 100%; display: block; touch-action: none }
+p { margin: 0; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px } p span { color: #a8b2c9; font-size: 13px }
+button { font: inherit; color: inherit; min-height: 36px; padding: 0 14px; border: 1px solid #40475d; border-radius: 6px; background: #252b3c }
+:focus-visible { outline: 2px solid #69dbbd; outline-offset: 2px }
+canvas:focus-visible { outline-offset: -3px }
+.pad { display: none; position: fixed; inset: auto 12px 12px; justify-content: space-between; align-items: end; pointer-events: none } .pad div { display: flex; gap: 6px } .pad button { pointer-events: auto; min-width: 48px; min-height: 48px; background: #252b3cd9; touch-action: none; user-select: none }
+@media (pointer: coarse) { .pad { display: flex } }
+</style>
+</head>
+<body>
+<p><button id="again">Start again</button><strong id="score" role="status"></strong><span id="help"></span></p>
+<canvas id="view" tabindex="0" aria-label="The game"></canvas>
+<div class="pad" aria-label="Controls"><div><button data-hold="left" aria-label="Left">←</button><button data-hold="up" aria-label="Ahead or up">↑</button><button data-hold="down" aria-label="Back or down">↓</button><button data-hold="right" aria-label="Right">→</button></div><button data-hold="jump">Jump</button></div>
+<script id="data" type="application/json">/* PROJECT */</script>
+<script type="module">
+/* BUNDLE */
+</script>
+</body>
+</html>

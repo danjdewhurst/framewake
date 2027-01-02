@@ -1,0 +1,146 @@
+namespace causeway
+
+// Cross the stones, light every beacon and go through the gate. All that the
+// game knows of a level is the open scene that the editor made.
+
+pub fn kit() -> layout3d.Kit {
+    let shapes: Vec<layout3d.Shape> = []
+    for (key,label) in [("start","Start"),("stone","Stone"),("plank","Plank"),("crate","Crate"),("post","Post"),("beacon","Beacon"),("gate","Gate"),("reeds","Reeds")] {
+        shapes.push(layout3d.Shape { key: key.clone(), label: label.clone() })
+    }
+    layout3d.Kit { game: "causeway", shapes: move shapes }
+}
+
+/// A thing that the game cannot use as it is. The path finds it in the scene.
+pub struct Problem { pub path: Vec<u32>, pub text: str }
+
+// What people can stand on, in the metres of each shape.
+priv fn solid(key: str) -> Option<(scene3d.Vector,scene3d.Vector)> {
+    match key {
+        "stone" | "crate" => .Some((layout3d.vector(-0.5,0.0,-0.5),layout3d.vector(0.5,1.0,0.5)))
+        "plank" => .Some((layout3d.vector(-0.5,0.0,-0.5),layout3d.vector(0.5,0.12,0.5)))
+        "post" => .Some((layout3d.vector(-0.12,0.0,-0.12),layout3d.vector(0.12,2.0,0.12)))
+        _ => .None
+    }
+}
+
+const UNITS: f64 = 36_000.0
+const FAR: f64 = 40_000.0
+
+priv fn grid(v: scene3d.Vector) -> Option<controller3d.V3> {
+    if !(v.x.abs() < FAR && v.y.abs() < FAR && v.z.abs() < FAR) { return .None }
+    .Some(controller3d.V3 { x: (v.x*UNITS).round().to_i32(), y: (v.y*UNITS).round().to_i32(), z: (v.z*UNITS).round().to_i32() })
+}
+
+priv fn straight(v: scene3d.Vector) -> bool {
+    let n = 0u32
+    for x in [v.x,v.y,v.z] { if x.abs() > 1e-6 { n += 1 } }
+    n == 1
+}
+
+// The controller knows boxes along the axes only. A turn in between is not one.
+priv fn bounds(m: scene3d.Affine, box: (scene3d.Vector,scene3d.Vector)) -> Option<controller3d.Bounds> {
+    if !straight(m.x) || !straight(m.y) || !straight(m.z) { return .None }
+    let a = m.direction(box.0).plus(m.t)
+    let b = m.direction(box.1).plus(m.t)
+    let lo = grid(layout3d.vector(std.num.min(a.x,b.x),std.num.min(a.y,b.y),std.num.min(a.z,b.z)))?
+    let hi = grid(layout3d.vector(std.num.max(a.x,b.x),std.num.max(a.y,b.y),std.num.max(a.z,b.z)))?
+    .Some(controller3d.Bounds { lo, hi })
+}
+
+@derive(Copy)
+pub struct Place { pub piece: u64, pub at: controller3d.V3 }
+
+pub struct Level {
+    map: controller3d.CollisionMap
+    boxes: Vec<controller3d.Bounds>
+    start: Place
+    gate: Place
+    pub beacons: Vec<Place>
+    floor: i32
+}
+
+/// Read a scene for play, or say what has to change first.
+pub fn read(s: layout3d.Stage) -> Level fails { Problems } {
+    let list: Vec<Problem> = []
+    let bodies: Vec<controller3d.Body> = []
+    let (starts,gates,beacons): (Vec<Place>,Vec<Place>,Vec<Place>) = ([],[],[])
+    for i in 0u64..s.pieces.len() {
+        let .Shape { key } = s.pieces[i].what else { continue }
+        if !s.shown(i) { continue }
+        let m = s.pose(i) ?? continue
+        let name = s.pieces[i].name
+        let .Some(at) = grid(m.t) else { list.push(Problem { path: s.pieces[i].path.clone(), text: "$name is too far away." }); continue }
+        if solid(key) is .Some(box) {
+            if bounds(m,box) is .Some(b) { bodies.push(controller3d.Body { id: i.to_u32()+1, bounds: b }) }
+            else { list.push(Problem { path: s.pieces[i].path.clone(), text: "$name must stand level and square to the world. Turn it in steps of 90 degrees." }) }
+        }
+        match key { "start" => starts.push(Place { piece: i, at }), "gate" => gates.push(Place { piece: i, at }), "beacon" => beacons.push(Place { piece: i, at }), _ => {} }
+    }
+    for (what,found) in [("start",starts.view_of()),("gate",gates.view_of())] {
+        if found.is_empty() { list.push(Problem { path: [], text: "Add a $what." }) }
+        if found.len() > 1 { list.push(Problem { path: s.pieces[found[1].piece].path.clone(), text: "There is more than one $what." }) }
+    }
+    if !list.is_empty() { fail Problems { list: move list } }
+    let floor = starts[0].at.y
+    for b in bodies { floor = std.num.min(floor,b.bounds.lo.y) }
+    let .Some(map) = controller3d.CollisionMap.build(bodies) else { fail Problems { list: [Problem { path: [], text: "The stones make no level." }] } }
+    let boxes: Vec<controller3d.Bounds> = []
+    for b in bodies { boxes.push(b.bounds) }
+    Level { map: move map, boxes: move boxes, start: starts[0], gate: gates[0], beacons: move beacons, floor: std.num.max(floor,-1_700_000_000)-144_000 }
+}
+pub fn Level.solids(l: Level) -> [controller3d.Bounds] { l.boxes.view_of() }
+pub struct Problems { pub list: Vec<Problem> }
+
+@derive(Eq)
+pub struct State {
+    pub tick: u64 = 0
+    pub body: controller3d.State
+    pub lit: Vec<bool>
+    pub falls: u32 = 0
+    pub won: bool = false
+}
+
+pub struct Game { pub level: Level, pub state: State, priv query: controller3d.Query }
+
+priv fn stand(at: controller3d.V3) -> controller3d.State {
+    let (w,h) = (9_000i32,57_600i32)
+    controller3d.State { bounds: controller3d.Bounds { lo: controller3d.V3 { x: at.x-w, y: at.y, z: at.z-w }, hi: controller3d.V3 { x: at.x+w, y: at.y+h, z: at.z+w } } }
+}
+
+pub fn Game.start(s: layout3d.Stage) -> Game fails { Problems } {
+    let level = read(s)?
+    let query = level.map.query()
+    let g = Game { state: State { body: stand(level.start.at), lit: Vec.filled(level.beacons.len(),false) }, level: move level, query: move query }
+    if g.level.map.tick(mut g.query,g.state.body,controller3d.Rules {},controller3d.Input {},[]) is .None {
+        fail Problems { list: [Problem { path: s.pieces[g.level.start.piece].path.clone(), text: "The start is inside a stone." }] }
+    }
+    move g
+}
+
+priv fn close(a: controller3d.V3, b: controller3d.V3, far: i64) -> bool {
+    (a.x.to_i64()-b.x.to_i64()).abs() < far && (a.y.to_i64()-b.y.to_i64()).abs() < far && (a.z.to_i64()-b.z.to_i64()).abs() < far
+}
+
+pub fn Game.feet(g: Game) -> controller3d.V3 {
+    let b = g.state.body.bounds
+    controller3d.V3 { x: b.lo.x+9_000, y: b.lo.y, z: b.lo.z+9_000 }
+}
+
+/// One tick of 1/60 second. The tick of a win is the last one.
+pub fn Game.tick(mut g: Game, input: controller3d.Input) -> bool {
+    if g.state.won { return false }
+    let next = g.level.map.tick(mut g.query,g.state.body,controller3d.Rules {},input,[]) ?? return false
+    g.state.body = next.next
+    g.state.tick += 1
+    let at = g.feet()
+    for i in 0u64..g.level.beacons.len() {
+        if close(at,g.level.beacons[i].at,43_200) { g.state.lit[i] = true }
+    }
+    if at.y < g.level.floor {
+        g.state.body = stand(g.level.start.at)
+        g.state.falls += 1
+    }
+    if (g.state.lit.all { on => on }) && close(at,g.level.gate.at,36_000) { g.state.won = true }
+    true
+}

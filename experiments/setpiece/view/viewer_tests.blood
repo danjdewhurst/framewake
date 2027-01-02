@@ -1,0 +1,138 @@
+namespace setpiece
+
+priv fn viewer(t: Theme) -> Viewer {
+    match try Viewer.open(t,"",effects3d.Size { width: 800, height: 500 }) { .Ok(v) => v, .Err(e) => { let _ = dbg(e.reason()); assert false } }
+}
+// The pixel of a point, in the picture of now.
+priv fn Viewer.spot(v: Viewer, p: scene3d.Vector) -> (f64,f64) {
+    let .Some(c) = v.camera() else { assert false }
+    let .Some(s) = c.screen(camera3d.vec(p.x,p.y,p.z),800,500) else { assert false }
+    (s.x,s.y)
+}
+priv fn Viewer.centre(v: Viewer, path: [u32], up: f64) -> (f64,f64) {
+    let .Some(i) = v.stage().find(path) else { assert false }
+    let .Some(m) = v.stage().pose(i) else { assert false }
+    v.spot(m.direction(layout3d.vector(0.0,up,0.0)).plus(m.t))
+}
+
+test "a click takes the copy first and then goes one scene deeper" {
+    let v = viewer(.Causeway)
+    assert v.frame([15])
+    let (x,y) = v.centre([15,33,42],0.2)
+    let steps: Vec<Vec<u32>> = [[15],[15,33],[15,33,42],[15,33,42]]
+    for want in steps {
+        assert v.choose(x,y) && v.editor.selected() == want.view_of()
+    }
+    // Another part of the same copy starts at the copy again.
+    let (a,b) = v.centre([15,31],1.0)
+    assert v.choose(a,b) && v.editor.selected() == [15]
+    assert v.choose(a,b) && v.editor.selected() == [15,31]
+    assert v.choose(3.0,3.0) && v.editor.selected().is_empty()
+}
+
+test "a drag in the picture is one step of the history, and a cancelled one is none" {
+    for t in [Theme.Causeway,.Swift] {
+        let v = viewer(t)
+        let path = if t == .Causeway { [15u32,33].to_vec() } else { [12u32,42,33].to_vec() }
+        assert v.frame(path)
+        v.zoom(2.0)
+        let (x,y) = v.centre(path,0.0)
+        assert (try v.editor.apply(layout3d.Command { at: v.editor.revision(), action: .Select { path: path.clone() } })) is .Ok(_)
+        let .Some(before) = v.stage().find(path) else { assert false }
+        let was = v.stage().pieces[before].place.clone()
+        let revision = v.editor.revision()
+        for keep in [false,true] {
+            assert v.press(x,y,10.0)
+            assert v.pull(x+70.0,y-20.0,true) is .None && v.pull(x+90.0,y-40.0,true) is .None
+            assert v.stage().pieces[before].place != was && v.editor.revision() == revision
+            assert v.release(keep) is .None
+            assert (v.stage().pieces[before].place != was) == keep && v.editor.revision() == (if keep { revision+1 } else { revision })
+        }
+        assert (try v.editor.apply(layout3d.Command { at: revision+1, action: .Undo })) is .Ok(_)
+        assert v.stage().pieces[before].place == was && !v.editor.undoable()
+    }
+}
+
+test "the keys follow the camera in quarters" {
+    let v = viewer(.Causeway)
+    assert (try v.editor.apply(layout3d.Command { at: v.editor.revision(), action: .Select { path: [15] } })) is .Ok(_)
+    for (yaw,x,z) in [(0.1f64,0.0f64,0.5f64),(1.5,0.5,0.0),(3.3,0.0,-0.5),(-1.4,-0.5,0.0)] {
+        v.orbit.yaw = yaw
+        let .Some(i) = v.stage().find([15]) else { assert false }
+        let was = v.stage().pieces[i].place.at
+        assert v.nudge(1,0,0) is .None
+        let now = v.stage().pieces[i].place.at
+        assert now.x-was.x == x && now.z-was.z == z
+    }
+    v.tool = .Turn
+    assert v.nudge(1,0,0) is .None && v.chosen() is .Some(c) && c.angles.y == -15.0
+    v.tool = .Size
+    assert v.nudge(0,1,0) is .None && v.chosen() is .Some(d) && d.size == layout3d.vector(1.25,1.25,1.25)
+}
+
+test "play starts from the text of a save, and editing waits" {
+    let v = viewer(.Swift)
+    assert v.play().is_empty() && v.live is .Some(_)
+    let before = v.score()
+    assert v.tick(0,0,false) && v.score() != before
+    v.stop()
+    assert v.live is .None && v.score() == "null"
+    let hide = layout3d.Edit.Set(layout3d.Change { path: [10], hidden: .Some(true) })
+    assert (try v.editor.apply(layout3d.Command { at: v.editor.revision(), action: .Edit(move hide) })) is .Ok(_)
+    let said = v.play()
+    assert said.len() == 1 && said[0].text == "Add a start." && v.live is .None
+}
+
+test "every shape has a closed size and the rules fit what it shows" {
+    for t in [Theme.Causeway,.Swift] {
+        for s in t.kit().shapes {
+            let m = shape(s.key)
+            assert m.words.len() > 0 && m.words.len()%(3*geometry3d.STRIDE) == 0
+            for x in m.words { assert x.is_finite() && x.abs() < 4.0 }
+        }
+    }
+    let v = viewer(.Causeway)
+    let .Some(b) = v.bounds("stone") else { assert false }
+    assert b.min.x == -0.5 && b.min.y == 0.0 && b.max.y == 1.0 && b.max.z == 0.5
+}
+
+test "the texts of the page are commands" {
+    let v = viewer(.Causeway)
+    for (text,good) in [
+        (r#"{"at":1,"action":{"Edit":{"0":{"Set":{"0":{"path":[15],"name":"Hall"}}}}}}"#,true)
+        (r#"{"at":1,"action":{"Select":{"path":[15]}}}"#,false)
+        (r#"{"at":2,"action":{"Edit":{"0":{"Add":{"what":{"Shape":{"key":"stone"}},"name":"Stone","parent":0,"place":{"at":{"x":1,"y":0,"z":2}}}}}}}"#,true)
+        (r#"{"at":3,"action":"Undo"}"#,true)
+    ] {
+        let .Ok(c) = try std.json.decode<layout3d.Command>(text) else { assert false }
+        assert ((try v.editor.apply(c)) is .Ok(_)) == good
+    }
+}
+
+test "a turn goes on past half a circle and round again" {
+    let v = viewer(.Causeway)
+    assert (try v.editor.apply(layout3d.Command { at: v.editor.revision(), action: .Select { path: [15] } })) is .Ok(_)
+    assert v.frame([15])
+    v.orbit.pitch = 1.2
+    v.tool = .Turn
+    let .Some(h) = v.handles() else { assert false }
+    let .Some(c) = v.camera() else { assert false }
+    let spots: Vec<(f64,f64)> = []
+    for i in 0u64..65 {
+        let .Some(p) = c.screen(h.ring(.Y,i.to_f64()/48.0+0.13),800,500) else { assert false }
+        spots.push((p.x,p.y))
+    }
+    let .Some(was) = v.chosen() else { assert false }
+    assert v.press(spots[0].0,spots[0].1,6.0) && v.hot == .Some(.Along(.Y))
+    for i in 1u64..65 {
+        assert v.pull(spots[i].0,spots[i].1,true) is .None
+        if i == 30 || i == 48 || i == 64 {
+            // 48 steps are one whole turn.
+            let .Some(now) = v.chosen() else { assert false }
+            let want = i.to_f64()*7.5
+            let gap = (now.angles.y-was.angles.y-want)/360.0
+            assert (gap-gap.round()).abs()*360.0 < 1.0
+        }
+    }
+    assert v.release(true) is .None && v.editor.undoable()
+}

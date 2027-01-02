@@ -1,0 +1,135 @@
+namespace layout3d
+
+// Open a scene with all its copies, as a flat list for drawing and play. The
+// editor and the game both go through here.
+
+/// Where one id of a path is in the file.
+@derive(Copy)
+struct Link { scene: u64, row: u64 }
+
+/// One thing as it is in the open scene, after all changes.
+pub struct Piece {
+    /// The ids from the open scene inwards. It stays the same through edits,
+    /// undo and saving, and never comes to mean another thing.
+    pub path: Vec<u32>
+    /// Zero, or an earlier piece counted from one.
+    pub parent: u32
+    pub name: str
+    pub what: What
+    pub place: Place
+    pub hidden: bool
+}
+
+pub struct Stage {
+    pub scene: u32
+    pub pieces: Vec<Piece>
+    pub forest: scene3d.Forest
+    pub world: scene3d.World
+}
+
+fn Change.empty(c: Change) -> bool {
+    c.name is .None && c.at is .None && c.turn is .None && c.size is .None && c.shape is .None && c.hidden is .None
+}
+
+/// Follow a path through the copied scenes. `.None` if it leads nowhere.
+fn Project.chain(p: Project, scene: u32, path: [u32]) -> Option<Vec<Link>> {
+    if path.is_empty() || path.len() > MAX_DEPTH { return .None }
+    let links: Vec<Link> = []
+    let at = scene
+    for i in 0u64..path.len() {
+        let s = p.index(at)?
+        let row = p.scenes[s].index(path[i])?
+        links.push(Link { scene: s, row })
+        if i+1 < path.len() {
+            let .Scene { id: next } = p.scenes[s].things[row].what else { return .None }
+            at = next
+        }
+    }
+    .Some(move links)
+}
+
+fn Project.thing(p: Project, l: Link) -> view Thing { p.scenes[l.scene].things[l.row] }
+
+fn Thing.change(t: Thing, path: [u32]) -> Option<u64> {
+    for i in 0u64..t.changes.len() { if t.changes[i].path.view_of() == path { return .Some(i) } }
+    .None
+}
+
+// The nearest scene speaks first and the open one last.
+fn Project.piece(p: Project, links: [Link], path: [u32], parent: u32) -> Piece {
+    let n = path.len()
+    let t = p.thing(links[n-1])
+    let out = Piece { path: path.to_vec(), parent, name: t.name.clone(), what: t.what.clone(), place: t.place.clone(), hidden: t.hidden }
+    for back in 2u64..n+1 {
+        let holder = p.thing(links[n-back])
+        let i = holder.change(path[n-back+1..]) ?? continue
+        let c = holder.changes[i]
+        if c.name is .Some(v) { out.name = v.clone() }
+        if c.shape is .Some(v) { out.what = .Shape { key: v.clone() } }
+        out.place = Place { at: c.at ?? out.place.at, turn: c.turn ?? out.place.turn, size: c.size ?? out.place.size }
+        out.hidden = c.hidden ?? out.hidden
+    }
+    move out
+}
+
+priv fn Project.expand(p: Project, scene: u32, mut links: Vec<Link>, mut path: Vec<u32>, holder: u32, mut out: Vec<Piece>) fails { Refusal } {
+    let .Some(s) = p.index(scene) else { fail .Gone }
+    if path.len() >= MAX_DEPTH { fail .Limit }
+    let rows: Vec<u32> = []
+    for row in 0u64..p.scenes[s].things.len() {
+        if out.len() >= MAX_PIECES { fail .Limit }
+        let t = p.scenes[s].things[row]
+        let parent = if t.parent == 0 { holder } else {
+            let .Some(i) = p.scenes[s].index(t.parent) else { fail .File }
+            if i >= row { fail .File }
+            rows[i]
+        }
+        links.push(Link { scene: s, row })
+        path.push(t.id)
+        out.push(p.piece(links,path,parent))
+        let here = out.len().to_u32()
+        rows.push(here)
+        if t.what is .Scene { id } { p.expand(id,mut links,mut path,here,mut out)? }
+        links.truncate(links.len()-1)
+        path.truncate(path.len()-1)
+    }
+}
+
+/// Open one scene. Groups and copies have no picture of their own. Each shape
+/// gets its number in the list that `numbered` has of the kit.
+pub fn Project.stage(p: Project, scene: u32, numbered: [str] = []) -> Stage fails { Refusal } {
+    let pieces: Vec<Piece> = []
+    let links: Vec<Link> = []
+    let path: Vec<u32> = []
+    p.expand(scene,mut links,mut path,0,mut pieces)?
+    let parts: Vec<scene3d.Part> = [scene3d.Part {}]
+    for piece in pieces {
+        let mesh = Option<u32>.None
+        if piece.what is .Shape { key } {
+            for i in 0u64..numbered.len() { if numbered[i] == key { mesh = .Some(i.to_u32()) } }
+        }
+        parts.push(scene3d.Part { parent: piece.parent+1, local: piece.place.affine(), mesh, visible: !piece.hidden })
+    }
+    let world = scene3d.World.new(1,0)
+    let forest = scene3d.Forest.create(1,parts.len().to_u32())
+    if forest.instantiate(world,scene3d.Placement { first: 1 },parts) is .None { fail .Number }
+    let _ = forest.sync(world,false)
+    Stage { scene, pieces: move pieces, forest: move forest, world: move world }
+}
+
+pub fn Stage.find(s: Stage, path: [u32]) -> Option<u64> {
+    for i in 0u64..s.pieces.len() { if s.pieces[i].path.view_of() == path { return .Some(i) } }
+    .None
+}
+
+/// A piece in metres of the open scene.
+pub fn Stage.pose(s: Stage, piece: u64) -> Option<scene3d.Affine> { s.forest.pose(s.forest.resolve(piece.to_u32()+2)?) }
+pub fn Stage.shown(s: Stage, piece: u64) -> bool {
+    let h = s.forest.resolve(piece.to_u32()+2) ?? return false
+    s.forest.shown(h)
+}
+/// The piece that the renderer drew or picked.
+pub fn Stage.piece_of(s: Stage, h: scene3d.Instance) -> Option<u64> {
+    if s.forest.resolve(h.address()) != .Some(h) || h.address() < 2 { return .None }
+    .Some(h.address().to_u64()-2)
+}

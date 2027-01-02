@@ -1,0 +1,198 @@
+namespace setpiece
+
+// Shaders. A copy has three rows of its matrix and a tint. The fourth number
+// of the tint is 1 for a light that burns and 2 for the next hoop.
+
+priv const VERTEX: str = r#"in vec3 position;
+in vec3 normal;
+in vec3 colour;
+in float material;
+in vec4 east;
+in vec4 up;
+in vec4 south;
+in vec4 tint;
+uniform mat4 uVP;
+out vec3 rel;
+out vec3 facing;
+out vec3 paint;
+out vec2 kind;
+void main() {
+    vec4 p = vec4(position, 1.0);
+    rel = vec3(dot(east, p), dot(up, p), dot(south, p));
+    // Uneven size bends the normals the other way, and a mirror turns them round.
+    vec3 x = vec3(east.x, up.x, south.x);
+    vec3 y = vec3(east.y, up.y, south.y);
+    vec3 z = vec3(east.z, up.z, south.z);
+    vec3 n = cross(y, z) * normal.x + cross(z, x) * normal.y + cross(x, y) * normal.z;
+    facing = dot(x, cross(y, z)) < 0.0 ? -n : n;
+    paint = colour * tint.rgb;
+    kind = vec2(material, tint.w);
+    gl_Position = uVP * vec4(rel, 1.0);
+}
+"#
+priv const AIR: str = r#"const vec3 SUN = vec3(0.48, 0.66, 0.58);
+vec3 air(vec3 d) {
+    float toward = max(dot(d, SUN), 0.0);
+    vec3 low = mix(vec3(0.83, 0.88, 0.88), vec3(1.0, 0.92, 0.76), pow(toward, 4.0));
+    return mix(low, vec3(0.42, 0.64, 0.80), smoothstep(0.0, 0.6, d.y)) + vec3(1.0, 0.85, 0.6) * 0.4 * pow(toward, 200.0);
+}
+"#
+priv const FRAGMENT: str = r#"in vec3 rel;
+in vec3 facing;
+in vec3 paint;
+in vec2 kind;
+uniform vec4 eye;
+uniform vec4 floor_;
+out vec4 pixel;
+float line(vec2 q, float step) {
+    vec2 w = fwidth(q) / step;
+    vec2 d = abs(fract(q / step - 0.5) - 0.5) / max(w, vec2(1e-6));
+    return (1.0 - min(min(d.x, d.y), 1.0)) * (1.0 - smoothstep(0.25, 0.6, max(w.x, w.y)));
+}
+void main() {
+    float far = length(rel);
+    vec3 way = rel / far;
+    vec3 n = normalize(facing);
+    vec3 c;
+    if (kind.x > 1.5) {
+        vec2 q = rel.xz + eye.xz;
+        float edge = pow(1.0 - max(-way.y, 0.0), 4.0);
+        c = mix(floor_.rgb, air(vec3(way.x, abs(way.y), way.z)), 0.1 + 0.55 * edge);
+        if (floor_.w > 0.5) {
+            c = mix(c, vec3(0.08, 0.20, 0.24), 0.22 * line(q, 1.0) + 0.38 * line(q, 10.0));
+            vec2 a = abs(q) / max(fwidth(q), vec2(1e-6));
+            if (a.y < 1.2) c = vec3(0.85, 0.27, 0.22);
+            if (a.x < 1.2) c = vec3(0.20, 0.42, 0.85);
+        }
+    } else {
+        float sun = max(dot(n, SUN), 0.0);
+        c = paint * (mix(vec3(0.40, 0.38, 0.37), vec3(0.58, 0.66, 0.72), n.y * 0.5 + 0.5) + vec3(1.0, 0.9, 0.74) * 0.66 * sun);
+        if (kind.x > 0.5) c = kind.y > 0.5 ? vec3(1.0, 0.86, 0.48) : paint * 0.55;
+        if (kind.y > 1.5) c = mix(c, vec3(1.0, 0.72, 0.2), 0.55);
+    }
+    c = mix(c, air(vec3(way.x, max(way.y, 0.0), way.z)), smoothstep(90.0, 300.0, far));
+    pixel = vec4(c, 1.0);
+}
+"#
+priv const SKY_VERTEX: str = r#"in vec3 corner;
+uniform vec4 ahead;
+uniform vec4 right;
+out vec3 way;
+void main() {
+    gl_Position = vec4(corner, 1.0);
+    vec3 lift = cross(right.xyz, ahead.xyz);
+    way = ahead.xyz + (corner.x * right.w * right.xyz + corner.y * lift) / ahead.w;
+}
+"#
+priv const SKY_FRAGMENT: str = r#"in vec3 way;
+out vec4 pixel;
+void main() { vec3 d = normalize(way); pixel = vec4(air(vec3(d.x, max(d.y, 0.0), d.z)), 1.0); }
+"#
+priv const LINE_VERTEX: str = r#"in vec3 position;
+in vec3 normal;
+in vec3 colour;
+uniform mat4 uVP;
+out vec3 paint;
+void main() { paint = colour * (0.82 + 0.18 * normalize(normal).y); gl_Position = uVP * vec4(position, 1.0); }
+"#
+priv const LINE_FRAGMENT: str = r#"in vec3 paint;
+out vec4 pixel;
+void main() { pixel = vec4(paint, 1.0); }
+"#
+
+fn effect() -> effects3d.Effect {
+    let sky = effects3d.Draw {
+        name: "Sky", layout: .Mesh, depth: false, vertex: SKY_VERTEX.clone(), fragment: "$AIR$SKY_FRAGMENT"
+        attributes: [effects3d.Attribute { name: "corner", field: .Position }]
+        uniforms: [effects3d.Uniform { name: "ahead", binding: .Vector }, effects3d.Uniform { name: "right", binding: .Vector }]
+    }
+    let things = effects3d.Draw {
+        name: "Things", layout: .Copies, vertex: VERTEX.clone(), fragment: "$AIR$FRAGMENT"
+        attributes: [
+            effects3d.Attribute { name: "position", field: .Position }, effects3d.Attribute { name: "normal", field: .Normal }
+            effects3d.Attribute { name: "colour", field: .Colour }, effects3d.Attribute { name: "material", field: .Custom }
+            effects3d.Attribute { name: "east", field: .Row(0) }, effects3d.Attribute { name: "up", field: .Row(1) }
+            effects3d.Attribute { name: "south", field: .Row(2) }, effects3d.Attribute { name: "tint", field: .Row(3) }
+        ]
+        uniforms: [effects3d.Uniform { name: "uVP", binding: .Projection }, effects3d.Uniform { name: "eye", binding: .Vector }, effects3d.Uniform { name: "floor_", binding: .Vector }]
+    }
+    let handles = effects3d.Draw {
+        name: "Handles", layout: .Stream, depth: false, vertex: LINE_VERTEX.clone(), fragment: LINE_FRAGMENT.clone()
+        attributes: [effects3d.Attribute { name: "position", field: .Position }, effects3d.Attribute { name: "normal", field: .Normal }, effects3d.Attribute { name: "colour", field: .Colour }]
+        uniforms: [effects3d.Uniform { name: "uVP", binding: .Projection }]
+    }
+    effects3d.Effect { passes: [effects3d.Pass { output: .Screen, draws: [move sky,move things,move handles] }] }
+}
+
+priv const COLOURS: [u32; 3] = [0xe0483a,0x4fb043,0x3f78e0]
+priv const HOT: u32 = 0xffd23f
+
+priv fn Painter.colour(p: Painter, g: layout3d.Grip, a: layout3d.Axis) -> u32 {
+    if p.hot == .Some(g) { HOT } else { COLOURS[match a { .X => 0u64, .Y => 1, .Z => 2 }] }
+}
+
+struct Painter { out: geometry3d.Writer, hot: Option<layout3d.Grip> }
+
+// A point of the thing is at the tip of an arrow.
+priv fn Painter.spike(mut p: Painter, mut words: [f32], base: camera3d.Vec3, tip: camera3d.Vec3, wide: f64, tint: u32) {
+    let way = tip.sub(base)
+    let other = if way.y.abs() > way.x.abs() { camera3d.vec(1.0,0.0,0.0) } else { camera3d.vec(0.0,1.0,0.0) }
+    let a = way.cross(other).unit().mul(wide)
+    let b = way.cross(a).unit().mul(wide)
+    let eye = p.out.eye()
+    let ring = [a,b,a.mul(-1.0),b.mul(-1.0)]
+    for i in 0u64..4 {
+        let (q,r) = (base.add(ring[i]).sub(eye),base.add(ring[(i+1)%4]).sub(eye))
+        let t = tip.sub(eye)
+        p.out.quad(mut words,q,r,t,t,ring[i].add(ring[(i+1)%4]).unit(),geometry3d.rgb(tint))
+    }
+}
+
+fn Painter.handles(mut p: Painter, mut words: [f32], h: layout3d.Handles, v: layout3d.View) {
+    let thin = h.arm*0.022
+    for a in layout3d.AXES {
+        let n = match a { .X => 0u64, .Y => 1, .Z => 2 }
+        let way = h.axes[n].mul(h.arm)
+        let tint = p.colour(.Along(a),a)
+        if h.usable(.Across(a),v) {
+            let (u,w) = (h.axes[(n+1)%3].mul(h.arm),h.axes[(n+2)%3].mul(h.arm))
+            let (lo,hi) = (layout3d.PLATE[0],layout3d.PLATE[1])
+            let c = h.centre.sub(p.out.eye())
+            let (q,r) = (c.add(u.mul(lo)).add(w.mul(lo)),c.add(u.mul(hi)).add(w.mul(lo)))
+            let (s,t) = (c.add(u.mul(hi)).add(w.mul(hi)),c.add(u.mul(lo)).add(w.mul(hi)))
+            p.out.quad(mut words,q,r,s,t,h.axes[n],geometry3d.rgb(p.colour(.Across(a),a)))
+        }
+        if !h.usable(.Along(a),v) { continue }
+        match h.tool {
+            .Turn => for i in 0u64..48 { p.out.beam(mut words,h.ring(a,i.to_f64()/48.0),h.ring(a,(i+1).to_f64()/48.0),thin,tint) }
+            .Move => {
+                p.out.beam(mut words,h.centre,h.centre.add(way.mul(0.86)),thin,tint)
+                p.spike(mut words,h.centre.add(way.mul(0.84)),h.centre.add(way.mul(1.1)),h.arm*0.07,tint)
+            }
+            .Size => {
+                p.out.beam(mut words,h.centre,h.centre.add(way.mul(0.94)),thin,tint)
+                p.out.solid(mut words,h.centre.add(way),h.axes[n].mul(h.arm*0.11),h.axes[(n+1)%3].mul(h.arm*0.11),h.axes[(n+2)%3].mul(h.arm*0.11),tint)
+            }
+        }
+    }
+    if h.usable(.Middle,v) {
+        let k = h.arm*0.13
+        p.out.solid(mut words,h.centre,camera3d.vec(k,0.0,0.0),camera3d.vec(0.0,k,0.0),camera3d.vec(0.0,0.0,k),if p.hot == .Some(.Middle) { HOT } else { 0xf4f1ea })
+    }
+}
+
+fn corner_of(m: scene3d.Affine, lo: camera3d.Vec3, hi: camera3d.Vec3, i: u64) -> camera3d.Vec3 {
+    let q = layout3d.vector(if i&1 == 0 { lo.x } else { hi.x },if i&2 == 0 { lo.y } else { hi.y },if i&4 == 0 { lo.z } else { hi.z })
+    let w = m.direction(q).plus(m.t)
+    camera3d.vec(w.x,w.y,w.z)
+}
+
+// The edges of a box on any axes. The lines are equally wide on the screen.
+fn Painter.frame(mut p: Painter, mut words: [f32], m: scene3d.Affine, lo: camera3d.Vec3, hi: camera3d.Vec3, per: f64, tint: u32) {
+    for i in 0u64..8 { for bit in [1u64,2,4] {
+        if i&bit != 0 { continue }
+        let (a,b) = (corner_of(m,lo,hi,i),corner_of(m,lo,hi,i|bit))
+        let far = a.add(b).mul(0.5).sub(p.out.eye())
+        p.out.beam(mut words,a,b,far.dot(far).sqrt()*per,tint)
+    } }
+}

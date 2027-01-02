@@ -22,6 +22,9 @@ The [2D release checklist](../docs/stability.md) is independent.
   Blood Rush recordings using one [Blood renderer](../renderer3d/README.md).
   Change the projection or pick a triangle in either game without Studio.
 
+- [Setpiece](setpiece/README.md) edits and plays 3D scenes. Use it to check
+  handles, touch and keys on your device, and that a saved file looks the
+  same in the game.
 - [Longshore](longshore/README.md) loads a long level in squares while a
   courier runs through it. Use it to check a loading budget, batches,
   culling and levels of detail on your device.

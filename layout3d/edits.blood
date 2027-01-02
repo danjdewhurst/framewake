@@ -1,0 +1,386 @@
+namespace layout3d
+
+// Every edit works on a copy of the draft. The editor takes the copy only
+// after the whole project has passed its check.
+
+@derive(Copy, Eq, std.Json)
+pub enum Field { Name, At, Turn, Size, Shape, Hidden }
+
+/// How far a tool went. Move in metres on each axis, turn about one axis, or
+/// size as a factor on each axis.
+@derive(Copy, Eq, std.Json)
+pub enum Delta { Move(scene3d.Vector), Turn { axis: Axis, degrees: f64 }, Size(scene3d.Vector) }
+
+@derive(std.Json)
+pub enum Edit {
+    Rename { name: str }
+    AddScene { name: str }
+    RenameScene { name: str }
+    DeleteScene
+    StartScene
+    Add { what: What, name: str, parent: u32, place: Place }
+    /// Give a thing new values, or a part of a copy its own values.
+    Set(Change)
+    /// On the axes of the world, or on the own axes of the thing. With a step
+    /// the result falls on whole steps. Zero is no step.
+    Shift { path: Vec<u32>, world: bool, by: Delta, step: f64 }
+    Parent { id: u32, parent: u32, stay: bool }
+    Duplicate { id: u32 }
+    Delete { id: u32 }
+    /// Turn a branch into a scene of its own, and put a copy in its place.
+    Share { id: u32, name: str }
+    /// Follow the source again.
+    Revert { path: Vec<u32>, fields: Vec<Field> }
+}
+
+@derive(Eq)
+struct Draft { project: Project, scene: u64, selected: Vec<u32> }
+
+priv fn issue(mut p: Project) -> u32 fails { Refusal } {
+    if p.next_id >= std.u32.MAX-1 { fail .Limit }
+    let id = p.next_id
+    p.next_id += 1
+    id
+}
+
+priv fn snap(v: f64, step: f64) -> f64 { if step == 0.0 { v } else { (v/step).round()*step } }
+
+// Make room for a branch under this parent, after its last child.
+priv fn Scene.place_for(s: Scene, parent: u32) -> u64 fails { Refusal } {
+    if parent == 0 { return s.things.len() }
+    let .Some(i) = s.index(parent) else { fail .Gone }
+    s.end(i)
+}
+
+priv fn Scene.insert(mut s: Scene, at: u64, branch: [Thing]) fails { Refusal } {
+    for i in 0u64..branch.len() {
+        s.things.insert(at+i,branch[i].clone()) ?? fail .Limit
+    }
+}
+
+priv fn Scene.cut(mut s: Scene, first: u64, end: u64) -> Vec<Thing> {
+    let out: Vec<Thing> = []
+    for _ in first..end { out.push(s.things.remove(first) ?? break) }
+    move out
+}
+
+fn Change.apply(c: Change, mut t: Thing) fails { Refusal } {
+    if c.name is .Some(v) { t.name = v.clone() }
+    if c.shape is .Some(v) {
+        if !(t.what is .Shape { key: _ }) { fail .Shape }
+        t.what = .Shape { key: v.clone() }
+    }
+    t.place = Place { at: c.at ?? t.place.at, turn: c.turn ?? t.place.turn, size: c.size ?? t.place.size }
+    t.hidden = c.hidden ?? t.hidden
+}
+
+priv fn Change.join(mut a: Change, b: Change) {
+    if b.name is .Some(_) { a.name = b.name.clone() }
+    if b.at is .Some(_) { a.at = b.at }
+    if b.turn is .Some(_) { a.turn = b.turn }
+    if b.size is .Some(_) { a.size = b.size }
+    if b.shape is .Some(_) { a.shape = b.shape.clone() }
+    if b.hidden is .Some(_) { a.hidden = b.hidden }
+}
+
+priv fn Change.drop(mut c: Change, f: Field) -> bool {
+    match f {
+        .Name => { if c.name is .None { return false }; c.name = .None }
+        .At => { if c.at is .None { return false }; c.at = .None }
+        .Turn => { if c.turn is .None { return false }; c.turn = .None }
+        .Size => { if c.size is .None { return false }; c.size = .None }
+        .Shape => { if c.shape is .None { return false }; c.shape = .None }
+        .Hidden => { if c.hidden is .None { return false }; c.hidden = .None }
+    }
+    true
+}
+
+// A thing of the open scene takes the value. A part of a copy keeps its source
+// and the copy remembers the difference.
+priv fn Draft.set(mut d: Draft, c: Change) fails { Refusal } {
+    let scene = d.project.scenes[d.scene].id
+    let .Some(links) = d.project.chain(scene,c.path) else { fail .Gone }
+    let before = d.project.piece(links,c.path,0)
+    let first = links[0]
+    if c.path.len() == 1 {
+        c.apply(mut d.project.scenes[first.scene].things[first.row])?
+    } else {
+        // Keep only what differs, so that a form can send all its fields.
+        let own = Change {
+            path: c.path[1..].to_vec()
+            name: if c.name is .Some(v) && v == before.name { .None } else { c.name.clone() }
+            at: if c.at == .Some(before.place.at) { .None } else { c.at }
+            turn: if c.turn == .Some(before.place.turn) { .None } else { c.turn }
+            size: if c.size == .Some(before.place.size) { .None } else { c.size }
+            shape: if c.shape is .Some(v) && before.what is .Shape { key: k } && v == k { .None } else { c.shape.clone() }
+            hidden: if c.hidden == .Some(before.hidden) { .None } else { c.hidden }
+        }
+        if own.shape is .Some(_) && !(before.what is .Shape { key: _ }) { fail .Shape }
+        if own.empty() { fail .Nothing }
+        let t = d.project.scenes[first.scene].things[first.row].clone()
+        if t.change(own.path) is .Some(i) { t.changes[i].join(own) } else {
+            if t.changes.len() == MAX_CHANGES { fail .Limit }
+            t.changes.push(move own)
+        }
+        d.project.scenes[first.scene].things[first.row] = move t
+    }
+    d.selected = c.path.clone()
+}
+
+// Work out the new place of a thing from a tool. On the axes of the world this
+// goes through matrices, and the answer has to be a place again.
+priv fn shifted(stage: Stage, path: [u32], world: bool, by: Delta, step: f64) -> Place fails { Refusal } {
+    let .Some(i) = stage.find(path) else { fail .Gone }
+    if !(step >= 0.0 && step <= 1000.0) { fail .Number }
+    let p = stage.pieces[i].place
+    let .Some(now) = stage.pose(i) else { fail .Number }
+    let holder = if stage.pieces[i].parent == 0 { scene3d.Affine {} } else {
+        let .Some(h) = stage.pose(stage.pieces[i].parent.to_u64()-1) else { fail .Number }
+        move h
+    }
+    match by {
+        .Move(v) => {
+            if !(v.x.abs() <= 2.0*REACH && v.y.abs() <= 2.0*REACH && v.z.abs() <= 2.0*REACH) { fail .Number }
+            if world {
+                // Here the thing itself lands on the lines of the grid.
+                let .Some(back) = holder.inverse() else { fail .Number }
+                let to = vector(
+                    if v.x == 0.0 { now.t.x } else { snap(now.t.x+v.x,step) }
+                    if v.y == 0.0 { now.t.y } else { snap(now.t.y+v.y,step) }
+                    if v.z == 0.0 { now.t.z } else { snap(now.t.z+v.z,step) })
+                p.at = back.direction(to).plus(back.t)
+            } else {
+                let own = Place { turn: p.turn }.affine()
+                p.at = p.at.plus(own.direction(vector(snap(v.x,step),snap(v.y,step),snap(v.z,step))))
+            }
+            p.at = micron(p.at)
+        }
+        .Turn { axis, degrees } => {
+            if !(degrees.abs() <= 36000.0) { fail .Number }
+            let q = Turn.about(axis.unit(),snap(degrees,step))
+            if !world { p.turn = p.turn.after(q) } else {
+                let .Some(back) = holder.inverse() else { fail .Number }
+                let turn = Place { turn: q }.affine()
+                let want = scene3d.Affine { x: turn.direction(now.x), y: turn.direction(now.y), z: turn.direction(now.z), t: now.t }
+                let .Some(next) = Place.of(back.compose(want)) else { fail .Shear }
+                p.turn = next.turn
+                // Under a mirrored parent the same matrix can have other signs.
+                p.size = next.size
+            }
+        }
+        .Size(k) => {
+            for v in [k.x,k.y,k.z] { if !(v.abs() >= 1e-6 && v.abs() <= 1e6) { fail .Number } }
+            if !world {
+                p.size = vector(stretch(p.size.x,k.x,step),stretch(p.size.y,k.y,step),stretch(p.size.z,k.z,step))
+            } else {
+                let .Some(back) = holder.inverse() else { fail .Number }
+                let f = vector(stretch(1.0,k.x,step),stretch(1.0,k.y,step),stretch(1.0,k.z,step))
+                let want = scene3d.Affine {
+                    x: vector(now.x.x*f.x,now.x.y*f.y,now.x.z*f.z), y: vector(now.y.x*f.x,now.y.y*f.y,now.y.z*f.z)
+                    z: vector(now.z.x*f.x,now.z.y*f.y,now.z.z*f.z), t: now.t
+                }
+                let .Some(next) = Place.of(back.compose(want)) else { fail .Shear }
+                p.turn = next.turn
+                p.size = next.size
+            }
+            p.size = micron(p.size)
+        }
+    }
+    if !p.valid() { fail .Number }
+    p
+}
+
+// A step never brings a size to zero or to the other side.
+priv fn stretch(size: f64, k: f64, step: f64) -> f64 {
+    if k == 1.0 { return size }
+    let v = size*k
+    if step == 0.0 { return v }
+    let n = std.num.max((v.abs()/step).round(),1.0)*step
+    if v < 0.0 { -n } else { n }
+}
+
+priv fn Draft.parent(mut d: Draft, stage: Stage, id: u32, parent: u32, stay: bool) fails { Refusal } {
+    let s = d.scene
+    let .Some(i) = d.project.scenes[s].index(id) else { fail .Gone }
+    if d.project.scenes[s].things[i].parent == parent { fail .Nothing }
+    let end = d.project.scenes[s].end(i)
+    if parent != 0 {
+        let .Some(j) = d.project.scenes[s].index(parent) else { fail .Gone }
+        if j >= i && j < end { fail .Cycle }
+    }
+    if stay {
+        let .Some(piece) = stage.find([id]) else { fail .Gone }
+        let .Some(now) = stage.pose(piece) else { fail .Number }
+        let back = scene3d.Affine {}
+        if parent != 0 {
+            let .Some(holder) = stage.find([parent]) else { fail .Gone }
+            let .Some(pose) = stage.pose(holder) else { fail .Number }
+            let .Some(inverse) = pose.inverse() else { fail .Number }
+            back = move inverse
+        }
+        let .Some(place) = Place.of(back.compose(now)) else { fail .Shear }
+        d.project.scenes[s].things[i].place = place
+    }
+    let branch = d.project.scenes[s].cut(i,end)
+    branch[0].parent = parent
+    let at = d.project.scenes[s].place_for(parent)?
+    d.project.scenes[s].insert(at,branch)?
+    d.selected = [id]
+}
+
+priv fn Draft.duplicate(mut d: Draft, id: u32) fails { Refusal } {
+    let s = d.scene
+    let .Some(i) = d.project.scenes[s].index(id) else { fail .Gone }
+    let end = d.project.scenes[s].end(i)
+    if d.project.scenes[s].things.len()+end-i > MAX_THINGS { fail .Limit }
+    let branch = d.project.scenes[s].things.slice(i,end)
+    let ids = Map.new<u32,u32>()
+    for j in 0u64..branch.len() {
+        let new = issue(mut d.project)?
+        ids.insert(branch[j].id,new)
+        branch[j].id = new
+        if j != 0 { branch[j].parent = ids.lookup(branch[j].parent) ?? fail .File }
+    }
+    let name = "${branch[0].name} copy"
+    if valid_name(name) { branch[0].name = move name }
+    d.selected = [branch[0].id]
+    d.project.scenes[s].insert(end,branch)?
+}
+
+// The branch keeps its ids in the new scene. Other copies of the open scene
+// can have changes to it, and those have to find it through the new copy.
+priv fn Draft.share(mut d: Draft, id: u32, name: str) fails { Refusal } {
+    let s = d.scene
+    if d.project.scenes.len() == MAX_SCENES { fail .Limit }
+    let .Some(i) = d.project.scenes[s].index(id) else { fail .Gone }
+    let end = d.project.scenes[s].end(i)
+    let scene = issue(mut d.project)?
+    let copy = issue(mut d.project)?
+    let branch = d.project.scenes[s].cut(i,end)
+    let whole = Thing {
+        id: copy, parent: branch[0].parent, name: branch[0].name.clone(), what: .Scene { id: scene }
+        place: branch[0].place.clone(), hidden: branch[0].hidden, changes: []
+    }
+    let home = d.project.scenes[s].id
+    let moved = Set.new<u32>()
+    for t in branch { let _ = moved.insert(t.id) }
+    branch[0].parent = 0
+    branch[0].place = Place {}
+    branch[0].hidden = false
+    d.project.scenes[s].insert(i,[move whole])?
+    d.project.scenes.push(Scene { id: scene, name: name.clone(), things: move branch })
+    for a in 0u64..d.project.scenes.len() {
+        for b in 0u64..d.project.scenes[a].things.len() {
+            let .Scene { id: first } = d.project.scenes[a].things[b].what else { continue }
+            let list = d.project.scenes[a].things[b].changes.clone()
+            let out: Vec<Change> = []
+            for c in list {
+                let .Some(at) = d.project.entry(first,home,c.path) else { out.push(c.clone()); continue }
+                if !moved.contains(c.path[at]) { out.push(c.clone()); continue }
+                let deep = c.clone()
+                deep.path.insert(at,copy) ?? fail .Limit
+                if deep.path.len() == at+2 && c.path[at] == id {
+                    // The place is now that of the copy, and the shape is inside.
+                    let outer = Change { path: deep.path[..at+1].to_vec(), name: c.name.clone(), at: c.at, turn: c.turn, size: c.size, hidden: c.hidden }
+                    deep = Change { path: move deep.path, shape: c.shape.clone() }
+                    if !outer.empty() { out.push(move outer) }
+                }
+                if !deep.empty() { out.push(move deep) }
+            }
+            d.project.scenes[a].things[b].changes = move out
+        }
+    }
+    d.selected = [copy]
+}
+
+// The position in a path whose id belongs to this scene.
+priv fn Project.entry(p: Project, first: u32, home: u32, path: [u32]) -> Option<u64> {
+    let scene = first
+    for i in 0u64..path.len() {
+        if scene == home { return .Some(i) }
+        let s = p.index(scene)?
+        let .Some(row) = p.scenes[s].index(path[i]) else { return .None }
+        let .Scene { id: next } = p.scenes[s].things[row].what else { return .None }
+        scene = next
+    }
+    .None
+}
+
+// A change to a thing that is gone has nothing left to change.
+priv fn Project.prune(mut p: Project) {
+    for a in 0u64..p.scenes.len() {
+        for b in 0u64..p.scenes[a].things.len() {
+            let .Scene { id } = p.scenes[a].things[b].what else { continue }
+            let i = p.scenes[a].things[b].changes.len()
+            while i != 0 {
+                i -= 1
+                if p.chain(id,p.scenes[a].things[b].changes[i].path) is .None {
+                    let _ = p.scenes[a].things[b].changes.remove(i) ?? return
+                }
+            }
+        }
+    }
+}
+
+priv fn Draft.add(mut d: Draft, what: What, name: str, parent: u32, place: Place) fails { Refusal } {
+    let s = d.scene
+    if d.project.scenes[s].things.len() == MAX_THINGS { fail .Limit }
+    if what is .Scene { id } && d.project.index(id) is .None { fail .Gone }
+    let at = d.project.scenes[s].place_for(parent)?
+    let id = issue(mut d.project)?
+    d.project.scenes[s].insert(at,[Thing { id, parent, name: name.clone(), what: what.clone(), place: place.clone(), hidden: false, changes: [] }])?
+    d.selected = [id]
+}
+
+fn Draft.change(mut d: Draft, stage: Stage, edit: Edit) fails { Refusal } {
+    let s = d.scene
+    match edit {
+        .Rename { name } => d.project.name = name.clone()
+        .AddScene { name } => {
+            if d.project.scenes.len() == MAX_SCENES { fail .Limit }
+            let id = issue(mut d.project)?
+            d.project.scenes.push(Scene { id, name: name.clone(), things: [] })
+            d.scene = d.project.scenes.len()-1
+            d.selected = []
+        }
+        .RenameScene { name } => d.project.scenes[s].name = name.clone()
+        .DeleteScene => {
+            let id = d.project.scenes[s].id
+            if d.project.scenes.len() == 1 || d.project.start == id { fail .Used }
+            for scene in d.project.scenes {
+                if (scene.things.any { t => t.what == (.Scene { id }) }) { fail .Used }
+            }
+            let _ = d.project.scenes.remove(s) ?? fail .Gone
+            d.scene = d.project.index(d.project.start) ?? 0
+            d.selected = []
+        }
+        .StartScene => d.project.start = d.project.scenes[s].id
+        .Add { what, name, parent, place } => d.add(what,name,parent,place)?
+        .Set(c) => d.set(c)?
+        .Shift { path, world, by, step } => {
+            let place = shifted(stage,path,world,by,step)?
+            d.set(Change { path: path.clone(), at: .Some(place.at), turn: .Some(place.turn), size: .Some(place.size) })?
+        }
+        .Parent { id, parent, stay } => d.parent(stage,id,parent,stay)?
+        .Duplicate { id } => d.duplicate(id)?
+        .Delete { id } => {
+            let .Some(i) = d.project.scenes[s].index(id) else { fail .Gone }
+            let end = d.project.scenes[s].end(i)
+            let parent = d.project.scenes[s].things[i].parent
+            let _ = d.project.scenes[s].cut(i,end)
+            d.project.prune()
+            d.selected = if parent == 0 { [] } else { [parent] }
+        }
+        .Share { id, name } => d.share(id,name)?
+        .Revert { path, fields } => {
+            if path.len() < 2 { fail .Nothing }
+            let .Some(i) = d.project.scenes[s].index(path[0]) else { fail .Gone }
+            let t = d.project.scenes[s].things[i].clone()
+            let .Some(c) = t.change(path[1..]) else { fail .Nothing }
+            for f in fields { if !t.changes[c].drop(f) { fail .Nothing } }
+            if t.changes[c].empty() { let _ = t.changes.remove(c) ?? fail .Gone }
+            d.project.scenes[s].things[i] = move t
+            d.selected = path.clone()
+        }
+    }
+}
