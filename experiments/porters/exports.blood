@@ -1,0 +1,240 @@
+namespace porters
+
+// One interface for the Linux window and the web page.
+
+pub const WORDS: u64 = 112
+pub const NOTE: u64 = 12
+
+priv fn files(a: [u8], b: [u8], first: [u8], second: [u8], wares: [u8]) -> Files fails { rig3d.Invalid } {
+    Files { packs: [a.to_vec(), b.to_vec()], outfits: [rig3d.read_outfit(first)?, rig3d.read_outfit(second)?], wares: rig3d.read_wares(wares)? }
+}
+
+/// Two characters, the sockets of each and the items. Zero for files that this
+/// quay cannot use. Ask `por_why` for the reason.
+@export("por_open")
+pub fn open(a: [u8], b: [u8], first: [u8], second: [u8], wares: [u8]) -> u64 { try { std.hot.box_new(session(files(a,b,first,second,wares)?)?) } catch { rig3d.Invalid { .. } => 0 } }
+
+@export("por_drop")
+pub fn close(id: u64) { std.hot.box_drop<Session>(id) }
+
+// The length that the text needs. Without room for all of it nothing is written.
+priv fn text(value: str, mut out: [u8]) -> i32 {
+    let bytes = std.bytes.of_str(value)
+    if bytes.len() <= out.len() { for i in 0u64..bytes.len() { out[i] = bytes[i] } }
+    bytes.len().to_i32()
+}
+
+@export("por_why")
+pub fn why(a: [u8], b: [u8], first: [u8], second: [u8], wares: [u8], mut out: [u8]) -> i32 {
+    text(try { session(files(a,b,first,second,wares)?)?; "" } catch { rig3d.Invalid { reason } => reason },mut out)
+}
+
+/// A file again: 0 the first character, 1 the second, 2 and 3 their sockets and
+/// 4 the items. Zero if the new one took over. Else the old one stays and `out`
+/// has the reason, of this length. Less than zero is no session.
+@export("por_change")
+pub fn change(id: u64, what: u32, bytes: [u8], mut out: [u8]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    if what > 4 { return -1 }
+    let lane = (what&1).to_u64()
+    let file = if what < 2 { Again.Pack { lane, bytes } } else if what < 4 { Again.Sockets { lane, bytes } } else { Again.Items { bytes } }
+    let why = try { s = s.with(file)?; "" } catch { rig3d.Invalid { reason } => reason }
+    text(why,mut out)
+}
+
+@derive(std.Json)
+struct Shown { porters: Vec<rig3d.Summary>, outfits: Vec<rig3d.Outfit>, kinds: Vec<rig3d.Kind> }
+/// What the page needs to show the sockets and to name the items.
+@export("por_files")
+pub fn shown(id: u64, mut out: [u8]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    text(std.json.encode(Shown { porters: [s.quay.kits[0].character.summary(), s.quay.kits[1].character.summary()], outfits: [s.files.outfits[0].clone(), s.files.outfits[1].clone()], kinds: s.files.wares.kinds.clone() }),mut out)
+}
+
+/// The last tick of a take. Less than zero is no take.
+@export("por_end")
+pub fn end(id: u64, take: i32) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    if take < 0 || take > 1 { -1 } else { s.takes[take.to_u64()].states.len().to_i32()-1 }
+}
+
+@export("por_seek")
+pub fn seek(id: u64, take: i32, tick: i32) -> bool {
+    let s = std.hot.try_box_take<Session>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    take >= 0 && tick >= 0 && s.seek(take.to_u64(),tick.to_u64())
+}
+
+@export("por_drive")
+pub fn drive(id: u64, input: u32) -> bool {
+    let s = std.hot.try_box_take<Session>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    s.drive(input)
+}
+
+/// Which acts a porter can begin now: bit 1 for act 1, and so on.
+@export("por_can")
+pub fn can(id: u64, who: u32) -> u32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return 0
+    defer std.hot.box_put(id,move s)
+    if who > 1 { return 0 }
+    let (now, bits) = (s.now(), 0u32)
+    for act in TAKE..HANG+1 { if now.may(who.to_u64(),act) { bits |= 1u32<<act } }
+    bits
+}
+
+/// Save the tick on the screen. The result is the length, and less than zero if
+/// it has no room.
+@export("por_save")
+pub fn save(id: u64, mut out: [u8]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    let bytes = s.save()
+    if bytes.len() > out.len() { return -1 }
+    for i in 0u64..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_i32()
+}
+/// Begin your run with a save. False changes nothing.
+@export("por_load")
+pub fn load(id: u64, bytes: [u8]) -> bool {
+    let s = std.hot.try_box_take<Session>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    s.load(bytes)
+}
+
+/// Show both side by side: 0 is the quay, 1 the rest of each one, and then idle,
+/// walk and run. `who` is 1 or 2 to mark one of their sockets with an item of
+/// this kind in it, or 0.
+@export("por_alone")
+pub fn alone(id: u64, what: u32, age: i32, who: u32, socket: u32, kind: u32) -> bool {
+    let s = std.hot.try_box_take<Session>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    if age < 0 || what > 4 || who > 2 { return false }
+    s.alone = what
+    s.age = age.to_u64()
+    s.try_on = Trial { who, socket, kind }
+    true
+}
+
+@export("por_frame")
+pub fn frame(id: u64, aspect: f64, yaw: f64, near: f64, flags: u32, mut out: [f32]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    if flags > 11 { return -1 }
+    s.frame(Look { aspect, yaw, near, who: flags&3, lines: flags&8 != 0 },mut out)
+}
+
+// A place as three numbers: 0 a peg, 1 a stand, 2 a porter and 3 an item. Then
+// which one, and its socket. An item is its kind.
+priv fn place(g: rig3d.Gear, p: rig3d.Place) -> [i32; 3] {
+    match p {
+        .Free { x, y, z: _ } => {
+            let list = if y == 1 { PEGS[..] } else { STANDS[..] }
+            let n = -1
+            for i in 0u64..list.len() { if list[i] == x { n = i.to_i32() } }
+            [y-1, n, 0]
+        }
+        .Worn { who, socket } => [2, who.to_i32(), socket.to_i32()]
+        .Hung { on, socket } => [3, (g.kind(on) ?? 0).to_i32(), socket.to_i32()]
+    }
+}
+
+/// What the page writes beside the picture.
+///  0 take, 1 tick, 2 end, 3 where your run began, 4 input, 5 ticks of a clip
+///  that is shown alone. Then 16 words for each porter from 16 on:
+///  0 x, 1 speed, 2 heading, 3 pace, 4 act, 5 age, 6 micrometres that the arm is
+///  too short. Then 8 words for each item from 48 on: slot, generation, kind
+///  and its place in three. There, an item that
+///  holds it is its slot. A generation of zero is no item.
+@export("por_read")
+pub fn read(id: u64, mut out: [i32]) -> bool {
+    let s = std.hot.try_box_take<Session>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    if out.len() != WORDS { return false }
+    let short = s.pose() ?? return false
+    for i in 0u64..WORDS { out[i] = 0 }
+    let now = s.now()
+    let c = s.quay.kits[0].character
+    let length = if s.alone < 2 { 0 } else if c.clip(WAYS[s.alone.to_u64()-2]) is .Some(row) { c.clips()[row.to_u64()].timing.ticks.to_i32() } else { 0 }
+    let head = [s.take.to_i32(), s.tick.to_i32(), s.end().to_i32(), s.fork.to_i32(), if s.tick == 0 { 0 } else { s.takes[s.take].inputs[s.tick-1].to_i32() }, length]
+    for i in 0u64..6 { out[i] = head[i] }
+    for k in 0u64..2 {
+        let p = now.men[k]
+        let row = [p.x, p.speed, p.heading, p.motion.pace.to_i32(), p.act.to_i32(), p.age.to_i32(), (short[k]*1e6+0.5).floor().to_i32()]
+        for i in 0u64..7 { out[16+16*k+i] = row[i] }
+    }
+    let (slot, at) = (0u32, 48u64)
+    while at+8 <= WORDS && now.gear.next(slot) is .Some(i) {
+        slot = i.slot+1
+        let to = now.gear.place(i) ?? return false
+        let p = place(now.gear,to)
+        if to is .Hung { on, socket: _ } { p[1] = on.slot.to_i32() }
+        let row = [i.slot.to_i32(), i.generation.to_i32(), (now.gear.kind(i) ?? 0).to_i32(), p[0], p[1], p[2]]
+        for n in 0u64..6 { out[at+n] = row[n] }
+        at += 8
+    }
+    true
+}
+
+/// The last notes up to this tick, the newest first. Each has twelve words: tick,
+/// porter, act, kind, whether it did nothing (0 it did, 1 nothing was there,
+/// and then the reasons of `rig3d.Refusal` from 2 on), the old and the new place
+/// in three words each, and the slot. The result is their number.
+@export("por_log")
+pub fn log(id: u64, mut out: [i32]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    let (n, k, now) = (0u64, s.takes[s.take].log.len(), s.now())
+    while k > 0 && (n+1)*NOTE <= out.len() {
+        k -= 1
+        let v = s.takes[s.take].log[k]
+        if v.tick.to_u64() > s.tick { continue }
+        let why = if v.change is .Some(_) { 0 } else { match v.why { .None => 1, .Some(e) => 2+reason(e) } }
+        let (from, to, item) = match v.change { .Some(c) => (place(now.gear,c.from), place(now.gear,c.to), c.item.slot.to_i32()), .None => ([0i32, 0, 0], [0i32, 0, 0], -1i32) }
+        let row = [v.tick.to_i32(), v.who.to_i32(), v.act.to_i32(), v.kind.to_i32(), why, from[0], from[1], from[2], to[0], to[1], to[2], item]
+        for i in 0u64..NOTE { out[NOTE*n+i] = row[i] }
+        n += 1
+    }
+    n.to_i32()
+}
+priv fn reason(e: rig3d.Refusal) -> i32 { match e { .Stale => 0, .NoKind => 1, .NoSocket => 2, .WrongClass => 3, .Taken => 4, .Cycle => 5, .TooLong => 6, .InUse => 7, .Full => 8 } }
+
+/// Numbers for a test that compares two hosts bit by bit. For each porter: where
+/// it stands and its joints, twelve numbers each, and a checksum of every point
+/// and normal in two halves. Then eight items, twelve numbers each.
+@export("por_pose")
+pub fn joints(id: u64, mut out: [f64]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    if s.pose() is .None { return -1 }
+    let (state, at) = (s.now(), 0u64)
+    for k in 0u64..2 {
+        let n = s.figures[k].joint_count()
+        if out.len() < at+12*n+14 { return -1 }
+        put(state.men[k].ground(),mut out,at)
+        for j in 0u64..n { put(s.figures[k].joint(j.to_u32()) ?? return -1,mut out,at+12+12*j) }
+        at += 12+12*n
+        if s.figures[k].skin(s.quay.kits[k].character,mut s.skins[k]) is .None { return -1 }
+        let sum = 0xcbf29ce484222325u64
+        for v in s.skins[k] { for x in [v.position.x, v.position.y, v.position.z, v.normal.x, v.normal.y, v.normal.z] { sum = (sum^x.to_bits()).wrapping_mul(0x100000001b3) } }
+        out[at] = (sum >> 32).to_f64()
+        out[at+1] = (sum&0xffffffff).to_f64()
+        at += 2
+    }
+    if out.len() < at+96 { return -1 }
+    for i in 0u64..96 { out[at+i] = 0.0 }
+    let slot = 0u32
+    while state.gear.next(slot) is .Some(i) {
+        if i.slot >= 8 { return -1 }
+        slot = i.slot+1
+        put(s.item(i) ?? return -1,mut out,at+12*i.slot.to_u64())
+    }
+    (at+96).to_i32()
+}
+priv fn put(m: rig3d.Joined, mut out: [f64], at: u64) {
+    let row = [m.x.x, m.x.y, m.x.z, m.y.x, m.y.y, m.y.z, m.z.x, m.z.y, m.z.z, m.at.x, m.at.y, m.at.z]
+    for i in 0u64..12 { out[at+i] = row[i] }
+}

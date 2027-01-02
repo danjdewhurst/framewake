@@ -1,0 +1,193 @@
+namespace rig3d
+
+// Named places on a character or on an item, and where a thing goes that is put
+// there. A file holds them, apart from the model. So the model can come again
+// from Blender, and what hangs on it stays.
+
+/// A place to hold or to hang something. It is relative to a joint, or to the
+/// item that has it. Lengths are metres and turns are degrees: first `yaw`
+/// around Y, then `pitch` around X and `roll` around Z, each in the new axes.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Socket {
+    /// A save keeps this number. Never give it to another place.
+    pub id: u32
+    pub name: str
+    /// Empty for a place on an item.
+    pub joint: str = ""
+    /// The class of things that fit here.
+    pub takes: str
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub z: f64 = 0.0
+    pub yaw: f64 = 0.0
+    pub pitch: f64 = 0.0
+    pub roll: f64 = 0.0
+}
+
+/// The sockets of one character. `project` and `id` are those of its pack.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Outfit { pub project: u64, pub id: u64, pub sockets: Vec<Socket> }
+
+/// What an item is. The numbers are its grip: the point of the item that goes to
+/// a socket, and how it is turned there.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Kind {
+    /// A save keeps this number. Zero is none.
+    pub id: u32
+    pub name: str
+    pub class: str
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub z: f64 = 0.0
+    pub yaw: f64 = 0.0
+    pub pitch: f64 = 0.0
+    pub roll: f64 = 0.0
+    pub sockets: Vec<Socket> = []
+}
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Wares { pub kinds: Vec<Kind> }
+
+pub const MAX_SOCKETS: u64 = 32
+pub const MAX_KINDS: u64 = 256
+
+priv fn document(text: [u8], what: str) -> str fails { Invalid } {
+    if text.len() > MAX_MAP { fail invalid("$what has at most $MAX_MAP bytes.") }
+    std.text.from_utf8_slice(text) ?? fail invalid("$what is not UTF-8.")
+}
+pub fn read_outfit(text: [u8]) -> Outfit fails { Invalid } {
+    let .Ok(o) = try std.json.decode<Outfit>(document(text,"A file of sockets")?) else { fail invalid("The sockets are not JSON with project, id and sockets, and nothing else.") }
+    move o
+}
+pub fn read_wares(text: [u8]) -> Wares fails { Invalid } {
+    let .Ok(w) = try std.json.decode<Wares>(document(text,"A file of items")?) else { fail invalid("The items are not JSON with kinds, and nothing else.") }
+    move w
+}
+
+// A socket with its joint and its place in numbers.
+priv struct Spot { id: u32, joint: u32, at: Joined }
+
+/// The sockets of a character, ready for a game. It belongs to this character
+/// only.
+pub struct Rack { priv key: inspection.Asset, priv spots: Vec<Spot>, priv takes: Vec<str> }
+
+/// The items of a game, ready to use.
+pub struct Goods { priv kinds: Vec<Good> }
+priv struct Good { id: u32, class: str, grip: Joined, hooks: Vec<Spot>, takes: Vec<str> }
+
+/// A place as it is without a turn.
+pub fn Joined.none() -> Joined { Joined { x: camera3d.vec(1.0,0.0,0.0), y: camera3d.vec(0.0,1.0,0.0), z: camera3d.vec(0.0,0.0,1.0), at: camera3d.vec(0.0,0.0,0.0) } }
+/// First `b`, then this.
+pub fn Joined.then(a: Joined, b: Joined) -> Joined { Joined { x: a.turned(b.x), y: a.turned(b.y), z: a.turned(b.z), at: a.turned(b.at).add(a.at) } }
+pub fn Joined.turned(a: Joined, v: camera3d.Vec3) -> camera3d.Vec3 { a.x.mul(v.x).add(a.y.mul(v.y)).add(a.z.mul(v.z)) }
+/// The way back. The axes must have length one and be square to each other, as
+/// those of a socket are.
+pub fn Joined.back(a: Joined) -> Joined {
+    let b = Joined { x: camera3d.vec(a.x.x,a.y.x,a.z.x), y: camera3d.vec(a.x.y,a.y.y,a.z.y), z: camera3d.vec(a.x.z,a.y.z,a.z.z), at: camera3d.vec(0.0,0.0,0.0) }
+    b.at = b.turned(a.at).mul(-1.0)
+    b
+}
+
+priv fn spot(x: f64, y: f64, z: f64, yaw: f64, pitch: f64, roll: f64, name: str) -> Joined fails { Invalid } {
+    for v in [x, y, z] { if !(v.abs() <= 10.0) { fail invalid("$name is more than 10 metres away.") } }
+    for v in [yaw, pitch, roll] { if !(v.abs() <= 360.0) { fail invalid("$name has a turn of more than 360 degrees.") } }
+    let d = std.f64.PI/180.0
+    let ((a, b), (c, e), (f, g)) = ((yaw*d).sin_cos(), (pitch*d).sin_cos(), (roll*d).sin_cos())
+    let m = Joined.none()
+    let way = Joined { x: camera3d.vec(b,0.0,-a), z: camera3d.vec(a,0.0,b), ..m }
+    let nod = Joined { y: camera3d.vec(0.0,e,c), z: camera3d.vec(0.0,-c,e), ..m }
+    let lean = Joined { x: camera3d.vec(g,f,0.0), y: camera3d.vec(-f,g,0.0), ..m }
+    let out = way.then(nod).then(lean)
+    out.at = camera3d.vec(x,y,z)
+    out
+}
+
+priv fn check_sockets(list: [Socket], whose: str) fails { Invalid } {
+    if list.len() > MAX_SOCKETS { fail invalid("$whose has more than $MAX_SOCKETS sockets.") }
+    for i in 0u64..list.len() {
+        let s = list[i]
+        if s.id == 0 { fail invalid("${s.name} of $whose needs an ID above zero.") }
+        if s.name.is_empty() || s.name.len() > 64 || s.takes.is_empty() || s.takes.len() > 64 { fail invalid("A socket of $whose needs a name and what it takes, each with at most 64 bytes.") }
+        for k in 0u64..i { if list[k].id == s.id || list[k].name == s.name { fail invalid("${s.name} of $whose has the ID or the name of another socket.") } }
+    }
+}
+
+/// Find the joint of every socket. A joint that is missing refuses the whole
+/// file, and the rack that you have stays as it is.
+pub fn Character.rack(c: Character, o: Outfit) -> Rack fails { Invalid } {
+    if o.project != c.key.project || o.id != c.key.id { fail invalid("These sockets belong to another character.") }
+    check_sockets(o.sockets,c.source)?
+    let out = Rack { key: c.key, spots: [], takes: [] }
+    for s in o.sockets {
+        let .Some(joint) = c.joint(s.joint) else { fail invalid("The socket ${s.name} needs a joint ${s.joint}.") }
+        out.spots.push(Spot { id: s.id, joint, at: spot(s.x,s.y,s.z,s.yaw,s.pitch,s.roll,s.name)? })
+        out.takes.push(s.takes.clone())
+    }
+    out
+}
+
+pub fn Wares.goods(w: Wares) -> Goods fails { Invalid } {
+    if w.kinds.is_empty() || w.kinds.len() > MAX_KINDS { fail invalid("A game has 1 to $MAX_KINDS kinds of items.") }
+    let out = Goods { kinds: [] }
+    for k in w.kinds {
+        if k.id == 0 || k.name.is_empty() || k.name.len() > 64 || k.class.is_empty() || k.class.len() > 64 { fail invalid("An item needs an ID above zero, a name and a class.") }
+        for g in out.kinds { if g.id == k.id { fail invalid("${k.name} has the ID of another item.") } }
+        check_sockets(k.sockets,k.name)?
+        let good = Good { id: k.id, class: k.class.clone(), grip: spot(k.x,k.y,k.z,k.yaw,k.pitch,k.roll,k.name)?, hooks: [], takes: [] }
+        for s in k.sockets {
+            if !s.joint.is_empty() { fail invalid("${s.name} of ${k.name} names a joint, and an item has none.") }
+            good.hooks.push(Spot { id: s.id, joint: 0, at: spot(s.x,s.y,s.z,s.yaw,s.pitch,s.roll,s.name)? })
+            good.takes.push(s.takes.clone())
+        }
+        out.kinds.push(move good)
+    }
+    out
+}
+fn Goods.row(g: Goods, kind: u32) -> Option<u64> { for i in 0u64..g.kinds.len() { if g.kinds[i].id == kind { return .Some(i) } }; .None }
+priv fn found(list: [Spot], id: u32) -> Option<u64> { for i in 0u64..list.len() { if list[i].id == id { return .Some(i) } }; .None }
+fn Rack.fits(r: Rack, socket: u32, class: str) -> Option<bool> { .Some(r.takes[found(r.spots,socket)?] == class) }
+fn Goods.fits(g: Goods, kind: u32, socket: u32, class: str) -> Option<bool> { let k = g.kinds[g.row(kind)?]; .Some(k.takes[found(k.hooks,socket)?] == class) }
+fn Goods.class(g: Goods, kind: u32) -> Option<str> { .Some(g.kinds[g.row(kind)?].class.clone()) }
+
+/// Where a socket is in the pose of now, relative to the character. A size of
+/// the joint does not change what hangs there.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Figure.socket(f: Figure, r: Rack, id: u32) -> Option<Joined> {
+    if f.key != r.key { return .None }
+    let s = r.spots[found(r.spots,id)?]
+    let j = f.joint(s.joint)?
+    // Square axes of length one, whatever size the joint has.
+    let x = j.x.unit()
+    let z = x.cross(j.y).unit()
+    .Some(Joined { x, y: z.cross(x), z, at: j.at }.then(s.at))
+}
+
+/// Where an item is that goes to a socket.
+pub fn Goods.held(g: Goods, kind: u32, socket: Joined) -> Option<Joined> { .Some(socket.then(g.kinds[g.row(kind)?].grip.back())) }
+/// Where a socket of an item is, when the item is at `at`.
+pub fn Goods.hook(g: Goods, kind: u32, socket: u32, at: Joined) -> Option<Joined> {
+    let k = g.kinds[g.row(kind)?]
+    .Some(at.then(k.hooks[found(k.hooks,socket)?].at))
+}
+
+/// Part of the way from one place to another, such as from a peg to a hand. `u`
+/// goes from 0 to 1. It turns the short way.
+pub fn Joined.mix(a: Joined, b: Joined, u: f64) -> Joined {
+    let (p, q) = (turn_of(a), turn_of(b))
+    let near = p.x*q.x+p.y*q.y+p.z*q.z+p.w*q.w
+    let (k, m) = (1.0-u, if near < 0.0 { -u } else { u })
+    let t = Turn { x: p.x*k+q.x*m, y: p.y*k+q.y*m, z: p.z*k+q.z*m, w: p.w*k+q.w*m }.unit()
+    Joined { x: t.move_to(camera3d.vec(1.0,0.0,0.0)), y: t.move_to(camera3d.vec(0.0,1.0,0.0)), z: t.move_to(camera3d.vec(0.0,0.0,1.0)), at: a.at.mul(k).add(b.at.mul(u)) }
+}
+// The turn of square axes. The largest part comes first, so nothing is divided
+// by a small number.
+priv fn turn_of(m: Joined) -> Turn {
+    let (a, b, c) = (m.x.x, m.y.y, m.z.z)
+    (if a+b+c > 0.0 { Turn { x: m.y.z-m.z.y, y: m.z.x-m.x.z, z: m.x.y-m.y.x, w: 1.0+a+b+c } }
+    else if a >= b && a >= c { Turn { x: 1.0+a-b-c, y: m.x.y+m.y.x, z: m.z.x+m.x.z, w: m.y.z-m.z.y } }
+    else if b >= c { Turn { x: m.x.y+m.y.x, y: 1.0-a+b-c, z: m.y.z+m.z.y, w: m.z.x-m.x.z } }
+    else { Turn { x: m.z.x+m.x.z, y: m.y.z+m.z.y, z: 1.0-a-b+c, w: m.x.y-m.y.x } }).unit()
+}

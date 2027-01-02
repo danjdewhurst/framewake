@@ -1,0 +1,252 @@
+namespace porters
+
+// The rules of the quay, in whole numbers. Who holds what is a part of them.
+// Nothing here knows where a hand is on the screen.
+
+pub const UNITS: i32 = 36_000
+pub const LEFT: u32 = 1
+pub const RIGHT: u32 = 2
+pub const RUN: u32 = 4
+/// What to do goes here, times eight. It starts in the tick that has it.
+pub const ACT: u32 = 8
+pub const TAKE: u32 = 1
+pub const STOW: u32 = 2
+pub const PASS: u32 = 3
+pub const LOAD: u32 = 4
+pub const HANG: u32 = 5
+/// The second porter gets this input. The other one stands.
+pub const SECOND: u32 = 64
+
+/// A thing changes its place in the middle of these ticks.
+pub const LONG: u32 = 32
+pub const TURNING: u32 = 16
+const NEAR: i32 = 18_000
+const REACH: i32 = 32_400
+/// They cannot walk through each other.
+const APART: i32 = 23_400
+const END: i32 = 158_400
+
+/// The numbers of the sockets in the files. Both porters have the first three,
+/// and some loads have the others.
+pub const GRIP: u32 = 1
+pub const BELT: u32 = 2
+pub const BACK: u32 = 3
+pub const HOOK: u32 = 1
+pub const TOP: u32 = 2
+
+/// Where things lie: pegs for tools and stands for loads, along the quay.
+pub const PEGS: [i32; 4] = [-129_600, -43_200, 43_200, 129_600]
+pub const STANDS: [i32; 3] = [-86_400, 0, 86_400]
+fn peg(n: u32) -> rig3d.Place { .Free { x: PEGS[n.to_u64()], y: 1, z: 0 } }
+fn stand_of(n: u32) -> rig3d.Place { .Free { x: STANDS[n.to_u64()], y: 2, z: 0 } }
+
+/// `heading` is 0 to the right, 16384 to the viewer and 32768 to the left.
+@derive(Copy, Eq)
+pub struct Porter { pub x: i32, pub speed: i32 = 0, pub heading: i32 = 16_384, pub act: u32 = 0, pub age: u32 = 0, pub motion: rig3d.Motion = rig3d.Motion {} }
+
+@derive(Eq)
+pub struct State { pub men: [Porter; 2], pub gear: rig3d.Gear }
+
+/// One line of the log. An act that came to nothing has a reason and no change.
+@derive(Copy, Eq)
+pub struct Note { pub tick: u32, pub who: u32, pub act: u32, pub kind: u32, pub change: Option<rig3d.Change>, pub why: Option<rig3d.Refusal> }
+
+/// A porter with the clips that the quay needs.
+pub struct Kit {
+    character: rig3d.Character
+    moves: rig3d.Moves
+    walk: i32
+    run: i32
+    arm: rig3d.Limb
+    palm: camera3d.Vec3
+    feet: [u32; 2]
+}
+fn refuse(reason: str) -> rig3d.Invalid { rig3d.Invalid { reason: reason.clone() } }
+priv fn speed(c: rig3d.Character, name: str) -> i32 { let k = c.clips()[(c.clip(name) ?? 0).to_u64()]; k.stride()/k.timing.ticks.to_i32() }
+fn kit(move c: rig3d.Character, lane: u64) -> Kit fails { rig3d.Invalid } {
+    if c.vertex_count() > 8_192 || c.indices().len() > FIGURE { fail refuse("This quay shows at most ${FIGURE/3} triangles of each character.") }
+    if c.joints().len() > JOINTS { fail refuse("This quay shows at most $JOINTS joints of each character.") }
+    let moves = rig3d.Moves.new(c,"idle","walk","run")?
+    let (walk, run) = (speed(c,"walk"), speed(c,"run"))
+    if walk < 80 || run > UNITS/6 { fail refuse("walk or run has a speed that this quay cannot use.") }
+    let elbow = camera3d.vec(0.0,-1.0,-0.4)
+    let arm = if lane == 0 { rig3d.Limb.new(c,"arm.L","forearm.L","hand.L",elbow)? } else { rig3d.Limb.new(c,"upper_arm_l","lower_arm_l","palm_l",elbow)? }
+    let names = if lane == 0 { ["foot.L","foot.R"] } else { ["sole_l","sole_r"] }
+    let feet = [0u32; 2]
+    for i in 0u64..2 { feet[i] = c.joint(names[i]) ?? fail refuse("This quay needs a joint ${names[i]}.") }
+    Kit { character: move c, moves: move moves, walk, run, arm, feet, palm: camera3d.vec(0.0,if lane == 0 { 0.035 } else { 0.045 },0.0) }
+}
+
+priv fn within(v: i32, low: i32, high: i32) -> i32 { std.num.max(low,std.num.min(v,high)) }
+
+/// What an act would do now: an item, its new place and, if somebody has that
+/// one already, the item that comes back for it.
+@derive(Copy, Eq)
+pub struct Deal { pub item: rig3d.Item, pub to: rig3d.Place, pub back: Option<rig3d.Item> }
+
+priv fn worn(who: u64, socket: u32) -> rig3d.Place { .Worn { who: who.to_u32(), socket } }
+
+// The nearest place of a list that is in reach. The lower one wins a tie.
+priv fn nearest(x: i32, list: [i32]) -> Option<u32> {
+    let (best, out) = (NEAR+1, Option<u32>.None)
+    for i in 0u32..list.len().to_u32() { let d = (list[i.to_u64()]-x).abs(); if d < best { best = d; out = .Some(i) } }
+    out
+}
+fn State.lies(s: State, p: rig3d.Place) -> Option<rig3d.Item> {
+    let slot = 0u32
+    while s.gear.next(slot) is .Some(i) { if s.gear.place(i) == .Some(p) { return .Some(i) }; slot = i.slot+1 }
+    .None
+}
+// Two places of which one or both have something.
+priv fn trade(a: rig3d.Place, x: Option<rig3d.Item>, b: rig3d.Place, y: Option<rig3d.Item>) -> Option<Deal> {
+    if x is .Some(i) { .Some(Deal { item: i, to: b, back: y }) } else { .Some(Deal { item: y?, to: a, back: .None }) }
+}
+
+pub fn State.deal(s: State, who: u64, act: u32) -> Option<Deal> {
+    let (me, other) = (s.men[who], s.men[1-who])
+    let (hand, belt, back) = (worn(who,GRIP), worn(who,BELT), worn(who,BACK))
+    let g = s.gear
+    match act {
+        1 => { let p = peg(nearest(me.x,PEGS)?); trade(hand,g.at(hand),p,s.lies(p)) }
+        2 => trade(hand,g.at(hand),belt,g.at(belt))
+        3 => { if (me.x-other.x).abs() > REACH { return .None }; let his = worn(1-who,GRIP); trade(hand,g.at(hand),his,g.at(his)) }
+        4 => {
+            let p = stand_of(nearest(me.x,STANDS)?)
+            let (here, mine) = (s.lies(p), g.at(back))
+            if here is .Some(i) { return .Some(Deal { item: i, to: if mine is .Some(load) { .Hung { on: load, socket: TOP } } else { back }, back: .None }) }
+            // The top one comes down first.
+            let load = mine?
+            while g.at(.Hung { on: load, socket: TOP }) is .Some(i) { load = i }
+            .Some(Deal { item: load, to: p, back: .None })
+        }
+        5 => { let hook = rig3d.Place.Hung { on: g.at(back)?, socket: HOOK }; trade(hand,g.at(hand),hook,g.at(hook)) }
+        _ => .None
+    }
+}
+
+// An act begins if its porter is free and it would do something. To give or to
+// take from a hand, the other one must be free too.
+fn State.may(s: State, who: u64, act: u32) -> bool {
+    let other = s.men[1-who].act
+    act != 0 && s.men[who].act == 0 && other != PASS && (act != PASS || other == 0) && s.deal(who,act) is .Some(_)
+}
+
+/// The things that do not change in a run.
+pub struct Quay { pub kits: [Kit; 2], pub racks: Vec<rig3d.Rack>, pub goods: rig3d.Goods }
+
+fn Quay.settle(q: Quay, mut gear: rig3d.Gear, d: Deal) -> (rig3d.Change, Option<rig3d.Change>) fails { rig3d.Refused } {
+    if d.back is .Some(back) { let (a, b) = gear.exchange(q.goods,q.racks,d.item,back)?; (a, .Some(b)) } else { (gear.move_to(q.goods,q.racks,d.item,d.to)?, .None) }
+}
+
+/// One tick. Notes go to the end of `log`. None is an input or a state that is
+/// not possible.
+fn Quay.step(q: Quay, s: State, input: u32, tick: u32, mut log: Vec<Note>) -> Option<State> {
+    if input >= 128 || (input>>3)&7 > HANG || input&(LEFT|RIGHT) == LEFT|RIGHT { return .None }
+    let men = s.men
+    for who in 0u64..2 {
+        let old = s.men[who]
+        let p = old
+        let mine = if (input&SECOND != 0) == (who == 1) { input } else { 0 }
+        let act = (mine>>3)&7
+        if s.may(who,act) { p.act = act; p.age = 0 }
+        let way = if mine&RIGHT != 0 { 1i32 } else if mine&LEFT != 0 { -1 } else { 0 }
+        // Look where you go or at the other one. The left hand takes things from
+        // the rack, so turn that side to it. Else look at the viewer.
+        let look = if way != 0 { 16_384-16_384*way } else if p.act == PASS || s.men[1-who].act == PASS { if old.x < s.men[1-who].x { 0 } else { 32_768 } } else if p.act == TAKE || p.act == LOAD { 0 } else { 16_384 }
+        p.heading = old.heading+within(look-old.heading,-32_768/TURNING.to_i32(),32_768/TURNING.to_i32())
+        let goal = way*(if mine&RUN != 0 { q.kits[who].run } else { q.kits[who].walk })
+        p.speed = old.speed+within(goal-old.speed,-90,90)
+        p.x = within(old.x+p.speed,-END,END)
+        let gap = s.men[1-who].x
+        // Both move in the same tick, so each keeps half of what is between.
+        let half = (gap-old.x)/2
+        if (gap-old.x).abs() < 2*APART { p.x = if who == 0 { std.num.min(p.x,std.num.max(old.x,old.x+half-APART/2)) } else { std.num.max(p.x,std.num.min(old.x,old.x+half+APART/2)) } }
+        if p.x-old.x != p.speed { p.speed = p.x-old.x }
+        p.motion = q.kits[who].moves.step(old.motion,p.speed.abs(),0)?.motion
+        men[who] = p
+    }
+    let next = State { men, gear: s.gear.clone() }
+    // Hands come after feet, the first porter before the second.
+    for who in 0u64..2 { if next.men[who].act != 0 { q.hands(mut next,who,tick,mut log) } }
+    .Some(move next)
+}
+
+// The hands of one porter that is busy.
+priv fn Quay.hands(q: Quay, mut s: State, who: u64, tick: u32, mut log: Vec<Note>) {
+    s.men[who].age += 1
+    let p = s.men[who]
+    if p.age == LONG/2 {
+        let note = Note { tick, who: who.to_u32(), act: p.act, kind: 0, change: .None, why: .None }
+        let .Some(d) = s.deal(who,p.act) else { log.push(note); return }
+        note.kind = s.gear.kind(d.item) ?? 0
+        try {
+            let (a, b) = q.settle(mut s.gear,d)?
+            log.push(Note { change: .Some(a), ..note })
+            if b is .Some(c) { log.push(Note { change: b, kind: s.gear.kind(c.item) ?? 0, ..note }) }
+        } catch { rig3d.Refused { why } => log.push(Note { why: .Some(why), ..note }) }
+    }
+    if p.age == LONG { s.men[who].act = 0; s.men[who].age = 0 }
+}
+
+const MARK: u32 = 0x31524f50
+/// Slots for items. A save has exactly these.
+const SLOTS: u32 = 8
+priv fn word(v: i32) -> u32 { (v.to_i64()&0xffffffff).to_u32() }
+priv fn number(v: u32) -> i32 { (if v > 0x7fffffff { v.to_i64()-0x100000000 } else { v.to_i64() }).to_i32() }
+priv const MAN: u64 = 14
+
+/// A save: both porters and all that they have. The last word is a checksum.
+pub fn State.save(s: State) -> Vec<u8> {
+    let w: Vec<u32> = [MARK]
+    for p in s.men {
+        for v in [word(p.x), word(p.speed), word(p.heading), p.act, p.age, p.motion.phase, p.motion.idle, p.motion.pace, p.motion.lower.action, p.motion.lower.age, p.motion.lower.left, p.motion.upper.action, p.motion.upper.age, p.motion.upper.left] { w.push(v) }
+    }
+    s.gear.words(mut w)
+    w.push(sum(w))
+    let out: Vec<u8> = []
+    for v in w { for i in 0u32..4 { out.push(((v>>(8*i))&255).to_u8()) } }
+    out
+}
+priv fn sum(w: [u32]) -> u32 { let h = 2_166_136_261u32; for v in w { h = (h^v).wrapping_mul(16_777_619) }; h }
+
+/// Nothing if this is no save, or one that these characters and items do not fit.
+fn Quay.load(q: Quay, bytes: [u8]) -> Option<State> {
+    if bytes.len()%4 != 0 || bytes.len() < 4*(2*MAN+4) || bytes.len() > 65_536 { return .None }
+    let w: Vec<u32> = []
+    for i in 0u64..bytes.len()/4 { w.push(bytes[4*i].to_u32()|(bytes[4*i+1].to_u32()<<8)|(bytes[4*i+2].to_u32()<<16)|(bytes[4*i+3].to_u32()<<24)) }
+    let end = w.len()-1
+    if w[0] != MARK || w[end] != sum(w[..end]) { return .None }
+    let men = [Porter { x: 0 }; 2]
+    for who in 0u64..2 {
+        let v = w[1+MAN*who..1+MAN*(who+1)]
+        let motion = rig3d.Motion { phase: v[5], idle: v[6], pace: v[7], lower: rig3d.Layer { action: v[8], age: v[9], left: v[10] }, upper: rig3d.Layer { action: v[11], age: v[12], left: v[13] } }
+        let p = Porter { x: number(v[0]), speed: number(v[1]), heading: number(v[2]), act: v[3], age: v[4], motion }
+        if p.x != within(p.x,-END,END) || p.speed.abs() > q.kits[who].run || p.heading != within(p.heading,0,32_768) || p.act > HANG || p.age >= LONG || (p.act == 0 && p.age != 0) || !q.kits[who].moves.accepts(motion) { return .None }
+        men[who] = p
+    }
+    if men[1].x-men[0].x < APART { return .None }
+    if end != 3+2*MAN+6*SLOTS.to_u64() { return .None }
+    let gear = rig3d.Gear.from_words(w[1+2*MAN..end],q.goods,q.racks)?
+    let s = State { men, gear: move gear }
+    // Things that lie somewhere lie on a peg or a stand, one on each.
+    let slot = 0u32
+    while s.gear.next(slot) is .Some(i) {
+        slot = i.slot+1
+        let .Some(.Free { x, y, z }) = s.gear.place(i) else { continue }
+        let p = rig3d.Place.Free { x, y, z }
+        let known = false
+        for n in 0u32..4 { if p == peg(n) { known = true } }
+        for n in 0u32..3 { if p == stand_of(n) { known = true } }
+        if !known || s.lies(p) != .Some(i) { return .None }
+    }
+    .Some(move s)
+}
+
+/// Where everything is at the start.
+fn Quay.start(q: Quay) -> State fails { rig3d.Invalid } {
+    let gear = rig3d.Gear.new(SLOTS)
+    for (kind, place) in [(1u32, peg(0)), (2, peg(2)), (1, peg(3)), (3, stand_of(0)), (4, stand_of(1)), (4, stand_of(2))] {
+        let _ = try { gear.add(q.goods,q.racks,kind,place)? } catch { rig3d.Refused { why } => fail refuse("An item of the quay does not fit: $why") }
+    }
+    State { men: [Porter { x: -72_000 }, Porter { x: 64_800 }], gear: move gear }
+}

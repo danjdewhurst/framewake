@@ -74,7 +74,7 @@ tick of both characters. Here are the worst ones in millimetres.
 | | Lamplighter | without | Ferryman | without | Allowed |
 |---|---:|---:|---:|---:|---:|
 | A sole in the ground | 0.0 | 66.6 | 0.0 | 95.0 | 0.1 |
-| A foot that is down slides, at a walk | 0.0 | 9.0 | 0.0 | 11.2 | 1 |
+| A foot that is down slides along the path, at a walk | 0.0 | 9.0 | 0.0 | 11.2 | 1 |
 | at a run | 0.1 | 7.7 | 0.0 | 9.4 | 1 |
 | when the speed changes | 6.6 | 147.0 | 6.4 | 141.6 | 10 |
 | A hand from a handle in its reach | 0.0 | 730 | 0.0 | 1,139 | 0.01 |
