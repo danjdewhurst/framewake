@@ -111,7 +111,7 @@ priv fn studio(work: str, paths: [str])
         editor = fill(editor, "PROFILE_CSS", stylesheet("studio/profiles/panel.css")?)?
         let code = scripts("studio", [
             "engine", "effects", "runtime", "project", "tracks", "movement", "inspector", "scene", "inputs", "clip",
-            "frames", "project_engine", "project_inspector", "project_view",
+            "frames", "project_engine", "project_inspector", "tools/host", "tools/panel", "project_view",
             "causes/engine", "causes/panel", "level_store", "level_input",
             "level_templates", "level_takes", "level_checks", "level_view", "profiles/panel", "editor"
         ])?

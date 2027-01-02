@@ -1,0 +1,92 @@
+namespace places
+
+// A property editor: two numbers that say where a thing is become one point on a map. It
+// knows no game. It looks for an editable pair whose names end in X and Y, and shows the
+// other things that have such a pair too.
+
+@derive(Copy)
+pub struct Places {}
+
+// How far the map goes beyond the picture of the game, for levels that are wider.
+const MORE: i32 = 120
+
+@derive(Copy)
+priv struct Pair { x: u32, y: u32, width: u32, height: u32 }
+priv fn whole(f: inspection.Field) -> bool { f.kind is .I32 { .. } || f.kind is .U32 { .. } }
+priv fn named(s: inspection.Subject, component: str, name: str) -> Option<u32> {
+    for f in s.fields { if f.component == component && f.name == name && f.editable && whole(f) { return .Some(f.id) } }
+    .None
+}
+priv fn pair(s: inspection.Subject) -> Option<Pair> {
+    for f in s.fields {
+        if !f.editable || !whole(f) || !f.name.ends_with(" X") { continue }
+        let stem = f.name[..f.name.len()-2]
+        let .Some(y) = named(s,f.component,"$stem Y") else { continue }
+        return .Some(Pair { x: f.id, y, width: named(s,f.component,"Width") ?? 0, height: named(s,f.component,"Height") ?? 0 })
+    }
+    .None
+}
+// A window with the thing in it that stays still while you move in the middle half. It has
+// no place outside the limits of the field if all of them fit.
+priv fn window(x: i32, size: i32, view: i32, limits: (i64, i64)) -> (i32, i32) {
+    let (at, span) = (x.to_i64(), view.to_i64())
+    let (low, high) = limits
+    if high-low < span { return (low.to_i32(), (high-low+1).to_i32()) }
+    if at >= 0 && low <= 0 && at + size.to_i64() < span { return (0, view) }
+    let half = std.num.max(1i64,span/2)
+    let cell = if at >= 0 { at/half } else { (at-half+1)/half }
+    (std.num.clamp(cell*half-half/2,std.num.max(low,-2147483648i64),std.num.min(high,2147483647)-span+1).to_i32(), view)
+}
+priv fn limits(f: inspection.Field) -> (i64, i64) { match f.kind { .I32 { min, max } => (min.to_i64(), max.to_i64()), .U32 { min, max } => (min.to_i64(), max.to_i64()), _ => (0, 0) } }
+priv fn row(a: desk.Ask, f: inspection.Field, n: i64) -> Option<inspection.Row> {
+    let (low, high) = limits(f)
+    if n < low || n > high { return .None }
+    let value: inspection.Value = if f.kind is .U32 { .. } { .U32(n.to_u32()) } else { .I32(n.to_i32()) }
+    .Some(inspection.Row { entity: a.entity, field: f.id, value })
+}
+
+impl desk.Editor for Places {
+    fn about() -> desk.About { desk.About { name: "places", version: "1.0.0", contract: 1, kind: "editor" } }
+    fn panel(a: desk.Ask) -> Option<desk.Panel> {
+        let s = a.subject()?
+        let p = pair(s)?
+        let (x, y) = (a.number(a.entity,p.x)?, a.number(a.entity,p.y)?)
+        if a.width < 1 || a.height < 1 || a.width > 16384 || a.height > 16384 { return .None }
+        let wide = a.number(a.entity,p.width) ?? 0
+        let (.Some(fx), .Some(fy)) = (s.field(p.x), s.field(p.y)) else { return .None }
+        let (left, view) = window(x,std.num.min(std.num.max(wide,0),a.width/2),a.width+MORE,limits(fx))
+        let (top, tall) = window(y,0,a.height,limits(fy))
+        let marks: Vec<desk.Mark> = []
+        for other in a.subjects {
+            let .Some(q) = pair(other) else { continue }
+            let (.Some(ox), .Some(oy)) = (a.number(other.id,q.x), a.number(other.id,q.y)) else { continue }
+            let (w, h) = (std.num.max(0i32,a.number(other.id,q.width) ?? 0), std.num.max(0i32,a.number(other.id,q.height) ?? 0))
+            let seen = ox.to_i64()+w.to_i64() >= left.to_i64() && ox.to_i64() <= left.to_i64()+view.to_i64()
+            if other.id != a.entity && (!seen || marks.len()+1 >= desk.MOST_MARKS) { continue }
+            marks.push(desk.Mark { x: ox, y: oy, width: w, height: h, here: other.id == a.entity })
+        }
+        let choices: Vec<desk.Choice> = []
+        // Whole steps of eight, as an eye finds them hard to hit.
+        for (name, f, now) in [("Snap X to 8", fx, x), ("Snap Y to 8", fy, y)] {
+            let n = now.to_i64()
+            let near = if n >= 0 { (n+4)/8*8 } else { (n-3)/8*8 }
+            if near == n { continue }
+            if row(a,f,near) is .Some(r) { choices.push(desk.Choice { name: name.clone(), rows: [r] }) }
+        }
+        .Some(desk.Panel {
+            title: "Place ${s.name}", text: "Drag the point, or use the arrow keys on it. Apply changes puts it into the trial."
+            map: .Some(desk.Map { name: "Place of ${s.name}", x: p.x, y: p.y, left, top, width: view, height: tall, marks }), choices
+        })
+    }
+}
+
+// What Studio calls. Each tool has the same names, and its module has nothing else to do.
+@export("tool_contract")
+pub fn contract() -> u32 { desk.CONTRACT }
+@export("tool_hello")
+pub fn hello(mut out: [u8]) -> i32 { desk.put(std.bytes.of_str(desk.hello(desk.Editor.about<Places>(),[])),mut out) }
+@export("tool_panel")
+pub fn panel(question: [u8], mut out: [u8]) -> i32 {
+    let .Some(text) = desk.panel<Places>(question) else { return -1 }
+    desk.put(std.bytes.of_str(text),mut out)
+}

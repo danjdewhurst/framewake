@@ -1,0 +1,6 @@
+Package {
+    name: "places"
+    deps: [Dep { name: "desk" }, Dep { name: "inspection" }]
+    caps: []
+    ffi: Ffi { symbols: ["tool_*"] }
+}

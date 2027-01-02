@@ -58,6 +58,7 @@ native() { echo "blood build $2.main --release -o target/$1"; }
     wasm firefly firefly_web
     wasm windpost postweb
     wasm tidewatch tidewatch_web
+    wasm places places
     native wake wake
     native watchtrace watchtrace
     native poses poses
@@ -83,6 +84,7 @@ node studio/project_test.mjs
 node studio/frames_test.mjs
 node studio/levels_test.mjs
 node studio/projects_test.mjs target/wake target/mote target/inspector.wasm
+node studio/tools_test.mjs target/places.wasm
 node studio/animation/engine_test.mjs
 node studio/causes/test.mjs
 node studio/terrain/test.mjs

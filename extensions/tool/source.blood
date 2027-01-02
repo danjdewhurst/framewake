@@ -96,7 +96,7 @@ pub fn package_of(bytes: [u8]) -> Option<Package> {
     let p = Package { name: text_of(all,"name")?, caps: .None, deps: [], outside: .None }
     for f in all {
         // C code is another way out of a package than the capabilities.
-        if f.name == "ffi" || f.name == "trust" { p.outside = .Some(f.name.clone()) }
+        if f.name == "trust" || (f.name == "ffi" && p.outside.is_none()) { p.outside = .Some(f.name.clone()) }
         if f.name == "caps" { p.caps = .Some(texts(all,"caps")?) }
         if f.name != "deps" { continue }
         let .List(list) = f.value else { return .None }

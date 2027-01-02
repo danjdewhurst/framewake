@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; worker-src blob:; base-uri 'none'; form-action 'none'">
 <title>Framewake Studio</title>
 <style>@@CSS@@
 @@PROJECT_CSS@@
@@ -355,6 +355,7 @@
 <script type="application/octet-stream" id="causeEngine">@@CAUSES@@</script>
 <script type="application/octet-stream" id="wasm">@@ENGINE@@</script>
 <script type="application/octet-stream" id="playerTemplate">@@TEMPLATE@@</script>
+<script type="application/json" id="studioTools">[]</script>
 <script type="text/plain" id="licenses">@@NOTICES@@</script>
 <script type="module">@@SCRIPT@@</script>
 </body>

@@ -457,6 +457,7 @@ provisioned cache. The writer runs with an empty search path and reproduces
 the USTAR bytes of the 0.39.0 Linux kit. Games do not link this package.
 
 To share a rule of the game between two games, [link a gameplay package](../extensions/README.md).
+To give Studio your own editor or importer, [add a tool](../extensions/TOOLS.md).
 It is pinned by its files and leaves old recordings as they are.
 
 ## Reproduce the package probe

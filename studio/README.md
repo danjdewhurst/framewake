@@ -77,6 +77,9 @@ BLOOD_WASM_LD="$(command -v wasm-ld)" blood build inspector --target wasm32-unkn
 node studio/projects_test.mjs target/wake target/mote target/inspector.wasm
 node tools/studio_test.mjs target/wake
 python3 studio/projects_test.py --wake target/wake
+# Tools: needs Blood and Node.js for the first line, and makes the files for the second
+python3 extensions/tools_verify.py target/tools
+python3 studio/tools_test.py target/tools
 python3 studio/player_test.py
 python3 studio/editor_test.py
 # Also round-trip an offline report through a live trial and native frame comparison.

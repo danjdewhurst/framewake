@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "kind": "editor",
+  "name": "places",
+  "version": "1.0.0",
+  "about": "Put a thing in its place on a map",
+  "contract": 1,
+  "capabilities": [],
+  "targets": [
+    "studio"
+  ],
+  "licence": "MIT",
+  "licence_file": "LICENSE"
+}

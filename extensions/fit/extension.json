@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "kind": "importer",
+  "name": "fit",
+  "version": "1.0.0",
+  "about": "Make a sound fit for the games",
+  "contract": 1,
+  "capabilities": [],
+  "targets": [
+    "studio"
+  ],
+  "licence": "MIT",
+  "licence_file": "LICENSE"
+}
