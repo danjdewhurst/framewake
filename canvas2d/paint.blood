@@ -1,0 +1,206 @@
+namespace canvas2d
+
+// The reference for every renderer. All of it is whole numbers, and the
+// shaders repeat each formula. Change both together.
+
+/// Room for the light of a canvas in software. It reserves everything at the
+/// start.
+pub struct Painter { light: Vec<u32>, blockers: Vec<Blocker>, lost: u64 = 0 }
+
+pub fn Painter.new(c: Canvas) -> Painter {
+    Painter { light: Vec.with_capacity(c.width.to_u64()*c.height.to_u64()), blockers: Vec.with_capacity(LIGHT_OCCLUDERS) }
+}
+
+/// Occluders that the last frame left out, because one light had too many.
+pub fn Painter.lost(p: Painter) -> u64 { p.lost }
+
+/// Draw the canvas into width x height straight RGBA8 pixels without a GPU.
+pub fn Painter.paint(mut p: Painter, c: Canvas, art: Art, mut pixels: [u32]) -> bool {
+    if pixels.len != c.width.to_u64()*c.height.to_u64() { return false }
+    let shaded = c.shaded()
+    p.lost = 0
+    if shaded { p.shine(c) }
+    std.slice.fill(mut pixels, c.scene.background)
+    for q in c.quads {
+        if !q.fits(art) { continue }
+        let lit = shaded && q.flags & LIT != 0
+        let light: [u32] = p.light.view_of()
+        if lit { q.draw(c, art, light, mut pixels) } else { q.draw(c, art, [], mut pixels) }
+    }
+    c.scene.post.apply(c, mut pixels)
+    true
+}
+
+// Full ambient light and no lamp leave every colour alone.
+fn Canvas.shaded(c: Canvas) -> bool { !c.lights.is_empty() || c.scene.ambient & 0xffffff != 0x808080 }
+
+// A canvas can meet other art than the one that it was filled from.
+fn Quad.fits(q: Quad, art: Art) -> bool {
+    if q.flags & SOLID != 0 { return true }
+    let size = art.size(q.atlas) ?? return false
+    q.source_x+q.full_width <= size.x && q.source_y+q.full_height <= size.y && (q.flags >> 8).to_u64() < art.materials().len
+}
+
+priv fn channel(c: u32, k: u32) -> i32 { ((c >> (8*k)) & 255).to_i32() }
+
+priv fn add(a: u32, b: u32) -> u32 {
+    let sum = 0u32
+    for k in 0u32..3 { sum |= std.num.min(((a >> (8*k)) & 255)+((b >> (8*k)) & 255), 255) << (8*k) }
+    sum
+}
+
+priv fn Painter.shine(mut p: Painter, c: Canvas) {
+    let n = c.width.to_u64()*c.height.to_u64()
+    p.light.clear()
+    for _ in 0u64..n { p.light.push(c.scene.ambient & 0xffffff) }
+    for l in c.lights {
+        p.blockers.clear()
+        p.lost += c.blockers(l, mut p.blockers)
+        let (left, right) = (std.num.max(l.at.x-l.radius, 0), std.num.min(l.at.x+l.radius, c.width))
+        let (top, bottom) = (std.num.max(l.at.y-l.radius, 0), std.num.min(l.at.y+l.radius, c.height))
+        let whole = 4*l.radius*l.radius
+        for y in top..bottom {
+            let dy = 2*(y-l.at.y)+1
+            for x in left..right {
+                let dx = 2*(x-l.at.x)+1
+                let d = dx*dx+dy*dy
+                if d >= whole { continue }
+                let near = (whole-d)*256/whole
+                let fall = (near*near+128) >> 8
+                let seen = l.seen(p.blockers, dx, dy)
+                if seen == 0 || fall == 0 { continue }
+                let more = 0u32
+                for k in 0u32..3 { more |= ((channel(l.colour, k)*fall*seen+512) >> 10).to_u32() << (8*k) }
+                let at = y.to_u64()*c.width.to_u64()+x.to_u64()
+                p.light[at] = add(p.light[at], more)
+            }
+        }
+    }
+}
+
+// How many of four points of the lamp a pixel sees. A lamp of size 0 has all
+// four in one place.
+priv fn Light.seen(l: Light, blockers: [Blocker], x: i32, y: i32) -> i32 {
+    if blockers.len == 0 { return 4 }
+    if l.size == 0 { return if open(blockers, 0, 0, x, y) { 4 } else { 0 } }
+    let (s, n) = (2*l.size, 0i32)
+    for (a, b) in [(s, 0i32), (-s, 0), (0, s), (0, -s)] { if open(blockers, a, b, x, y) { n += 1 } }
+    n
+}
+
+// Whether no box crosses the line from a lamp point to a pixel. They cross
+// when neither axis nor the direction across the line separates them. All
+// coordinates are half pixels from the centre of the lamp.
+priv fn open(blockers: [Blocker], ax: i32, ay: i32, px: i32, py: i32) -> bool {
+    let (dx, dy) = (px-ax, py-ay)
+    for b in blockers {
+        if px > b.x0 && px < b.x1 && py > b.y0 && py < b.y1 { continue }
+        if std.num.min(ax, px) >= b.x1 || std.num.max(ax, px) <= b.x0 || std.num.min(ay, py) >= b.y1 || std.num.max(ay, py) <= b.y0 { continue }
+        let side = dx*(b.y0+b.y1-2*ay)-dy*(b.x0+b.x1-2*ax)
+        if side.abs() < dx.abs()*(b.y1-b.y0)+dy.abs()*(b.x1-b.x0) { return false }
+    }
+    true
+}
+
+priv fn Quad.draw(q: Quad, c: Canvas, art: Art, light: [u32], mut pixels: [u32]) {
+    let width = c.width.to_u64()
+    let solid = q.flags & SOLID != 0
+    let effect: Effect = if solid { .Plain } else { art.materials()[(q.flags >> 8).to_u64()].effect }
+    let atlas = art.pixels(q.atlas)
+    let across = if solid { 0u64 } else { art.atlases[q.atlas.to_u64()].width.to_u64() }
+    for j in 0..q.height {
+        let row = (q.y+j).to_u64()*width
+        let v = q.v+j
+        for i in 0..q.width {
+            let u = if q.flags & FLIP != 0 { q.full_width-1-q.u-i } else { q.u+i }
+            let colour = if solid { 0xffffffffu32 } else if effect == .Plain { atlas[(q.source_y+v).to_u64()*across+(q.source_x+u).to_u64()] } else { q.shade(effect, atlas, across, u, v, c.scene.tick) }
+            if colour >> 24 == 0 { continue }
+            let at = row+(q.x+i).to_u64()
+            if q.tint != 0xffffffff { colour = tinted(colour, q.tint) }
+            if light.len != 0 { colour = shone(colour, light[at]) }
+            pixels[at] = over(colour, pixels[at])
+        }
+    }
+}
+
+priv fn tinted(c: u32, tint: u32) -> u32 {
+    let out = 0u32
+    for k in 0u32..4 { out |= ((channel(c, k)*channel(tint, k)+127)/255).to_u32() << (8*k) }
+    out
+}
+
+priv fn shone(c: u32, light: u32) -> u32 {
+    let out = c & 0xff000000
+    for k in 0u32..3 { out |= std.num.min((channel(c, k)*channel(light, k)+64) >> 7, 255).to_u32() << (8*k) }
+    out
+}
+
+// The background is opaque, so the result always is. This is the rule of
+// `draw.View.sprite`.
+priv fn over(c: u32, below: u32) -> u32 {
+    let a = channel(c, 3)
+    if a == 255 { return c }
+    let out = 0xff000000u32
+    for k in 0u32..3 { out |= ((channel(c, k)*a+channel(below, k)*(255-a)+127)/255).to_u32() << (8*k) }
+    out
+}
+
+// A texel of the source rectangle. Outside it there is nothing.
+priv fn Quad.texel(q: Quad, atlas: [u32], across: u64, u: i32, v: i32) -> u32 {
+    if u < 0 || v < 0 || u >= q.full_width || v >= q.full_height { return 0 }
+    atlas[(q.source_y+v).to_u64()*across+(q.source_x+u).to_u64()]
+}
+
+priv fn Quad.shade(q: Quad, e: Effect, atlas: [u32], across: u64, u: i32, v: i32, tick: u64) -> u32 {
+    let here = q.texel(atlas, across, u, v)
+    match e {
+        .Plain => here
+        .Flash { amount, colour } => mixed(here, colour, amount)
+        .Wave { reach, length, period } => {
+            // A triangle wave of 64 steps, from -16 to 16.
+            let phase = (v*64/length+wrapped(tick)%period*64/period) & 63
+            let side = if phase < 32 { phase-16 } else { 48-phase }
+            q.texel(atlas, across, u+((side*reach+8) >> 4), v)
+        }
+        .Dissolve { amount, cell, colour } => {
+            let h = (u/cell).to_u32().wrapping_mul(374761393).wrapping_add((v/cell).to_u32().wrapping_mul(668265263))
+            let n = (((h^(h >> 13)).wrapping_mul(1274126177) >> 16) & 255).to_i32()
+            if n < amount { 0 } else if n < amount+24 && amount > 0 { mixed(here, colour, 256) } else { here }
+        }
+        .Outline { colour } => {
+            if here >> 24 != 0 { return here }
+            for (a, b) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] { if q.texel(atlas, across, u+a, v+b) >> 24 != 0 { return colour } }
+            0
+        }
+    }
+}
+
+fn wrapped(tick: u64) -> i32 { (tick & 0x3fffffff).to_i32() }
+
+priv fn mixed(c: u32, to: u32, amount: i32) -> u32 {
+    let out = c & 0xff000000
+    for k in 0u32..3 { out |= ((channel(c, k)*(256-amount)+channel(to, k)*amount+128) >> 8).to_u32() << (8*k) }
+    out
+}
+
+priv fn Post.apply(p: Post, c: Canvas, mut pixels: [u32]) {
+    if p.saturation == 256 && p.vignette == 0 { return }
+    for y in 0..c.height { for x in 0..c.width {
+        let at = y.to_u64()*c.width.to_u64()+x.to_u64()
+        pixels[at] = p.grade(pixels[at], 2*x+1-c.width, 2*y+1-c.height, c)
+    } }
+}
+
+priv fn Post.grade(p: Post, colour: u32, dx: i32, dy: i32, c: Canvas) -> u32 {
+    // 0 in the middle and 256 in a corner.
+    let far = (dx*dx*256/(c.width*c.width)+dy*dy*256/(c.height*c.height)) >> 1
+    let keep = 65536-far*far*p.vignette/256
+    let (r, g, b) = (channel(colour, 0), channel(colour, 1), channel(colour, 2))
+    let grey = (77*r+150*g+29*b) >> 8
+    let out = 0xff000000u32
+    for k in 0u32..3 {
+        let full = std.num.clamp(grey+(((channel(colour, k)-grey)*p.saturation) >> 8), 0, 255)
+        out |= ((full*keep+32768) >> 16).to_u32() << (8*k)
+    }
+    out
+}

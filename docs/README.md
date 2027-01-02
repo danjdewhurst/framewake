@@ -31,6 +31,18 @@ Japanese, Cyrillic and Latin scripts.
 parallax layers and seeded particles. Edit them in Studio, then turn every
 effect off and compare the two runs.
 
+## Find a slow tick
+
+[Capture 600 ticks of a flock](../traces/README.md) with a slow tick, a slow
+draw or a burst of allocations. Open the spike at its tick and compare the run
+with a clean one.
+
+## Light a dark yard
+
+[Play Nightwatch](../canvas2d/README.md) with lights, shadows and a flame shader
+that you can edit. Turn the lights off or lose the graphics device, and the same
+ticks still give the same state.
+
 ## Try Framewake Studio
 
 [Compare the two jumps](play.md#try-framewake-studio) that ship with Studio. Jump grace changes how long the player can still jump after leaving a platform. Adjust it, take control of the trial and discard it to return to the recording.

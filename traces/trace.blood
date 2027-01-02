@@ -1,0 +1,172 @@
+namespace traces
+
+/// The newest samples that one trace can keep.
+pub const MAX_SAMPLES: u64 = 65536
+pub const MAX_LANES: u64 = 160
+pub const MAX_NAMES: u64 = 64
+/// A sample that belongs to no tick or no frame.
+pub const NONE: u32 = std.u32.MAX
+
+/// Where work ran. A `Cpu` lane is one thread. A `Gpu` lane is the device's
+/// own clock. A `Memory` lane holds sizes and no durations. A `Display` lane
+/// holds the time from one picture to the next, which is no one's work.
+@derive(Copy, Eq, std.Json)
+pub enum Device { Cpu, Gpu, Memory, Display }
+
+/// What a lane can measure. The host sets this before the capture, so that a
+/// missing number never looks like a zero.
+@derive(Copy, Eq, std.Json)
+pub struct Cover { pub time: bool = false, pub allocations: bool = false, pub copies: bool = false, pub bytes: bool = false }
+
+@derive(Eq, std.Json)
+pub struct Lane { pub name: str, pub device: Device, pub cover: Cover, pub note: str = "" }
+
+/// What was measured and how. `workload` names the same inputs. `output` is a
+/// digest of what the run made, or 0 for unknown.
+@derive(Eq, std.Json)
+pub struct About {
+    pub workload: str = ""
+    pub build: str = ""
+    pub host: str = ""
+    pub clock: str = ""
+    pub output: u64 = 0
+}
+
+/// One piece of work, or one size on a `Memory` lane. Times are nanoseconds
+/// from the start of the trace. `known` is false while a device still owes
+/// the duration, and stays false if it never comes.
+@derive(Copy, Eq, std.Json)
+pub struct Sample {
+    pub lane: u32
+    pub name: u32
+    pub tick: u32 = NONE
+    pub frame: u32 = NONE
+    pub start: u64
+    pub duration: u64 = 0
+    pub known: bool = true
+    // Work of the same kind in this sample, such as draw calls.
+    pub count: u32 = 0
+    pub allocations: u32 = 0
+    pub copies: u32 = 0
+    pub bytes: u64 = 0
+}
+
+/// A bounded capture. Once it is full, each new sample replaces the oldest.
+/// It reserves everything at the start and never grows.
+pub struct Trace {
+    about: About = About {}
+    lanes: Vec<Lane>
+    names: Vec<str>
+    ring: Vec<Sample>
+    most: u64
+    // Samples have numbers from the start of the program. The ring keeps the
+    // last of those from `base` up to `next`.
+    base: u64 = 0
+    next: u64 = 0
+    // Samples that a file says it lost before it was saved.
+    lost: u64 = 0
+}
+
+/// Counters of the calling thread at one moment.
+@derive(Copy)
+pub struct Mark { at: u64, allocations: u64, copies: u64, bytes: u64 }
+
+pub fn Trace.new(move lanes: Vec<Lane>, move names: Vec<str>, most: u64) -> Option<Trace> {
+    if lanes.is_empty() || lanes.len() > MAX_LANES || names.is_empty() || names.len() > MAX_NAMES ||
+        most == 0 || most > MAX_SAMPLES { return .None }
+    for i in 0u64..lanes.len() {
+        if !tidy(lanes[i].name) || lanes[i].note.len() > 200 || (lanes[i].device == .Memory && lanes[i].cover.time) { return .None }
+        for k in 0u64..i { if lanes[k].name == lanes[i].name { return .None } }
+    }
+    for i in 0u64..names.len() {
+        if !tidy(names[i]) { return .None }
+        for k in 0u64..i { if names[k] == names[i] { return .None } }
+    }
+    .Some(Trace { lanes: move lanes, names: move names, ring: Vec.with_capacity(most), most })
+}
+
+// Reports join a lane and a name with " / ", so neither may contain that.
+priv fn tidy(name: str) -> bool { !name.is_empty() && name.len() <= 64 && !name.contains(" / ") }
+
+pub fn Trace.about(t: Trace) -> view About { t.about }
+/// Say what the trace measured. Each text holds up to 200 bytes.
+pub fn Trace.describe(mut t: Trace, move about: About) -> bool {
+    if about.workload.len() > 200 || about.build.len() > 200 || about.host.len() > 200 || about.clock.len() > 200 { return false }
+    t.about = move about
+    true
+}
+pub fn Trace.lanes(t: Trace) -> [Lane] from { t } { t.lanes.view_of() }
+pub fn Trace.names(t: Trace) -> [str] from { t } { t.names.view_of() }
+pub fn Trace.len(t: Trace) -> u64 { t.ring.len() }
+/// Old samples that made room for new ones.
+pub fn Trace.dropped(t: Trace) -> u64 { t.lost+t.turned() }
+fn Trace.turned(t: Trace) -> u64 { t.next-t.base-t.ring.len() }
+
+/// The `i`th kept sample, from the oldest.
+pub fn Trace.at(t: Trace, i: u64) -> Option<Sample> {
+    if i >= t.ring.len() { return .None }
+    .Some(t.ring[(t.turned()+i)%t.most])
+}
+
+/// Read the calling thread's clock and counters before some work.
+pub fn mark() -> Mark {
+    Mark { allocations: std.perf.heap_allocs(), copies: std.perf.buffer_copies(), bytes: std.perf.heap_bytes(), at: std.perf.now_ns() }
+}
+
+/// The work since `from` on the same thread, as a sample for `Trace.add`. It
+/// touches no trace, so a worker can keep it until the threads join.
+pub fn Mark.sample(from: Mark, lane: u32, name: u32, origin: u64) -> Sample {
+    let now = std.perf.now_ns()
+    Sample {
+        lane, name, start: from.at.saturating_sub(origin), duration: now.saturating_sub(from.at)
+        allocations: small(std.perf.heap_allocs()-from.allocations), copies: small(std.perf.buffer_copies()-from.copies)
+        bytes: std.perf.heap_bytes()-from.bytes
+    }
+}
+
+pub fn Mark.time(m: Mark) -> u64 { m.at }
+
+priv fn small(n: u64) -> u32 { std.num.min(n, std.u32.MAX.to_u64()).to_u32() }
+
+/// Keep a sample and return its number for `Trace.settle`. Refuses an
+/// unknown lane or name, and a number that its lane does not measure.
+pub fn Trace.add(mut t: Trace, s: Sample) -> Option<u64> {
+    if !t.accepts(s) { return .None }
+    if t.ring.len() < t.most { t.ring.push(s) } else { t.ring[(t.next-t.base)%t.most] = s }
+    t.next += 1
+    .Some(t.next-1)
+}
+
+fn Trace.accepts(t: Trace, s: Sample) -> bool {
+    if s.lane.to_u64() >= t.lanes.len() || s.name.to_u64() >= t.names.len() || s.start > LATEST || s.duration > LONGEST { return false }
+    let c = t.lanes[s.lane.to_u64()].cover
+    // A size is all that a memory sample has.
+    if t.lanes[s.lane.to_u64()].device == .Memory && !c.bytes { return false }
+    // A lane that cannot tell the time has no duration to wait for.
+    (c.time || (s.duration == 0 && s.known)) && (s.known || s.duration == 0) &&
+        (c.allocations || s.allocations == 0) && (c.copies || s.copies == 0) && (c.bytes || s.bytes == 0)
+}
+
+// A start within ten days, and a duration within one. The sum of every kept
+// duration still fits.
+const LATEST: u64 = 864000000000000
+const LONGEST: u64 = LATEST/10
+
+/// Fill in a duration that came late, such as a GPU result. Returns false
+/// when the sample has left the ring or already has one.
+pub fn Trace.settle(mut t: Trace, number: u64, duration: u64) -> bool {
+    if number >= t.next || t.next-number > t.ring.len() || duration > LONGEST { return false }
+    let i = (number-t.base)%t.most
+    if t.ring[i].known { return false }
+    t.ring[i].known = true
+    t.ring[i].duration = duration
+    true
+}
+
+/// Forget the samples and keep the room, for a capture after a warmup. Numbers go
+/// on, so a late duration from before cannot reach a new sample.
+pub fn Trace.clear(mut t: Trace) {
+    t.ring.clear()
+    t.base = t.next
+    t.lost = 0
+}

@@ -34,18 +34,18 @@ jobs:
             ~/.cache/blood/objs/*.o
             ~/.cache/blood/objs/object_receipt
           key: ubuntu-24.04-${{ runner.arch }}-blood-0.0.25-${{ github.event.pull_request.base.sha }}
-      - name: Check, lint and run native tests while installing SDL2
+      - name: Check, lint and run native tests while installing SDL2 and Mesa
         shell: bash
         env:
           BLOOD_OFFLINE: "1"
           BLOOD_THREADS: "4"
           BLOOD_NO_VERDICT_CACHE: "1"
         run: |
-          # Only the sdl2 group opens the library. Require both groups.
+          # Only the sdl2 and gl groups open these libraries. Require all groups.
           (
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends libsdl2-2.0-0 strace
-            echo "SDL2 ready"
+            sudo apt-get install -y --no-install-recommends libsdl2-2.0-0 libegl1 libgl1-mesa-dri strace
+            echo "SDL2 and Mesa ready"
           ) &
           sdl=$!
           trap 'wait "$sdl" || true' EXIT
@@ -55,7 +55,7 @@ jobs:
           bash release/check_inventory.sh
           blood check
           blood lint
-          blood test --engine native --skip-tag sdl2
+          blood test --engine native --skip-tag sdl2 --skip-tag gl
           wait "$sdl"
           trap - EXIT
       - name: Compare the public 2D API with 0.38.0
@@ -85,6 +85,15 @@ jobs:
           BLOOD_THREADS: "4"
           BLOOD_NO_VERDICT_CACHE: "1"
         run: blood test --engine native --tag sdl2
+      - name: Compare OpenGL pictures with software
+        env:
+          BLOOD_OFFLINE: "1"
+          BLOOD_THREADS: "4"
+          BLOOD_NO_VERDICT_CACHE: "1"
+        run: |
+          blood test --engine native --release --tag gl
+          blood build canvas2d/night/cli --release -o "$RUNNER_TEMP/night"
+          "$RUNNER_TEMP/night" compare
       - name: Check the offline Linux archive writer
         working-directory: release/archive
         env:
@@ -209,6 +218,8 @@ jobs:
         env:
           BLOOD_THREADS: "4"
         run: bash release/test_node.sh
+      - name: Compare the 3D character with Blender, and Linux with Wasm
+        run: bash experiments/lamplighter/build.sh --regression
       - name: Open a generated game in Studio and export it
         env:
           BLOOD_THREADS: "4"

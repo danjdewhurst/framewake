@@ -1,6 +1,6 @@
 Package {
     name: "scenery"
     entry: "scenery.main"
-    deps: [Dep { name: "scenery3d" }]
+    deps: [Dep { name: "scenery3d" }, Dep { name: "packfile", caps: [.Fs] }]
     caps: [.Env, .Stdio, .Fs]
 }

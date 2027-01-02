@@ -24,7 +24,7 @@ mkdir "$work"/{bin,src}
 # staged manifest only. The converter itself has no graphics dependency.
 members=
 for p in engine draw camera3d geometry3d renderer3d scene3d inspection effects3d \
-         scenery3d scenery3d/tool scenery3d/probe "$src"; do
+         gltf3d gltf3d/publish scenery3d scenery3d/tool scenery3d/probe "$src"; do
     mkdir -p "$work/src/$p"
     cp "$p"/*.blood "$work/src/$p/"
     members+="${members:+, }\"$p\""

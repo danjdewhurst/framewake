@@ -1,0 +1,338 @@
+namespace canvas2dgl
+
+pub struct Problem { pub message: str }
+
+const TEXTURE: u32 = 0x0de1
+const RGBA: u32 = 0x1908
+const BYTE: u32 = 0x1401
+const TARGET: u32 = 0x8d40
+const ARRAY: u32 = 0x8892
+const WORD: u32 = 0x1405
+const BLEND: u32 = 0x0be2
+const STRIP: u32 = 5
+const CLEAR: u32 = 0x4000
+// Blockers lie in rows of this many.
+const ROW: u64 = 1024
+
+// A program and the uniforms that change with each frame.
+@derive(Copy)
+priv struct Program { id: u32 = 0, tick: i32 = -1, lit: i32 = -1, materials: i32 = -1, grade: i32 = -1 }
+
+@derive(Copy)
+priv struct Target { texture: u32, frame: u32 }
+
+/// An OpenGL context without a window. It draws plans and gives the pixels
+/// back. Use it on the thread that opened it, one at a time, and close it
+/// there. Nothing in it belongs in a save.
+pub struct Device {
+    gl: Calls
+    egl: Egl
+    name: str
+    size: framewake.Vec2
+    quads: u32
+    lamps: u32
+    blockers: u32
+    light: Target
+    scene: Target
+    post: Target
+    last: u32
+    atlases: Vec<u32>
+    // In the place of an atlas while there is none.
+    blank: u32
+    pictures: u32
+    // The checksum of each shader that this device tried, and of them all.
+    tried: Vec<u32>
+    shaders: u32
+    // Program 0 has the built-in effects. Another exists only for a material
+    // with a shader that the device accepted.
+    programs: Vec<Program>
+    lamp: Program
+    grade: Program
+    calls: u32 = 0
+}
+
+@derive(Copy)
+priv struct Egl { lib: u64, display: u64, context: u64, current: u64, destroy: u64 }
+
+priv fn sign(n: u32) -> i32 { n.cast_signed() }
+
+// Ask for OpenGL 3.3 on a display without windows, then on the default one.
+priv fn connect() -> (Egl, u64) needs { GL } fails { Problem } {
+    // Each open has one close. The driver itself stays loaded (RTLD_NODELETE),
+    // because its display has threads and state that outlive a context. Other
+    // code in the process can share that display, so nothing ends it here.
+    let lib = GL.load(c"libEGL.so.1", 0x1002)
+    if lib == 0 { fail Problem { message: "This computer has no libEGL.so.1." } }
+    errdefer { let _ = GL.unload(lib) }
+    let find = GL.symbol(lib, c"eglGetProcAddress")
+    let (platform, start, bind) = (GL.symbol(lib, c"eglGetPlatformDisplay"), GL.symbol(lib, c"eglInitialize"), GL.symbol(lib, c"eglBindAPI"))
+    let (choose, create) = (GL.symbol(lib, c"eglChooseConfig"), GL.symbol(lib, c"eglCreateContext"))
+    let (current, destroy) = (GL.symbol(lib, c"eglMakeCurrent"), GL.symbol(lib, c"eglDestroyContext"))
+    let plain = GL.symbol(lib, c"eglGetDisplay")
+    for f in [find, platform, start, bind, choose, create, current, destroy, plain] { if f == 0 { fail Problem { message: "libEGL.so.1 is older than EGL 1.5." } } }
+    for surfaceless in [true, false] {
+        let display = if surfaceless { GL.display(platform, 0x31dd, 0, 0) } else { GL.find_display(plain, 0) }
+        if display == 0 || GL.start(start, display, 0, 0) == 0 || GL.one(bind, 0x30a2) == 0 { continue }
+        let (configs, got) = ([0u64; 1], 0i32)
+        // Any surface, and a context for desktop OpenGL.
+        if GL.config(choose, display, [0x3033, 0, 0x3040, 8, 0x3038], mut configs, 1, mut got) == 0 || got == 0 { continue }
+        let context = GL.context(create, display, configs[0], 0, [0x3098, 3, 0x30fb, 3, 0x30fd, 1, 0x3038])
+        if context == 0 { continue }
+        let egl = Egl { lib, display, context, current, destroy }
+        if GL.current(current, display, 0, 0, context) != 0 { return (move egl, find) }
+        let _ = GL.drop(destroy, display, context)
+    }
+    fail Problem { message: "This computer offers no OpenGL 3.3 without a window." }
+}
+
+// A context takes all of its textures, buffers and programs with it.
+priv fn Egl.close(e: Egl) needs { GL } {
+    let _ = GL.current(e.current, e.display, 0, 0, 0)
+    let _ = GL.drop(e.destroy, e.display, e.context)
+    let _ = GL.unload(e.lib)
+}
+
+/// Open a device for canvases of this size and load its art. `refused` holds a
+/// line for each shader that the device did not accept. Its material draws with
+/// its built-in effect. Nothing stays open after a failure.
+pub fn Device.open(size: framewake.Vec2, art: canvas2d.Art, mut refused: Vec<str>) -> Device needs { GL } fails { Problem } {
+    let (egl, find) = connect()?
+    errdefer egl.close()
+    let gl = calls(find)?
+    for state in [0x0bd0u32, 0x0b71, 0x0c11, 0x8db9] { GL.act(gl.disable, state) }
+    let array = 0u32
+    GL.make(gl.gen_arrays, 1, mut array)
+    GL.act(gl.bind_array, array)
+    let shared = [0u32; 2]
+    for i in 0u64..2 {
+        GL.make(gl.gen_buffers, 1, mut shared[i])
+        // `place` and `look` move on once for each quad or lamp.
+        GL.act(gl.enable_attrib, i.to_u32())
+        GL.two(gl.attrib_divisor, i.to_u32(), 1)
+    }
+    let blockers = 0u32
+    texture(gl, mut blockers)
+    GL.image(gl.tex_image, TEXTURE, 0, 0x8d88, ROW.to_i32(), (canvas2d.MAX_LIGHTS*canvas2d.LIGHT_OCCLUDERS/ROW).to_i32(), 0, 0x8d99, 0x1402, .None)
+    let (light, scene, post) = (target(gl, size)?, target(gl, size)?, target(gl, size)?)
+    let atlases: Vec<u32> = []
+    for i in 0u64..art.atlases() {
+        let of = art.size(i.to_u32()) ?? break
+        let atlas = 0u32
+        texture(gl, mut atlas)
+        GL.image(gl.tex_image, TEXTURE, 0, 0x8058, of.x, of.y, 0, RGBA, BYTE, .Some(art.pixels(i.to_u32())))
+        atlases.push(atlas)
+    }
+    let blank = 0u32
+    texture(gl, mut blank)
+    GL.image(gl.tex_image, TEXTURE, 0, 0x8058, 1, 1, 0, RGBA, BYTE, .Some([0]))
+    let first = program(gl, size, canvas2d.quad_vertex(), canvas2d.quad_fragment(""))?
+    let lamp = program(gl, size, canvas2d.light_vertex(), canvas2d.light_fragment())?
+    let grade = program(gl, size, canvas2d.whole_vertex(), canvas2d.post_fragment())?
+    let name = (GL.text(gl.get_string, 0x1f01) ?? c"unknown").to_str() ?? "unknown"
+    let d = Device { gl: move gl, egl, name: move name, size, quads: shared[0], lamps: shared[1], blockers, light, scene, post, last: scene.frame, atlases: move atlases, blank, pictures: art.pictures(), tried: [art.materials()[0].stamp()], shaders: 0, programs: [first], lamp, grade }
+    for id in 1u64..art.materials().len() {
+        d.programs.push(Program {})
+        d.tried.push(0)
+        try { d.load(art, id.to_u32())? } catch { Problem { message } => refused.push("Material $id: $message") }
+    }
+    d.shaders = canvas2d.shaders_of(d.tried)
+    if GL.zero(d.gl.get_error) != 0 { fail Problem { message: "The device has no room for this canvas and its art." } }
+    move d
+}
+
+/// The device's own name.
+pub fn Device.name(d: Device) -> str { d.name.clone() }
+/// Draw calls of the last frame.
+pub fn Device.calls(d: Device) -> u32 { d.calls }
+
+/// Compile the shader of a changed material. After a failure the last shader
+/// that worked stays in use. `draw` refuses a plan until every material that
+/// changed was loaded.
+pub fn Device.load(mut d: Device, art: canvas2d.Art, id: u32) needs { GL } fails { Problem } {
+    let i = id.to_u64()
+    if i == 0 || i >= d.programs.len() || i >= art.materials().len() { fail Problem { message: "The device does not know this material." } }
+    d.tried[i] = art.materials()[i].stamp()
+    d.shaders = canvas2d.shaders_of(d.tried)
+    let shader = art.materials()[i].shader
+    let next = if shader.is_empty() { Program {} } else { program(d.gl, d.size, canvas2d.quad_vertex(), canvas2d.quad_fragment(shader))? }
+    if d.programs[i].id != 0 { GL.act(d.gl.delete_program, d.programs[i].id) }
+    d.programs[i] = next
+}
+
+/// Draw a plan. Returns false for a plan of another size, for other pictures
+/// than those of `open`, for a changed shader without a `load`, and when the
+/// device fails. Then paint the canvas in software and open a new device.
+pub fn Device.draw(mut d: Device, plan: canvas2d.Plan) -> bool needs { GL } {
+    let w = plan.words()
+    if w.len() < canvas2d.HEADER || w[0] != canvas2d.MAGIC || w[1] != d.size.x.to_u32() || w[2] != d.size.y.to_u32() { return false }
+    let (batches, quads, lights) = (w[9].to_u64(), w[8].to_u64(), w[10].to_u64())
+    let (blockers, materials, lit) = (w[11].to_u64(), w[12].to_u64(), w[13])
+    if materials != d.programs.len() || w[14] != d.pictures || w[15] != d.shaders { return false }
+    let q = canvas2d.HEADER+batches*canvas2d.BATCH
+    let l = q+quads*canvas2d.QUAD
+    let b = l+lights*canvas2d.LAMP
+    let m = b+blockers*canvas2d.BLOCKER
+    d.calls = 0
+    GL.four(d.gl.viewport, 0, 0, w[1], w[2])
+    if lit != 0 { d.shine(w[5], w[l..b], w[b..m]) }
+    d.begin(d.scene, w[4])
+    GL.two(d.gl.bind_buffer, ARRAY, d.quads)
+    GL.fill(d.gl.buffer_data, ARRAY, (quads*canvas2d.QUAD*4).to_i64(), w[q..l], 0x88e0)
+    d.picture(1, d.light.texture)
+    GL.act(d.gl.enable, BLEND)
+    GL.four(d.gl.blend, 0x0302, 0x0303, 0, 1)
+    // The last picture can still be on this unit, and a device must not read
+    // what it draws into.
+    d.picture(0, d.blank)
+    let (atlas, used) = (canvas2d.MAX_ATLASES.to_u32(), d.programs.len())
+    for i in 0u64..batches {
+        let at = canvas2d.HEADER+i*canvas2d.BATCH
+        let wanted = w[at+1].to_u64()
+        // A refused shader leaves the built-in effect of its material.
+        let n = if wanted < d.programs.len() && d.programs[wanted].id != 0 { wanted } else { 0 }
+        if n != used {
+            used = n
+            let p = d.programs[n]
+            GL.act(d.gl.use_program, p.id)
+            GL.set(d.gl.uniform_1, p.lit, sign(lit))
+            GL.set(d.gl.uniform_1, p.tick, sign(w[3]))
+            GL.numbers(d.gl.uniform_4v, p.materials, (materials*2).to_i32(), w[m..(m+materials*canvas2d.MATERIAL)])
+        }
+        if w[at] != atlas && !d.atlases.is_empty() { atlas = w[at]; d.picture(0, d.atlases[atlas.to_u64()]) }
+        d.boxes(w[at+2], w[at+3])
+    }
+    GL.act(d.gl.disable, BLEND)
+    d.last = d.scene.frame
+    if w[6] != 256 || w[7] != 0 {
+        GL.two(d.gl.bind_framebuffer, TARGET, d.post.frame)
+        d.picture(0, d.scene.texture)
+        GL.act(d.gl.use_program, d.grade.id)
+        GL.set_two(d.gl.uniform_2, d.grade.grade, sign(w[6]), sign(w[7]))
+        GL.three(d.gl.draw_arrays, 4, 0, 3)
+        d.calls += 1
+        d.last = d.post.frame
+    }
+    GL.zero(d.gl.get_error) == 0
+}
+
+/// Wait until the device has drawn everything.
+pub fn Device.finish(d: Device) needs { GL } { GL.wait(d.gl.finish) }
+
+/// Copy the last picture into width x height straight RGBA8 pixels.
+pub fn Device.read(d: Device, mut pixels: [u32]) -> bool needs { GL } {
+    if pixels.len() != d.size.x.to_u64()*d.size.y.to_u64() { return false }
+    GL.two(d.gl.bind_framebuffer, TARGET, d.last)
+    GL.read(d.gl.read_pixels, 0, 0, d.size.x, d.size.y, RGBA, BYTE, mut pixels)
+    GL.zero(d.gl.get_error) == 0
+}
+
+/// Give everything back. Do not use the device after this.
+pub fn Device.close(move d: Device) needs { GL } { d.egl.close() }
+
+priv fn Device.picture(d: Device, unit: u32, texture: u32) needs { GL } {
+    GL.act(d.gl.active_texture, 0x84c0+unit)
+    GL.two(d.gl.bind_texture, TEXTURE, texture)
+}
+
+priv fn share(colour: u32, k: u32) -> f32 { ((colour >> (8*k)) & 255).to_f32()/255.0 }
+
+// Draw into a target that starts in one colour.
+priv fn Device.begin(d: Device, t: Target, colour: u32) needs { GL } {
+    GL.two(d.gl.bind_framebuffer, TARGET, t.frame)
+    GL.colour(d.gl.clear_colour, share(colour, 0), share(colour, 1), share(colour, 2), share(colour, 3))
+    GL.act(d.gl.clear, CLEAR)
+}
+
+// One call for quads or lamps that follow each other. OpenGL 3.3 has no first
+// instance, so the attributes start at the first one.
+priv fn Device.boxes(mut d: Device, first: u32, count: u32) needs { GL } {
+    for i in 0u32..2 { GL.input(d.gl.attrib_pointer, i, 4, WORD, 32, first.to_u64()*32+i.to_u64()*16) }
+    GL.four(d.gl.draw_instanced, STRIP, 0, 4, count)
+    d.calls += 1
+}
+
+priv fn Device.shine(mut d: Device, ambient: u32, lamps: [u32], blockers: [u32]) needs { GL } {
+    d.begin(d.light, ambient)
+    if lamps.is_empty() { return }
+    d.picture(2, d.blockers)
+    let count = blockers.len()/canvas2d.BLOCKER
+    for row in 0u64..(count+ROW-1)/ROW {
+        let first = row*ROW
+        let n = std.num.min(count-first, ROW)
+        GL.patch(d.gl.tex_sub_image, TEXTURE, 0, 0, row.to_i32(), n.to_i32(), 1, 0x8d99, 0x1402, blockers[(first*canvas2d.BLOCKER)..((first+n)*canvas2d.BLOCKER)])
+    }
+    GL.two(d.gl.bind_buffer, ARRAY, d.lamps)
+    GL.fill(d.gl.buffer_data, ARRAY, (lamps.len()*4).to_i64(), lamps, 0x88e0)
+    GL.act(d.gl.enable, BLEND)
+    GL.four(d.gl.blend, 1, 1, 1, 1)
+    GL.act(d.gl.use_program, d.lamp.id)
+    d.boxes(0, (lamps.len()/canvas2d.LAMP).to_u32())
+    GL.act(d.gl.disable, BLEND)
+}
+
+priv fn texture(gl: Calls, mut name: u32) needs { GL } {
+    GL.make(gl.gen_textures, 1, mut name)
+    GL.two(gl.bind_texture, TEXTURE, name)
+    for filter in [0x2800u32, 0x2801] { GL.three(gl.tex_parameter, TEXTURE, filter, 0x2600) }
+}
+
+priv fn target(gl: Calls, size: framewake.Vec2) -> Target needs { GL } fails { Problem } {
+    let t = Target { texture: 0, frame: 0 }
+    texture(gl, mut t.texture)
+    GL.image(gl.tex_image, TEXTURE, 0, 0x8058, size.x, size.y, 0, RGBA, BYTE, .None)
+    GL.make(gl.gen_framebuffers, 1, mut t.frame)
+    GL.two(gl.bind_framebuffer, TARGET, t.frame)
+    GL.attach(gl.framebuffer_texture, TARGET, 0x8ce0, TEXTURE, t.texture, 0)
+    if GL.one(gl.framebuffer_status, TARGET) != 0x8cd5 { fail Problem { message: "The device cannot draw into a ${size.x} by ${size.y} picture." } }
+    t
+}
+
+priv fn keep<T>(_v: T) {}
+
+priv fn part(gl: Calls, kind: u32, text: str) -> u32 needs { GL } fails { Problem } {
+    let shader = GL.one(gl.create_shader, kind)
+    provide { std.mem.Arena } {
+        let whole = std.ffi.CStr.from_str("#version 330 core\n$text") catch { std.Malformed { .. } => fail Problem { message: "A shader has a zero byte." } }
+        defer keep(whole)
+        GL.source(gl.shader_source, shader, 1, [whole.as_ptr()], 0)
+        GL.act(gl.compile_shader, shader)
+    }
+    let good = 0i32
+    GL.ask(gl.shader_value, shader, 0x8b81, mut good)
+    if good == 0 {
+        let message = said(gl.shader_log, shader)
+        GL.act(gl.delete_shader, shader)
+        fail Problem { message: move message }
+    }
+    shader
+}
+
+// What the driver says about a shader or a program.
+priv fn said(f: u64, object: u32) -> str needs { GL } {
+    let (out, got) = ([0u8; 1024], 0i32)
+    GL.log(f, object, 1024, mut got, mut out)
+    std.text.from_utf8_lossy(out[..std.num.clamp(got, 0, 1023).to_u64()]).trim()
+}
+
+priv fn program(gl: Calls, size: framewake.Vec2, vertex: str, fragment: str) -> Program needs { GL } fails { Problem } {
+    let a = part(gl, 0x8b31, vertex)?
+    defer GL.act(gl.delete_shader, a)
+    let b = part(gl, 0x8b30, fragment)?
+    defer GL.act(gl.delete_shader, b)
+    let id = GL.zero(gl.create_program)
+    for s in [a, b] { GL.two(gl.attach_shader, id, s) }
+    GL.act(gl.link_program, id)
+    let good = 0i32
+    GL.ask(gl.program_value, id, 0x8b82, mut good)
+    if good == 0 {
+        let message = said(gl.program_log, id)
+        GL.act(gl.delete_program, id)
+        fail Problem { message: move message }
+    }
+    GL.act(gl.use_program, id)
+    let find = gl.uniform_location
+    GL.set_two(gl.uniform_2, GL.place(find, id, c"canvas"), size.x, size.y)
+    GL.set(gl.uniform_1, GL.place(find, id, c"light"), 1)
+    GL.set(gl.uniform_1, GL.place(find, id, c"blockers"), 2)
+    Program { id, tick: GL.place(find, id, c"tick"), lit: GL.place(find, id, c"lit"), materials: GL.place(find, id, c"materials"), grade: GL.place(find, id, c"grade") }
+}

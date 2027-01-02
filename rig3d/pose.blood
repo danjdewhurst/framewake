@@ -1,0 +1,208 @@
+namespace rig3d
+
+// Poses, and what they do to the joints and to the skin. This adds,
+// multiplies, divides and takes square roots and nothing else, so native and
+// web builds agree to the last bit.
+
+/// The place of every joint relative to its parent, and the strength of every
+/// shape.
+struct Pose { places: Vec<f64>, shapes: Vec<f64> }
+
+fn Pose.new(c: Character) -> Pose { Pose { places: Vec.filled(c.joints.len()*PLACE,0.0f64), shapes: Vec.filled(c.shapes.len(),0.0f64) } }
+
+// A turn between two turns. The weights may be any that add up to one.
+@inline
+priv fn mix_turn(mut out: [f64], i: u64, a: [f64; 4], b: [f64; 4], u: f64) {
+    let dot = a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3]
+    let q = if dot < 0.0 { -u } else { u }
+    let p = 1.0-u
+    let (x, y, z, w) = (a[0]*p+b[0]*q, a[1]*p+b[1]*q, a[2]*p+b[2]*q, a[3]*p+b[3]*q)
+    // Never zero: with equal signs, both point into the same half.
+    let length = (x*x+y*y+z*z+w*w).sqrt()
+    out[i] = x/length
+    out[i+1] = y/length
+    out[i+2] = z/length
+    out[i+3] = w/length
+}
+
+// The pose between two ticks of a clip. `u` is the way from `tick` to `next`.
+fn Pose.read(mut p: Pose, c: Character, k: Clip, tick: u32, next: u32, u: f64) {
+    for i in 0u64..k.tracks.len() {
+        let t = k.tracks[i]
+        let bone = i < 3*c.joints.len()
+        let width = if bone { WIDTH[i%3] } else { 1 }
+        let (a, b) = if t.moves { (t.at.to_u64()+tick.to_u64()*width, t.at.to_u64()+next.to_u64()*width) } else { (t.at.to_u64(), t.at.to_u64()) }
+        if !bone {
+            let (x, y) = (c.samples[a].to_f64(), c.samples[b].to_f64())
+            p.shapes[i-3*c.joints.len()] = x*(1.0-u)+y*u
+            continue
+        }
+        let at = i/3*PLACE+FIRST[i%3]
+        if width == 4 {
+            let (from, to) = ([0.0f64; 4], [0.0f64; 4])
+            for n in 0u64..4 { from[n] = c.samples[a+n].to_f64(); to[n] = c.samples[b+n].to_f64() }
+            mix_turn(mut p.places,at,from,to,u)
+        } else {
+            for n in 0u64..3 { p.places[at+n] = c.samples[a+n].to_f64()*(1.0-u)+c.samples[b+n].to_f64()*u }
+        }
+    }
+}
+
+fn Pose.rest(mut p: Pose, c: Character) {
+    for j in 0u64..c.joints.len() { for n in 0u64..PLACE { p.places[j*PLACE+n] = c.joints[j].rest[n].to_f64() } }
+    for i in 0u64..p.shapes.len() { p.shapes[i] = 0.0 }
+}
+
+// Go towards another pose. A mask has a share of the weight for each joint.
+// An empty one is the whole body. Shapes have no joint and take all of it.
+fn Pose.mix(mut p: Pose, q: Pose, weight: f64, mask: [f64]) {
+    for j in 0u64..p.places.len()/PLACE {
+        let u = if mask.is_empty() { weight } else { weight*mask[j] }
+        if u == 0.0 { continue }
+        let at = j*PLACE
+        for n in 0u64..PLACE { if n < 3 || n >= 7 { p.places[at+n] = p.places[at+n]*(1.0-u)+q.places[at+n]*u } }
+        let (a, b) = ([0.0f64; 4], [0.0f64; 4])
+        for n in 0u64..4 { a[n] = p.places[at+3+n]; b[n] = q.places[at+3+n] }
+        mix_turn(mut p.places,at+3,a,b,u)
+    }
+    for i in 0u64..p.shapes.len() { p.shapes[i] = p.shapes[i]*(1.0-weight)+q.shapes[i]*weight }
+}
+
+// The three columns and the position of a place.
+priv fn matrix(p: [f64], at: u64, mut m: [f64; 12]) {
+    let (x, y, z, w) = (p[at+3], p[at+4], p[at+5], p[at+6])
+    let (a, b, c) = (p[at+7], p[at+8], p[at+9])
+    m[0] = (1.0-2.0*(y*y+z*z))*a; m[1] = 2.0*(x*y+z*w)*a; m[2] = 2.0*(x*z-y*w)*a
+    m[3] = 2.0*(x*y-z*w)*b; m[4] = (1.0-2.0*(x*x+z*z))*b; m[5] = 2.0*(y*z+x*w)*b
+    m[6] = 2.0*(x*z+y*w)*c; m[7] = 2.0*(y*z-x*w)*c; m[8] = (1.0-2.0*(x*x+y*y))*c
+    m[9] = p[at]; m[10] = p[at+1]; m[11] = p[at+2]
+}
+// First `b`, then `a`.
+priv fn then(a: [f64], i: u64, b: [f64; 12], mut out: [f64], o: u64) {
+    for col in 0u64..4 {
+        let (x, y, z) = (b[3*col], b[3*col+1], b[3*col+2])
+        for row in 0u64..3 {
+            let v = a[i+row]*x+a[i+3+row]*y+a[i+6+row]*z
+            out[o+3*col+row] = if col == 3 { v+a[i+9+row] } else { v }
+        }
+    }
+}
+
+/// One character that is on the screen. It holds the memory for a pose, so a
+/// frame needs none.
+pub struct Figure {
+    priv key: inspection.Asset
+    priv pose: Pose
+    priv other: Pose
+    /// Twelve numbers for each joint: where it is, and how it moves the skin.
+    priv world: Vec<f64>
+    priv skin: Vec<f64>
+}
+
+pub fn Figure.new(c: Character) -> Figure {
+    let n = 12*c.joints.len()
+    let f = Figure { key: c.key, pose: Pose.new(c), other: Pose.new(c), world: Vec.filled(n,0.0f64), skin: Vec.filled(n,0.0f64) }
+    f.rest(c)
+    f
+}
+
+fn Figure.place(mut f: Figure, c: Character) {
+    let (own, bind) = ([0.0f64; 12], [0.0f64; 12])
+    for j in 0u64..c.joints.len() {
+        matrix(f.pose.places,j*PLACE,mut own)
+        let up = c.joints[j].parent.to_u64()
+        if up == 0 { for n in 0u64..12 { f.world[n] = own[n] } }
+        else {
+            let (at, o) = ((up-1)*12, j*12)
+            for col in 0u64..4 {
+                for row in 0u64..3 {
+                    let v = f.world[at+row]*own[3*col]+f.world[at+3+row]*own[3*col+1]+f.world[at+6+row]*own[3*col+2]
+                    f.world[o+3*col+row] = if col == 3 { v+f.world[at+9+row] } else { v }
+                }
+            }
+        }
+        for n in 0u64..12 { bind[n] = c.joints[j].unbind[n].to_f64() }
+        then(f.world,j*12,bind,mut f.skin,j*12)
+    }
+}
+
+/// Stand as the file has it, without a clip.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Figure.rest(mut f: Figure, c: Character) -> bool {
+    if f.key != c.key { return false }
+    f.pose.rest(c)
+    f.place(c)
+    true
+}
+
+/// Show one tick of one clip, for a preview. Past the end, a loop goes on and
+/// any other clip holds its last pose.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Figure.clip(mut f: Figure, c: Character, clip: u32, age: u64) -> bool {
+    if f.key != c.key || clip.to_u64() >= c.clips.len() { return false }
+    let .Some(s) = c.clips[clip.to_u64()].timing.at(age) else { return false }
+    f.pose.read(c,c.clips[clip.to_u64()],s.tick,s.tick,0.0)
+    f.place(c)
+    true
+}
+
+pub fn Figure.joint_count(f: Figure) -> u64 { f.world.len()/12 }
+priv fn vec_at(m: [f64], i: u64) -> camera3d.Vec3 { camera3d.vec(m[i],m[i+1],m[i+2]) }
+
+/// Where a joint is, relative to the character: three columns and a position.
+pub struct Joined { pub x: camera3d.Vec3, pub y: camera3d.Vec3, pub z: camera3d.Vec3, pub at: camera3d.Vec3 }
+priv fn joined(m: [f64], i: u64) -> Joined { Joined { x: vec_at(m,i), y: vec_at(m,i+3), z: vec_at(m,i+6), at: vec_at(m,i+9) } }
+
+pub fn Figure.joint(f: Figure, row: u32) -> Option<Joined> { if row.to_u64()*12 >= f.world.len() { .None } else { .Some(joined(f.world,row.to_u64()*12)) } }
+/// How a joint moves the skin from where it was bound.
+pub fn Figure.change(f: Figure, row: u32) -> Option<Joined> { if row.to_u64()*12 >= f.skin.len() { .None } else { .Some(joined(f.skin,row.to_u64()*12)) } }
+/// The strength of a shape in this pose.
+pub fn Figure.shape(f: Figure, row: u32) -> Option<f64> { if row.to_u64() >= f.pose.shapes.len() { .None } else { .Some(f.pose.shapes[row.to_u64()]) } }
+
+/// Move every point of the skin into `out`, and say which space it takes.
+/// Shapes come first, then up to four joints for each point. The colour is the
+/// material's, `custom_f32` its row and `custom_u32` its ID.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Figure.skin(f: Figure, c: Character, mut out: [geometry3d.Vertex]) -> Option<geometry3d.Bounds> {
+    if f.key != c.key || out.len() != c.points.len() { return .None }
+    for i in 0u64..c.points.len() {
+        let p = c.points[i]
+        out[i].position = camera3d.vec(p.at[0].to_f64(),p.at[1].to_f64(),p.at[2].to_f64())
+        out[i].normal = camera3d.vec(p.normal[0].to_f64(),p.normal[1].to_f64(),p.normal[2].to_f64())
+    }
+    for s in 0u64..c.shapes.len() {
+        let w = f.pose.shapes[s]
+        if w == 0.0 { continue }
+        for k in 0u64..c.shapes[s].at.len() {
+            let (i, by) = (c.shapes[s].at[k].to_u64(), c.shapes[s].by[k])
+            out[i].position = out[i].position.add(camera3d.vec(by[0].to_f64(),by[1].to_f64(),by[2].to_f64()).mul(w))
+            out[i].normal = out[i].normal.add(camera3d.vec(by[3].to_f64(),by[4].to_f64(),by[5].to_f64()).mul(w))
+        }
+    }
+    let (low, high) = (camera3d.vec(std.f64.MAX,std.f64.MAX,std.f64.MAX), camera3d.vec(-std.f64.MAX,-std.f64.MAX,-std.f64.MAX))
+    let m = [0.0f64; 12]
+    for i in 0u64..c.points.len() {
+        let q = c.points[i]
+        for n in 0u64..12 { m[n] = 0.0 }
+        for k in 0u64..4 {
+            let w = q.weights[k].to_f64()
+            if w == 0.0 { continue }
+            let at = q.joints[k].to_u64()*12
+            for n in 0u64..12 { m[n] += f.skin[at+n]*w }
+        }
+        let (p, v) = (out[i].position, out[i].normal)
+        let (x, y, z) = (vec_at(m,0), vec_at(m,3), vec_at(m,6))
+        let to = x.mul(p.x).add(y.mul(p.y)).add(z.mul(p.z)).add(vec_at(m,9))
+        // A normal stays upright on its surface under a size that is not even.
+        let up = y.cross(z).mul(v.x).add(z.cross(x).mul(v.y)).add(x.cross(y).mul(v.z)).unit()
+        let paint = c.materials[q.material.to_u64()]
+        out[i].position = to
+        out[i].normal = up
+        out[i].colour = camera3d.vec(paint.colour[0].to_f64(),paint.colour[1].to_f64(),paint.colour[2].to_f64())
+        out[i].custom_f32 = q.material.to_f32()
+        out[i].custom_u32 = paint.id
+        low = camera3d.vec(std.num.min(low.x,to.x),std.num.min(low.y,to.y),std.num.min(low.z,to.z))
+        high = camera3d.vec(std.num.max(high.x,to.x),std.num.max(high.y,to.y),std.num.max(high.z,to.z))
+    }
+    .Some(geometry3d.Bounds { min: low, max: high })
+}

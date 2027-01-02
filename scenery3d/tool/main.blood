@@ -15,7 +15,7 @@ priv fn settings(args: [str]) -> scenery3d.Options fails { scenery3d.Invalid } {
     opt
 }
 
-priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { scenery3d.Invalid, std.sys.IoError } {
+priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { scenery3d.Invalid, packfile.Refused, std.sys.IoError } {
     let usage = scenery3d.Invalid { reason: USAGE }
     if args.len() < 2 { fail usage }
     let cmd = args[0]
@@ -36,7 +36,14 @@ priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { scenery3d.Inval
     let scene = scenery3d.load(pack)?
     let report = std.json.encode(scene.summary())
     if inspect || check { return move report }
-    let status = publish(file,args[2],pack,scene.summary())?
+    let old = packfile.current(file,args[2],scenery3d.PACK_LIMIT)?
+    if old is .Some(bytes) && bytes.view_of() != pack {
+        let previous = scenery3d.load(bytes.view_of())?
+        if previous.summary().key.project != scene.summary().key.project || previous.summary().key.id != scene.summary().key.id {
+            fail scenery3d.Invalid { reason: "Refusing to replace a different project or scene." }
+        }
+    }
+    let status = packfile.publish(args[2],pack,old,scenery3d.PACK_LIMIT)?
     "{\"scene\":$report,\"publication\":${std.json.encode(status)}}"
 }
 
@@ -48,6 +55,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     }
     let report = try { command(args)? } catch {
         scenery3d.Invalid { reason } => { std.sys.Stdio.eprintln(reason); return 1 }
+        packfile.Refused { reason } => { std.sys.Stdio.eprintln(reason); return 1 }
         std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("$kind at $path"); return 1 }
     }
     if (try std.sys.Stdio.write_out("$report\n")) is .Err(_) {

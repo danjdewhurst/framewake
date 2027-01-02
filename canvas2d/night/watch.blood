@@ -1,0 +1,188 @@
+namespace nightwatch
+
+pub const CELL: i32 = 16
+pub const COLUMNS: i32 = 36
+pub const ROWS: i32 = 22
+pub const BRAZIERS: u64 = 5
+pub const GHOSTS: u64 = 3
+
+// The left half of the yard. The right half mirrors it.
+priv const PLAN: [str; 22] = [
+    "##################"
+    "#.......#........."
+    "#.......#........."
+    "#.......#...o....."
+    "#................."
+    "#...o............."
+    "#.......#........."
+    "###..####....o...."
+    "#................."
+    "#................."
+    "#....o............"
+    "#..........##....."
+    "#..........#......"
+    "#....o............"
+    "#................."
+    "###..####....o...."
+    "#.......#........."
+    "#...o............."
+    "#................."
+    "#.......#...o....."
+    "#.......#........."
+    "##################"
+]
+
+pub const LEFT: u32 = 1
+pub const RIGHT: u32 = 2
+pub const UP: u32 = 4
+pub const DOWN: u32 = 8
+pub const LIGHT: u32 = 16
+
+/// A wall or a pillar.
+pub fn blocked(x: i32, y: i32) -> bool { mark(x, y) != 46 }
+fn pillar(x: i32, y: i32) -> bool { mark(x, y) == 111 }
+priv fn mark(x: i32, y: i32) -> u8 {
+    if x < 0 || y < 0 || x >= COLUMNS || y >= ROWS { return 35 }
+    PLAN[y.to_u64()].byte(std.num.min(x, COLUMNS-1-x).to_u64())
+}
+
+fn brazier(i: u64) -> framewake.Vec2 {
+    let (x, y) = [(3i32, 3i32), (32, 3), (17, 10), (3, 18), (32, 18)][i]
+    framewake.Vec2 { x: x*CELL+8, y: y*CELL+8 }
+}
+priv fn home(i: u64) -> framewake.Vec2 {
+    let (x, y) = [(10i32, 5i32), (25, 8), (17, 2)][i]
+    framewake.Vec2 { x: x*CELL+8, y: y*CELL+8 }
+}
+
+@derive(Copy, Eq)
+pub struct Ghost {
+    pub at: framewake.Vec2
+    /// From 0 to 256. A ghost fades in the light of a brazier and when all of
+    /// them burn. A faded one stays away.
+    pub fade: i32 = 0
+}
+
+/// A keeper lights five braziers in a dark yard, and ghosts put out the
+/// lantern. Everything here moves in whole numbers from ticks and buttons. It
+/// knows nothing of pictures, lights or devices.
+@derive(Eq)
+pub struct Night {
+    pub tick: u32 = 0
+    /// The centre of the keeper's feet.
+    pub keeper: framewake.Vec2 = framewake.Vec2 { x: 288, y: 312 }
+    pub left: bool = false
+    pub steps: u32 = 0
+    /// Ticks until the lantern burns again.
+    pub dark: u32 = 0
+    /// The tick that lit each brazier, or 0.
+    pub lit: [u32; 5] = [0u32; 5]
+    pub ghosts: [Ghost; 3]
+}
+
+pub fn Night.new() -> Night { Night { ghosts: [Ghost { at: home(0) }, Ghost { at: home(1) }, Ghost { at: home(2) }] } }
+
+pub fn Night.count(n: Night) -> u32 {
+    let count = 0u32
+    for t in n.lit { if t != 0 { count += 1 } }
+    count
+}
+/// The tick of the last brazier, when all of them burn.
+pub fn Night.dawn(n: Night) -> Option<u32> {
+    let last = 0u32
+    for t in n.lit { if t == 0 { return .None }; last = std.num.max(last, t) }
+    .Some(last)
+}
+
+/// The cold brazier that the keeper can light.
+pub fn Night.near(n: Night) -> Option<u64> {
+    for i in 0u64..BRAZIERS { if n.lit[i] == 0 && apart(n.keeper, brazier(i)) < 30*30 { return .Some(i) } }
+    .None
+}
+
+priv fn apart(a: framewake.Vec2, b: framewake.Vec2) -> i32 { (a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y) }
+
+// The keeper's feet are 8 wide and 6 tall. A brazier stands in the way too.
+priv fn free(at: framewake.Vec2) -> bool {
+    for (x, y) in [(at.x-4, at.y-3), (at.x+3, at.y-3), (at.x-4, at.y+2), (at.x+3, at.y+2)] { if blocked(x/CELL, y/CELL) { return false } }
+    for i in 0u64..BRAZIERS { let b = brazier(i); if (at.x-b.x).abs() < 11 && (at.y-b.y).abs() < 8 { return false } }
+    true
+}
+
+/// Advance one tick with the buttons that are down.
+pub fn Night.step(mut n: Night, buttons: u32) {
+    n.tick += 1
+    n.dark = n.dark.saturating_sub(1)
+    let x = (if buttons & RIGHT != 0 { 1i32 } else { 0 })-(if buttons & LEFT != 0 { 1i32 } else { 0 })
+    let y = (if buttons & DOWN != 0 { 1i32 } else { 0 })-(if buttons & UP != 0 { 1i32 } else { 0 })
+    // Three pixels in two ticks, one axis at a time, so walls do not catch.
+    for _ in 0u32..1+n.tick%2 {
+        for to in [framewake.Vec2 { x, y: 0 }, framewake.Vec2 { x: 0, y }] {
+            let next = framewake.Vec2 { x: n.keeper.x+to.x, y: n.keeper.y+to.y }
+            if free(next) { n.keeper = next }
+        }
+    }
+    n.steps = if x != 0 || y != 0 { n.steps+1 } else { 0 }
+    if x != 0 { n.left = x < 0 }
+    if buttons & LIGHT != 0 && n.dark == 0 { if n.near() is .Some(i) { n.lit[i] = n.tick } }
+    for i in 0u64..GHOSTS { n.haunt(i) }
+}
+
+priv fn Night.haunt(mut n: Night, i: u64) {
+    let g = n.ghosts[i]
+    if g.fade == 256 { return }
+    let warm = n.dawn() is .Some(_)
+    for b in 0u64..BRAZIERS { if n.lit[b] != 0 && apart(g.at, brazier(b)) < 70*70 { warm = true } }
+    g.fade = if warm { std.num.min(g.fade+4, 256) } else { std.num.max(g.fade-2, 0) }
+    // Drift towards a keeper with a burning lantern, and home otherwise.
+    let hunts = n.dark == 0 && n.dawn() is .None && apart(g.at, n.keeper) < 110*110
+    let to = if hunts { n.keeper } else { home(i) }
+    if n.tick%(if hunts { 2 } else { 3 }) == 0 {
+        g.at.x += std.num.clamp(to.x-g.at.x, -1, 1)
+        g.at.y += std.num.clamp(to.y-g.at.y, -1, 1)
+    }
+    if hunts && g.fade < 128 && apart(g.at, n.keeper) < 10*10 { n.dark = 150; g.at = home(i) }
+    n.ghosts[i] = g
+}
+
+/// A checksum of everything that a tick can change.
+@overflow(wrap)
+pub fn Night.digest(n: Night) -> u32 {
+    let sum = 0x811c9dc5u32
+    let add = [n.tick, n.keeper.x.to_u32(), n.keeper.y.to_u32(), if n.left { 1 } else { 0 }, n.steps, n.dark, n.lit[0], n.lit[1], n.lit[2], n.lit[3], n.lit[4]]
+    for v in add { sum = (sum^v)*0x01000193 }
+    for g in n.ghosts { for v in [g.at.x.to_u32(), g.at.y.to_u32(), g.fade.to_u32()] { sum = (sum^v)*0x01000193 } }
+    sum
+}
+
+/// A player that walks to each cold brazier in turn and lights it. It gives
+/// the demo, the tests and the measurements the same inputs.
+pub struct Pilot { grid: framewake.Grid, goal: u64 = BRAZIERS }
+
+pub fn Pilot.new() -> Option<Pilot> {
+    let grid = framewake.Grid.new(COLUMNS, ROWS)?
+    for y in 0..ROWS { for x in 0..COLUMNS { let _ = grid.set_blocked(framewake.Vec2 { x, y }, blocked(x, y)) } }
+    for i in 0u64..BRAZIERS { let b = brazier(i); let _ = grid.set_blocked(framewake.Vec2 { x: b.x/CELL, y: b.y/CELL }, true) }
+    .Some(Pilot { grid: move grid })
+}
+
+pub fn Pilot.press(mut p: Pilot, n: Night) -> u32 {
+    // Left below, left above, the middle, right above, right below.
+    let order = [3u64, 0, 2, 1, 4]
+    let next = BRAZIERS
+    for i in order { if n.lit[i] == 0 { next = i; break } }
+    if next == BRAZIERS { return 0 }
+    if n.near() == .Some(next) { return LIGHT }
+    if next != p.goal {
+        // The floor on the side of the yard's centre.
+        let b = brazier(next)
+        let side = if b.x < COLUMNS*CELL/2 { 1i32 } else { -1 }
+        let _ = p.grid.route_to(framewake.Vec2 { x: b.x/CELL+side, y: b.y/CELL })
+        p.goal = next
+    }
+    let here = framewake.Vec2 { x: n.keeper.x/CELL, y: n.keeper.y/CELL }
+    let cell = p.grid.next_step(here) ?? here
+    // Keep to the middle of the cells.
+    let (dx, dy) = (cell.x*CELL+8-n.keeper.x, cell.y*CELL+8-n.keeper.y)
+    (if dx > 1 { RIGHT } else if dx < -1 { LEFT } else { 0 }) | (if dy > 1 { DOWN } else if dy < -1 { UP } else { 0 })
+}

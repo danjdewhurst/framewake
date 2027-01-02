@@ -61,8 +61,8 @@ pub struct Line { pub start: u64, pub end: u64, pub width: i32, pub right: bool 
 
 /// Laid-out text. `missing` counts characters that no font has. They show
 /// as the first font's empty box. `unsupported` counts letters whose script
-/// needs shaping rules that this package lacks. `split` counts words that were
-/// too wide for a line of their own.
+/// needs shaping rules that this package lacks. `split` counts lines that ended
+/// inside a word, because the word did not fit in the width.
 pub struct Paragraph {
     priv marks: Vec<Mark>
     priv cells: Vec<Cell>

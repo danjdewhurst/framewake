@@ -1,0 +1,43 @@
+namespace rig
+
+const USAGE: str = "rig check SOURCE.glb\nrig build SOURCE.glb PACK\nrig inspect PACK\nrig restore BACKUP PACK"
+
+priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { rig3d.Invalid, packfile.Refused, std.sys.IoError } {
+    let (what, n) = (if args.is_empty() { "" } else { args[0].clone() }, args.len())
+    let report = what == "check" || what == "inspect"
+    if !(report && n == 2) && !((what == "build" || what == "restore") && n == 3) { fail rig3d.Invalid { reason: USAGE } }
+    let pack = if what == "inspect" || what == "restore" {
+        std.sys.Fs.read_regular_bounded_nofollow(args[1],rig3d.PACK_LIMIT)?.into_vec()
+    } else {
+        rig3d.convert(std.sys.Fs.read_regular_bounded_nofollow(args[1],rig3d.SOURCE_LIMIT)?.view_of())?
+    }
+    // What a game will read, before any file changes.
+    let c = rig3d.load(pack)?
+    let summary = std.json.encode(c.summary())
+    if report { return move summary }
+    let old = packfile.current(args[1],args[2],rig3d.PACK_LIMIT)?
+    if old is .Some(bytes) && bytes.view_of() != pack {
+        let before = rig3d.load(bytes.view_of())?.key()
+        if before.project != c.key().project || before.id != c.key().id { fail rig3d.Invalid { reason: "Refusing to replace a different project or character." } }
+    }
+    let status = packfile.publish(args[2],pack,old,rig3d.PACK_LIMIT)?
+    "{\"character\":$summary,\"publication\":${std.json.encode(status)}}"
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args: Vec<str> = []
+    for raw in std.os.args_bytes() {
+        let .Ok(s) = try raw.to_str() else { std.sys.Stdio.eprintln("Expected UTF-8 arguments."); return 1 }
+        args.push(move s)
+    }
+    let report = try { command(args)? } catch {
+        rig3d.Invalid { reason } => { std.sys.Stdio.eprintln(reason); return 1 }
+        packfile.Refused { reason } => { std.sys.Stdio.eprintln(reason); return 1 }
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("$kind at $path"); return 1 }
+    }
+    if (try std.sys.Stdio.write_out("$report\n")) is .Err(_) {
+        std.sys.Stdio.eprintln("Command completed but could not write the report.")
+        return 2
+    }
+    0
+}

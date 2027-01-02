@@ -34,6 +34,7 @@ failed jump offline and lists the checks for new development tools.
 | [Movement runs](movement.md#compare-two-runs-on-a-tile-map) | [Record a controller as you play](movement.md#record-a-live-controller). Replay the same inputs on two tile maps or with different rules. Find the first field that changed and count all differing poses. |
 | [Movement recordings](movement.md#keep-a-tile-movement-recording) | Verify every saved pose on a tile map. Retry the same controls with different rules and keep the original recording. |
 | [Movement traces](movement.md) | Inspect one controller decision. Check the jump source, ground contact and motion before and after collisions. |
+| [2D lights, materials and batches](../canvas2d/README.md) | Draw sprites and tiles in batches with lights, shadows, effects and GLSL materials. OpenGL on Linux, WebGL 2 and a software painter draw the same plan. |
 | [2D cameras, layers and particles](../view2d/README.md) | Follow a target, blend between shots and fit any display. Scroll ordered layers and rebuild seeded particles at any boundary. Nothing feeds back into the game. |
 | [3D character controller](../controller3d/README.md) | Ride a moving box, jump, sweep against solids and inspect crossed triggers. Gantry and Skyhook use this optional Blood package. |
 | [Spatial queries](../controller3d/README.md#inspect-a-boundary) | In [Clearance](../experiments/clearance/README.md), inspect accepted and rejected hits, edit a trigger and replay its removal. |
@@ -43,6 +44,7 @@ failed jump offline and lists the checks for new development tools.
 | [3D geometry](../geometry3d/README.md) | Write boxes, beams, quads and imported vertices into a fixed buffer. Discard an incomplete draw. |
 | [3D renderer](../renderer3d/README.md) | Place and pick mesh instances. Replay two games [in Lookout](../experiments/lookout/README.md) on Linux and offline web. |
 | [3D scene import](../scenery3d/README.md) | Build a static Blender scene with shared meshes, mipmaps and stable IDs. Compare the [Glasshouse route](../experiments/glasshouse/README.md) offline. |
+| [3D characters](../rig3d/README.md) | Import a rigged Blender character. Blend idle, walk and run with an upper-body action, and step back through its marks [in Lamplighter](../experiments/lamplighter/README.md). |
 | [3D effects](../effects3d/README.md) | Bind a game shader and sample a second camera’s colour and depth [in Signal](../experiments/signal/README.md). |
 | [Studio lighting](../lighting3d/README.md) | Edit materials, lamps and shadow casters in Gantry and Skyhook. Replay the same camera path on Linux and in the browser. |
 | [Environment lighting](../lighting3d/README.md#add-an-environment) | Follow a [Tideglass recording](../experiments/tideglass/README.md) from a foggy pier into a reflective hall. Blend two local captures with a skybox. |
@@ -63,6 +65,7 @@ failed jump offline and lists the checks for new development tools.
 | [Menus and dialogue](../menus/README.md) | Lay out buttons, lists, sliders and text entry. Operate them with a keyboard, finger or controller and report them to a screen reader. |
 | [Sound effects](cues.md) | Schedule effects by tick, mix stereo audio in blocks and report missed starts. |
 | [Desktop host](../desktop/README.md) | Open an SDL2 window on Linux, read keyboard and focus changes, present RGBA pixels and queue stereo sound. |
+| [Traces](../traces/README.md) | Time ticks, frames, workers and drawing with allocations and memory. Open a spike at its tick, compare two runs and export the samples offline. |
 | [Schedule](../engine/schedule.blood) | Applies velocity changes before movement. A late change or stale handle rejects the whole batch for that tick. |
 | [Indexed replay](replay.md) | Store typed inputs and a game checkpoint every 120 ticks. [Firefly](../starter/game/session.blood) can seek to a boundary by replaying at most 119 inputs. |
 | [Recorded game runs](game-runs.md) | Keep game snapshots, ordered inputs, entity lifetimes, events and original field values across builds. Verify the run before seeking or branching. |
@@ -166,7 +169,7 @@ blood run movement.controller.main --release
 
 The [benchmark](../bench/main.blood) compares the production step with a serial packed array. Half of 100,000 entities move. It alternates run order and verifies all positions after each pair. It reports the median of ten timed batches of 100 ticks after two warmup batches. Setup, scheduling input and verification are outside the timer.
 
-The [Firefly benchmark](flight-benchmark.md) measures the same 1,200 ticks with simulation alone, recording enabled and one software frame per tick. It reports checkpoint ticks separately and checks both recordings at every boundary. It excludes audio, input polling and display time.
+The [Firefly benchmark](flight-benchmark.md) measures the same 1,200 ticks with simulation alone, recording enabled and one software frame per tick. It reports checkpoint ticks separately and checks both recordings at every boundary. It excludes audio, input polling and display time. To find which tick or draw made one frame slow, [capture a trace](../traces/README.md).
 
 The [sensor benchmark](sensors.md#measure-a-scan) checks ordered results in 14 layouts. It measures the scan separately from movement and game logic. The grid reduces work for separated actors. Overlapping crowds can still produce a pair for every two actors.
 
