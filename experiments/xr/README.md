@@ -17,7 +17,7 @@ in time or if somebody feels sick.
 
 | Question | What we found |
 |---|---|
-| Does the game stay the same at each rate? | Yes. At 60, 72, 90 and 120 pictures in a second, each tick gets the hands from its own time, to one millimetre. |
+| Does the game stay the same at each rate? | Yes, if the device saw the same. Each tick gets the hands and buttons of its own time, so the same movement at 60, 72, 90 and 120 pictures in a second is the same run. See [what a device does not see](#what-a-device-does-not-see). |
 | Does a recording play again elsewhere? | Yes. The page and native Blood come to the same state after each tick. |
 | Is there time for it? | Probably. A tick takes 0.3 µs and a picture 13 µs in native Blood, and the page works less than 1 ms for one. That is on a desktop processor, without the time to draw. |
 | Does it need the network? | Not for the game. A headset needs a secure address to open it, see [below](#without-a-network). |
@@ -61,7 +61,7 @@ maker has an emulator that runs in our checks. Nobody has tried Moorings on it y
 |---|---|
 | WebXR with `immersive-vr` | Two views and the place of the head |
 | WebGL 2 and WebAssembly | The pictures and the game |
-| One controller or two, with a grip and a trigger | The rods |
+| One controller or two, with a grip and a trigger, and a place that the device tracks | The rods |
 | A yes to `local-floor` | The true height of the floor. Without it, the eyes start 1.6 m above the floor. |
 
 Bare hands do not work. They need a further yes that gives a page each joint of each finger, and
@@ -96,10 +96,18 @@ device and the time of day stay outside. So these things cannot change a run:
 | What happens | What the game gets |
 |---|---|
 | The head moves | Nothing. The two pictures are made from the newest head, and the hands in them are the newest ones too. |
-| A picture comes late | All ticks that are due, each with the hands from its own time. |
+| A picture comes late | All ticks that are due, each with the hands from its own time. A press that came with the picture counts only from there on. |
 | The menu of the headset opens, or the page stands still for more than half a second | No ticks. The first one after that is marked, so a hand that is somewhere else by then does not throw. |
 | The middle of the floor moves | The same mark. |
-| A controller gets lost | No hand. It holds its lamp for half a second more, and then the lamp falls. |
+| A controller gets lost, or the device only guesses where it is | No hand. It holds its lamp for half a second more, and then the lamp falls. |
+
+### What a device does not see
+
+A page learns where the hands are once for each picture. Between two pictures the game takes the straight
+line. If a hand went around a corner there, a device with more pictures in a second saw more of it, and
+its run is not the same one. A button counts from the first picture that has it, so a press can come one picture later
+than the finger. A press that is over before a picture is lost. A recording has what the game got, so it plays
+again the same on each device.
 
 ## A recording is personal
 
@@ -119,20 +127,21 @@ IWER="$PWD/package/build/iwer.min.js" bash experiments/xr/build.sh --check "$HOM
 ```
 
 - **In Blood**: the place of a point in each eye with edges that are not the same to the left and right, a new
-  middle for each direction of the head, each rate, each kind of pause, and recordings that are damaged.
+  middle for each direction of the head, and recordings that are damaged. One run with a press and a throw, tick by
+  tick at each rate and with late pictures. Each kind of pause, and a new middle in a late picture.
 - **In Chrome with the emulator**: the two pictures are as far apart as the eyes. Taking, hanging and dropping a lamp. The menu,
-  a lost controller, a new middle from the page and from the headset, no floor, no session, and the
+  a headset that is hidden, a controller that is lost or only guessed, a new middle from the page and from the headset, no floor, no session, and the
   way back to the screen. Then native Blood plays the recording of all that again.
-- **In Chrome without it**: a mouse, the keys and a finger. A yes and a no to the recording, a page that stood
+- **In Chrome without it**: a lamp that a mouse, the keys and a finger take and hang. The times of more than ten minutes. A yes and a no to the recording, a page that stood
   still, and a graphics device that was lost.
 
 Chrome draws in software here, and the emulator draws 60 pictures in a second and calls it 90. So its times say
-nothing of a headset.
+nothing of a headset. It also calls each place a guess, so the check corrects that before it plays.
 
 ## What to try on a headset
 
-Nobody has done any of this yet. **Times** on the page counts the pictures, the late ones and the work
-for each. They stay after you leave the headset. **Save these times** writes them to a file with the name of the browser.
+Nobody has done any of this yet. **Times** on the page counts all pictures, the late ones and the work
+for each, and keeps them apart if the device changes its rate. They stay after you leave the headset. **Save these times** writes them to a file with the name of the browser.
 
 1. Play for ten minutes at 72 and at 90 pictures in a second. Write down the late ones and how warm
    the headset gets.

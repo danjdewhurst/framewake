@@ -48,25 +48,28 @@ fn Room.again(mut r: Room) -> bool {
     true
 }
 /// A picture is due. `hands` and `grips` are from now, and `elapsed` is the time since the one
-/// before. Each tick gets the hands as they were at its own time, whatever the rate of the
-/// device. But a press counts where the hand is now, as a finger comes down at a new place. The result is how many ticks there were.
+/// before. Each tick gets what was so at its own time: a hand on the straight line between the
+/// two pictures, and a button as the last picture before the tick had it. So a press never
+/// counts for a tick before it, and the rate of the pictures does not matter. After a jump
+/// (`fresh`), there is no line from the hands before. The result is how many ticks there were.
 fn Room.frame(mut r: Room, elapsed: u64, hands: [Option<Pose>; 2], grips: [bool; 2], fresh: bool) -> u64 {
-    let time = elapsed
-    if elapsed > STALL { r.skipped += elapsed*60/TICK; time = 0; r.fresh = true }
-    if fresh { r.fresh = true }
+    let (time, jump) = (elapsed, fresh)
+    if elapsed > STALL { r.skipped += elapsed*60/TICK; time = 0; jump = true }
+    if jump { r.fresh = true; r.last = hands }
     let n = r.clock.advance(time,MOST)
     r.rest = (r.rest+time*60)%TICK
     r.hands = hands
     let done = 0u64
     for i in 1u64..n+1 {
         if r.show is .Some(_) { if r.again() { done += 1 }; continue }
-        let part = 1.0-(r.rest+(n-i)*TICK).to_f64()/(std.num.max(time,1)*60).to_f64()
+        // How long this tick was before the picture, in the unit of `rest`.
+        let ago = r.rest+(n-i)*TICK
+        let part = std.num.clamp(1.0-ago.to_f64()/(std.num.max(time,1)*60).to_f64(),0.0,1.0)
         let input = Input { fresh: r.fresh }
         for h in 0u64..2 {
-            let .Some(now) = hands[h] else { continue }
-            let there = now
-            if !r.fresh && (r.down[h] || !grips[h]) && r.last[h] is .Some(old) { there = old.toward(now,std.num.clamp(part,0.0,1.0)) }
-            input.hands[h] = there.hand(grips[h])
+            let .Some(old) = (if ago == 0 { hands[h] } else { r.last[h] }) else { continue }
+            let there = if hands[h] is .Some(now) { old.toward(now,part) } else { old }
+            input.hands[h] = there.hand(if ago == 0 { grips[h] } else { r.down[h] })
         }
         r.fresh = false
         if !r.tick(input) { continue }

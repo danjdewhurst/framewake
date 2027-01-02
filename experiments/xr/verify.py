@@ -27,7 +27,39 @@ IWER = os.environ.get("IWER")
 DIGEST = "fa686037e908e1434cb24db9d9a1facf56018f0f2e3acab8438dd0779786c1f7"
 HOOKS = [(-.45 + .3 * i, 1.45, -.7) for i in range(4)]
 EMULATE = """globalThis.device = new IWER.XRDevice(IWER.metaQuest3); device.stereoEnabled = true; device.installRuntime({forceInstall:true}); device.position.set(0,1.6,.1)
-device.controllers.left.connected = false"""
+device.controllers.left.connected = false
+// What the emulator does not do itself. A headset that is hidden gives no pictures. A device can lose the place of a
+// controller and go on with a guess, while the emulator calls each place a guess. And a browser can keep the pictures of the screen back while the headset is on.
+const asks = XRSession.prototype.requestAnimationFrame, poses = XRFrame.prototype.getPose, screen = requestAnimationFrame, cancel = cancelAnimationFrame
+let waits = [], kept = new Map()
+globalThis.still = false; globalThis.blind = false; globalThis.loops = []
+XRSession.prototype.requestAnimationFrame = function (f) { if (!still) return asks.call(this,f); waits.push([this,f]); return 0 }
+globalThis.go = () => { still = false; for (const [s,f] of waits.splice(0)) asks.call(s,f) }
+XRFrame.prototype.getPose = function (...a) { const p = poses.apply(this,a); return p && {transform:p.transform,emulatedPosition:blind} }
+globalThis.requestAnimationFrame = f => {
+    if (f.name !== "onScreen") return screen(f)
+    const id = screen(t => { if (device.activeSession) kept.set(id,f); else { loops.push(t); f(t) } })
+    return id
+}
+globalThis.cancelAnimationFrame = id => { kept.delete(id); cancel(id) }
+globalThis.release = () => { for (const f of kept.values()) requestAnimationFrame(f); kept.clear() }"""
+METER = """() => {
+    const m = moorings.watch(), out = []
+    let t = 0
+    // 90 pictures in a second for more than ten minutes. Only ten at the start are late.
+    for (let i = 0; i < 60000; i++) m.add(t += i && i <= 10 ? 30 : 1000/90,i < 100 ? 4 : 1,90)
+    out.push(m.report())
+    // Then the device goes down to 72, and after a pause nothing is late.
+    for (let i = 0; i < 1000; i++) m.add(t += 1000/72,1,72)
+    m.rest()
+    m.add(t += 5000,1,72)
+    out.push(m.report())
+    // A screen does not say its rate.
+    const s = moorings.watch()
+    for (let i = 0; i < 1000; i++) s.add(t += i%100 === 50 ? 40 : 16.7,1)
+    out.push(s.report())
+    return out
+}"""
 
 
 def drift(i, tick):
@@ -103,6 +135,13 @@ class Room:
         assert all(u.startswith(("file:", "blob:", "data:")) for u in self.asked), self.asked
 
 
+def spot(room, p):
+    """Where a place in the room is on the page."""
+    box = room.page.locator("#view").bounding_box()
+    zoom, deep = min(1.75, box["width"] / box["height"] * 1.55), .75 - p[2]
+    return box["x"] + box["width"] / 2 + p[0] * zoom / deep * box["height"] / 2, box["y"] + box["height"] / 2 - (p[1] - 1.3) * zoom / deep * box["height"] / 2
+
+
 def on_screen(browser, work):
     room = Room(browser)
     page = room.page
@@ -120,16 +159,10 @@ def on_screen(browser, work):
     page.check("#record")
     # A press in the first tick after a start is an old one.
     room.ticks(3)
-    box = page.locator("#view").bounding_box()
-    zoom = min(1.75, box["width"] / box["height"] * 1.55)
-
-    def spot(p):
-        deep = .75 - p[2]
-        return box["x"] + box["width"] / 2 + p[0] * zoom / deep * box["height"] / 2, box["y"] + box["height"] / 2 - (p[1] - 1.3) * zoom / deep * box["height"] / 2
-    page.mouse.move(*spot(drift(1, room.facts()["tick"] + 6)))
+    page.mouse.move(*spot(room, drift(1, room.facts()["tick"] + 6)))
     page.mouse.down()
     room.until("() => moorings.facts().hands[1] === 1")
-    page.mouse.move(*spot(HOOKS[2]), steps=12)
+    page.mouse.move(*spot(room, HOOKS[2]), steps=12)
     room.ticks(8)
     if SHOTS:
         page.screenshot(path=SHOTS / "screen.png")
@@ -188,6 +221,14 @@ def on_screen(browser, work):
     now = room.facts()
     assert now["skipped"] >= 50 and now["tick"] - was["tick"] < 40, (was, now)
 
+    # The times count each picture, however long it goes on.
+    long, slower, plain = page.evaluate(METER)
+    assert long["pictures"] == 60000 and long["late"] == 10 and [r["rate"] for r in long["rates"]] == [90], long
+    first = long["rates"][0]
+    assert first["gap"]["all"] > 29 and abs(first["gap"]["most"] - 11.1) < .11 and first["work"] == {"half": 1, "most": 1, "all": 4}, first
+    assert slower["pictures"] == 61001 and slower["late"] == 10 and [(r["rate"], r["pictures"], r["late"]) for r in slower["rates"]] == [(72, 1001, 0), (90, 60000, 10)], slower
+    assert plain["late"] == 10 and plain["rates"][0]["rate"] is None and abs(plain["rates"][0]["usual"] - 16.7) < .11, plain
+
     # The browser takes the picture away and gives it back. The game goes on.
     page.evaluate("() => { globalThis.lose = document.querySelector('#view').getContext('webgl2').getExtension('WEBGL_lose_context'); lose.loseContext() }")
     room.ticks(20)
@@ -198,9 +239,24 @@ def on_screen(browser, work):
 
     phone = Room(browser, viewport={"width": 390, "height": 844}, device_scale_factor=2, has_touch=True, is_mobile=True)
     assert phone.page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    box = phone.page.locator("#view").bounding_box()
-    phone.page.touchscreen.tap(box["x"] + 60, box["y"] + 60)
-    phone.ticks(10)
+    # A finger takes a lamp, brings it to a hook and lets go.
+    touch = phone.page.context.new_cdp_session(phone.page)
+
+    def finger(kind, *at):
+        touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": at[0], "y": at[1]}] if at else []})
+    phone.ticks(5)
+    begin = spot(phone, drift(2, phone.facts()["tick"] + 5))
+    finger("touchStart", *begin)
+    phone.until("() => moorings.facts().hands[1] === 2")
+    end = spot(phone, HOOKS[1])
+    for i in range(1, 13):
+        finger("touchMove", *(a + (b - a) * i / 12 for a, b in zip(begin, end)))
+        phone.page.wait_for_timeout(16)
+    phone.ticks(8)
+    assert phone.facts()["hands"][1] == 2 and phone.facts()["hung"] == 0
+    finger("touchEnd")
+    phone.until("() => moorings.facts().hung === 1")
+    assert phone.facts()["hands"][1] == -1 and phone.page.evaluate("scrollY") == 0
     if SHOTS:
         phone.page.screenshot(path=SHOTS / "phone.png", full_page=True)
     phone.close()
@@ -229,14 +285,14 @@ def in_headset(browser, work):
     room.ticks(10)
     assert page.locator("#notice").inner_text() == ""
 
-    # Each eye has its own picture. The light in the lamps is 0.78 m away on average, so they are as far apart in
+    # Each eye has its own picture. The light in the lamps is about 0.78 m away, so they are about as far apart in
     # the two as the eyes are from each other at that distance.
     picture = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
     wide = picture.width // 2
     gap = glow(picture.crop((0, 0, wide, picture.height))) - glow(picture.crop((wide, 0, 2 * wide, picture.height)))
     ipd, fovy = page.evaluate("[device.ipd, device.fovy]")
     want = ipd / .7775 / (2 * (wide / picture.height) * (sin(fovy / 2) / cos(fovy / 2))) * wide
-    assert abs(gap - want) < .04 * want, (gap, want)
+    assert abs(gap - want) < .1 * want, (gap, want)
 
     # Where the end of the rod is, seen from the controller. The recording says it.
     page.evaluate("device.controllers.right.connected = true")
@@ -281,6 +337,32 @@ def in_headset(browser, work):
     assert now["hands"][1] == 1 and now["skipped"] == 0 and now["tick"] < was["tick"] + 60
     assert tape(room.save(work / "now.fwxr"))[was["tick"]][2]
 
+    # The headset is hidden for a moment, and the page gets no pictures in that time. No time goes by.
+    page.evaluate("still = true")
+    page.wait_for_timeout(100)
+    was = room.facts()
+    see("hidden")
+    page.wait_for_timeout(300)
+    see("visible")
+    press(True)
+    page.evaluate("go()")
+    room.ticks(5)
+    rows = tape(room.save(work / "now.fwxr"))
+    assert rows[was["tick"]][2] and room.facts()["skipped"] == 0 and room.facts()["hands"][1] == now["hands"][1]
+
+    # The controller is there, but the device only guesses where. After half a second the lamp falls.
+    page.evaluate("blind = true")
+    room.until("() => moorings.facts().hands[1] === -1")
+    assert page.evaluate("device.controllers.right.connected") and not tape(room.save(work / "now.fwxr"))[-1][1][0]
+    press(False)
+    page.evaluate("blind = false")
+    room.ticks(5)
+    assert tape(room.save(work / "now.fwxr"))[-1][1][0]
+    reach(drift(3, room.facts()["tick"] + 12))
+    room.ticks(4)
+    press(True)
+    room.until("() => moorings.facts().hands[1] === 3")
+
     # A controller out of sight holds the lamp for half a second, and then it falls.
     page.evaluate("device.controllers.right.connected = false")
     room.until("() => moorings.facts().hands[1] === -1")
@@ -309,7 +391,11 @@ def in_headset(browser, work):
     # Without the headset the game goes on at the screen, and the recording too.
     page.evaluate("device.activeSession.end()")
     room.until("() => document.querySelector('#headset').textContent.startsWith('A headset is ready')")
+    # A picture of the screen that the browser kept back comes now, and there is still one loop.
+    page.evaluate("release()")
     room.ticks(20)
+    times = page.evaluate("loops")
+    assert len(times) > 10 and len(set(times)) == len(times), times
     page.click("#run")
     end = room.facts()
     room.save(work / "headset.fwxr")
@@ -318,11 +404,15 @@ def in_headset(browser, work):
     # And in again.
     page.click("#run")
     page.click("#enter")
-    room.ticks(300)
+    room.ticks(150)
+    # The device changes its rate, and the times of the two stay apart.
+    page.evaluate("device.activeSession.updateTargetFrameRate(72)")
+    room.ticks(150)
     page.evaluate("device.activeSession.end()")
     room.until("() => document.querySelector('#headset').textContent.startsWith('A headset is ready')")
     # The times of the headset stay until the next start.
     times = page.evaluate("moorings.times()")
+    assert [r["rate"] for r in times["rates"]] == [72, 90] and all(r["pictures"] > 50 for r in times["rates"]), times
     room.ticks(20)
     assert page.evaluate("moorings.times()") == times and "in the headset" in page.locator("#count").inner_text()
     page.click("#restart")

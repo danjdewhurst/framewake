@@ -53,26 +53,40 @@ function painter(gl) {
     }
 }
 
-// How long it was between two pictures, and how long the page worked for one. A late one
-// took more than half a picture longer than the device says, or longer than most of them.
+// How long it was between two pictures, and how long the page worked for one. Each picture counts,
+// in steps of a tenth of a millisecond, so an hour takes as much memory as a second. A late one
+// took more than half a picture longer than the device says, or longer than most of them. A device
+// can change its rate, and then a picture counts at the rate that it had.
 function watch() {
-    let gaps = [], works = [], last
-    const at = (list, part) => list.length ? [...list].sort((a,b) => a-b)[Math.min(list.length-1,Math.floor(part*list.length))] : 0
+    const STEPS = 20000
+    const list = () => ({steps:new Uint32Array(STEPS),count:0,all:0})
+    const put = (l, ms) => { l.steps[Math.min(STEPS-1,Math.max(0,Math.floor(10*ms)))]++; l.count++; l.all = Math.max(l.all,ms) }
+    const at = (l, part) => {
+        let left = Math.floor(part*l.count)
+        for (let i = 0; i < STEPS; i++) { left -= l.steps[i]; if (left < 0) return i/10 }
+        return l.all
+    }
+    const sum = l => ({half:at(l,.5),most:at(l,.95),all:l.all})
+    let rates = new Map(), last, newest
     return {
         // A pause is no late picture.
         rest() { last = undefined },
-        clear() { gaps = []; works = []; last = undefined },
-        add(time, work) {
-            if (last !== undefined) gaps.push(time-last)
+        clear() { rates = new Map(); last = newest = undefined },
+        add(time, work, rate) {
+            newest = rate || 0
+            if (!rates.has(newest)) rates.set(newest,{gaps:list(),works:list(),late:0})
+            const r = rates.get(newest)
+            if (last !== undefined) { put(r.gaps,time-last); if (rate && time-last > 1500/rate) r.late++ }
             last = time
-            works.push(work)
-            if (works.length > 36000) { gaps.shift(); works.shift() }
+            put(r.works,work)
         },
-        get count() { return works.length },
-        report(rate) {
-            const usual = rate ? 1000/rate : at(gaps,.5)
-            return {pictures:works.length, usual, gap:{half:at(gaps,.5),most:at(gaps,.95),all:at(gaps,1)},
-                late:gaps.filter(g => g > 1.5*usual).length, work:{half:at(works,.5),most:at(works,.95),all:at(works,1)}}
+        /// All pictures, and the same for each rate. The newest rate comes first.
+        report() {
+            const each = [...rates].sort(([a],[b]) => (b === newest)-(a === newest)).map(([rate,r]) => {
+                const usual = rate ? 1000/rate : at(r.gaps,.5)
+                return {rate:rate || null, pictures:r.works.count, usual, late:rate ? r.late : r.gaps.steps.slice(Math.ceil(15*usual)).reduce((a,b) => a+b,0), gap:sum(r.gaps), work:sum(r.works)}
+            })
+            return {pictures:each.reduce((n,r) => n+r.pictures,0), late:each.reduce((n,r) => n+r.late,0), rates:each}
         }
     }
 }
@@ -103,7 +117,7 @@ async function start() {
 
     const times = watch()
     // After a headset, its times stay until the game starts again.
-    let running = true, fresh = true, last, session, rate, worn = false, shown = "", told = 0
+    let running = true, fresh = true, last, session, loop, worn = false, shown = "", told = 0
     const pointer = {x:.2,y:-.1,down:false}, keys = new Set()
     const say = text => { byId("notice").textContent = text }
 
@@ -124,8 +138,7 @@ async function start() {
 
     // The screen: a mouse, a finger or the keys hold the rod.
     function onScreen(time) {
-        if (session) return
-        requestAnimationFrame(onScreen)
+        loop = requestAnimationFrame(onScreen)
         const begin = performance.now(), scale = Math.min(devicePixelRatio,2)
         const width = Math.max(1,Math.round(canvas.clientWidth*scale)), height = Math.max(1,Math.round(canvas.clientHeight*scale))
         if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height }
@@ -167,9 +180,11 @@ async function start() {
         let space = home, press = false
         // The player asked the headset for a new middle. What we moved before does not count any more.
         room.addEventListener("reset",() => { space = home; fresh = true })
-        mine.addEventListener("visibilitychange",() => { byId("stage").dataset.visible = mine.visibilityState })
+        // A headset that shows nothing asks for no pictures, so the pause has to be known from here.
+        mine.addEventListener("visibilitychange",() => { rest(); byId("stage").dataset.visible = mine.visibilityState })
         session = mine
-        rate = mine.frameRate
+        // A browser can keep this one until the headset is done. Then there would be two.
+        cancelAnimationFrame(loop)
         worn = true
         rest()
         times.clear()
@@ -183,7 +198,8 @@ async function start() {
                 if (source.targetRayMode !== "tracked-pointer" || !source.gamepad || !source.gripSpace) continue
                 const row = source.handedness === "left" || source.handedness === "none" && !out[0] ? 0 : 9
                 const pose = frame.getPose(source.gripSpace,space)
-                if (!pose) continue
+                // A device that lost the place of a controller can go on with the last one, or a guess.
+                if (!pose || pose.emulatedPosition) continue
                 const {position:p,orientation:q} = pose.transform
                 out.set([1,[0,1].some(i => source.gamepad.buttons[i]?.pressed) ? 1 : 0,p.x,p.y,p.z,q.x,q.y,q.z,q.w],row)
             }
@@ -222,7 +238,7 @@ async function start() {
                 })
                 draw(layer.framebuffer,views)
             }
-            if (playing) times.add(time,performance.now()-begin)
+            if (playing) times.add(time,performance.now()-begin,mine.frameRate)
             show(time)
         }
         mine.requestAnimationFrame(onFrame)
@@ -230,7 +246,7 @@ async function start() {
             session = undefined
             rest()
             look()
-            requestAnimationFrame(onScreen)
+            loop = requestAnimationFrame(onScreen)
         })
     }
     async function look() {
@@ -243,11 +259,11 @@ async function start() {
         text.textContent = there ? "A headset is ready. In it, hold the trigger or the grip to take a lamp. Press the thumbstick to put the middle where you stand." : "There is no headset. Play on the screen."
     }
 
-    function show(time, now = false) {
+    function show(time, soon = false) {
         // Words change a few times in a second, and not with each picture.
-        if (!now && time-told < 200) return
+        if (!soon && time-told < 200) return
         told = time
-        const f = facts(), t = times.report(rate), ms = n => n.toFixed(1)+" ms"
+        const f = facts(), t = times.report(), now = t.rates[0], ms = n => n.toFixed(1)+" ms"
         byId("stage").dataset.mode = f.mode
         byId("stage").dataset.state = [f.tick,f.hung,f.done,f.digest].join(" ")
         const score = f.done ? `All 4 lamps hang after ${(f.done/60).toFixed(1)} seconds` : `${f.hung} of 4 lamps hang`
@@ -264,9 +280,9 @@ async function start() {
             : f.tick === f.length ? `All ${f.length} ticks came out the same as in the recording.` : `A recording of ${f.length} ticks.`
         if (tape !== shown) byId("tape").textContent = shown = tape
         byId("count").textContent = worn ? `${t.pictures} in the headset` : t.pictures
-        byId("pace").textContent = `${ms(t.gap.half)}, 95% below ${ms(t.gap.most)}`
+        byId("pace").textContent = now ? `${ms(now.gap.half)}, 95% below ${ms(now.gap.most)}` : ""
         byId("late").textContent = t.late
-        byId("work").textContent = `${ms(t.work.half)}, 95% below ${ms(t.work.most)}`
+        byId("work").textContent = now ? `${ms(now.work.half)}, 95% below ${ms(now.work.most)}` : ""
         byId("ticks").textContent = `${f.tick}${f.skipped ? `, and ${f.skipped} that a stop skipped` : ""}`
     }
     const update = () => show(performance.now(),true)
@@ -287,7 +303,7 @@ async function start() {
 
     byId("run").onclick = () => { running = !running; rest(); update() }
     const restart = record => {
-        if (worn && !session) { worn = false; rate = undefined; times.clear() }
+        if (worn && !session) { worn = false; times.clear() }
         api.xr_restart(id,record)
         byId("record").checked = record
         running = true
@@ -335,11 +351,11 @@ async function start() {
             update()
         } catch (error) { say(`${file.name}: ${error.message}`) }
     }
-    byId("times").onclick = () => give([JSON.stringify({device:navigator.userAgent,rate:rate ?? null,...times.report(rate)},null,2)+"\n"],"moorings-times.json","application/json")
+    byId("times").onclick = () => give([JSON.stringify({device:navigator.userAgent,...times.report()},null,2)+"\n"],"moorings-times.json","application/json")
     byId("enter").onclick = enter
     navigator.xr?.addEventListener("devicechange",() => { if (!session) look() })
-    globalThis.moorings = {facts,times:() => times.report(rate)}
+    globalThis.moorings = {facts,watch,times:times.report}
     await look()
-    requestAnimationFrame(onScreen)
+    loop = requestAnimationFrame(onScreen)
 }
 start().catch(error => { byId("notice").textContent = error.message; byId("stage").dataset.mode = "failed" })

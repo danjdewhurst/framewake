@@ -176,34 +176,88 @@ test "ten minutes are the end of a tape" {
     for _ in 0u64..MAX_TICKS { assert t.add(Input {},0) }
     assert !t.add(Input {},0) && t.inputs.len() == MAX_TICKS
 }
-priv fn moving(seconds: f64) -> Option<Pose> { pose(camera3d.vec(-0.5+0.6*seconds,1.0+0.3*seconds,-0.3),[0.0, 0.0, 0.0, 1.0]) }
-test "the ticks get the hands of their own time, at each rate of a device" {
-    // The same hand, in pictures at four rates. In 1.5 seconds each tick gets the same place, to
-    // the millimetre that it is rounded to.
-    let first: Vec<Input> = []
-    for rate in [60u64, 72, 90, 120] {
-        let r = Room.new()
-        r.tape = .Some(Tape.new())
-        let now = 0u64
-        for i in 0u64..rate*3/2+1 {
-            let at = i*1_000_000_000/rate
-            let _ = r.frame(at-now,[.None, moving(at.to_f64()/1000000000.0)],[false, false],false)
-            now = at
-        }
-        let t = r.tape.take() ?? Tape.new()
-        assert t.inputs.len() >= 89 && t.inputs.len() <= 90
-        if first.is_empty() { first = t.inputs.clone(); continue }
-        for i in 1u64..89 { for k in 0u64..3 { assert (first[i].hands[1].at[k]-t.inputs[i].hands[1].at[k]).abs() <= 1 } }
-    }
+// A hand that goes along with the first lamp, takes it, hangs on for half a second and throws it. The
+// pictures at 60, 72, 90 and 120 in a second meet at each sixth of a second, and there the button changes.
+priv fn player(at: u64) -> (Option<Pose>, bool) {
+    let s = at.to_f64()/1000000000.0
+    (pose(camera3d.vec(-0.8+0.3*s,0.9+0.06*s,-0.41),[0.0, 0.0, 0.0, 1.0]), at >= 333_333_333 && at < 833_333_333)
 }
+// The run of that player. With `late`, only a picture at each sixth of a second comes at all.
+priv fn run(rate: u64, late: bool) -> Tape {
+    let r = Room.new()
+    r.tape = .Some(Tape.new())
+    let now = 0u64
+    for i in 0u64..rate*3/2+1 {
+        if late && i%(rate/6) != 0 { continue }
+        let at = i*1_000_000_000/rate
+        let (hand, grip) = player(at)
+        let _ = r.frame(at-now,[.None, hand],[false, grip],i == 0)
+        now = at
+    }
+    r.tape.take() ?? Tape.new()
+}
+test "the game is the same at each rate of a device, from the first tick to the last" {
+    let first = run(60,false)
+    let n = first.inputs.len()
+    assert n == 90 && first.inputs[0].fresh
+    // The button changes at ticks 20 and 50, which are at those times or a moment after them.
+    for i in 0u64..n {
+        let hand = first.inputs[i].hands[1]
+        assert hand.at[0] == -800+5*(i.to_i32()+1) && hand.at[1] == 900+i.to_i32()+1 && hand.grip == (i >= 19 && i < 49)
+    }
+    let r = first.replay()
+    assert r.differs is .None
+    let g = Game.new()
+    for i in 0u64..50 { let _ = g.step(first.inputs[i]); assert (g.held(1) == .Some(0)) == (i >= 19 && i < 49) }
+    assert g.lamps[0].state == .Fall && g.lamps[0].speed == [80, 16, 0]
+    for rate in [60u64, 72, 90, 120] { for late in [false, true] {
+        let t = run(rate,late)
+        assert t.inputs == first.inputs && t.marks == first.marks
+    } }
+}
+test "a press in a late picture takes nothing before it, and a hand that gets lost stays where it was" {
+    let r = Room.new()
+    let .Some(there) = player(0).0 else { assert false; return }
+    let _ = r.frame(0,[.None, .Some(there)],[false, false],true)
+    assert r.frame(95_000_000,[.None, .Some(there)],[false, true],false) == 5 && r.game.held(1) is .None
+    assert r.frame(20_000_000,[.None, .Some(there)],[false, true],false) == 1 && r.game.held(1) == .Some(0)
+    // Nobody knows yet that it is lost.
+    r.tape = .Some(Tape.new())
+    assert r.frame(50_000_000,[.None, .None],[false, false],false) == 3 && r.frame(50_000_000,[.None, .Some(there)],[false, true],false) == 3
+    let t = r.tape.take() ?? Tape.new()
+    for i in 0u64..6 { assert t.inputs[i].hands[1] == if i < 3 { there.hand(true) } else { Hand {} } }
+    // The last of these six ticks is at the very time of the picture, and has the press.
+    r.restart()
+    r.tape = .Some(Tape.new())
+    let _ = r.frame(0,[.None, .Some(there)],[false, false],true)
+    assert r.frame(100_000_000,[.None, .Some(there)],[false, true],false) == 6
+    let t = r.tape.take() ?? Tape.new()
+    for i in 0u64..6 { assert t.inputs[i].hands[1].grip == (i == 5) }
+}
+test "a new middle in a late picture is no throw" {
+    let r = Room.new()
+    let .Some(there) = player(0).0 else { assert false; return }
+    let moved = Pose { at: there.at.add(camera3d.vec(1.0,0.0,0.0)), aim: there.aim }
+    let _ = r.frame(0,[.None, .Some(there)],[false, false],true)
+    for _ in 0u64..8 { let _ = r.frame(16_666_667,[.None, .Some(there)],[false, true],false) }
+    assert r.game.held(1) == .Some(0)
+    r.tape = .Some(Tape.new())
+    assert r.frame(100_000_000,[.None, .Some(moved)],[false, false],true) >= 5 && r.game.held(1) == .Some(0)
+    assert r.frame(16_666_667,[.None, .Some(moved)],[false, false],false) == 1
+    let t = r.tape.take() ?? Tape.new()
+    for i in 0u64..t.inputs.len() { assert t.inputs[i].hands[1].at == moved.hand(true).at && t.inputs[i].fresh == (i == 0) }
+    assert r.game.lamps[0].state == .Fall && r.game.lamps[0].speed == [0, 0, 0]
+}
+priv fn moving(seconds: f64) -> Option<Pose> { pose(camera3d.vec(-0.5+0.6*seconds,1.0+0.3*seconds,-0.3),[0.0, 0.0, 0.0, 1.0]) }
 test "a finger that comes down takes what is there" {
     let r = Room.new()
     let (from, to) = (pointer(0.9,-0.9,1.6), r.game.lamps[3].metres())
     // The ticks are in the middle between two pictures.
     for time in [8_000_000u64, 16_666_667, 16_666_667] { let _ = r.frame(time,[.None, from],[false, false],false) }
     let there = pose(camera3d.vec(to[0],to[1],to[2]+0.35),[0.0, 0.0, 0.0, 1.0])
-    assert r.frame(16_666_667,[.None, there],[false, true],false) == 1
-    assert r.game.held(1) == .Some(3)
+    // On the way there it holds nothing.
+    assert r.frame(16_666_667,[.None, there],[false, true],false) == 1 && r.game.held(1) is .None
+    assert r.frame(16_666_667,[.None, there],[false, true],false) == 1 && r.game.held(1) == .Some(3)
 }
 test "a picture that is late loses no tick, and a page that stood still is a pause" {
     let r = Room.new()
@@ -229,7 +283,8 @@ test "a recording of a room shows the same game, forward and back" {
         let input = s.inputs[i]
         let hands: [Option<Pose>; 2] = [.None, .None]
         for h in 0u64..2 { if input.hands[h].here { hands[h] = .Some(input.hands[h].pose()) } }
-        let _ = r.frame(16_666_667,hands,[input.hands[0].grip, input.hands[1].grip],input.fresh)
+        // Each tick is a moment after the picture before it.
+        let _ = r.frame(16_666_666,hands,[input.hands[0].grip, input.hands[1].grip],input.fresh)
     }
     let t = r.tape.take() ?? Tape.new()
     let end = t.replay()
