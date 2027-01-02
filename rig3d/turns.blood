@@ -51,10 +51,37 @@ struct Bend { upper: Turn, lower: Turn, left: f64 }
 // where the clip has it if that is further.
 const STRETCH: f64 = 0.9995
 
+/// This part of the upper bone out of the line, and a limb has a side of its
+/// own. With less than the first it takes the pole as soon as it bends more.
+const SIDES: [f64; 2] = [0.001, 0.05]
+
+// From one direction across `axis` to another one, by this share of the way
+// around. Opposite ones go over a third, so the way has no jump.
+priv fn around(a: camera3d.Vec3, b: camera3d.Vec3, axis: camera3d.Vec3, share: f64) -> camera3d.Vec3 {
+    let sum = a.add(b)
+    let middle = if sum.dot(sum) > 1e-12 { sum.unit() } else { axis.cross(a) }
+    (if share < 0.5 { a.add(middle.sub(a).mul(2.0*share)) } else { middle.add(b.sub(middle).mul(2.0*share-1.0)) }).unit()
+}
+
+// The side to which the middle goes, across the line from top to end as it is
+// now. It depends on the clip. A limb that is almost straight turns to its
+// pole while `out`, how far the middle will be from the line, grows to twice
+// what it is now. So a correction starts from the clip without a jump.
+priv fn side_of(axis: camera3d.Vec3, upper: camera3d.Vec3, a: f64, pole: camera3d.Vec3, out: f64) -> camera3d.Vec3 {
+    let own = upper.sub(axis.mul(upper.dot(axis)))
+    let h = own.dot(own).sqrt()
+    if h >= SIDES[1]*a { return own.mul(1.0/h) }
+    let help = pole.sub(axis.mul(pole.dot(axis)))
+    let goal = if help.dot(help) > 1e-12 { help.unit() } else { across(axis) }
+    if h <= 1e-9*a { return goal }
+    let share = std.num.min((SIDES[1]*a-h)/((SIDES[1]-SIDES[0])*a),1.0)*std.num.clamp((out-h)/h,0.0,1.0)
+    around(own.mul(1.0/h),goal,axis,share)
+}
+
 /// Bring the end of a limb to a place without a change of length. `top`,
 /// `middle` and `end` are where its joints are. The middle stays on the side
-/// where it is. A straight limb has no side and takes `pole`. `left` is what
-/// is missing to the place.
+/// where it is, and the limb turns the short way with it. A straight limb has no
+/// side and takes `pole`. `left` is what is missing to the place.
 fn bend(top: camera3d.Vec3, middle: camera3d.Vec3, end: camera3d.Vec3, to: camera3d.Vec3, pole: camera3d.Vec3) -> Bend {
     let (upper, lower) = (middle.sub(top), end.sub(middle))
     let (a, b) = (upper.dot(upper).sqrt(), lower.dot(lower).sqrt())
@@ -63,22 +90,22 @@ fn bend(top: camera3d.Vec3, middle: camera3d.Vec3, end: camera3d.Vec3, to: camer
     // A clip can pull a joint into the next one. Then there is nothing to bend.
     if !(a > 1e-6 && b > 1e-6) { let gap = to.sub(end); return Bend { upper: AT_REST, lower: AT_REST, left: gap.dot(gap).sqrt() } }
     let now = end.sub(top)
-    // A place in the top joint itself gives no direction, so keep the old one.
-    let ahead = if far > 1e-9 { way.mul(1.0/far) } else if now.dot(now) > 1e-18 { now.unit() } else { upper.mul(1.0/a) }
     let length = now.dot(now).sqrt()
+    let none = 1e-9*(a+b)
     let most = std.num.max((a+b)*STRETCH,std.num.min(length,a+b))
     let least = std.num.min((a-b).abs()+(a+b)*(1.0-STRETCH),std.num.max(length,(a-b).abs()))
     let reach = std.num.max(least,std.num.min(far,most))
+    // Two parts of one length can fold up so that the end is in the top. Then
+    // there is no line between them, and the upper part stays.
+    if reach <= none { return Bend { upper: AT_REST, lower: between(lower.mul(1.0/b),upper.mul(-1.0/a)), left: far } }
+    // A place in the top joint itself gives no direction, so keep the old one.
+    let ahead = if far > none { way.mul(1.0/far) } else if length > none { now.mul(1.0/length) } else { upper.mul(1.0/a) }
     let along = (a*a-b*b+reach*reach)/(2.0*reach)
     let out = std.num.max(a*a-along*along,0.0).sqrt()
-    let side = upper.sub(ahead.mul(upper.dot(ahead)))
-    // A short way needs little of it, so a pose does not jump at its start.
-    let gone = to.sub(end)
-    let pull = std.num.max(std.num.min(0.05*a,gone.dot(gone).sqrt())-side.dot(side).sqrt(),0.0)
-    let help = pole.sub(ahead.mul(pole.dot(ahead)))
-    side = side.add(help.mul(pull))
-    let size = side.dot(side).sqrt()
-    side = if size > 1e-9*a { side.mul(1.0/size) } else { across(ahead) }
+    let side = if length > none {
+        let axis = now.mul(1.0/length)
+        between(axis,ahead).move_to(side_of(axis,upper,a,pole,out))
+    } else { side_of(ahead,upper,a,pole,out) }
     let knee = ahead.mul(along).add(side.mul(out))
     let first = between(upper.mul(1.0/a),knee.unit())
     let stop = ahead.mul(reach)

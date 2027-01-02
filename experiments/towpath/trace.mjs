@@ -47,11 +47,11 @@ for (let way=0;inputs.length<3300;) {
     if (!random(40)) way = [0,1,1,3,4,4,5][random(7)]
     inputs.push(way | (random(60) ? 0 : 8))
 }
-for (const input of inputs) assert(a.tow_drive(id,input))
+for (const input of inputs) { look(); assert(a.tow_drive(id,input)) }
 assert(!a.tow_drive(id,0))
 
 // Another game that plays the same inputs without the correction, from its
-// start. Nothing of the first one is in it.
+// start. Nothing of the first one is in it. Both make each picture on the way.
 const other = lend(files,(...f)=>a.tow_open(...f))
 assert(other && a.tow_correct(other,0) && a.tow_seek(other,0,300))
 for (const input of inputs) { look(other); assert(a.tow_drive(other,input)) }

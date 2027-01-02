@@ -55,10 +55,13 @@ async function startTowpath({wasm,vert,frag,source,target,map}) {
             a.tow_map(id,at,n)
             fit = JSON.parse(new TextDecoder().decode(new Uint8Array(a.memory.buffer,at,n)))
         } finally { a.blood_free(at,n) }
-        const list = el("show"), old = alone
+        const list = el("show"), old = alone>1 ? el("show").selectedOptions[0].textContent : ""
         list.replaceChildren(new Option("The path",0),new Option("Rest poses",1),...fit.map.clips.map((name,i)=>new Option("Clip: "+name,i+2)))
-        alone = old<list.length ? old : 0
+        // The same clip can have another number now.
+        if (old) alone = Number([...list.options].find(o=>o.textContent === old)?.value ?? 0)
         list.value = alone
+        // And it can be shorter.
+        if (alone && a.tow_alone(id,alone,0) && a.tow_read(id,info,80)) age = Math.min(age,Math.max(0,read()[5]-1))
         rows()
     }
 

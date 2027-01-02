@@ -51,7 +51,7 @@ fn Figure.point(f: Figure, j: u64, p: camera3d.Vec3) -> camera3d.Vec3 {
 }
 
 // Turn a joint and all below it around `from`, and bring that point to `to`.
-priv fn Figure.swing(mut f: Figure, c: Character, top: u64, q: Turn, from: camera3d.Vec3, to: camera3d.Vec3) {
+fn Figure.swing(mut f: Figure, c: Character, top: u64, q: Turn, from: camera3d.Vec3, to: camera3d.Vec3) {
     for j in top..c.joints.len() {
         if !c.under(j,top) { continue }
         for col in 0u64..4 {
@@ -76,7 +76,8 @@ pub fn Figure.shift(mut f: Figure, c: Character, joint: u32, by: camera3d.Vec3) 
 
 /// Bring the end of a limb to a place, relative to the character. Do it after
 /// `show`, `clip` or `rest`. `weight` is the share of the way, from 0 to 1. Zero
-/// leaves the pose as it is, and a small one changes it a little. No part gets
+/// leaves the pose as it is. From there to one the pose has no jump, unless the
+/// way goes through the joint where the limb begins. No part gets
 /// longer. The result is the distance that is left to the end of that share. It
 /// is above zero when this is too far or too near, and the limb then points at
 /// it. None is a place that is no place, and the pose stays.
@@ -134,11 +135,11 @@ pub fn Plant.next(p: Plant, place: camera3d.Vec3, lift: f64, most: f64) -> Plant
     if p.down && out.down {
         out.x = p.x+(p.at_x-place.x)
         out.z = p.z+(p.at_z-place.z)
-        let far = (out.x*out.x+out.z*out.z).sqrt()
-        if far > most { out.x *= most/far; out.z *= most/far }
     } else {
         out.x = p.x*EASE_OFF
         out.z = p.z*EASE_OFF
     }
+    let far = (out.x*out.x+out.z*out.z).sqrt()
+    if far > most { out.x *= most/far; out.z *= most/far }
     out
 }

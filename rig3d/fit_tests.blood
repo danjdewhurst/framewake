@@ -207,6 +207,93 @@ test "without weight a pose stays, and with a little it moves a little" {
     }
 }
 
+// A straight arm of two equal parts at (0.2,1.0,0) of a body, along minus Y.
+priv fn folding() -> Character { rig(5,[("root", 0, [0.0f32, 0.0, 0.0]), ("arm", 1, [0.2f32, 1.0, 0.0]), ("fore", 2, [0.0f32, -0.5, 0.0]), ("hand", 3, [0.0f32, -0.5, 0.0]), ("thumb", 4, [0.1f32, 0.0, 0.1])]) }
+
+test "a limb that is folded up goes anywhere and back" {
+    let c = folding()
+    let arm = Limb.new(c,"arm","fore","hand",camera3d.vec(0.0,0.0,1.0))?
+    let f = Figure.new(c)
+    assert f.rest(c)
+    let (top, no_palm) = (f.spot(1), Tip.Follow { palm: camera3d.vec(0.0,0.0,0.0) })
+    for folds in 0u32..3 {
+        for to in [top, top.add(camera3d.vec(1e-13,0.0,0.0)), top.add(camera3d.vec(0.0,-1e-4,0.0)), top.add(camera3d.vec(0.3,0.1,-0.2)), top.add(camera3d.vec(0.0,0.9,0.0)), top.add(camera3d.vec(0.0,-3.0,0.0))] {
+            for weight in [1.0f64, 0.5] {
+                assert f.rest(c)
+                // The clip has it folded, and then the correction begins.
+                if folds > 0 { f.swing(c,2,Turn { x: 1.0, y: 0.0, z: 0.0, w: 0.0 },f.spot(2),f.spot(2)); f.dress(c,2); assert far(spot_of(c,f,"hand"),top) < 1e-6 }
+                if folds > 1 { f.swing(c,1,Turn { x: 0.0, y: 0.0, z: 0.6, w: 0.8 },f.spot(1),f.spot(1)); f.dress(c,1) }
+                let (was, before) = (spot_of(c,f,"hand"), f.world.clone())
+                let goal = was.add(to.sub(was).mul(weight))
+                let .Some(left) = f.reach(c,arm,to,weight,no_palm) else { assert false }
+                for v in f.world { assert v.is_finite() }
+                for v in f.skin { assert v.is_finite() }
+                assert (far(spot_of(c,f,"hand"),goal)-left).abs() < 1e-6 && left <= std.num.max(far(goal,top)-0.9994,1e-3)
+                assert (far(spot_of(c,f,"fore"),top)-0.5).abs() < 1e-6 && (far(spot_of(c,f,"fore"),spot_of(c,f,"hand"))-0.5).abs() < 1e-6
+                if folds > 0 && far(to,top) == 0.0 { for i in 0u64..before.len() { assert (f.world[i]-before[i]).abs() < 1e-6 } }
+            }
+        }
+    }
+}
+
+// The largest change of a number between two poses.
+priv fn apart(a: [f64], b: [f64]) -> f64 {
+    let most = 0.0f64
+    for i in 0u64..a.len() { most = std.num.max(most,(a[i]-b[i]).abs()) }
+    most
+}
+priv fn pose_at(c: Character, mut f: Figure, arm: Limb, start: [f64], to: camera3d.Vec3, weight: f64) {
+    for i in 0u64..start.len() { f.world[i] = start[i] }
+    let _ = f.reach(c,arm,to,weight,.Follow { palm: camera3d.vec(0.0,0.0,0.0) })
+}
+
+test "a whole blend from the clip to a place has no jump" {
+    let c = folding()
+    let arm = Limb.new(c,"arm","fore","hand",camera3d.vec(0.0,0.0,1.0))?
+    let f = Figure.new(c)
+    let (top, seed, tried) = (camera3d.vec(0.2,1.0,0.0), 451u64, 0u32)
+    for n in 0u32..240 {
+        let by = [0.0f64; 3]
+        for i in 0u64..3 { seed = (seed*1_103_515_245+12_345)%2_147_483_648; by[i] = seed.to_f64()/1_073_741_824.0-1.0 }
+        // The first is a knee that once went to the other side near 0.095.
+        let to = if n < 6 { top.add(camera3d.vec(0.0,-0.5,0.25)) } else { top.add(camera3d.vec(by[0]*1.3,by[1]*1.3,by[2]*1.3)) }
+        assert f.rest(c)
+        // Straight, almost straight to each side and to the wrong one, and bent.
+        let lean = [0.0f64, 0.0004, -0.004, 0.03, -0.03, -0.3][(n%6).to_u64()]
+        let size = (1.0+lean*lean).sqrt()
+        f.swing(c,2,Turn { x: -lean/size, y: 0.0, z: 0.0, w: 1.0/size },f.spot(2),f.spot(2))
+        f.dress(c,2)
+        let (start, old) = (f.world.clone(), f.world.clone())
+        let from = spot_of(c,f,"hand")
+        // Through the shoulder there is no way without a jump.
+        let way = to.sub(from)
+        let at_best = std.num.clamp(top.sub(from).dot(way)/way.dot(way),0.0,1.0)
+        if far(from.add(way.mul(at_best)),top) < 0.25 { continue }
+        tried += 1
+        for step in 1u32..2001 {
+            let (low, high) = ((step-1).to_f64()/2000.0, step.to_f64()/2000.0)
+            pose_at(c,mut f,arm,start,to,high)
+            let change = apart(f.world,old)
+            old = f.world.clone()
+            if change < 0.01 { continue }
+            // Fast is not a jump. Around a jump the change stays, however near
+            // the two shares are. The half with the larger change has it.
+            for _ in 0u32..30 {
+                let middle = (low+high)*0.5
+                pose_at(c,mut f,arm,start,to,low)
+                let a = f.world.clone()
+                pose_at(c,mut f,arm,start,to,middle)
+                let b = f.world.clone()
+                pose_at(c,mut f,arm,start,to,high)
+                let (first, second) = (apart(a,b), apart(b,f.world))
+                if first > second { high = middle; change = first } else { low = middle; change = second }
+            }
+            assert change < 0.0001
+        }
+    }
+    assert tried > 100
+}
+
 test "a straight limb bends to its side, and a place in its root does no harm" {
     let c = tall()
     let f = Figure.new(c)
@@ -264,4 +351,8 @@ test "a foot that is down keeps its place, up to a limit, and lets go in the air
     let nan = 0.0f64/0.0
     for bad in [nan, 1.0/0.0] { assert foot.next(camera3d.vec(bad,0.0,0.0),0.0,0.2) == Plant.new() }
     assert foot.next(at(4.0),0.0,nan) == Plant.new()
+    // A smaller limit counts at once, also in the air.
+    let held = Plant.new().next(at(1.0),0.0,0.2).next(at(1.1),0.0,0.2)
+    for lift in [0.0f64, 0.1] { let p = held.next(at(1.1),lift,0.01); assert p.x*p.x+p.z*p.z <= 0.0001+1e-12 }
+    assert held.next(at(1.1),0.1,0.0).x == 0.0
 }
