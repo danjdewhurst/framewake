@@ -2,6 +2,14 @@
 const canvas = document.querySelector("canvas"), W = canvas.width, H = canvas.height
 const gl = canvas.getContext("webgl2",{alpha:false,antialias:false,preserveDrawingBuffer:true})
 const wasm = await load(gl)
+// However the time comes in, the game gets the same ticks. Nothing is lost.
+for (const parts of [[3000],[1000,1000,1000],[16,17,300,1,2666],Array(3000).fill(1)]) {
+    const clock = ticker(0)
+    let now = 0, n = 0
+    for (const part of parts) { const some = clock(now += part); if (some > 6) throw Error("Too much in one picture"); n += some }
+    for (let some; some = clock(now); n += some);
+    if (n !== 180) throw Error("The clock has "+n+" ticks in three seconds")
+}
 window.pictures = (game,text) => {
     const view = wasm.open(game,text,W,H), out = []
     view.install(W,H)

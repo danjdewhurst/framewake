@@ -48,6 +48,11 @@ async function start() {
 
     function option(value,text,selected) { const o = new Option(text,value,false,selected); return o }
     function item(list,i) { return list.children[i] ?? list.appendChild(document.createElement("li")).appendChild(document.createElement("button")).parentNode }
+    // Only the list scrolls. The page stays where it is, also under a finger.
+    function reveal(list,b) {
+        const box = list.getBoundingClientRect(), at = b.getBoundingClientRect()
+        list.scrollTop += Math.min(0,at.top-box.top)+Math.max(0,at.bottom-box.bottom)
+    }
     function row(list,i,{text,side,pressed,indent=0,mark,click,twice,kind=""}) {
         const b = item(list,i).firstChild
         b.replaceChildren(...[mark && document.createElement("i"),Object.assign(document.createElement("span"),{textContent:text}),side && Object.assign(document.createElement("small"),{textContent:side})].filter(Boolean))
@@ -82,7 +87,7 @@ async function start() {
         now.rows.forEach((r,i) => {
             const b = row(el("tree"),i,{text:r.name,side:r.kind === r.name ? "" : r.kind,pressed:same(r.path,c?.path),indent:r.depth,mark:r.changed,click:() => act({Select:{path:r.path}}),
                 twice:() => { act({Select:{path:r.path}}); view.frame(false); wake() },kind:(r.shown ? "" : "off ")+(r.own ? "" : "part")})
-            if (same(r.path,c?.path) && b.parentNode.dataset.at !== String(c.path)) b.scrollIntoView({block:"nearest"})
+            if (same(r.path,c?.path) && b.parentNode.dataset.at !== String(c.path)) reveal(el("tree"),b)
             b.parentNode.dataset.at = same(r.path,c?.path) ? String(c.path) : ""
         })
         trim(el("tree"),now.rows.length)
@@ -205,7 +210,7 @@ async function start() {
         press = {handle,pan:!handle && (event.button > 0 || event.shiftKey),far:0,why:""}
         wake()
     })
-    canvas.onpointermove = guard(event => {
+    function move(event) {
         const at = place(event), was = pointers.get(event.pointerId)
         if (!was) {
             const over = mode === "edit" ? String(view.hover(...at,reach(event))) : "0"
@@ -222,11 +227,15 @@ async function start() {
             return wake()
         }
         press.far += Math.hypot(dx,dy)*scale
-        if (press.handle) { press.why = view.pull(...at,event.shiftKey); tell(press.why); now = view.panel(); show() }
+        if (press.handle) pull(at,event.shiftKey)
         else if (press.far > 4) { if (press.pan) view.camera(0,0,dx,dy); else view.camera(dx*scale*.007,dy*scale*.006) }
         wake()
-    })
+    }
+    function pull(at,free) { press.why = view.pull(...at,free); tell(press.why); now = view.panel(); show(); wake() }
+    canvas.onpointermove = guard(move)
     function up(event,keep) {
+        // The pointer can come up at another place than its last move.
+        if (keep && pointers.has(event.pointerId)) move(event)
         if (!pointers.delete(event.pointerId) || !press) return
         const was = press
         if (!was.many || !pointers.size) press = null
@@ -242,6 +251,8 @@ async function start() {
     canvas.ondblclick = guard(() => { if (mode === "edit" && chosen()) { view.frame(false); wake() } })
     canvas.addEventListener("wheel",guard(event => { event.preventDefault(); view.camera(0,0,0,0,Math.exp(Math.max(-100,Math.min(100,event.deltaY))*.0016)); wake() }),{passive:false})
 
+    // Shift alone also changes what a drag would do.
+    const free = on => { const at = [...pointers.values()][0]; if (press?.handle && at) pull(at,on) }
     addEventListener("keydown",guard(event => {
         const typing = event.target.matches?.("input:not([type=checkbox]),select")
         if (mode === "play") {
@@ -250,6 +261,7 @@ async function start() {
             return
         }
         const mod = event.ctrlKey || event.metaKey, key = event.key.toLowerCase()
+        if (key === "shift") return event.repeat || free(true)
         if (typing || (press?.handle && key !== "escape")) return
         if (mod && key === "z") { event.preventDefault(); return act(event.shiftKey ? "Redo" : "Undo") }
         if (mod && key === "y") { event.preventDefault(); return act("Redo") }
@@ -264,8 +276,10 @@ async function start() {
         const way = {arrowleft:[-1,0,0],arrowright:[1,0,0],arrowup:[0,1,0],arrowdown:[0,-1,0],pageup:[0,0,1],pagedown:[0,0,-1]}[key]
         if (way && document.activeElement === canvas && chosen()) { event.preventDefault(); view.nudge(...way); tell(); refresh() }
     }))
-    addEventListener("keyup",event => { if (mode === "play") pads.key(event,false) })
-    addEventListener("blur",() => { letGo(); pads.clear(); if (mode === "play") pause(true) })
+    addEventListener("keyup",guard(event => { if (mode === "play") pads.key(event,false); else if (event.key === "Shift") free(false) }))
+    const away = () => { letGo(); pads.clear(); if (mode === "play") pause(true) }
+    addEventListener("blur",away)
+    document.addEventListener("visibilitychange",() => { if (document.hidden) away() })
 
     // --- Play --------------------------------------------------------------------
     function showScore() { el("score").textContent = report(game,score); el("pause").textContent = score.won ? "Again" : paused ? "Go on" : "Pause"; document.body.dataset.at = [score.x,score.y,score.z]; document.body.dataset.tick = score.tick }

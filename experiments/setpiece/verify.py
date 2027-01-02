@@ -164,6 +164,36 @@ def shape(page):
         assert numbers(page, "at") == was["at"] and revision(page) == here
         page.mouse.up()
         page.mouse.move(x, y)
+    # The button comes up at another place than the last move. That place counts.
+    for there in (False, True):
+        x, y = handle(page, 1)
+        page.evaluate("document.getElementById('view').addEventListener('pointerdown',e => window.finger = e.pointerId,{once:true})")
+        page.mouse.down()
+        page.mouse.move(x + 150, y)
+        far = numbers(page, "at")
+        if there:
+            page.mouse.move(x + 60, y)
+            near = numbers(page, "at")
+        else:
+            page.evaluate("([x,y]) => document.getElementById('view').dispatchEvent(new PointerEvent('pointerup',{pointerId:window.finger,clientX:x,clientY:y}))", [x + 60, y])
+            let_go = numbers(page, "at")
+            assert revision(page) == here + 1
+        page.mouse.up()
+        page.click("#undo")
+        here = revision(page)
+    assert far != near and let_go == near != was["at"], (far, near, let_go)
+    # Shift without a move shows the place without steps, and what shows counts.
+    x, y = handle(page, 1)
+    page.mouse.down()
+    page.mouse.move(x + 67, y)
+    steps = numbers(page, "at")
+    page.keyboard.down("Shift")
+    loose = numbers(page, "at")
+    page.keyboard.up("Shift")
+    assert numbers(page, "at") == steps != loose
+    page.mouse.up()
+    assert numbers(page, "at") == steps
+    page.click("#undo")
     # From between two steps it ends on a step, also by key.
     put(page, "#turn1", "7")
     page.keyboard.press("e")
@@ -455,6 +485,14 @@ def touch(browser, root):
             break
     assert moved and numbers(page, "at") != at
     # Two fingers zoom and do not edit.
+    # A tap selects in the list, and the page stays where it is.
+    page.keyboard.press("Escape")
+    for _ in range(3):
+        page.locator("#view").tap()
+        assert page.locator("#tree [aria-pressed=true]").count() == 1 and page.evaluate("scrollY") == 0
+    page.locator("#tree button", has_text="First gate").tap()
+    page.evaluate("scrollTo(0,0)")
+    still(page)
     here, before = revision(page), shown(page)
     send("touchStart", (x - 40, y))
     send("touchStart", (x - 40, y), (x + 40, y))

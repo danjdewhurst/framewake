@@ -117,6 +117,24 @@ test "the keys size on the chosen axes, and do not snap without steps" {
         assert (size-want).abs() < 1e-5
         assert (try v.editor.apply(layout3d.Command { at: v.editor.revision(), action: .Undo })) is .Ok(_)
     }
+    // A key for smaller never makes it larger, whatever the parent does.
+    for (parent,own) in [(0.1f64,0.05f64),(1.0,0.2),(1.0,0.05),(8.0,0.02),(2.5,0.3)] {
+        for (world,grid) in [(true,0.25f64),(false,0.25),(true,0.0),(false,0.0)] {
+            v.world = world
+            v.steps[2] = grid
+            for (at,size) in [([15u32].to_vec(),parent),(path.to_vec(),own)] {
+                let c = layout3d.Change { path: at.clone(), size: .Some(layout3d.vector(size,size,size)) }
+                match try v.editor.apply(layout3d.Command { at: v.editor.revision(), action: .Edit(.Set(move c)) }) { .Ok(_) => {}, .Err(e) => assert e == .Nothing }
+            }
+            for _ in 0u32..40 {
+                let .Some(a) = v.chosen() else { assert false }
+                let why = v.nudge(-1,0,0)
+                let .Some(b) = v.chosen() else { assert false }
+                if why is .None { assert b.size.x < a.size.x && b.size.x >= layout3d.SMALLEST } else { assert b.size == a.size }
+            }
+            if grid == 0.0 { assert v.chosen() is .Some(c) && c.size.x == layout3d.SMALLEST }
+        }
+    }
     v.tool = .Move
     v.world = true
     v.steps[0] = 0.0

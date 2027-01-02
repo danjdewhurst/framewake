@@ -32,9 +32,10 @@ function controls(root) {
         }
     }
 }
-// Whole ticks for the time that went by. A long pause is not made up for.
-function ticker() {
-    let due = 0, last = performance.now()
-    return now => { due = Math.min(6,due+(now-last)*.06); last = now; const n = Math.floor(due); due -= n; return n }
+// Whole ticks for the time since the start. One picture makes up for six at most,
+// and the next ones do the rest. So no time gets lost. A pause takes a new clock.
+function ticker(began=performance.now()) {
+    let done = 0
+    return now => { const n = Math.max(0,Math.min(6,Math.floor((now-began)*60/1000)-done)); done += n; return n }
 }
 const report = (game,s) => s.won ? "You made it in "+(s.tick/60).toFixed(1)+" s" : s.done+" of "+s.all+" "+GAMES[game].item+(s.tries > 1 ? " · try "+s.tries : "")

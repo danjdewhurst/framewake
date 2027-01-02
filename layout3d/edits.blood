@@ -236,11 +236,14 @@ priv fn shifted(stage: Stage, path: [u32], world: bool, by: Delta, step: f64) ->
     p
 }
 
-// A step never brings a size to zero or to the other side.
+// A step never brings a size to zero or to the other side. It also never goes
+// against the change: what gets smaller does not end up larger, and the other
+// way round. There it stays as it was.
 priv fn stretch(size: f64, k: f64, step: f64) -> f64 { if k == 1.0 { size } else { stepped(size,size*k,step) } }
 priv fn stepped(was: f64, v: f64, step: f64) -> f64 {
     if step == 0.0 || v == was { return v }
-    let n = std.num.max((v.abs()/step).round(),1.0)*step
+    let near = std.num.max((v.abs()/step).round(),1.0)*step
+    let n = if (v.abs() < was.abs()) == (near < was.abs()) { near } else { was.abs() }
     if v < 0.0 { -n } else { n }
 }
 

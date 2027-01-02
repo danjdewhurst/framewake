@@ -279,7 +279,7 @@ pub fn Viewer.nudge(mut v: Viewer, right: i32, ahead: i32, up: i32) -> Option<la
             // All three sizes grow together. They are those of its own axes, or
             // how long these are in the world. So a thing at an angle does not bend.
             let long = if v.world { let m = v.stage().pose(i) ?? return .Some(.Number); layout3d.vector(m.x.dot(m.x).sqrt(),m.y.dot(m.y).sqrt(),m.z.dot(m.z).sqrt()) } else { s }
-            layout3d.Delta.Size(layout3d.vector(grow(long.x,n,step,grid),grow(long.y,n,step,grid),grow(long.z,n,step,grid)))
+            layout3d.Delta.Size(layout3d.vector(grow(long.x,s.x,n,step,grid),grow(long.y,s.y,n,step,grid),grow(long.z,s.z,n,step,grid)))
         }
     }
     // A size has its steps already.
@@ -288,10 +288,15 @@ pub fn Viewer.nudge(mut v: Viewer, right: i32, ahead: i32, up: i32) -> Option<la
     let c = layout3d.Command { at: v.editor.revision(), action: .Edit(.Shift { path: v.editor.selected().to_vec(), world, by, step: if size { 0.0 } else { grid } }) }
     match try v.editor.apply(c) { .Ok(_) => .None, .Err(e) => .Some(e) }
 }
-// The factor to the next size. It is a whole number of steps, and at least one.
-priv fn grow(size: f64, n: i32, step: f64, grid: f64) -> f64 {
-    let to = size.abs()+n.to_f64()*step
-    (if grid > 0.0 { std.num.max((to/grid).round(),1.0)*grid } else { std.num.max(to,layout3d.SMALLEST) })/size.abs()
+// The factor to the next size. With a grid that is a whole number of steps, and
+// at least one. Without, it ends where the size of the thing itself is smallest.
+// A key for smaller never makes a thing larger.
+priv fn grow(size: f64, own: f64, n: i32, step: f64, grid: f64) -> f64 {
+    let was = size.abs()
+    let to = was+n.to_f64()*step
+    if grid == 0.0 { return std.num.max(to/was,layout3d.SMALLEST/own.abs()) }
+    let near = std.num.max((to/grid).round(),1.0)*grid
+    if n < 0 && near > was { 1.0 } else { near/was }
 }
 fn quarter(yaw: f64) -> i32 { ((yaw/(0.5*std.f64.PI)).round().to_i64()%4+4).to_i32()%4 }
 // Zero looks along X with Z on the right. Each quarter more turns to the left.

@@ -35,6 +35,8 @@ async function start() {
     addEventListener("keydown",event => { if (event.target.tagName !== "BUTTON") pads.key(event,true) })
     addEventListener("keyup",event => pads.key(event,false))
     addEventListener("blur",() => { pads.clear(); drag = null })
+    // The game waits while nobody can see it.
+    document.addEventListener("visibilitychange",() => { clock = ticker() })
     canvas.onpointerdown = event => { drag = [event.clientX,event.clientY]; canvas.setPointerCapture(event.pointerId) }
     canvas.onpointermove = event => { if (drag) { view.camera((event.clientX-drag[0])*.007,(event.clientY-drag[1])*.006); drag = [event.clientX,event.clientY] } }
     canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = () => drag = null

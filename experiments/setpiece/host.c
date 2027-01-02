@@ -78,9 +78,8 @@ static void present(int game) {
 static void play(int game) {
     enum { LEFT_BIT=1, RIGHT_BIT=2, UP_BIT=4, DOWN_BIT=8, JUMP_BIT=16 };
     int held=0,fresh=0;
-    double due=0;
     start();
-    uint64_t last=SDL_GetTicks64();
+    uint64_t began=SDL_GetTicks64(),done=0;
     for (;;) {
         Event e;
         while (SDL_PollEvent(&e)) {
@@ -95,14 +94,14 @@ static void play(int game) {
             held|=bit;
             fresh|=bit;
             if (k==ESC) return;
-            if (k==R) { piece_stop(id); start(); due=0; }
+            if (k==R) { piece_stop(id); start(); began=SDL_GetTicks64(); done=0; }
         }
-        uint64_t now=SDL_GetTicks64();
-        due+=(double)(now-last)*.06;
-        last=now;
-        // A long stop is not made up for.
+        // One picture makes up for six ticks at most, and the next ones do the
+        // rest. So no time gets lost.
+        uint64_t due=(SDL_GetTicks64()-began)*60/1000-done;
         if (due>6) due=6;
-        for (;due>=1;due--) {
+        done+=due;
+        for (;due;due--) {
             int on=held|fresh;
             fresh=0;
             piece_tick(id,!!(on&RIGHT_BIT)-!!(on&LEFT_BIT),!!(on&UP_BIT)-!!(on&DOWN_BIT),(on&JUMP_BIT)!=0);
