@@ -73,16 +73,18 @@ fn Pause.input(mut p: Pause, fonts: typeset.Fonts, input: menus.Input) -> bool {
 }
 ```
 
-Draw your game first, then call `Menu.paint`. Call `Menu.advance` with real
-milliseconds while a menu is open. [The demo's screens](demo/screens.blood)
-show every control.
+Draw your game first, then call `Menu.paint`. While a menu is open, call
+`Menu.advance` with real milliseconds before each picture. Do this with reduced
+motion too, because it also shows what scrolled. [The demo's
+screens](demo/screens.blood) show every control.
 
 - **Layout.** `column`, `row`, `flow` and `list` hold other parts until
   `close`. A row stacks when its parts do not fit. A screen that is too tall
   scrolls.
 - **Focus.** It follows reading order and returns to the same control when
   the player comes back. A long dialogue opens at its first line. **Accept**
-  shows a hidden button before it presses it.
+  shows a hidden button before it presses it. A screen that the player opens
+  again starts with its old focus in view, not at its old scroll position.
 - **Text entry.** A field holds one line with a character limit. Send `Text`
   for typed letters, or `Write` when the platform has its own field. Show
   `Screen.keys` while `Menu.typing` names a field.

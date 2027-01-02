@@ -208,8 +208,8 @@ function start(api) {
             if (target.type === "text") place(target, state.menu.caret)
         }
     }
-    // `painted` is the screen that the player last saw.
-    let previous = null, owed = 0, painted = ""
+    // `painted` and `ringed` are the screen and the focus that the player last saw.
+    let previous = null, owed = 0, painted = "", ringed = 0
     // Time up to an input belongs to what was open before it. A menu keeps it
     // until the next frame, so that a press lands where the picture shows it.
     function pass(time, frame = false) {
@@ -366,6 +366,8 @@ function start(api) {
                 if (code === 9) pause()
                 else if (code >= 12) api.lamp_hold(id, [2, 3, 0, 1][code - 12], true)
             } else if (code === 9) send({Key: {key: "Back"}})
+            // The focus can move between two frames. A presses what the picture shows.
+            else if (code === 0 && state.menu.focus !== ringed) continue
             else send({Key: {key: actions[code], pad: true}})
         }
     }
@@ -383,6 +385,7 @@ function start(api) {
                 context.putImageData(new ImageData(new Uint8ClampedArray(api.memory.buffer, pixels, width * height * 4), width, height), 0, 0)
                 dirty = false
                 painted = shown
+                ringed = state.playing ? 0 : state.menu.focus
             }
             requestAnimationFrame(frame)
         } catch (error) { failure(); throw error }

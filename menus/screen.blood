@@ -43,8 +43,9 @@ pub const MAX_NODES: u64 = 256
 pub const KEYS: u32 = 0x10000000
 priv const MAX_FIELD: i32 = 64
 
-/// Give each screen its own ID. The menu keeps the focus and scroll position
-/// of a screen by its ID. 0 means no screen.
+/// Give each screen its own ID. 0 means no screen. A new description of the
+/// open screen keeps its focus and scroll positions. Another screen starts at
+/// its top, or at the control that had the focus when the player left it.
 pub fn Screen.new(id: u32, title: str, place: Place = .Centre) -> Screen {
     Screen { id, title: title.clone(), place }
 }

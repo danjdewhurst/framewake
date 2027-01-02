@@ -70,6 +70,7 @@ priv fn usable(mut s: lampmenu.Session) {
     // Next visits every control once, in reading order, and shows it.
     let _ = s.input(.Focus { id: controls[0] })
     for id in controls {
+        let _ = s.advance(16)
         let now = s.menu().report()
         assert now.focus == id
         let i = item(s, id)
@@ -79,10 +80,12 @@ priv fn usable(mut s: lampmenu.Session) {
     assert s.menu().focus() == controls[0]
     // Down alone reaches the end of the page and Up returns.
     for _ in 0u64..40 { press(mut s, .Down) }
+    let _ = s.advance(16)
     let last = s.menu().report()
     let end = last.items[last.items.len()-1]
     assert end.visible && end.y+end.height <= last.y+last.height
     for _ in 0u64..40 { press(mut s, .Up) }
+    let _ = s.advance(16)
     assert s.menu().focus() == controls[0] && s.menu().report().items[0].visible
 }
 
@@ -288,7 +291,7 @@ test "the widest slider, the longest page and the narrowest list stay in range" 
         long.button(1, "End")
         assert m.show(set, move long, menus.Look { text: 200, density: 200, still: true }, 3840, 2160)
         let _ = m.input(.Focus { id: 1 })
-        assert m.report().items[1].visible && m.paint(mut set, mut pixels)
+        assert !m.report().items[1].visible && m.advance(16) && m.report().items[1].visible && m.paint(mut set, mut pixels)
         // The same distance with motion, over many small steps.
         let _ = m.input(.Focus { id: 0 })
         let far = menus.Screen.new(4, "Far")
@@ -440,7 +443,10 @@ test "a long dialogue opens at its first line and Accept shows a button before i
         let s = open("de", .Lamp { lit: 1 }, 568, 320, 200)?
         assert s.menu().focus() == 1 && s.menu().report().items[0].visible && !item(s, 1).visible
         press(mut s, .Accept)
-        assert s.page() == .Lamp { lit: 1 } && item(s, 1).visible
+        // The button waits for the next picture, with motion and without.
+        assert s.page() == .Lamp { lit: 1 } && !item(s, 1).visible
+        press(mut s, .Accept)
+        assert s.page() == .Lamp { lit: 1 } && s.advance(16) && item(s, 1).visible
         press(mut s, .Accept)
         assert s.page() == .Play
     }
@@ -523,12 +529,16 @@ test "back restores the focus, disabled buttons stay put and a new run needs a s
     }
 }
 
-test "reduced motion shows each change at once and normal motion ends by itself" {
+test "reduced motion shows each change in the next picture and normal motion ends by itself" {
     provide { std.sys.Host } {
         let s = open("en", .Paused, 390, 400)?
         assert !s.advance(16)
         press(mut s, .End)
         assert !s.advance(16)
+        // A scroll is done in the next picture.
+        assert s.preview(.Settings)
+        press(mut s, .Previous)
+        assert !item(s, 5).visible && s.advance(16) && item(s, 5).visible && !s.advance(16)
         let moving = load()?
         assert moving.configure(lampmenu.Settings { text: 200 }, ["de-AT"]) && moving.locale() == "de"
         assert moving.resize(390, 400, 100) && moving.preview(.Settings)

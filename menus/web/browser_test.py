@@ -245,6 +245,18 @@ def controller(browser):
         game.focused("Lamp pond")
         game.press(9)
         game.focused("Continue")
+    # The focus moves in the frame of a press. The picture still has the ring on
+    # the old button, so the press acts on neither.
+    page.evaluate("""async () => {
+        document.querySelector("[data-id='2']").focus({preventScroll: true})
+        pad.buttons[0].pressed = true
+        await new Promise(r => setTimeout(r, 100))
+        pad.buttons[0].pressed = false
+    }""")
+    game.focused("Satchel")
+    expect(role("dialog", "Paused")).to_be_visible()
+    page.keyboard.press("ArrowUp")
+    game.focused("Continue")
     # A button goes down in the frame that opens a dialogue, before anyone can
     # have seen it. It waits for the next press.
     game.press(1)
@@ -261,9 +273,9 @@ def controller(browser):
     game.close()
 
 
-def moving(browser):
+def moving(browser, still):
     """A press during a scroll reaches the control that the picture shows."""
-    game = Game(browser, 390, 400, locale="en-GB")
+    game = Game(browser, 390, 400, locale="en-GB", reduced_motion="reduce" if still else "no-preference")
     page, role = game.page, game.role
     page.keyboard.press("Escape")
     game.focused("Continue")
@@ -391,7 +403,8 @@ if __name__ == "__main__":
         keyboard(chrome, folder)
         play(chrome, folder)
         controller(chrome)
-        moving(chrome)
+        for still in (False, True):
+            moving(chrome, still)
         tiny(chrome)
         for w, h in ((390, 844), (320, 568), (568, 320)):
             finger(chrome, folder, w, h)

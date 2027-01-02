@@ -153,9 +153,8 @@ priv fn Fonts.paragraph(f: Fonts, text: str, chars: [u32], offsets: [u64], wraps
     let from = 0u64
     while from < n {
         // A line holds at least its first visible cluster, however wide, and
-        // whatever follows that draws nothing.
-        let first = from
-        while first < n && hidden(chars[first]) { first += 1 }
+        // whatever around it draws nothing.
+        let first = absorb(chars, from)
         if first < n { first = cluster(text, offsets, first, first+1) }
         let least = absorb(chars, first)
         // The first visible character past the limit, if any.
@@ -176,8 +175,8 @@ priv fn Fonts.paragraph(f: Fonts, text: str, chars: [u32], offsets: [u64], wraps
             let chance: Option<u64> = if tries == 0 && over == n { .Some(n) } else if whole && tries < 8 { last_chance(wraps, first, before) } else { .None }
             if whole && chance is .None { whole = false; before = std.num.min(over, n-1) }
             let cut = chance ?? std.num.max(cluster(text, offsets, from, before), first)
-            to = if whole { cut } else { absorb(chars, cut) }
-            let hyphen = whole && to != n && chars[to-1] == 0xad
+            let hyphen = whole && cut != n && chars[cut-1] == 0xad
+            to = if hyphen { cut } else { absorb(chars, cut) }
             let (marks, cells, lines) = (out.marks.len(), out.cells.len(), out.lines.len())
             let ink = f.line(chars, offsets, level, forms, items, base, from, to, hyphen, style, mut out)
             // A hyphen takes room. A break can also undo kerning or a ligature
@@ -203,6 +202,13 @@ priv fn absorb(chars: [u32], from: u64) -> u64 {
     let to = from
     while to < chars.len && quiet(chars[to]) { to += 1 }
     to
+}
+
+// A selector or a mark of direction belongs to the letter or space before it.
+priv fn unseen(chars: [u32], from: u64, to: u64) -> u64 {
+    let at = from
+    while at < to && hidden(chars[at]) && !separator(chars[at]) { at += 1 }
+    at
 }
 
 // The last place from `first` up to `before` where a line can end.
@@ -330,7 +336,7 @@ priv fn Fonts.line(f: Fonts, chars: [u32], offsets: [u64], level: [u8], forms: [
         let starts = Vec.filled(p.to-p.from, false)
         for k in cell_start..out.cells.len() { starts[out.cells[k].end-p.from] = true }
         let ends = Vec.filled(p.to-p.from, 0u64)
-        let stop = offsets[p.to]
+        let stop = offsets[if p.to == end { unseen(chars, end, to) } else { p.to }]
         for back in 1u64..=p.to-p.from {
             ends[p.to-p.from-back] = stop
             if starts[p.to-p.from-back] { stop = offsets[p.to-back] }
@@ -345,7 +351,7 @@ priv fn Fonts.line(f: Fonts, chars: [u32], offsets: [u64], level: [u8], forms: [
         let face = f.list[items[i].font.to_u64()]
         let width = scaled(face.advance(face.glyph(chars[i])), style.size, face.units)
         if base == 1 { pen -= width }
-        out.cells.push(Cell { start: offsets[i], end: offsets[i+1], x: pen.to_i32(), width: width.to_i32(), line: index, right: base == 1 })
+        out.cells.push(Cell { start: offsets[i], end: offsets[unseen(chars, i+1, to)], x: pen.to_i32(), width: width.to_i32(), line: index, right: base == 1 })
         if base == 0 { pen += width }
     }
     let stop = to

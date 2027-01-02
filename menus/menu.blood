@@ -155,36 +155,34 @@ priv fn Menu.reveal(mut m: Menu) {
         let above = top-margin-r.rect.y
         let below = top+spot.rect.height+margin-r.rect.y-r.rect.height
         let to = if r.scroll > above { above } else if r.scroll < below { std.num.min(below, above) } else { r.scroll }
-        m.scroll(home, std.num.clamp(to, 0, r.limit()))
+        m.plan.regions[home].scroll = std.num.clamp(to, 0, r.limit())
         top -= m.plan.regions[home].scroll
         if home == 0 { break }
         home = r.parent
     }
 }
 
-priv fn Menu.scroll(mut m: Menu, home: u64, to: i32) {
-    m.plan.regions[home].scroll = to
-    if m.look.still { m.plan.regions[home].shown = to }
-}
-
 // The panel rises by a few pixels as it opens.
 fn Menu.lift(m: Menu) -> i32 { m.look.px(20)*m.opening*m.opening/(OPENING*OPENING) }
 
 /// Move the presentation on by some milliseconds. Returns whether the picture
-/// changed. Simulation ticks never depend on this.
+/// changed. Simulation ticks never depend on this. Call it once before each
+/// picture, and with reduced motion too. A scroll then waits for that picture,
+/// so Accept never presses a button that the player has not seen.
 pub fn Menu.advance(mut m: Menu, ms: u32) -> bool {
     if ms == 0 { return false }
     let step = std.num.min(ms, 100).to_i32()
     let before = m.opening
     // Everything waits under a finger, so that a tap ends where it began.
-    if m.look.still { m.opening = 0 } else if m.held is .Some(_) { return false } else { m.opening = std.num.max(m.opening-step, 0) }
+    if m.held is .Some(_) { return false }
+    m.opening = if m.look.still { 0 } else { std.num.max(m.opening-step, 0) }
     let changed = m.opening != before
     for r in mut m.plan.regions {
         let left = r.scroll-r.shown
         if left == 0 { continue }
         // Cover the distance in about a tenth of a second.
         let part = (left.to_i64()*std.num.min(step, 60).to_i64()/60).to_i32()
-        r.shown = if part == 0 || left.abs() <= 2 { r.scroll } else { r.shown+part }
+        r.shown = if m.look.still || part == 0 || left.abs() <= 2 { r.scroll } else { r.shown+part }
         changed = true
     }
     changed
@@ -232,7 +230,7 @@ priv fn Menu.drag(mut m: Menu, from: u64, by: i32, now: bool) -> bool {
         let r = m.plan.regions[home]
         let to = std.num.clamp(r.scroll+by, 0, r.limit())
         if to != r.scroll {
-            m.scroll(home, to)
+            m.plan.regions[home].scroll = to
             if now { m.plan.regions[home].shown = to }
             return true
         }

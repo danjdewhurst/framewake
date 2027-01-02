@@ -109,9 +109,18 @@ test "no line is wider than its limit unless it is one letter" {
                 assert text[at..].trim().is_empty()
             }
         }
+        // Spaces before the first letter, such as in a name that a player
+        // typed, take room but no line of their own.
+        for text in ["  W", " \u{200e} W", "\u{200e}  \u{2068} W\u{2069}"] {
+            for width in 10u32..300 {
+                let .Some(p) = set.layout(text, typeset.Style { size: 100, width }) else { assert false; return }
+                assert p.lines.len() == 1
+            }
+        }
         // What draws nothing adds no line after a letter that is too wide.
         for (text, count) in [("W\nA", 2u64), ("W\r\nA", 2), ("W  A", 2), ("W  ", 1), ("W\n", 2), ("W\u{ad}A", 2), ("W\u{200b}A", 2), ("W\n\nA", 3), ("W\u{200f}", 1), ("W\u{200b} A", 2), ("W \u{200b}A", 2)
-                              ("\u{2068}W\u{2069}", 1), ("\u{2068}W\u{2069} \u{2068}A\u{2069}", 2), ("W \u{200b} \u{2060}\nA", 2), ("\u{200b}W\u{ad}\u{200b}A", 2)] {
+                              ("\u{2068}W\u{2069}", 1), ("\u{2068}W\u{2069} \u{2068}A\u{2069}", 2), ("W \u{200b} \u{2060}\nA", 2), ("\u{200b}W\u{ad}\u{200b}A", 2)
+                              ("W \u{200e} !", 2), ("W \u{200e} A", 2), ("W \u{ad} A", 2), ("W\u{200e} \u{200e} ", 1)] {
             let .Some(p) = set.layout(text, typeset.Style { size: 100, width: 10 }) else { assert false; return }
             let .Some(one) = set.layout("W", typeset.Style { size: 100 }) else { assert false; return }
             assert p.lines.len() == count && p.lines[0].width == one.width
@@ -149,6 +158,28 @@ test "a caret and a pointer agree at every letter in both directions" {
                 if at == text.len() { break }
                 at = std.text.next_grapheme(text, at)
             }
+        }
+    }
+}
+
+test "a tap after the last letter never lands inside it" {
+    provide { std.sys.Host } {
+        let set = fonts(every())?
+        for text in ["©\u{fe0f}", "a©\u{fe0f}", "©\u{fe0f} ", "©\u{fe0f}b", "ש\u{fe0f}", "W\u{ad}", "a \u{fe0f}", "a \u{fe0f} "] {
+            for width in [0u32, 10, 400] {
+                let .Some(p) = set.layout(text, typeset.Style { size: 32, width }) else { assert false; return }
+                for line in 0i32..p.lines.len().to_i32() {
+                    for x in -5i32..120 {
+                        let at = p.offset_at(framewake.Vec2 { x, y: line*p.line_height+5 })
+                        let edge = 0u64
+                        while edge < at { edge = std.text.next_grapheme(text, edge) }
+                        assert edge == at
+                    }
+                }
+            }
+            let .Some(p) = set.layout(text, typeset.Style { size: 32, width: 400 }) else { assert false; return }
+            let end = p.caret(text.len())
+            assert p.offset_at(framewake.Vec2 { x: end.x, y: 5 }) == text.len()
         }
     }
 }

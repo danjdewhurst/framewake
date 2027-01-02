@@ -38,7 +38,8 @@ into a byte offset.
 
 - `missing` counts characters that no font has. They show an empty box.
 - `unsupported` counts letters from scripts that need other shaping rules.
-- `split` counts words that were too wide for a line of their own.
+- `split` counts lines that ended inside a word. The word was wider than the
+  line, or than the room after the spaces that the text starts with.
 
 ## Translate messages
 
