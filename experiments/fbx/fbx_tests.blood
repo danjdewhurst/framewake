@@ -210,6 +210,10 @@ test "a clip starts at its own time, and joints carry the skin" {
     // The second corner of the sail goes with the joint.
     assert clip.poses.len() == 7 && near([clip.poses[3].points[3], clip.poses[3].points[4], clip.poses[3].points[5]],[3.0, 2.0, 0.0])
     assert r.meshes[0].holds.len() == 1 && r.meshes[0].holds[0].joint == "Hip" && r.meshes[0].point == [0, 1, 2] && r.meshes[0].most_joints == 1 && r.left_out.len() == 1 && r.left_out[0].contains("face shapes")
+    // Blender writes lines. A step between two keys is read as a line too, and that has to be said.
+    let flags = t.put(k,"KeyAttrFlags",[.Ints([24836])])
+    assert read(t.save(),60)?.left_out.len() == 1
+    for other in [2i64, 8] { t.nodes[flags].values = [.Ints([24836, other])]; assert (read(t.save(),60)?.left_out.any { w => w.contains("straight lines here") }) }
     // Keys out of order, and a time after all days.
     for bad in [[2*SECOND, SECOND].to_vec(), [SECOND, 1_000_000*SECOND].to_vec()] { t.nodes[times].values = [.Ints(bad.clone())]; assert said(t.save()).contains("not in order") }
 }

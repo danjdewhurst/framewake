@@ -149,7 +149,9 @@ def cubes(name, objects, number=None):
             cube.data.name = mesh
             cube.data.materials.append(bpy.data.materials.get("Paint") or bpy.data.materials.new("Paint"))
             if number:
-                cube.data["fw_id"] = number.pop(0)
+                mine = number.pop(0)
+                if mine:
+                    cube.data["fw_id"] = mine
     write(name, "y-up-objects")
 
 
@@ -171,6 +173,7 @@ cubes("ids-cube-less.fbx", {"Another": "Cube.001", "Right": "Cube"})
 cubes("ids-cube-right.fbx", {"Right": "Cube"})
 cubes("ids-cube-late.fbx", {"Late": "Cube", "Left": "Cube.001"})
 cubes("ids-cube-joined.fbx", {"Left": "Cube", "Right": "Cube"})
+cubes("ids-cube-taken.fbx", {"Late": "Sphere", "Left": "Cube"}, [2, None])
 cubes("ids-cube-given.fbx", {"Left": "Cube", "Right": "Cube.001"}, [2, 1])
 start("lamplighter")
 coat = bpy.data.materials["Coat"]

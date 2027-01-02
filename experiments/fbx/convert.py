@@ -91,12 +91,14 @@ def number(kind, things, users=None):
             stop(f"{name} has the fw_id {mine}. It has to be a whole number from 1 to {MOST}.")
         if base(name) in shared:
             had = {of[o] for o in users(thing) if o in of}
-            if mine not in given and (had and had != {mine} or not had and mine in of.values()):
+            if mine not in given and had and had != {mine}:
                 stop(f"{name} of {' and '.join(users(thing))} has the fw_id {mine}, and {book.name} says something else. Change one of them.")
         elif known.get(name, mine) != mine:
             stop(f"{name} of the {kind} has the fw_id {mine}, and {book.name} has {known[name]} for it. Change one of them.")
         if mine in gone and mine not in given:
             stop(f"{name} of the {kind} has the fw_id {mine}, and {book.name} had that for another one. Give it another one.")
+        if mine not in given and known.get(name) != mine and mine in of.values() and mine not in {of.get(o) for o in users(thing)}:
+            stop(f"{name} of the {kind} has the fw_id {mine}, and {book.name} has that for a mesh of {' and '.join(sorted(o for o in of if of[o] == mine))}. Give it another one.")
         for old in [n for n, value in known.items() if value == mine and n != name]:
             # A thing with its own number can get another name. A number of the book has only the name.
             if mine not in given or old in names:

@@ -234,9 +234,9 @@ def main(out):
     plain.write_text(json.dumps(dict(project=720, id=9300, source="Boxes", licence="MIT", credit="Framewake contributors")))
     book, glb = plain.with_suffix(".ids.json"), made / "ids.glb"
 
-    def step(name, refused=None, out=glb, **more):
+    def step(name, refused=None, out=None, **more):
         before = [p.read_bytes() if p.exists() else None for p in (book, glb)], sorted(made.iterdir()), sorted(plain.parent.iterdir())
-        blender("convert.py", files / f"ids-{name}.fbx", plain, out, refused=refused, **more)
+        blender("convert.py", files / f"ids-{name}.fbx", plain, out or glb, refused=refused, **more)
         # What fails leaves all files as they were, and no others beside them.
         assert not refused or before == ([p.read_bytes() if p.exists() else None for p in (book, glb)], sorted(made.iterdir()), sorted(plain.parent.iterdir())), name
     # The disk can also fail at the last moment, when the numbers are written and the GLB is not.
@@ -280,13 +280,14 @@ os.replace = replace"""
     book, glb = plain.with_suffix(".ids.json"), made / "cube.glb"
 
     def cubes(name, **want):
-        step(name, out=glb)
+        step(name)
         doc = document(glb)
         got = {n["name"]: doc["meshes"][n["mesh"]]["extras"]["fw_id"] for n in doc["nodes"]}
         assert got == want, (name, got)
     cubes("cube", Left=1)
     cubes("cube-two", Left=1, Right=2)
     cubes("cube-turned", Left=1, Right=2)
+    step("cube-taken", "Sphere of the meshes has the fw_id 2, and facts-cube.ids.json has that for a mesh of Right")
     cubes("cube-more", Another=1, Left=1, Right=2)
     cubes("cube-less", Another=1, Right=2)
     cubes("cube-right", Right=2)

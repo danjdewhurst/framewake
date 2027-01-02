@@ -121,6 +121,7 @@ A refusal has a reason, and the result names what was left out:
 | A material that lets light through | Refused, unless the facts say `opaque` | Read as solid |
 | Cameras and lights | Left out and named | Left out and named |
 | Motion of things without a skeleton | Refused, because neither importer takes it | Left out and named |
+| Steps and curves between two keys | Read | Straight lines, and it says so |
 | More than one layer of a clip | Blender decides | The first one, and it says so |
 | NURBS and other surfaces, layered textures | Blender decides | Left out and named |
 | Left-handed axes | Blender decides | Refused |

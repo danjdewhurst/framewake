@@ -126,10 +126,12 @@ fn Reading.tracks(mut r: Reading, stack: i64) -> Map<i64,Vec<Track>> fails { Ref
         for (curve, axis) in r.below(node,"AnimationCurve") {
             let n: u64 = match axis { "d|X" => 0, "d|Y" => 1, "d|Z" => 2, _ => continue }
             let c = r.at.lookup(curve) ?? 0
-            r.need(3*(r.t.length(c,"KeyTime")+r.t.length(c,"KeyValueFloat")),0)?
+            r.need(3*(r.t.length(c,"KeyTime")+r.t.length(c,"KeyValueFloat")+r.t.length(c,"KeyAttrFlags")),0)?
             let (times, values) = (r.t.ints(c,"KeyTime"), r.t.reals(c,"KeyValueFloat"))
             if times.len() != values.len() { fail no("A curve of ${r.name(object)} is not whole.") }
             for i in 0u64..times.len() { if times[i] < -LATEST || times[i] > LATEST || (i > 0 && times[i] <= times[i-1]) { fail no("The keys of ${r.name(object)} are not in order.") } }
+            // 2 is a step, 4 is a straight line and 8 is a curve.
+            if (r.t.ints(c,"KeyAttrFlags").any { f => f & 10 != 0 }) { r.skip("the steps and curves between two keys, which are straight lines here") }
             track.axes[n] = [Key { time: times[i], value: values[i] } for i in 0u64..times.len()]
         }
         if r.sub(object) != "LimbNode" && (track.axes.any { a => a.any { k => k.value != a[0].value } }) { r.skip("motion of things that are not joints") }
