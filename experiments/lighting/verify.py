@@ -580,6 +580,8 @@ def grazing(game):
             data["rig"][surface].update(normal=2, strength=strength)
         files[strength] = encode(data)
 
+    compared = set()
+
     def facing(strength, x, y):
         side = explained(game, files[strength], 9, x, y)[0]["trial"]
         if side["coat"]["section"] not in ("rig.deck", "rig.paint") or side["key"]["beam"] < 200:
@@ -590,6 +592,7 @@ def grazing(game):
         if cosine <= 0 or cosine > 60:
             lit = next(w["colour"] for w in side["without"] if w["input"] == "Key light") != side["colour"]
             assert lit == (cosine > 0), (game, x, y, strength, cosine)
+            compared.add((x, y, strength))
         # The ribs are where the texel leans. All other texels look straight up.
         return cosine, side["texel"] and side["texel"]["value"] >> 8 != 0x8080
 
@@ -605,8 +608,8 @@ def grazing(game):
         turned += (bent[0] > 0) != (facing(0, x, y)[0] > 0)
         if leans > 5 and turned > 1:
             break
-    assert flat > 5 and leans > 1 and turned > 0, (flat, leans, turned)
-    print("grazing", game, flat+leans, "pixels agree with a draw without the lamp. The normal map turns", turned, "of", leans, "to or from it", flush=True)
+    assert flat > 5 and leans > 1 and turned > 0 and len(compared) > 15, (flat, leans, turned, compared)
+    print("grazing", game, len(compared), "answers agree with a draw without the lamp. The normal map turns", turned, "of", leans, "pixels on a rib to or from it", flush=True)
 
 
 def sides(page):
@@ -839,6 +842,20 @@ def optional(page):
     page.locator("#inspect").click()
     expect(page.locator(".tiers")).to_contain_text("Original in High, trial in Direct")
     page.locator("#undo").click()
+    # The settings of an answer come back, and the device refuses their quality now.
+    page.locator("#inspect").click()
+    expect(page.locator(".pair")).to_have_count(1)
+    page.select_option("#quality", "Direct")
+    page.evaluate("() => { window.refuse = 1 }")
+    page.locator("#undo").click()
+    assert web(page, int(page.locator("#tick").input_value()))[0].split()[1] == "2"
+    expect(page.locator(".pair")).to_have_count(0)
+    expect(page.locator("#controls")).to_contain_text("These are not the settings")
+    page.locator("#inspect").click()
+    expect(page.locator(".tiers")).to_contain_text("The trial asks for High")
+    page.select_option("#quality", "Direct")
+    page.locator("#undo").click()
+    expect(page.locator(".pair")).to_have_count(0)
     page.get_by_role("button", name="Finish", exact=True).click()
     # A device that refuses the second program loses only the answer.
     before = web(page, 24)

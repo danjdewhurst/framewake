@@ -7,7 +7,8 @@ export function pixelPanel({canvas, overlay, host}) {
     const ctx = overlay.getContext("2d")
     const at = {x:400, y:225}
     // `chosen` is a recorded object, and `found` is where it is at this tick.
-    let result, shown = "trial", outline = false, active = false, before = false, chosen, found
+    // `visited` is the tick of the last answer, and `edited` says that an edit took it.
+    let result, shown = "trial", outline = false, active = false, before = false, edited = false, visited, chosen, found
     const make = (tag, text, name) => {
         const el = document.createElement(tag)
         if (text !== undefined) el.textContent = text
@@ -132,6 +133,8 @@ export function pixelPanel({canvas, overlay, host}) {
             const answer = host.inspect(x, y)
             result = {...answer, x, y, tick:host.tick(), file:host.file(), original:host.original(), record:host.record()}
             outline = false
+            edited = false
+            visited = result.tick
             host.status("")
         } catch (e) {
             result = undefined
@@ -204,7 +207,7 @@ export function pixelPanel({canvas, overlay, host}) {
         const go = (boundary, text) => button("Boundary " + boundary + ", " + text, () => { host.seek(boundary); focus("selected") }, "link")
         if (found.began && found.began < found.boundary) box.append(go(found.began, "where this motion began"))
         if (found.ends) box.append(go(found.ends, "where it changes"))
-        if (result && result.tick !== found.boundary) box.append(go(result.tick, "where you inspected"))
+        if (visited !== undefined && visited !== found.boundary) box.append(go(visited, "where you inspected"))
         box.append(button("Clear selection", () => { chosen = undefined; show(); document.getElementById("inspect").focus() }, "link"))
         const el = section("Selected: " + e.owner, facts([["Boundary", found.boundary ? found.boundary + ", made by tick " + (found.boundary - 1) : "0, the start"], ...place(e)]), box)
         el.id = "selected"
@@ -355,7 +358,7 @@ export function pixelPanel({canvas, overlay, host}) {
         const go = button((result || before) && !now ? "Inspect again" : "Inspect pixel", inspect, "primary")
         go.id = "inspect"
         row.append(go)
-        const text = result && !now ? "These are not the settings or the tick of the last result." :
+        const text = result && !now || edited ? "These are not the settings or the tick of the last result." :
             result ? undefined : "Choose a pixel in the picture, or use the arrow keys on it and press Enter. This tick is drawn again to find out. The recording stays as it is."
         top.append(row)
         if (text) top.append(make("p", text))
@@ -405,16 +408,24 @@ export function pixelPanel({canvas, overlay, host}) {
             active = false
             // The pictures are 5.5 MB. Blood frees its own copies with this tab.
             before ||= !!result
-            result = undefined
-            outline = false
+            result = visited = undefined
+            edited = outline = false
             shown = "trial"
             canvas.removeAttribute("tabindex")
             canvas.classList.remove("picking")
             host.root.classList.remove("pixel")
             marks()
         },
+        // An edit takes the answer for good. The same settings can come back in another
+        // quality, if the device cannot install the one that it had.
+        edited() {
+            if (!result) return
+            result = undefined
+            before = edited = true
+            outline = false
+        },
         // The frame or its settings changed. Old marks would be wrong now.
         stale() { if (active) show() },
-        forget() { result = undefined; before = false; outline = false; chosen = undefined; shown = "trial"; if (active) show() }
+        forget() { result = visited = undefined; before = edited = outline = false; chosen = undefined; shown = "trial"; if (active) show() }
     }
 }

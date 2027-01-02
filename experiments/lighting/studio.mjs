@@ -253,6 +253,7 @@ async function start() {
         if (lost) return
         pause()
         revision++
+        inspector.edited()
         try {
             effective = session.apply(file)
             const current = session.read()
