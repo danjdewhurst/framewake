@@ -52,6 +52,9 @@ pub fn Editor.open(kit: Kit, text: str, session: u64 = 1) -> Editor fails { Refu
 /// Every stage that this editor shows has a new number, so an old pick finds
 /// nothing. This is the next one.
 pub fn Editor.next_session(e: Editor) -> u64 { e.session+1 }
+/// A number for a stage that you make beside this editor, such as the one of a
+/// game. No other stage has it.
+pub fn Editor.take_session(mut e: Editor) -> u64 { e.session += 1; e.session }
 
 pub fn Editor.project(e: Editor) -> view Project { e.draft.project }
 pub fn Editor.scene(e: Editor) -> view Scene { e.draft.project.scenes[e.draft.scene] }
@@ -76,10 +79,11 @@ pub fn Editor.dirty(e: Editor) -> bool {
     if e.saved is .Some(p) { return p != e.draft.project }
     true
 }
-/// Call this after the text of this revision is safe.
-pub fn Editor.keep(mut e: Editor, at: u64) -> bool {
-    if at != e.revision { return false }
-    e.saved = .Some(e.draft.project.clone())
+/// Call this after a file with this text is safe. The draft can have changed
+/// while it was written, and then it is still dirty.
+pub fn Editor.keep(mut e: Editor, text: str) -> bool {
+    let .Ok(p) = try Project.decode(text,e.kit) else { return false }
+    e.saved = .Some(move p)
     true
 }
 

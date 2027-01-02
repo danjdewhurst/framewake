@@ -58,6 +58,16 @@ test "a step gives a whole result from any start" {
     }
 }
 
+test "steps of size count in the world under a parent with a size" {
+    for (world,size) in [(true,1.75f64/1.5),(false,1.25)] {
+        let e = open()
+        assert e.does(.Set(Change { path: [2], size: .Some(vector(1.5,1.0,3.0)) })) is .None
+        assert e.does(shift([3],world,.Size(vector(1.2,1.0,1.0)),0.25)) is .None
+        let s = e.place([3]).size
+        assert (s.x-size).abs() < 1e-6 && s.y == 1.0 && s.z == 1.0
+    }
+}
+
 test "a tool on a mirrored part of a copy leaves the other values to the source" {
     for (size,tool) in [(vector(1.0,-1.0,1.0),0u32),(vector(1.0,1.0,-1.0),0),(vector(-1.0,-1.0,1.0),0),(vector(1.0,-1.0,1.0),1),(vector(-1.0,-1.0,-1.0),1)] {
         let e = open()
@@ -73,6 +83,13 @@ test "a tool on a mirrored part of a copy leaves the other values to the source"
         assert e.acts(.Open { scene: 20 }) is .None && e.does(.Set(Change { path: [22], turn: if tool == 0 { .Some(next) } else { .None }, size: if tool == 1 { .Some(vector(3.0,1.0,1.0)) } else { .None } })) is .None && e.acts(.Open { scene: 1 }) is .None
         if tool == 0 { assert e.place([4,22]).turn == next } else { assert e.place([4,22]).size == vector(3.0,1.0,1.0) }
     }
+    // The source has a turn with other signs, and not quite of length one.
+    let odd = open()
+    let heading = Turn { x: 0.0, y: 0.258819045, z: 0.0, w: -0.965925826 }
+    assert odd.acts(.Open { scene: 20 }) is .None && odd.does(.Set(Change { path: [22], turn: .Some(heading) })) is .None && odd.acts(.Open { scene: 1 }) is .None
+    assert odd.does(shift([4,22],true,.Size(vector(2.0,2.0,2.0)),0.0)) is .None
+    let .Some(c) = odd.change([4,22]) else { assert false }
+    assert c.turn is .None && c.size == .Some(vector(2.0,2.0,2.0))
     // A factor below zero mirrors and does not turn.
     let e = open()
     assert e.does(shift([5],true,.Size(vector(-1.0,-2.0,1.0)),0.0)) is .None
@@ -90,6 +107,15 @@ test "a pick from an old picture finds nothing in a new one" {
         for p in old { assert e.stage().piece_of(p) is .None }
         let .Some(now) = e.stage().forest.resolve(2) else { assert false }
         assert e.stage().piece_of(now) == .Some(0)
+        old.push(now)
+    }
+    // Nor does a game that runs beside the editor, and not the next run of it.
+    for _ in 0u32..2 {
+        let session = e.take_session()
+        let .Ok(game) = try e.project().stage(1,e.numbered(),session) else { assert false }
+        for p in old { assert game.piece_of(p) is .None }
+        let .Some(now) = game.forest.resolve(2) else { assert false }
+        assert e.stage().piece_of(now) is .None
         old.push(now)
     }
     // An editor that takes over goes on with the numbers.
@@ -246,7 +272,10 @@ test "a try shows the edit and leaves the project alone" {
     let late = Command { at: revision, action: .Edit(.Delete { id: 5 }) }
     assert (try e.apply(late)) is .Err(r) && r == .Stale
     assert near(e.at([5]),-8.0,0.0,0.0) && e.dirty()
-    assert !e.keep(revision) && e.keep(e.revision()) && !e.dirty()
+    // While a file was written somebody went back. The file has the later draft.
+    let text = e.project().encode() ?? ""
+    assert !e.keep("{}") && e.acts(.Undo) is .None && e.keep(text) && e.dirty()
+    assert e.acts(.Redo) is .None && !e.dirty()
     // A copy came and went. Its number is gone for good, and the file has to know.
     assert e.does(.Rename { name: "Mine" }) is .None && e.acts(.Undo) is .None && !e.dirty()
     assert e.does(.Duplicate { id: 5 }) is .None && e.acts(.Undo) is .None && e.dirty()

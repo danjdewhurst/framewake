@@ -44,7 +44,8 @@ the world and `stage.forest` goes straight to
 
 A pick from the renderer belongs to one stage. An `Editor` gives each stage
 a new number, so an old pick finds nothing. Give a new editor the
-`next_session()` of the one that it takes over from.
+`next_session()` of the one that it takes over from. For a stage of your own
+beside it, such as the one of a running game, use `take_session()`.
 
 A copy can differ from its source. Its `changes` hold just the values that
 are different, each with the path of the part. All else follows the source.
@@ -77,8 +78,8 @@ pub fn plant(mut e: layout3d.Editor, x: f64, z: f64) fails { layout3d.Refusal } 
 - `Parent` can keep the place in the world or the numbers.
 - `Share` makes a scene of a branch and leaves a copy in its place. All
   looks the same after it.
-- `keep(revision)` says that the text of this revision is safe. `dirty()`
-  compares with that. It is also true after an undo that leaves a used id
+- `keep(text)` says that a file with this text is safe. `dirty()` compares
+  with that, and not with what you have edited since. It is also true after an undo that leaves a used id
   behind, since a file must remember that id.
 
 These are refused and change nothing: a thing or a scene inside itself, a

@@ -113,6 +113,15 @@ def pick(page):
         assert page.inner_text("#number") == " / ".join(path.split(" / ")[:depth])
 
 
+def written(page):
+    """The text that a save gives to the browser."""
+    page.evaluate("""() => { window.showSaveFilePicker = async () => ({createWritable: async () => ({write: async t => { window.text = t }, close: async () => {}})}) }""")
+    page.click("#save")
+    expect(page.locator("#saved")).to_have_text("Saved")
+    page.evaluate("window.showSaveFilePicker = undefined")
+    return page.evaluate("window.text")
+
+
 def shape(page):
     """Move, turn and size with the handles, on both kinds of axes, with and without steps."""
     thing(page, "Crate")
@@ -131,6 +140,12 @@ def shape(page):
     drag(page, 2, 0, -47, free="before")
     lifted = numbers(page, "at")
     assert lifted[1] > was["at"][1] and lifted[1] % .5 != 0 and lifted[::2] == was["at"][::2]
+    # A field shows four digits. To change one leaves all digits of the others.
+    exact = written(page)
+    put(page, "#at0", "2")
+    after = written(page)
+    assert exact != after and [line for line in exact.splitlines() if '"y"' in line] == [line for line in after.splitlines() if '"y"' in line]
+    page.click("#undo")
     page.click("#undo")
     # Escape in the middle of a drag leaves no trace, also in the history.
     here = revision(page)
@@ -315,6 +330,21 @@ def keep(page):
         page.click("#save")
         says(page, why)
         expect(page.locator("#saved")).to_have_text("Not saved")
+    page.evaluate(fake, "good")
+    page.click("#save")
+    expect(page.locator("#saved")).to_have_text("Saved")
+    # Somebody undoes a change while the file is written. The file has the change.
+    put(page, "#project", "Later")
+    page.evaluate("""() => { window.showSaveFilePicker = async () => ({createWritable: async () => ({write: async t => {}, close: () => new Promise(r => window.finish = r)})}) }""")
+    page.click("#save")
+    page.wait_for_function("() => window.finish")
+    page.click("#undo")
+    expect(page.locator("#saved")).to_have_text("Saved")
+    page.evaluate("window.finish()")
+    expect(page.locator("#saved")).to_have_text("Not saved")
+    page.click("#redo")
+    expect(page.locator("#saved")).to_have_text("Saved")
+    page.click("#undo")
     page.evaluate(fake, "good")
     page.click("#save")
     expect(page.locator("#saved")).to_have_text("Saved")

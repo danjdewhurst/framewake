@@ -50,7 +50,7 @@ async function load(gl) {
                 /// All that the game has, as numbers.
                 state: () => read((p,n) => a.piece_state(id,p,n)),
                 text: () => read((p,n) => a.piece_text(id,p,n)),
-                saved: at => Boolean(a.piece_saved(id,BigInt(at))),
+                saved: text => Boolean(lend(text,(p,n) => a.piece_saved(id,p,n))),
                 tool: (which,world,steps) => check(a.piece_tool(id,which,world,...steps)),
                 camera: (yaw,pitch,x=0,y=0,zoom=1) => check(a.piece_camera(id,yaw,pitch,x,y,zoom)),
                 look: (x,y,z,yaw,pitch,far) => check(a.piece_look(id,x,y,z,yaw,pitch,far)),

@@ -149,11 +149,12 @@ async function start() {
     field("sceneName",name => edit({RenameScene:{name}}))
     field("name",name => change({name}))
     function number(text) { const n = Number(text.replace(",",".")); if (!text || !Number.isFinite(n)) throw Error("Use a number."); return n }
-    const three = key => [0,1,2].map(i => number(el(key+i).value.trim()))
+    // A field shows four digits. So take the other two from the thing itself.
     for (const i of [0,1,2]) {
-        field("at"+i,() => { const [x,y,z] = three("at"); change({at:{x,y,z}}) })
-        field("size"+i,() => { const [x,y,z] = three("size"); change({size:{x,y,z}}) })
-        field("turn"+i,() => change({turn:turnOf(...three("turn"))}))
+        const one = (v,text) => ({...v,["xyz"[i]]:number(text)})
+        field("at"+i,text => change({at:one(chosen().at,text)}))
+        field("size"+i,text => change({size:one(chosen().size,text)}))
+        field("turn"+i,text => { const {x,y,z} = one(chosen().angles,text); change({turn:turnOf(x,y,z)}) })
     }
     // The same order as Turn.angles: about Z, then X, then Y.
     function turnOf(tilt,heading,roll) {
@@ -301,10 +302,11 @@ async function start() {
     // The project counts as saved once its file is safe. A browser that can write
     // a file says so. A download says nothing, so the person has to.
     async function save() {
-        const it = view, at = now.revision, name = clean(now.name)+".scene3d.json"
-        const done = () => { if (view === it) { view.saved(at); tell(); refresh() } }
+        const it = view, name = clean(now.name)+".scene3d.json"
         try {
             const text = view.text()
+            // Somebody can edit on while the file is written. This text is what is safe.
+            const done = () => { if (view === it) { view.saved(text); tell(); refresh() } }
             if (!window.showSaveFilePicker) {
                 give(name,"application/json",[text])
                 return tell("Look for "+name+" in your downloads. Is it there?",done,"It is saved")

@@ -57,7 +57,16 @@ fn Turn.part(q: Turn, a: Axis) -> f64 {
 // value did not change.
 priv fn kept(was: f64, now: f64) -> f64 { if (was-now).abs() <= 2e-6*std.num.max(was.abs(),1.0) { was } else { now } }
 priv fn settled(was: scene3d.Vector, now: scene3d.Vector) -> scene3d.Vector { vector(kept(was.x,now.x),kept(was.y,now.y),kept(was.z,now.z)) }
-priv fn Turn.meets(a: Turn, b: Turn) -> f64 { (a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w).abs() }
+// One for the same turn, also with other signs or not quite of length one.
+priv fn Turn.meets(a: Turn, b: Turn) -> f64 {
+    let size = (a.x*a.x+a.y*a.y+a.z*a.z+a.w*a.w)*(b.x*b.x+b.y*b.y+b.z*b.z+b.w*b.w)
+    (a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w).abs()/size.sqrt()
+}
+// An axis of a thing in the world with a whole size there.
+priv fn whole(was: scene3d.Vector, now: scene3d.Vector, step: f64) -> scene3d.Vector {
+    let size = now.dot(now).sqrt()
+    now.times(stepped(kept(size,was.dot(was).sqrt()),size,step)/size)
+}
 
 // The place after a change of size in the world. Of all pairs of turn and signs
 // that look the same, take the one that turns the thing least.
@@ -209,10 +218,11 @@ priv fn shifted(stage: Stage, path: [u32], world: bool, by: Delta, step: f64) ->
                     x: vector(now.x.x*k.x,now.x.y*k.y,now.x.z*k.z), y: vector(now.y.x*k.x,now.y.y*k.y,now.y.z*k.z)
                     z: vector(now.z.x*k.x,now.z.y*k.y,now.z.z*k.z), t: now.t
                 }
-                let .Some(next) = sized(back.compose(want),p) else { fail .Shear }
+                // The steps count in the world, and not in sizes of the parent.
+                let grid = scene3d.Affine { x: whole(now.x,want.x,step), y: whole(now.y,want.y,step), z: whole(now.z,want.z,step), t: now.t }
+                let .Some(next) = sized(back.compose(grid),p) else { fail .Shear }
                 p.turn = next.turn
-                let size = settled(p.size,next.size)
-                p.size = vector(stepped(p.size.x,size.x,step),stepped(p.size.y,size.y,step),stepped(p.size.z,size.z,step))
+                p.size = settled(p.size,next.size)
             }
             p.size = micron(p.size)
         }

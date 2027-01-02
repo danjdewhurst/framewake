@@ -86,12 +86,12 @@ pub fn text(id: u64, mut out: [u8]) -> u32 {
     let all = v.editor.project().encode() ?? return 0
     put(all,mut out)
 }
-/// The text of this revision is safe now.
+/// A file with this text is safe now.
 @export("piece_saved")
-pub fn saved(id: u64, revision: u64) -> bool {
+pub fn saved(id: u64, text: [u8]) -> bool {
     let v = std.hot.try_box_take<Viewer>(id) ?? return false
     defer std.hot.box_put(id,move v)
-    v.editor.keep(revision)
+    v.editor.keep(words_of(text) ?? return false)
 }
 
 /// 0 move, 1 turn, 2 size. The steps are in metres, degrees and sizes.

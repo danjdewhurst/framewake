@@ -291,7 +291,8 @@ pub fn Viewer.play(mut v: Viewer) -> Vec<Report> {
     v.release(false)
     let text = v.editor.project().encode() ?? return [Report { path: [], text: layout3d.Refusal.Limit.reason() }]
     let .Ok(p) = try layout3d.Project.decode(text,v.editor.kit) else { return [Report { path: [], text: layout3d.Refusal.File.reason() }] }
-    let .Ok(s) = try p.stage(p.start,v.editor.numbered()) else { return [Report { path: [], text: layout3d.Refusal.File.reason() }] }
+    let session = v.editor.take_session()
+    let .Ok(s) = try p.stage(p.start,v.editor.numbered(),session) else { return [Report { path: [], text: layout3d.Refusal.File.reason() }] }
     match v.theme {
         .Causeway => match try causeway.Game.start(s) { .Ok(g) => { v.live = .Some(.Causeway(move g)) }, .Err(e) => for x in e.list { said.push(Report { path: x.path.clone(), text: x.text.clone() }) } }
         .Swift => match try swift.Game.start(s) { .Ok(g) => { v.live = .Some(.Swift(move g)) }, .Err(e) => for x in e.list { said.push(Report { path: x.path.clone(), text: x.text.clone() }) } }
