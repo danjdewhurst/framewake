@@ -1,0 +1,71 @@
+namespace twin
+
+priv fn graph(q: lighting3d.Quality) -> effects3d.Effect {
+    lighting3d.effect(q,relight.normals(false),relight.normals(true))
+}
+
+priv fn near(a: f32, b: f32) -> bool { a == b }
+
+test "every draw has WGSL with the same numbers and textures as its GLSL" {
+    for q in [lighting3d.Quality.Direct,.Standard,.High] {
+        let old = graph(q)
+        let e = graph(q)
+        assert translate(mut e,q)
+        for i in 0u64..e.passes.len() {
+            for j in 0u64..e.passes[i].draws.len() {
+                let d = e.passes[i].draws[j]
+                assert old.passes[i].draws[j].vertex != d.vertex && d.vertex == d.fragment
+                for a in d.attributes { assert d.vertex.contains(") ${a.name}: ") }
+                let declared = 0u64
+                for u in d.uniforms {
+                    if u.binding is .Sample(_) { assert d.vertex.contains(" var ${u.name}: texture_") }
+                    else { assert d.vertex.contains("    ${u.name}: ") ; declared += 1 }
+                }
+                // A number that Blood does not bind would read old data.
+                let fields = 0u64
+                let inside = false
+                for line in d.vertex.lines() {
+                    if line == "}" { inside = false }
+                    if inside { fields += 1 }
+                    if line == "struct Args {" { inside = true }
+                }
+                assert fields == declared
+            }
+        }
+        e.validate()?
+    }
+    let e = graph(.High)
+    e.passes[0].draws[0].name = "Something else"
+    assert !translate(mut e,.High)
+}
+
+test "a live game draws what the recording draws and ends the same each time" {
+    for game in 0u32..2 {
+        let .Some(live) = Live.new(game) else { assert false; return }
+        let .Some(again) = Live.new(game) else { assert false; return }
+        let .Some(recorded) = relight.Route.new(game) else { assert false; return }
+        let .Some(p) = relight.defaults(game) else { assert false; return }
+        let a = Vec.filled(gantryart.WORDS+4320,0.0f32)
+        let b = Vec.filled(gantryart.WORDS+4320,0.0f32)
+        let seen = live.state()
+        for t in 0u64..LAST+1 {
+            assert live.tick() == t
+            let now = live.state()
+            assert now[6] == (if t == LAST { 1 } else { 0 }) && (t == 0 || now[4] != seen[4] || now[5] != seen[5])
+            seen = now
+            if t%40 == 0 {
+                let .Some(x) = live.route.frame(p,t,1.6,mut a,mut geometry3d.Ledger.off()) else { assert false; return }
+                let .Some(y) = recorded.frame(p,t,1.6,mut b,mut geometry3d.Ledger.off()) else { assert false; return }
+                assert x.count == y.count && x.actor == y.actor
+                for i in 0u64..32+x.count*10 { assert near(a[i],b[i]) }
+                // Drawing does not change the game, however often. Its revision is in the state.
+                for _ in 0u32..3 { let _ = live.route.frame(p,t,1.6,mut a,mut geometry3d.Ledger.off()) }
+                assert live.state() == now
+            }
+            assert live.step() == (t < LAST)
+        }
+        for _ in 0u64..LAST { assert again.step() }
+        assert again.state() == live.state() && !again.step()
+    }
+    assert Live.new(2) is .None
+}

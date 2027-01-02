@@ -10,7 +10,7 @@ priv fn lighting(args: [str]) needs { std.sys.Fs } fails { Problem } {
     for marker in ["@@SCRIPT@@","@@LICENSE@@","@@STYLE@@"] {
         if !template.contains(marker) { fail Problem { message: "missing $app marker $marker" } }
     }
-    let binary = if app == "lighting" { "relight" } else { "tideglass" }
+    let binary = match app { "lighting" => "relight", "webgpu" => "twin", _ => "tideglass" }
     let bytes = bounded("$work/$binary.wasm",16777216)?
     if !wasm_sections(bytes.view_of()) { fail Problem { message: "invalid $app module" } }
     let credits = notices(here,"",compiler)?
@@ -20,6 +20,7 @@ priv fn lighting(args: [str]) needs { std.sys.Fs } fails { Problem } {
     code.push_str("\"\n")
     module(mut code,read("$here/../../effects3d/gl.mjs")?)
     if app == "lighting" { module(mut code,read("$here/pixel.mjs")?) }
+    if app == "webgpu" { module(mut code,read("$here/gpu.mjs")?) }
     module(mut code,read("$here/studio.mjs")?)
     let html = template.replace("@@STYLE@@",read("$here/studio.css")?)
         .replace("@@SCRIPT@@",checked_script(mut code)?)

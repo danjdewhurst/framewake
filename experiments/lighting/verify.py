@@ -880,6 +880,7 @@ def optional(page):
     page.select_option("#quality", "Standard")
     expect(page.locator("#notice")).to_have_class("warn")
     expect(page.get_by_role("button", name="Save this answer")).to_have_count(0)
+    expect(page.get_by_role("button", name="Compare later edits with these settings")).to_have_count(1)
     expect(page.locator("#controls")).to_contain_text("An edit cleared the last answer.")
     page.evaluate("() => window.mend()")
     page.locator("#undo").click()

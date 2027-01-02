@@ -105,6 +105,9 @@ Keep the scene runnable without either host.
 - [Tideglass](tideglass/README.md) follows the Skyhook recording from
   a pier into an observatory. Compare the sky, fog and local reflections
   at the same tick on Linux and offline WebGL 2.
+- [Backends](webgpu/README.md) draws Gantry and Skyhook with WebGL 2 and
+  WebGPU. Take the device away from a live game, and compare both on your
+  own graphics card.
 - [Lamplighter](lamplighter/README.md) walks a Blender character along a
   street, lights lamps from clip marks and retries a leap from any tick.
 - [Towpath](towpath/README.md) gives those clips to a second rig. Turn the

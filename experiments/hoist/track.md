@@ -105,7 +105,7 @@ figure as the parts are. It moves only the hips, so no arm gets longer.
   hosts, 7,156 ticks.
 - **Another result.** If a solver gives one bit that is not in the file, the page says
   from which tick on. What the file tells goes on.
-- **Damaged files.** 32 were refused, such as a second hit while the person lies there,
+- **Damaged files.** 40 were refused, such as a second hit while the person lies there,
   a place to get up that is in a wall, or a fall that is too short or too long.
 
 A saved state of the solver needs the same build of it. A file needs none.
