@@ -96,8 +96,11 @@ priv fn Project.expand(p: Project, scene: u32, mut links: Vec<Link>, mut path: V
 }
 
 /// Open one scene. Groups and copies have no picture of their own. Each shape
-/// gets its number in the list that `numbered` has of the kit.
-pub fn Project.stage(p: Project, scene: u32, numbered: [str] = []) -> Stage fails { Refusal } {
+/// gets its number in the list that `numbered` has of the kit. Each stage whose
+/// picks can be alive at the same time needs its own `session`, from one on. Then
+/// a pick from one of them finds nothing in another.
+pub fn Project.stage(p: Project, scene: u32, numbered: [str] = [], session: u64 = 1) -> Stage fails { Refusal } {
+    if session == 0 { fail .Number }
     let pieces: Vec<Piece> = []
     let links: Vec<Link> = []
     let path: Vec<u32> = []
@@ -111,7 +114,7 @@ pub fn Project.stage(p: Project, scene: u32, numbered: [str] = []) -> Stage fail
         parts.push(scene3d.Part { parent: piece.parent+1, local: piece.place.affine(), mesh, visible: !piece.hidden })
     }
     let world = scene3d.World.new(1,0)
-    let forest = scene3d.Forest.create(1,parts.len().to_u32())
+    let forest = scene3d.Forest.create(session,parts.len().to_u32())
     if forest.instantiate(world,scene3d.Placement { first: 1 },parts) is .None { fail .Number }
     let _ = forest.sync(world,false)
     Stage { scene, pieces: move pieces, forest: move forest, world: move world }
@@ -128,7 +131,8 @@ pub fn Stage.shown(s: Stage, piece: u64) -> bool {
     let h = s.forest.resolve(piece.to_u32()+2) ?? return false
     s.forest.shown(h)
 }
-/// The piece that the renderer drew or picked.
+/// The piece that the renderer drew or picked. `.None` for a pick from another
+/// stage, also if it has the same piece.
 pub fn Stage.piece_of(s: Stage, h: scene3d.Instance) -> Option<u64> {
     if s.forest.resolve(h.address()) != .Some(h) || h.address() < 2 { return .None }
     .Some(h.address().to_u64()-2)

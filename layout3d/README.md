@@ -42,6 +42,10 @@ thing after any edit, undo, save and load. `stage.pose(i)` is the matrix in
 the world and `stage.forest` goes straight to
 [renderer3d](../renderer3d/README.md).
 
+A pick from the renderer belongs to one stage. An `Editor` gives each stage
+a new number, so an old pick finds nothing. Give a new editor the
+`next_session()` of the one that it takes over from.
+
 A copy can differ from its source. Its `changes` hold just the values that
 are different, each with the path of the part. All else follows the source.
 
@@ -68,13 +72,14 @@ pub fn plant(mut e: layout3d.Editor, x: f64, z: f64) fails { layout3d.Refusal } 
   other action or `cancel()` puts it back.
 - `.Undo` and `.Redo` go through the last 100 steps, with the selection.
 - `Shift` moves, turns or sizes on the axes of the world or of the thing.
-  With a `step` the result is a whole number of steps, and not just the
-  difference.
+  With a `step` the result is a whole number of steps on those axes, and not
+  just the difference. What the tool does not touch stays as it was.
 - `Parent` can keep the place in the world or the numbers.
 - `Share` makes a scene of a branch and leaves a copy in its place. All
   looks the same after it.
 - `keep(revision)` says that the text of this revision is safe. `dirty()`
-  compares with that.
+  compares with that. It is also true after an undo that leaves a used id
+  behind, since a file must remember that id.
 
 These are refused and change nothing: a thing or a scene inside itself, a
 part of a copy that is moved out of it, a scene that is deleted while
@@ -96,7 +101,8 @@ its end or edge is not offered, since a small move would mean a large one.
 always gives the same text, so a change is easy to read in a diff.
 `Project.decode` checks all of a file before you get it. It refuses an
 unknown member, as a misspelled one would be lost at the next save. It
-refuses a file of another game or a newer version.
+refuses a file of another game or a newer version. An edit that would make
+the file too long is refused as well, so you can save at any time.
 
 | Limit | Value |
 | --- | ---: |

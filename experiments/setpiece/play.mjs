@@ -8,9 +8,11 @@ function controls(root) {
     const KEYS = {ArrowLeft:"left",KeyA:"left",ArrowRight:"right",KeyD:"right",ArrowUp:"up",KeyW:"up",ArrowDown:"down",KeyS:"down",Space:"jump"}
     function key(event,down) {
         const name = KEYS[event.code]
-        if (!name || event.ctrlKey || event.metaKey || event.altKey) return false
-        if (down && !event.repeat) { held.add(name); fresh.add(name) }
+        if (!name) return false
+        // A key that comes up is up, whatever else is down.
         if (!down) held.delete(name)
+        if (event.ctrlKey || event.metaKey || event.altKey) return false
+        if (down && !event.repeat) { held.add(name); fresh.add(name) }
         event.preventDefault()
         return true
     }

@@ -209,6 +209,13 @@ pub fn stop(id: u64) -> bool {
     v.stop()
     true
 }
+/// All numbers of the game that plays, to compare two hosts bit by bit.
+@export("piece_state")
+pub fn state(id: u64, mut out: [u8]) -> u32 {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return 0
+    defer std.hot.box_put(id,move v)
+    put(v.state(),mut out)
+}
 /// One tick. False if the game is over or does not run.
 @export("piece_tick")
 pub fn tick(id: u64, right: i32, ahead: i32, jump: bool) -> bool {

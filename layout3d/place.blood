@@ -97,12 +97,16 @@ pub fn Place.affine(p: Place) -> scene3d.Affine {
 }
 
 /// The place with this matrix. `.None` if a place cannot show it, which is so
-/// when the axes are no longer square to each other.
-pub fn Place.of(a: scene3d.Affine) -> Option<Place> {
+/// when the axes are no longer square to each other. Two mirrored axes are the
+/// same as half a turn. So the sizes take the signs of `like`, and if that
+/// cannot be, X takes the other one.
+pub fn Place.of(a: scene3d.Affine, like: scene3d.Vector = scene3d.Vector { x: 1.0, y: 1.0, z: 1.0 }) -> Option<Place> {
     if !a.finite() { return .None }
     let size = vector(a.x.dot(a.x).sqrt(),a.y.dot(a.y).sqrt(),a.z.dot(a.z).sqrt())
     if !(size.x > 0.0 && size.y > 0.0 && size.z > 0.0) { return .None }
-    if a.mirrored() { size.x = -size.x }
+    if like.y < 0.0 { size.y = -size.y }
+    if like.z < 0.0 { size.z = -size.z }
+    if a.mirrored() != (size.y*size.z < 0.0) { size.x = -size.x }
     let (x,y,z) = (a.x.times(1.0/size.x),a.y.times(1.0/size.y),a.z.times(1.0/size.z))
     // Divide by the largest of the four, which is never near zero.
     let q = if x.x+y.y+z.z > 0.0 { Turn { x: y.z-z.y, y: z.x-x.z, z: x.y-y.x, w: 1.0+x.x+y.y+z.z } }

@@ -222,11 +222,16 @@ pub fn Project.decode(text: str, kit: Kit) -> Project fails { Refusal } {
     let .Ok(p) = try std.json.decode<Project>(text) else { fail .File }
     p.check(kit)?
     // A file without line breaks can be short and still too long to save again.
-    if !p.fits(MAX_FILE-16) { fail .Limit }
+    if !p.fits() { fail .Limit }
     move p
 }
 
-fn Project.fits(p: Project, bytes: u64) -> bool { if p.encode() is .Some(t) { t.len() <= bytes } else { false } }
+// Whether this can be saved, and also after an undo. The next id never goes
+// back, so it can get up to ten digits while all else is as it was.
+fn Project.fits(p: Project) -> bool {
+    let .Some(t) = p.encode() else { return false }
+    t.len()+10 <= MAX_FILE+"${p.next_id}".len()
+}
 
 /// The same project always gives the same text.
 pub fn Project.encode(p: Project) -> Option<str> {

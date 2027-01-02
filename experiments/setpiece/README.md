@@ -61,8 +61,11 @@ lamp, which is a scene too.
   Nothing looks different. Now you can add more copies.
 - A scene cannot be inside itself, also not through another one.
 
-**Save** gives you a `.scene3d.json` file, and **Open** takes one. The page
-tells the games apart by the file. **Export game** gives one page with just
+**Save** gives you a `.scene3d.json` file, and **Open** takes one. Chrome asks
+where to put it, and then the project is saved. Another browser downloads it
+and cannot tell if that went well. So the page asks you to look, and it
+counts the project as saved when you say so. The page tells the games apart
+by the file. **Export game** gives one page with just
 the game, for someone without the studio. It works offline.
 
 ## How it holds together
@@ -89,7 +92,7 @@ bash experiments/setpiece/build.sh --check ../setpiece-checked
 ```
 
 The first needs no screen. It tests the packages and plays both games for
-1,800 ticks on Linux and in Wasm, which must agree. The second also uses
+1,800 ticks on Linux and in Wasm. All of the state must agree after each tick. The second also uses
 the page in Chrome with pointer, keys and touch. It edits both games, saves
 them and opens them again. Then it compares 32 pictures of the saved scenes
 and the games, on Linux and in Chrome. It needs Chrome and Playwright.

@@ -66,10 +66,12 @@ def handle(page, code):
     raise AssertionError(f"no handle {code}")
 
 
-def drag(page, code, dx, dy, free=False, leave=False):
+def drag(page, code, dx, dy, free="", leave=False):
     x, y = handle(page, code)
+    if free == "before":
+        page.keyboard.down("Shift")
     page.mouse.down()
-    if free:
+    if free == "after":
         page.keyboard.down("Shift")
     page.mouse.move(x + dx / 2, y + dy / 2)
     page.mouse.move(x + dx, y + dy)
@@ -84,7 +86,11 @@ def save(page, path):
     with page.expect_download() as got:
         page.click("#save")
     got.value.save_as(path)
+    # The browser does not tell whether the file arrived. So the page asks.
+    expect(page.locator("#notice")).to_contain_text("in your downloads")
+    page.click("#again")
     expect(page.locator("#saved")).to_have_text("Saved")
+    expect(page.locator("#notice")).to_be_hidden()
 
 
 def pick(page):
@@ -122,7 +128,7 @@ def shape(page):
     page.click("#redo")
     assert numbers(page, "at") == now
     page.click("#undo")
-    drag(page, 2, 0, -47, free=True)
+    drag(page, 2, 0, -47, free="before")
     lifted = numbers(page, "at")
     assert lifted[1] > was["at"][1] and lifted[1] % .5 != 0 and lifted[::2] == was["at"][::2]
     page.click("#undo")
@@ -130,13 +136,33 @@ def shape(page):
     here = revision(page)
     drag(page, 3, 60, 40, leave=True)
     assert numbers(page, "at") == was["at"] and revision(page) == here
+    # The window loses its focus in a drag, and the button comes up elsewhere.
+    for gone in ("dispatchEvent(new Event('blur'))", "document.getElementById('view').dispatchEvent(new PointerEvent('lostpointercapture',{pointerId:window.finger}))"):
+        x, y = handle(page, 1)
+        page.evaluate("document.getElementById('view').addEventListener('pointerdown',e => window.finger = e.pointerId,{once:true})")
+        page.mouse.down()
+        page.mouse.move(x + 60, y)
+        assert numbers(page, "at") != was["at"]
+        page.evaluate(gone)
+        assert numbers(page, "at") == was["at"]
+        page.mouse.move(x + 90, y)
+        assert numbers(page, "at") == was["at"] and revision(page) == here
+        page.mouse.up()
+        page.mouse.move(x, y)
+    # From between two steps it ends on a step, also by key.
+    put(page, "#turn1", "7")
     page.keyboard.press("e")
+    page.locator("#view").focus()
+    page.keyboard.press("ArrowLeft")
+    assert numbers(page, "turn") == [0, 15, 0], numbers(page, "turn")
+    page.click("#undo")
+    page.click("#undo")
     drag(page, 2, 70, 10)
     turned = numbers(page, "turn")
     assert turned[1] != was["turn"][1] and turned[1] % 15 == 0 and turned[0] == turned[2] == 0, turned
     page.keyboard.press("r")
     page.keyboard.press("q")
-    drag(page, 1, 50, 20, free=True)
+    drag(page, 1, 50, 20, free="after")
     grown = numbers(page, "size")
     assert grown[0] != was["size"][0] and grown[1:] == was["size"][1:]
     page.keyboard.press("w")
@@ -246,8 +272,18 @@ def play(page):
     page.wait_for_function("() => Number(document.body.dataset.tick) > 30")
     page.keyboard.down("ArrowUp")
     page.wait_for_function("() => Number(document.body.dataset.tick) > 60")
+    # The key comes up while Ctrl is down. The walker has to stop, also if it
+    # fell off the bank by then and began again.
+    page.keyboard.down("Control")
     page.keyboard.up("ArrowUp")
+    page.keyboard.up("Control")
+    page.wait_for_function("() => Number(document.body.dataset.tick) > 240")
     page.click("#pause")
+    stands = page.evaluate("document.body.dataset.at")
+    page.click("#pause")
+    page.wait_for_function("() => Number(document.body.dataset.tick) > 280")
+    page.click("#pause")
+    assert page.evaluate("document.body.dataset.at") == stands
     still(page)
     tick = page.evaluate("document.body.dataset.tick")
     page.wait_for_timeout(200)
@@ -255,6 +291,47 @@ def play(page):
     assert all(page.locator(n).is_disabled() for n in ("#game", "#open", "#save", "#export", "#project"))
     page.click("#stop")
     assert revision(page) == here and shown(page) == before
+
+
+def keep(page):
+    """A project is saved once its file is safe, and not before."""
+    asked = []
+    page.on("dialog", lambda d: asked.append(d.message))
+    other = page.locator("#game option:not(:checked)").first.get_attribute("value")
+    game = value(page, "#game")
+    title = value(page, "#project")
+    put(page, "#project", "Mine")
+    with page.expect_download() as got:
+        page.click("#save")
+    got.value.cancel()
+    says(page, "in your downloads")
+    expect(page.locator("#saved")).to_have_text("Not saved")
+    fake = """how => { window.showSaveFilePicker = async o => {
+        if (how === "abort") throw new DOMException("","AbortError")
+        return {createWritable: async () => ({write: async t => { if (how === "full") throw Error("The disk is full."); window.written = [o.suggestedName,t] }, close: async () => {}})}
+    } }"""
+    for how, why in (("abort", "not saved"), ("full", "The disk is full.")):
+        page.evaluate(fake, how)
+        page.click("#save")
+        says(page, why)
+        expect(page.locator("#saved")).to_have_text("Not saved")
+    page.evaluate(fake, "good")
+    page.click("#save")
+    expect(page.locator("#saved")).to_have_text("Saved")
+    name, text = page.evaluate("window.written")
+    assert name == "Mine.scene3d.json" and json.loads(text)["name"] == "Mine" and not asked
+    page.evaluate("window.showSaveFilePicker = undefined")
+    # A copy that came and went used up its number.
+    page.locator("#tree button").first.click()
+    page.click("#duplicate")
+    page.click("#undo")
+    expect(page.locator("#saved")).to_have_text("Not saved")
+    page.select_option("#game", other)
+    assert len(asked) == 1
+    page.select_option("#game", game)
+    page.set_input_files("#file", {"name": "x.json", "mimeType": "application/json", "buffer": text.encode()})
+    expect(page.locator("#project")).to_have_value("Mine")
+    put(page, "#project", title)
 
 
 def files(page, root, name):
@@ -270,6 +347,14 @@ def files(page, root, name):
         page.set_input_files("#file", {"name": "x.json", "mimeType": "application/json", "buffer": text.encode()})
         says(page, why)
         assert value(page, "#project") == title
+    # A byte that is no text is not read as another name, here and on Linux.
+    bad = root / f"check/{name}-bad.json"
+    bad.write_bytes(path.read_bytes().replace(b'"name": "', b'"name": "\xff', 1))
+    page.set_input_files("#file", bad)
+    says(page, "damaged")
+    assert value(page, "#project") == title
+    told = subprocess.run([root / "bin/setpiece", "--play", bad], capture_output=True, text=True)
+    assert told.returncode and "not a scene project" in told.stderr.lower() or "damaged" in told.stderr, told
 
 
 def device(page):
@@ -304,6 +389,7 @@ def touch(browser, root):
     """The other game on a phone, with fingers."""
     context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True, device_scale_factor=2)
     page = context.new_page()
+    page.add_init_script("window.showSaveFilePicker = undefined")
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto((root / "bin/setpiece.html").as_uri())
@@ -409,6 +495,9 @@ def main():
         browser = p.chromium.launch(channel="chrome", chromium_sandbox=True, headless=True)
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         page.set_default_timeout(20000)
+        # A test cannot press buttons in a window of the system. So save as a
+        # browser without that window does, and keep() puts another one there.
+        page.add_init_script("window.showSaveFilePicker = undefined")
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("dialog", lambda d: d.accept())
@@ -419,6 +508,7 @@ def main():
         for step in (pick, shape, arrange, reuse, refuse, play):
             step(page)
         save(page, root / "check/causeway.scene3d.json")
+        keep(page)
         files(page, root, "causeway")
         device(page)
         sizes(page)

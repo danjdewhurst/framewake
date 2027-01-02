@@ -15,10 +15,13 @@ test "a scene opens with its copies inside it, each on its own path" {
 test "move, turn and size on both kinds of axes" {
     let e = open()
     assert e.does(shift([4],true,.Move(vector(0.0,0.0,1.3)),0.5)) is .None
-    // On the world the thing itself lands on a line. On its own axes it goes whole steps.
+    // The thing itself lands on a line, also on a grid with its own axes.
     assert near(e.at([4]),10.0,0.0,1.5)
     assert e.does(shift([4],false,.Move(vector(1.3,0.0,0.0)),0.5)) is .None
     assert near(e.at([4]),10.0,0.0,0.0)
+    assert e.does(shift([4],false,.Move(vector(0.2,0.0,0.0)),0.0)) is .None && near(e.at([4]),10.0,0.0,-0.2)
+    assert e.does(shift([4],false,.Move(vector(1.0,0.0,0.0)),0.5)) is .None && near(e.at([4]),10.0,0.0,-1.0)
+    assert e.acts(.Undo) is .None && e.acts(.Undo) is .None
     assert e.does(shift([4],true,.Turn { axis: .Y, degrees: 52.0 },15.0)) is .None
     assert near(e.place([4]).turn.degrees(),0.0,135.0,0.0)
     assert e.does(shift([4],false,.Size(vector(1.0,2.2,1.0)),0.25)) is .None
@@ -31,6 +34,77 @@ test "move, turn and size on both kinds of axes" {
     let world = e.place([4]).turn
     assert e.acts(.Undo) is .None && e.does(shift([4],false,.Turn { axis: .X, degrees: 90.0 },0.0)) is .None
     assert world != e.place([4]).turn
+}
+
+test "a step gives a whole result from any start" {
+    let e = open()
+    for world in [true,false] {
+        for a in AXES {
+            let u = a.unit()
+            let start = Turn.about(u,7.0)
+            assert e.does(.Set(Change { path: [5], turn: .Some(start), size: .Some(vector(1.7,-1.7,1.7)), at: .Some(vector(0.3,0.3,0.3)) })) is .None
+            assert e.does(shift([5],world,.Turn { axis: a, degrees: 15.0 },15.0)) is .None
+            assert (e.place([5]).turn.part(a)-15.0).abs() < 1e-6
+            assert e.does(shift([5],world,.Turn { axis: a, degrees: -170.0 },15.0)) is .None
+            assert (e.place([5]).turn.part(a)+150.0).abs() < 1e-6 && e.place([5]).size == vector(1.7,-1.7,1.7)
+            assert e.acts(.Undo) is .None && e.acts(.Undo) is .None
+            assert e.does(.Set(Change { path: [5], turn: .Some(Turn {}), size: .Some(vector(1.7,-1.7,1.7)) })) is .None
+            assert e.does(shift([5],world,.Size(u.times(0.25).plus(vector(1.0,1.0,1.0))),0.25)) is .None
+            let s = e.place([5]).size
+            assert s.x == (if a == .X { 2.25 } else { 1.7 }) && s.y == (if a == .Y { -2.25 } else { -1.7 }) && s.z == (if a == .Z { 2.25 } else { 1.7 })
+            assert e.place([5]).turn == Turn {}
+            assert e.does(.Set(Change { path: [5], size: .Some(vector(1.0,1.0,1.0)) })) is .None
+        }
+    }
+}
+
+test "a tool on a mirrored part of a copy leaves the other values to the source" {
+    for (size,tool) in [(vector(1.0,-1.0,1.0),0u32),(vector(1.0,1.0,-1.0),0),(vector(-1.0,-1.0,1.0),0),(vector(1.0,-1.0,1.0),1),(vector(-1.0,-1.0,-1.0),1)] {
+        let e = open()
+        assert e.acts(.Open { scene: 20 }) is .None && e.does(.Set(Change { path: [22], size: .Some(size) })) is .None && e.acts(.Open { scene: 1 }) is .None
+        let by = if tool == 0 { Delta.Size(vector(1.0,1.0,2.0)) } else { Delta.Turn { axis: .Y, degrees: 30.0 } }
+        assert e.does(shift([4,22],true,by,0.0)) is .None
+        let .Some(c) = e.change([4,22]) else { assert false }
+        assert c.at is .None && (c.turn is .None) == (tool == 0) && (c.size is .None) == (tool == 1)
+        // The copy has a quarter turn, so Z of the world is its X.
+        if tool == 0 { assert e.place([4,22]).size == vector(2.0*size.x,size.y,size.z) }
+        // The source turns or grows, and the copy follows in that.
+        let next = Turn.about(Axis.Z.unit(),90.0)
+        assert e.acts(.Open { scene: 20 }) is .None && e.does(.Set(Change { path: [22], turn: if tool == 0 { .Some(next) } else { .None }, size: if tool == 1 { .Some(vector(3.0,1.0,1.0)) } else { .None } })) is .None && e.acts(.Open { scene: 1 }) is .None
+        if tool == 0 { assert e.place([4,22]).turn == next } else { assert e.place([4,22]).size == vector(3.0,1.0,1.0) }
+    }
+    // A factor below zero mirrors and does not turn.
+    let e = open()
+    assert e.does(shift([5],true,.Size(vector(-1.0,-2.0,1.0)),0.0)) is .None
+    assert e.place([5]).turn == Turn {} && e.place([5]).size == vector(-1.0,-2.0,1.0)
+}
+
+test "a pick from an old picture finds nothing in a new one" {
+    let e = open()
+    let old: Vec<scene3d.Instance> = []
+    let .Some(h) = e.stage().forest.resolve(3) else { assert false }
+    assert e.stage().piece_of(h) == .Some(1)
+    old.push(h)
+    for action in [Action.Edit(.Delete { id: 2 }),.Undo,.Redo,.Undo,.Open { scene: 20 },.Open { scene: 1 },.Try(shift([5],true,.Move(vector(1.0,0.0,0.0)),0.0)),.Edit(.Delete { id: 4 })] {
+        assert e.acts(action) is .None
+        for p in old { assert e.stage().piece_of(p) is .None }
+        let .Some(now) = e.stage().forest.resolve(2) else { assert false }
+        assert e.stage().piece_of(now) == .Some(0)
+        old.push(now)
+    }
+    // An editor that takes over goes on with the numbers.
+    let .Ok(next) = try Editor.open(kit(),yard().encode() ?? "",e.next_session()) else { assert false }
+    for p in old { assert next.stage().piece_of(p) is .None }
+    assert (try yard().stage(1,[],0)) is .Err(.Number)
+}
+
+test "the history has 100 steps and then loses the oldest" {
+    let e = open()
+    for n in 1u32..102 { assert e.does(.Set(Change { path: [3], name: .Some("Box number $n") })) is .None }
+    for _ in 0u32..100 { assert e.acts(.Undo) is .None }
+    assert !e.undoable() && e.acts(.Undo) == .Some(.Nothing) && e.scene().things[1].name == "Box number 1"
+    for _ in 0u32..100 { assert e.acts(.Redo) is .None }
+    assert !e.redoable() && e.scene().things[1].name == "Box number 101"
 }
 
 test "an edit that would bend a thing is refused and changes nothing" {
@@ -173,4 +247,9 @@ test "a try shows the edit and leaves the project alone" {
     assert (try e.apply(late)) is .Err(r) && r == .Stale
     assert near(e.at([5]),-8.0,0.0,0.0) && e.dirty()
     assert !e.keep(revision) && e.keep(e.revision()) && !e.dirty()
+    // A copy came and went. Its number is gone for good, and the file has to know.
+    assert e.does(.Rename { name: "Mine" }) is .None && e.acts(.Undo) is .None && !e.dirty()
+    assert e.does(.Duplicate { id: 5 }) is .None && e.acts(.Undo) is .None && e.dirty()
+    let .Ok(again) = try Editor.open(kit(),e.project().encode() ?? "") else { assert false }
+    assert again.does(.Duplicate { id: 5 }) is .None && again.selected() == [41]
 }

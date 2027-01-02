@@ -29,23 +29,29 @@ pub struct Editor {
     priv trial: Option<Stage> = .None
     priv numbered: Vec<str>
     priv revision: u64 = 1
+    priv session: u64
     priv saved: Option<Project> = .None
 }
 
-priv fn Editor.begin(kit: Kit, move p: Project, saved: bool) -> Editor fails { Refusal } {
+priv fn Editor.begin(kit: Kit, move p: Project, saved: bool, session: u64) -> Editor fails { Refusal } {
     let numbered: Vec<str> = []
     for s in kit.shapes { numbered.push(s.key.clone()) }
     let .Some(scene) = p.index(p.start) else { fail .File }
-    let stage = p.stage(p.start,numbered)?
+    let stage = p.stage(p.start,numbered,session)?
     let old = if saved { Option<Project>.Some(p.clone()) } else { Option<Project>.None }
-    Editor { kit: kit.clone(), draft: Draft { project: move p, scene, selected: [] }, stage: move stage, numbered: move numbered, saved: move old }
+    Editor { kit: kit.clone(), draft: Draft { project: move p, scene, selected: [] }, stage: move stage, numbered: move numbered, session, saved: move old }
 }
 
-pub fn Editor.new(kit: Kit, name: str) -> Editor fails { Refusal } {
+/// `session` is the number of its first stage. If this editor takes over from
+/// another one, give it `next_session()` of that one.
+pub fn Editor.new(kit: Kit, name: str, session: u64 = 1) -> Editor fails { Refusal } {
     let .Some(p) = Project.empty(kit,name) else { fail .Name }
-    Editor.begin(kit,move p,false)?
+    Editor.begin(kit,move p,false,session)?
 }
-pub fn Editor.open(kit: Kit, text: str) -> Editor fails { Refusal } { Editor.begin(kit,Project.decode(text,kit)?,true)? }
+pub fn Editor.open(kit: Kit, text: str, session: u64 = 1) -> Editor fails { Refusal } { Editor.begin(kit,Project.decode(text,kit)?,true,session)? }
+/// Every stage that this editor shows has a new number, so an old pick finds
+/// nothing. This is the next one.
+pub fn Editor.next_session(e: Editor) -> u64 { e.session+1 }
 
 pub fn Editor.project(e: Editor) -> view Project { e.draft.project }
 pub fn Editor.scene(e: Editor) -> view Scene { e.draft.project.scenes[e.draft.scene] }
@@ -64,9 +70,10 @@ pub fn Editor.trying(e: Editor) -> bool { e.trial is .Some(_) }
 
 priv fn same(a: Project, b: Project) -> bool { a.name == b.name && a.start == b.start && a.scenes == b.scenes }
 
-/// Whether the last opened or saved file differs from the draft.
+/// Whether the last opened or saved file differs from the draft. It does as well
+/// if an id came and went, because the file must not give it again.
 pub fn Editor.dirty(e: Editor) -> bool {
-    if e.saved is .Some(p) { return !same(p,e.draft.project) }
+    if e.saved is .Some(p) { return p != e.draft.project }
     true
 }
 /// Call this after the text of this revision is safe.
@@ -95,7 +102,7 @@ priv fn Editor.candidate(e: Editor, edit: Edit) -> (Draft,Stage) fails { Refusal
     next.change(e.stage,edit)?
     if same(next.project,e.draft.project) { fail .Nothing }
     next.project.check(e.kit)?
-    let stage = next.project.stage(next.project.scenes[next.scene].id,e.numbered)?
+    let stage = next.project.stage(next.project.scenes[next.scene].id,e.numbered,e.next_session())?
     (move next,move stage)
 }
 
@@ -103,8 +110,9 @@ priv fn Editor.travel(mut e: Editor, redo: bool) fails { Refusal } {
     let next = if redo { e.future.pop() ?? fail .Nothing } else { e.past.pop() ?? fail .Nothing }
     // An id that came and went is never given to another thing.
     next.project.next_id = std.num.max(next.project.next_id,e.draft.project.next_id)
-    let .Ok(stage) = try next.project.stage(next.project.scenes[next.scene].id,e.numbered) else { assert false }
+    let .Ok(stage) = try next.project.stage(next.project.scenes[next.scene].id,e.numbered,e.next_session()) else { assert false }
     e.stage = move stage
+    e.session += 1
     let old = std.mem.replace(mut e.draft,move next)
     if redo { remember(mut e.past,move old) } else { remember(mut e.future,move old) }
 }
@@ -118,17 +126,18 @@ pub fn Editor.apply(mut e: Editor, c: Command) fails { Refusal } {
             // The selection and revision stay, so the next try starts here too.
             let (_,stage) = e.candidate(edit)?
             e.trial = .Some(move stage)
+            e.session += 1
             return
         }
         .Edit(edit) => {
             let (next,stage) = e.candidate(edit)?
-            // What cannot be saved must not be built. An undo can make the next
-            // id some digits longer.
-            if !next.project.fits(MAX_FILE-16) { fail .Limit }
+            // What cannot be saved must not be built.
+            if !next.project.fits() { fail .Limit }
             let old = std.mem.replace(mut e.draft,move next)
             remember(mut e.past,move old)
             e.future.clear()
             e.stage = move stage
+            e.session += 1
         }
         .Undo => e.travel(false)?
         .Redo => e.travel(true)?
@@ -138,7 +147,8 @@ pub fn Editor.apply(mut e: Editor, c: Command) fails { Refusal } {
         }
         .Open { scene } => {
             let .Some(i) = e.draft.project.index(scene) else { fail .Gone }
-            e.stage = e.draft.project.stage(scene,e.numbered)?
+            e.stage = e.draft.project.stage(scene,e.numbered,e.next_session())?
+            e.session += 1
             e.draft.scene = i
             e.draft.selected = []
         }

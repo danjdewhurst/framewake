@@ -146,9 +146,10 @@ static void check(const char *dir,const char *name) {
 // A walk or a flight that needs no window. rules.mjs gives the same keys.
 static void rules(void) {
     start();
+    puts(ask(piece_state));
     for (int t=0;t<1800;t++) {
         piece_tick(id,(t/41+t/7)%3-1,t%200<150?1:-1,t%70<4);
-        if (t%15==14) puts(ask(piece_score));
+        puts(ask(piece_state));
     }
 }
 

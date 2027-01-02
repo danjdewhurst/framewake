@@ -22,7 +22,8 @@ pub enum Edit {
     /// Give a thing new values, or a part of a copy its own values.
     Set(Change)
     /// On the axes of the world, or on the own axes of the thing. With a step
-    /// the result falls on whole steps. Zero is no step.
+    /// the result falls on whole steps, and what the tool does not touch stays.
+    /// Zero is no step.
     Shift { path: Vec<u32>, world: bool, by: Delta, step: f64 }
     Parent { id: u32, parent: u32, stay: bool }
     Duplicate { id: u32 }
@@ -44,6 +45,31 @@ priv fn issue(mut p: Project) -> u32 fails { Refusal } {
 }
 
 priv fn snap(v: f64, step: f64) -> f64 { if step == 0.0 { v } else { (v/step).round()*step } }
+// Go this way from here, and end on a whole step. Without a way stay.
+priv fn land(from: f64, way: f64, step: f64) -> f64 { if way == 0.0 { from } else { snap(from+way,step) } }
+// How far a turn goes about this axis, in degrees.
+fn Turn.part(q: Turn, a: Axis) -> f64 {
+    let v = match a { .X => q.x, .Y => q.y, .Z => q.z }
+    let d = v.atan2(q.w)*360.0/std.f64.PI
+    if d > 180.0 { d-360.0 } else if d <= -180.0 { d+360.0 } else { d }
+}
+// A matrix gives a value back with a last digit that is not the same. Such a
+// value did not change.
+priv fn kept(was: f64, now: f64) -> f64 { if (was-now).abs() <= 2e-6*std.num.max(was.abs(),1.0) { was } else { now } }
+priv fn settled(was: scene3d.Vector, now: scene3d.Vector) -> scene3d.Vector { vector(kept(was.x,now.x),kept(was.y,now.y),kept(was.z,now.z)) }
+priv fn Turn.meets(a: Turn, b: Turn) -> f64 { (a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w).abs() }
+
+// The place after a change of size in the world. Of all pairs of turn and signs
+// that look the same, take the one that turns the thing least.
+priv fn sized(a: scene3d.Affine, was: Place) -> Option<Place> {
+    let best = Place.of(a,was.size)?
+    for (y,z) in [(1.0f64,1.0f64),(-1.0,1.0),(1.0,-1.0),(-1.0,-1.0)] {
+        let next = Place.of(a,vector(1.0,y,z)) ?? continue
+        if next.turn.meets(was.turn) > best.turn.meets(was.turn)+1e-6 { best = next }
+    }
+    if best.turn.meets(was.turn) > 1.0-1e-15 { best.turn = was.turn }
+    .Some(best)
+}
 
 // Make room for a branch under this parent, after its last child.
 priv fn Scene.place_for(s: Scene, parent: u32) -> u64 fails { Refusal } {
@@ -144,28 +170,33 @@ priv fn shifted(stage: Stage, path: [u32], world: bool, by: Delta, step: f64) ->
             if world {
                 // Here the thing itself lands on the lines of the grid.
                 let .Some(back) = holder.inverse() else { fail .Number }
-                let to = vector(
-                    if v.x == 0.0 { now.t.x } else { snap(now.t.x+v.x,step) }
-                    if v.y == 0.0 { now.t.y } else { snap(now.t.y+v.y,step) }
-                    if v.z == 0.0 { now.t.z } else { snap(now.t.z+v.z,step) })
+                let to = vector(land(now.t.x,v.x,step),land(now.t.y,v.y,step),land(now.t.z,v.z,step))
                 p.at = back.direction(to).plus(back.t)
             } else {
+                // The grid has the axes of the thing, and starts at its parent.
                 let own = Place { turn: p.turn }.affine()
-                p.at = p.at.plus(own.direction(vector(snap(v.x,step),snap(v.y,step),snap(v.z,step))))
+                let from = vector(own.x.dot(p.at),own.y.dot(p.at),own.z.dot(p.at))
+                p.at = own.direction(vector(land(from.x,v.x,step),land(from.y,v.y,step),land(from.z,v.z,step)))
             }
             p.at = micron(p.at)
         }
         .Turn { axis, degrees } => {
             if !(degrees.abs() <= 36000.0) { fail .Number }
-            let q = Turn.about(axis.unit(),snap(degrees,step))
-            if !world { p.turn = p.turn.after(q) } else {
+            if !world {
+                let from = p.turn.part(axis)
+                p.turn = p.turn.after(Turn.about(axis.unit(),land(from,degrees,step)-from))
+            } else {
                 let .Some(back) = holder.inverse() else { fail .Number }
+                // What the thing has in the world. Under an uneven parent it may
+                // have no turn there, and then the steps count from here.
+                let from = if Place.of(now,p.size) is .Some(w) { w.turn.part(axis) } else { 0.0 }
+                let q = Turn.about(axis.unit(),land(from,degrees,step)-from)
                 let turn = Place { turn: q }.affine()
                 let want = scene3d.Affine { x: turn.direction(now.x), y: turn.direction(now.y), z: turn.direction(now.z), t: now.t }
-                let .Some(next) = Place.of(back.compose(want)) else { fail .Shear }
+                let .Some(next) = Place.of(back.compose(want),p.size) else { fail .Shear }
                 p.turn = next.turn
-                // Under a mirrored parent the same matrix can have other signs.
-                p.size = next.size
+                // Under an uneven parent a quarter turn changes the sizes too.
+                p.size = settled(p.size,next.size)
             }
         }
         .Size(k) => {
@@ -174,14 +205,14 @@ priv fn shifted(stage: Stage, path: [u32], world: bool, by: Delta, step: f64) ->
                 p.size = vector(stretch(p.size.x,k.x,step),stretch(p.size.y,k.y,step),stretch(p.size.z,k.z,step))
             } else {
                 let .Some(back) = holder.inverse() else { fail .Number }
-                let f = vector(stretch(1.0,k.x,step),stretch(1.0,k.y,step),stretch(1.0,k.z,step))
                 let want = scene3d.Affine {
-                    x: vector(now.x.x*f.x,now.x.y*f.y,now.x.z*f.z), y: vector(now.y.x*f.x,now.y.y*f.y,now.y.z*f.z)
-                    z: vector(now.z.x*f.x,now.z.y*f.y,now.z.z*f.z), t: now.t
+                    x: vector(now.x.x*k.x,now.x.y*k.y,now.x.z*k.z), y: vector(now.y.x*k.x,now.y.y*k.y,now.y.z*k.z)
+                    z: vector(now.z.x*k.x,now.z.y*k.y,now.z.z*k.z), t: now.t
                 }
-                let .Some(next) = Place.of(back.compose(want)) else { fail .Shear }
+                let .Some(next) = sized(back.compose(want),p) else { fail .Shear }
                 p.turn = next.turn
-                p.size = next.size
+                let size = settled(p.size,next.size)
+                p.size = vector(stepped(p.size.x,size.x,step),stepped(p.size.y,size.y,step),stepped(p.size.z,size.z,step))
             }
             p.size = micron(p.size)
         }
@@ -191,10 +222,9 @@ priv fn shifted(stage: Stage, path: [u32], world: bool, by: Delta, step: f64) ->
 }
 
 // A step never brings a size to zero or to the other side.
-priv fn stretch(size: f64, k: f64, step: f64) -> f64 {
-    if k == 1.0 { return size }
-    let v = size*k
-    if step == 0.0 { return v }
+priv fn stretch(size: f64, k: f64, step: f64) -> f64 { if k == 1.0 { size } else { stepped(size,size*k,step) } }
+priv fn stepped(was: f64, v: f64, step: f64) -> f64 {
+    if step == 0.0 || v == was { return v }
     let n = std.num.max((v.abs()/step).round(),1.0)*step
     if v < 0.0 { -n } else { n }
 }
@@ -218,7 +248,7 @@ priv fn Draft.parent(mut d: Draft, stage: Stage, id: u32, parent: u32, stay: boo
             let .Some(inverse) = pose.inverse() else { fail .Number }
             back = move inverse
         }
-        let .Some(place) = Place.of(back.compose(now)) else { fail .Shear }
+        let .Some(place) = Place.of(back.compose(now),d.project.scenes[s].things[i].place.size) else { fail .Shear }
         d.project.scenes[s].things[i].place = place
     }
     let branch = d.project.scenes[s].cut(i,end)

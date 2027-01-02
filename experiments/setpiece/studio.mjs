@@ -11,10 +11,11 @@ async function start() {
     let tool = 0, world = true, steps = [.5,15,.25], loop = 0, lost = false, mode = "edit", paused = false, clock, score, press
     const pointers = new Map()
 
-    function tell(text="",again=null) {
+    function tell(text="",again=null,label="Try again") {
         el("notice").hidden = !text
         el("notice").querySelector("span").textContent = text
         el("again").hidden = !again
+        el("again").textContent = label
         el("again").onclick = again
     }
     el("dismiss").onclick = () => tell()
@@ -196,8 +197,9 @@ async function start() {
         canvas.setPointerCapture(event.pointerId)
         pointers.set(event.pointerId,place(event))
         if (pointers.size > 1) { if (press?.handle) { view.release(false); refresh() } press = {many:true}; return }
-        const handle = mode === "edit" && !event.button && !event.shiftKey && view.press(...place(event),reach(event))
-        press = {handle,pan:event.button > 0 || event.shiftKey,far:0,why:""}
+        const handle = mode === "edit" && !event.button && view.press(...place(event),reach(event))
+        // Shift moves the camera, but on a handle it means no steps.
+        press = {handle,pan:!handle && (event.button > 0 || event.shiftKey),far:0,why:""}
         wake()
     })
     canvas.onpointermove = guard(event => {
@@ -230,7 +232,9 @@ async function start() {
         wake()
     }
     canvas.onpointerup = guard(event => up(event,true))
-    canvas.onpointercancel = guard(event => up(event,false))
+    canvas.onpointercancel = canvas.onlostpointercapture = guard(event => up(event,false))
+    // Nobody says when a button comes up outside of a window without focus.
+    const letGo = guard(() => { const was = press; press = null; pointers.clear(); if (was?.handle) { view.release(false); refresh() } })
     canvas.oncontextmenu = event => event.preventDefault()
     canvas.ondblclick = guard(() => { if (mode === "edit" && chosen()) { view.frame(false); wake() } })
     canvas.addEventListener("wheel",guard(event => { event.preventDefault(); view.camera(0,0,0,0,Math.exp(Math.max(-100,Math.min(100,event.deltaY))*.0016)); wake() }),{passive:false})
@@ -258,10 +262,10 @@ async function start() {
         if (way && document.activeElement === canvas && chosen()) { event.preventDefault(); view.nudge(...way); tell(); refresh() }
     }))
     addEventListener("keyup",event => { if (mode === "play") pads.key(event,false) })
-    addEventListener("blur",() => { pads.clear(); if (mode === "play") pause(true) })
+    addEventListener("blur",() => { letGo(); pads.clear(); if (mode === "play") pause(true) })
 
     // --- Play --------------------------------------------------------------------
-    function showScore() { el("score").textContent = report(game,score); el("pause").textContent = score.won ? "Again" : paused ? "Go on" : "Pause"; document.body.dataset.tick = score.tick }
+    function showScore() { el("score").textContent = report(game,score); el("pause").textContent = score.won ? "Again" : paused ? "Go on" : "Pause"; document.body.dataset.at = [score.x,score.y,score.z]; document.body.dataset.tick = score.tick }
     function pause(on) { paused = on; clock = ticker(); showScore(); wake() }
     function play() {
         const wrong = view.play()
@@ -294,7 +298,24 @@ async function start() {
         a.click()
         setTimeout(() => URL.revokeObjectURL(a.href),60000)
     }
-    function save() { const at = now.revision; give(clean(now.name)+".scene3d.json","application/json",[view.text()]); view.saved(at); refresh() }
+    // The project counts as saved once its file is safe. A browser that can write
+    // a file says so. A download says nothing, so the person has to.
+    async function save() {
+        const it = view, at = now.revision, name = clean(now.name)+".scene3d.json"
+        const done = () => { if (view === it) { view.saved(at); tell(); refresh() } }
+        try {
+            const text = view.text()
+            if (!window.showSaveFilePicker) {
+                give(name,"application/json",[text])
+                return tell("Look for "+name+" in your downloads. Is it there?",done,"It is saved")
+            }
+            const file = await window.showSaveFilePicker({suggestedName:name,types:[{description:"Scene project",accept:{"application/json":[".json"]}}]})
+            const out = await file.createWritable()
+            await out.write(text)
+            await out.close()
+            done()
+        } catch (error) { tell(error.name === "AbortError" ? "The project is not saved." : "The project is not saved. "+error.message) }
+    }
     // The old project stays open until the new one has its picture.
     function swap(next,text) {
         const fresh = wasm.open(next,text,canvas.width,canvas.height)
@@ -317,9 +338,9 @@ async function start() {
         if (!file) return
         try {
             if (file.size > 1048576) throw Error("This file is too large for a scene project.")
-            const text = await file.text()
-            let key
-            try { key = JSON.parse(text).game } catch { throw Error("This is not a scene project, or the file is damaged.") }
+            let key, text
+            // A byte that is no text must not turn into another name.
+            try { text = new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer()); key = JSON.parse(text).game } catch { throw Error("This is not a scene project, or the file is damaged.") }
             const next = GAMES.findIndex(g => g.key === key)
             if (next < 0) throw Error("This project is for a game that is not here.")
             if (leave()) swap(next,text)

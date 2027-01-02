@@ -47,6 +47,8 @@ async function load(gl) {
                 /// An action on the revision that the page shows.
                 act: (at,action) => check(lend(JSON.stringify({at,action}),(p,n) => a.piece_act(id,p,n,log,LOG))),
                 panel: () => JSON.parse(read((p,n) => a.piece_panel(id,p,n))),
+                /// All that the game has, as numbers.
+                state: () => read((p,n) => a.piece_state(id,p,n)),
                 text: () => read((p,n) => a.piece_text(id,p,n)),
                 saved: at => Boolean(a.piece_saved(id,BigInt(at))),
                 tool: (which,world,steps) => check(a.piece_tool(id,which,world,...steps)),

@@ -72,6 +72,21 @@ priv fn reach(x: f64, y: f64, a: camera3d.Vec3, b: camera3d.Vec3) -> f64 {
     gap(camera3d.vec(x,y,0.0),camera3d.vec(a.x+k*dx,a.y+k*dy,0.0))
 }
 
+// Under a parent of uneven size the own axes may not be square. So the plane
+// across one of them is the one that holds the other two.
+priv fn Handles.plane(h: Handles, n: u64) -> camera3d.Vec3 {
+    let v = h.axes[(n+1)%3].cross(h.axes[(n+2)%3])
+    if v.dot(v) > 1e-12 { v.unit() } else { h.axes[n] }
+}
+// A way in that plane as so much of one axis and so much of the other.
+priv fn Handles.shares(h: Handles, n: u64, way: camera3d.Vec3) -> Option<(f64,f64)> {
+    let (u,w) = (h.axes[(n+1)%3],h.axes[(n+2)%3])
+    let slant = u.dot(w)
+    let whole = 1.0-slant*slant
+    if !(whole > 1e-6) { return .None }
+    .Some(((way.dot(u)-slant*way.dot(w))/whole,(way.dot(w)-slant*way.dot(u))/whole))
+}
+
 /// A point on the ring around an axis, at a part of a full turn.
 pub fn Handles.ring(h: Handles, a: Axis, part: f64) -> camera3d.Vec3 {
     let n = a.number()
@@ -97,10 +112,9 @@ pub fn Handles.usable(h: Handles, g: Grip, v: View) -> bool {
     match g {
         .Middle => h.tool != .Turn
         .Along(a) => {
-            let n = h.axes[a.number()].dot(away).abs()
-            if h.tool == .Turn { n > EDGE } else { n < 0.985 }
+            if h.tool == .Turn { h.plane(a.number()).dot(away).abs() > EDGE } else { h.axes[a.number()].dot(away).abs() < 0.985 }
         }
-        .Across(a) => h.tool == .Move && h.axes[a.number()].dot(away).abs() > EDGE
+        .Across(a) => h.tool == .Move && h.plane(a.number()).dot(away).abs() > EDGE
     }
 }
 
@@ -128,9 +142,8 @@ pub fn Handles.hit(h: Handles, v: View, x: f64, y: f64, radius: f64) -> Option<G
     for a in AXES {
         if !h.usable(.Across(a),v) { continue }
         let n = a.number()
-        let p = cut(ray,h.centre,h.axes[n]) ?? continue
-        let d = p.sub(h.centre).mul(1.0/h.arm)
-        let (s,t) = (d.dot(h.axes[(n+1)%3]),d.dot(h.axes[(n+2)%3]))
+        let p = cut(ray,h.centre,h.plane(n)) ?? continue
+        let (s,t) = h.shares(n,p.sub(h.centre).mul(1.0/h.arm)) ?? continue
         if s >= PLATE[0] && s <= PLATE[1] && t >= PLATE[0] && t <= PLATE[1] { return .Some(.Across(a)) }
     }
     .None
@@ -155,24 +168,26 @@ pub struct Pull { pub world: bool, pub by: Delta }
 priv fn Handles.sheet(h: Handles, g: Grip, v: View) -> camera3d.Vec3 {
     match g {
         .Middle => v.camera.forward()
-        .Across(a) => h.axes[a.number()]
+        .Across(a) => h.plane(a.number())
         .Along(a) => {
             let axis = h.axes[a.number()]
-            if h.tool == .Turn { axis } else { axis.cross(h.toward(v)).cross(axis).unit() }
+            if h.tool == .Turn { h.plane(a.number()) } else { axis.cross(h.toward(v)).cross(axis).unit() }
         }
     }
 }
 
-priv fn Handles.angle(h: Handles, a: Axis, p: camera3d.Vec3) -> f64 {
-    let d = p.sub(h.centre)
+// In the metres of the parent, where the turn happens. So the same point of the
+// thing stays under the pointer.
+priv fn Handles.angle(h: Handles, a: Axis, p: camera3d.Vec3) -> Option<f64> {
     let n = a.number()
-    d.dot(h.axes[(n+2)%3]).atan2(d.dot(h.axes[(n+1)%3]))*180.0/std.f64.PI
+    let (s,t) = h.shares(n,p.sub(h.centre))?
+    .Some((t/h.gain[(n+2)%3]).atan2(s/h.gain[(n+1)%3])*180.0/std.f64.PI)
 }
 
 pub fn Drag.start(path: [u32], move h: Handles, grip: Grip, v: View, x: f64, y: f64) -> Option<Drag> {
     if !h.usable(grip,v) { return .None }
     let from = cut(v.camera.pick(x,y,v.width,v.height)?,h.centre,h.sheet(grip,v))?
-    let angle = if h.tool == .Turn && grip is .Along(a) { h.angle(a,from) } else { 0.0 }
+    let angle = if h.tool == .Turn && grip is .Along(a) { h.angle(a,from)? } else { 0.0 }
     .Some(Drag { path: path.to_vec(), handles: move h, grip, from, x, y, angle })
 }
 
@@ -189,16 +204,12 @@ pub fn Drag.to(d: Drag, v: View, x: f64, y: f64) -> Option<Pull> {
     match d.grip {
         .Middle => .Some(Pull { world: true, by: .Move(vector(way.x,way.y,way.z)) })
         .Across(a) => {
-            // Two axes of a copy with uneven size may not be square.
             let n = a.number()
             let (i,j) = ((n+1)%3,(n+2)%3)
-            let (u,w) = (h.axes[i],h.axes[j])
-            let slant = u.dot(w)
-            let whole = 1.0-slant*slant
-            if !(whole > 1e-6) { return .None }
+            let (s,t) = h.shares(n,way)?
             let out = [0.0f64;3]
-            out[i] = (way.dot(u)-slant*way.dot(w))/whole/h.gain[i]
-            out[j] = (way.dot(w)-slant*way.dot(u))/whole/h.gain[j]
+            out[i] = s/h.gain[i]
+            out[j] = t/h.gain[j]
             .Some(Pull { world: h.world, by: .Move(vector(out[0],out[1],out[2])) })
         }
         .Along(a) => {
@@ -218,7 +229,7 @@ pub fn Drag.to(d: Drag, v: View, x: f64, y: f64) -> Option<Pull> {
                 }
                 .Turn => {
                     // The short way round. A whole turn more would end at the same place.
-                    let went = h.angle(a,p)-d.angle
+                    let went = h.angle(a,p)?-d.angle
                     if went > 180.0 { went -= 360.0 } else if went < -180.0 { went += 360.0 }
                     .Some(Pull { world: h.world, by: .Turn { axis: a, degrees: went } })
                 }

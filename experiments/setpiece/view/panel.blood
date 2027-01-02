@@ -97,3 +97,20 @@ pub fn Viewer.score(v: Viewer) -> str {
         .Swift(s) => Score { tick: s.state.tick.to_u64(), won: s.state.won, done: s.state.hoop, all: s.level.hoops.len().to_u32(), tries: s.state.crashes+1, x: s.state.at.x, y: s.state.at.y, z: s.state.at.z }
     })
 }
+
+// A number with a fraction goes as its bits.
+pub fn Viewer.state(v: Viewer) -> str {
+    let .Some(g) = v.live else { return "" }
+    match g {
+        .Causeway(c) => {
+            let (s,b) = (c.state.tick,c.state.body)
+            let lit = ""
+            for on in c.state.lit { lit.push(if on { "1" } else { "0" }) }
+            "$s ${c.state.falls} ${c.state.won} $lit ${b.bounds.lo.x} ${b.bounds.lo.y} ${b.bounds.lo.z} ${b.bounds.hi.x} ${b.bounds.hi.y} ${b.bounds.hi.z} ${b.velocity.x} ${b.velocity.y} ${b.velocity.z} ${b.carry.x} ${b.carry.y} ${b.carry.z} ${b.grace} ${b.pending}"
+        }
+        .Swift(w) => {
+            let s = w.state
+            "${s.tick} ${s.hoop} ${s.crashes} ${s.won} ${s.at.x.to_bits()} ${s.at.y.to_bits()} ${s.at.z.to_bits()} ${s.ahead.x.to_bits()} ${s.ahead.y.to_bits()} ${s.ahead.z.to_bits()}"
+        }
+    }
+}
