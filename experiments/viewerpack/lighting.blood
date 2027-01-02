@@ -19,6 +19,7 @@ priv fn lighting(args: [str]) needs { std.sys.Fs } fails { Problem } {
     code.push_str(std.enc.base64_str(bytes.view_of(),.Standard))
     code.push_str("\"\n")
     module(mut code,read("$here/../../effects3d/gl.mjs")?)
+    if app == "lighting" { module(mut code,read("$here/pixel.mjs")?) }
     module(mut code,read("$here/studio.mjs")?)
     let html = template.replace("@@STYLE@@",read("$here/studio.css")?)
         .replace("@@SCRIPT@@",checked_script(mut code)?)

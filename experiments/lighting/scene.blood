@@ -15,7 +15,8 @@ fn Route.new(game: u32) -> Option<Route> {
 @derive(Copy)
 struct Frame { anchor: camera3d.Vec3, count: u64, actor: [i32;3] }
 
-priv fn yard(mut run: gantry.Run, tick: u64, angle: f64, aspect: f64, mut out: [f32]) -> Option<Frame> {
+priv fn yard(mut run: gantry.Run, tick: u64, angle: f64, aspect: f64, mut out: [f32],
+             mut ledger: geometry3d.Ledger) -> Option<Frame> {
     let state = [0i32;64]
     let tiles = [0i32;207]
     if !run.seek(tick) || !run.snapshot(mut state,mut tiles) { return .None }
@@ -23,8 +24,8 @@ priv fn yard(mut run: gantry.Run, tick: u64, angle: f64, aspect: f64, mut out: [
     let hi = gantryart.point(tiles,6)
     let base = camera3d.vec((lo.x+hi.x)*0.5,hi.y,(lo.z+hi.z)*0.5)
     let pose = [(0.78+angle).to_f32(),0.55f32,7.6,aspect.to_f32()]
-    let view = gantryart.orbit_scene(state[..24],tiles,pose,base.add(camera3d.vec(0.25,0.55,0.0)),
-                                     2.3,mut out,.AllFaces)?
+    let view = gantryart.orbit_parts(state[..24],tiles,pose,base.add(camera3d.vec(0.25,0.55,0.0)),
+                                     2.3,mut out,.AllFaces,mut ledger)?
     for i in 0u64..view.opaque_vertices {
         let k = 32+i*10
         let tag = out[k+9]
@@ -39,14 +40,15 @@ priv fn yard(mut run: gantry.Run, tick: u64, angle: f64, aspect: f64, mut out: [
     .Some(Frame { anchor: base, count: view.opaque_vertices, actor: [state[4],state[5],state[6]] })
 }
 
-priv fn lift(mut run: skyhook.Session, tick: u64, angle: f64, aspect: f64, mut out: [f32]) -> Option<Frame> {
+priv fn lift(mut run: skyhook.Session, tick: u64, angle: f64, aspect: f64, mut out: [f32],
+             mut ledger: geometry3d.Ledger) -> Option<Frame> {
     let rev = run.revision()
     if !run.seek(rev,tick) { return .None }
     let m = run.moment()?
     let lo = m.lift.bounds.lo
     let hi = m.lift.bounds.hi
     let base = camera3d.vec((lo.x+hi.x).to_f64()/72000.0,hi.y.to_f64()/36000.0,(lo.z+hi.z).to_f64()/72000.0)
-    let count = skyview.scene(m,aspect,1.91+angle,0.57,false,mut out,.AllFaces)?
+    let count = skyview.parts(m,aspect,1.91+angle,0.57,false,mut out,.AllFaces,mut ledger)?
     for i in 0u64..count {
         let j = 32+i*10+9
         if out[j] == 4.0 || out[j] == 5.0 { out[j] = 3.0 }
@@ -75,21 +77,33 @@ priv fn cargo(mut w: geometry3d.Writer, mut out: [f32], base: camera3d.Vec3, c: 
     w.block(mut out,camera3d.vec(0.0,h+0.01,0.0),camera3d.vec(width*0.36,0.02,0.055),0x70edff)
 }
 
-priv fn triple(out: [f32], offset: u64) -> camera3d.Vec3 {
+// A prop of this editor. All other kinds belong to the art of the game.
+const CARGO: u32 = 100
+
+fn owner_name(game: u32, p: geometry3d.Part) -> str {
+    if p.kind == CARGO { return if p.id == 1 { "Cargo A" } else { "Cargo B" } }
+    let name = if game == 0 { gantryart.part_name(p.kind) } else { skyview.part_name(p.kind) }
+    if p.id == 0 { name } else { "$name ${p.id}" }
+}
+
+fn triple(out: [f32], offset: u64) -> camera3d.Vec3 {
     camera3d.vec(out[offset].to_f64(),out[offset+1].to_f64(),out[offset+2].to_f64())
 }
 
-fn Route.frame(mut route: Route, p: Project, tick: u64, aspect: f64, mut out: [f32]) -> Option<Frame> {
+// A ledger with room also gets the object that wrote each corner.
+fn Route.frame(mut route: Route, p: Project, tick: u64, aspect: f64, mut out: [f32],
+               mut ledger: geometry3d.Ledger) -> Option<Frame> {
+    ledger.clear()
     if tick > 240 || aspect < 0.25 || aspect > 6.0 || !aspect.is_finite() { return .None }
     let angle = (tick.to_f64()*0.02617993877991494).sin()*0.48
     let frame = match move route {
         .Yard(run) => {
-            let result = yard(mut run,tick,angle,aspect,mut out)
+            let result = yard(mut run,tick,angle,aspect,mut out,mut ledger)
             route = .Yard(move run)
             result
         },
         .Lift(run) => {
-            let result = lift(mut run,tick,angle,aspect,mut out)
+            let result = lift(mut run,tick,angle,aspect,mut out,mut ledger)
             route = .Lift(move run)
             result
         }
@@ -98,7 +112,57 @@ fn Route.frame(mut route: Route, p: Project, tick: u64, aspect: f64, mut out: [f
     w.coverage = .AllFaces
     let width = if p.game == 0 { 0.89 } else { 0.54 }
     cargo(mut w,mut out,frame.anchor,p.left,width)
+    ledger.mark(w,CARGO,1)
     cargo(mut w,mut out,frame.anchor,p.right,width)
+    ledger.mark(w,CARGO,2)
     frame.count += w.count()?
     .Some(frame)
+}
+
+/// Where the recording has an object at a boundary, in 1/36,000 m. None for
+/// scenery and for the props of this editor, which the recording does not know.
+fn Route.place(mut route: Route, part: geometry3d.Part, tick: u64) -> Option<controller3d.Bounds> {
+    let place = Option<controller3d.Bounds>.None
+    match move route {
+        .Yard(run) => {
+            if run.seek(tick) {
+                if part.kind == gantryart.COURIER { place = .Some(run.actor().actor.bounds) }
+                else if part.kind >= gantryart.TILES && part.kind != CARGO {
+                    for tile in gantry.course(tick) { if tile.body.id == part.id { place = .Some(tile.body.bounds) } }
+                }
+            }
+            route = .Yard(move run)
+        },
+        .Lift(run) => {
+            let rev = run.revision()
+            if run.seek(rev,tick) && run.moment() is .Some(m) {
+                place = match part.kind {
+                    skyview.LIFT => .Some(m.lift.bounds), skyview.DOCK => .Some(m.pad.bounds)
+                    skyview.BEACON => .Some(m.beacon.bounds), skyview.RIDER => .Some(m.actor.bounds), _ => .None
+                }
+            }
+            route = .Lift(move run)
+        }
+    }
+    place
+}
+
+/// The controls that a recorded tick used.
+fn Route.input(route: Route, tick: u64) -> Option<str> {
+    let (x, z, jump, run) = match route {
+        .Yard(run) => {
+            let b = run.control(tick)?.to_i32()
+            ((b&1)-((b>>1)&1),((b>>3)&1)-((b>>2)&1),b&16 != 0,b&32 != 0)
+        },
+        .Lift(run) => {
+            let c = run.control(tick)?
+            (c.input.x,c.input.z,c.input.jump,false)
+        }
+    }
+    let text = ""
+    for (held, name) in [(x > 0,"+X"),(x < 0,"−X"),(z > 0,"+Z"),(z < 0,"−Z"),(jump,"Jump"),(run,"Run")] {
+        if held { text.push(if text == "" { "" } else { " " }); text.push(name) }
+    }
+    if text == "" { text = "Nothing held" }
+    .Some(move text)
 }

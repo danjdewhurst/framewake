@@ -42,6 +42,76 @@ It needs an 800 × 450 drawing buffer with RGB8 colour and 24-bit depth.
 
 [After · Skyhook lights](dock-after.png) · [After · Phone](phone-after.png)
 
+### Ask where a pixel comes from
+
+Open the **Pixel** tab and choose a pixel in the picture. With the keyboard,
+move to the picture, use the arrow keys and press Enter. Shift takes ten
+pixels at a time. Studio draws that tick again and tells you:
+
+- its colour with the original settings and in your trial, and how many
+  other pixels are different
+- the object and the triangle in front, and all objects behind it
+- the tick that made this boundary, the controls that it used, and where
+  the recording has the object
+- its material, the texel of its normal map, the lamps and what stands
+  between it and the key
+- its colour without the key, the key's shadow, the fill, the sky light,
+  emission, normal maps, bloom and edge smoothing, one at a time. Emission
+  includes the bands that the art lets glow.
+
+![After · a crate in Skyhook lost its shadow. The pixel names it, and one button goes to its setting.](pixel-after.png)
+
+Try a repair:
+
+1. In **Skyhook**, go to tick 60. Under **Objects**, clear **Cast shadow** for
+   Cargo A. This is the fault.
+2. Open **Pixel** and inspect X 213, Y 301. The deck of the lift is too
+   bright there. **Between** says that Cargo A casts no shadow.
+3. Choose that line. It goes to the setting. Turn the shadow on.
+4. Go back to **Pixel** and choose **Inspect again**. The pixel and the whole
+   frame are the same as the original.
+
+**Original** means the first settings of the game. To compare with a later
+state, choose **Compare later edits with these settings**. **Difference** shows
+each pixel that changed. **Outline** shows the object in the whole picture.
+**Save this answer** writes all of it as JSON.
+
+Each side is drawn in the quality that its own settings ask for. If the two
+are not the same, or this device cannot install one, the answer says so. You
+can move the cursor while an answer is open. Its pictures stay around its own
+pixel until you inspect again.
+
+**Select** takes you from the pixel to an object of the recording, such as the
+courier, the pilot or a platform. A yellow box stays on it while you move
+through the ticks. Its panel has its place, its step in the last tick, and
+buttons to the boundaries where this motion began and where it changes.
+
+How each part is known:
+
+| | What |
+| --- | --- |
+| Captured | The colours, the objects and their triangles. Each colour without an input is one more draw of the same tick. |
+| Reconstructed | Distances, the texel, how the normal map turns the surface to the lamps, the beam and the line to the key. Blood works these out from the triangles that it sent. A pixel can have nothing on that line and still change without the key's shadow. The stored shadow is coarser than the line, and bloom and edge smoothing bring colour from other pixels. |
+| Not recorded | The light before the display pass and the stored shadow depth. |
+
+The list has one surface for each object, the nearest one, and ends after
+eight objects. Additive glows are not in this view. The sky is one object,
+and all other scenery is another. Two hosts can name different objects for a pixel on an edge.
+
+Nothing of this runs before you ask. The first question makes one more shader
+program, and a whole renderer more while the original has another quality.
+Leaving the tab frees them with the pictures. An edit, another tick or
+a lost device takes the answer away.
+
+The Linux host gives the same answer. The last file holds the original
+settings. Without it the host uses the built-in ones. Stderr ends with the
+time of four draws, their readback, the number of further draws, their
+time and the time to read one pixel after each.
+
+```sh
+SDL_VIDEODRIVER=offscreen target/lamps/route 1 trial.json --pixel 60 213 301 original.json
+```
+
 ### Replay the same file on Linux
 
 The host takes game 0 for Gantry or 1 for Skyhook. Use a dash for the built-in
@@ -111,6 +181,15 @@ After context loss the browser forgets old object names and pauses. It
 restores the recipe at the same tick. If that fails, use **Retry graphics**
 or save the lighting. Disabling shadows or bloom skips drawing that pass.
 The targets stay ready for the next edit. Change tier to release them.
+
+### Find the triangle behind a pixel
+
+`lighting3d.numbers()` is a second effect for tools. `draw_numbers(renderer,words)`
+draws the number of each triangle instead of its colour, and `number(red,green,blue)`
+reads one pixel of it. Open its renderer only while a tool needs it. To name
+the object, pass a [ledger](../geometry3d/README.md#remember-who-wrote-a-triangle)
+to the code that writes the stream. [The inspector](../experiments/lighting/pixel.blood)
+does both for two games.
 
 ## Add an environment
 
@@ -220,6 +299,14 @@ checks each caster with the key at 4.2 m and 30 m and at two azimuths.
 It also checks the controls, saved files, context loss and recovery,
 including refused allocations, insufficient depth and a failed draw.
 
+For pixels it asks both hosts about six pixels in each game. Objects, triangles,
+distances, lamps, materials and the recording must be equal. Colours differ by
+at most 6 of 255, so the number of changed pixels can differ a little: by up to
+30 of 288 around the pixel, and by up to 1,000 of 360,000 in the frame. It draws each crate over
+a frame without it, which checks the named pixels without the triangle
+numbers. It repairs one fault in each game through the buttons of the page.
+It counts device calls to show that an ordinary frame has none for this.
+
 ### Frame cost
 
 A release run on a shared 12-vCPU Linux x86-64 KVM guest (Ryzen 7 3800X)
@@ -249,6 +336,25 @@ clear patch of the Gantry deck, switching shadows off left all sampled
 pixels unchanged at ticks 5, 9 and 13 in Standard and High. High exceeded
 16.67 ms on both software renderers. Physical GPU and touch performance
 remain unmeasured.
+
+A question about a pixel is not a frame. These are medians of six questions in
+High on the same hosts, in milliseconds. The first two columns are two pairs
+of frames, the whole picture and its triangle numbers, for the original and
+the trial. The last two are the draws that leave one input out. The trial
+differed from the original, so both sets were necessary. Reading one
+pixel after each of those draws is in the last column.
+
+| Game | Host | Draw 4 pictures | Read 4 pictures | More draws | Time for these |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Gantry | Linux | 82.1 | 1.2 | 20 | 414.1 |
+| Gantry | Chrome | 165.1 | 3.3 | 20 | 1,193.1 |
+| Skyhook | Linux | 62.2 | 1.2 | 18 | 283.9 |
+| Skyhook | Chrome | 86.5 | 3.2 | 18 | 634.0 |
+
+Ordinary frames do not pay for this. Linux builds with and without the
+inspector ran in alternating order. All 180 frames of each were equal, byte
+for byte. The medians were 30.5 and 30.0 ms in Gantry and 20.9 and 21.5 ms in
+Skyhook. The page grew from 614 to 747 KB.
 
 With shadows off and bloom at zero the original High implementation still
 drew both passes. At tick 0, skipping their geometry reduced uploaded bytes

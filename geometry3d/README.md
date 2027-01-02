@@ -6,6 +6,26 @@ platform capabilities. Use a [Mesh](mesh.blood) to retain triangles for
 drawing and picking. Use a [Writer](writer.blood) for camera-relative
 blocks, beams and quads. The host owns all GPU resources.
 
+## Remember who wrote a triangle
+
+A tool that shows a pixel needs the object behind it. Make a `Ledger` with room
+for your objects and mark it after you write each one:
+
+```blood
+pub fn crates(mut w: geometry3d.Writer, mut out: [f32], mut ledger: geometry3d.Ledger) {
+    for id in 1u32..4 {
+        w.block(mut out,camera3d.vec(id.to_f64(),0.0,0.0),camera3d.vec(0.8,0.8,0.8),0xffaa44)
+        ledger.mark(w,7,id)
+    }
+}
+```
+
+`kind` and `id` are your own numbers. `ledger.parts()` gives the run of corners
+of each object, and `geometry3d.owner(parts,corner)` finds one. It returns
+`.None` if there were more objects than room. The vertices stay the same. Pass
+`geometry3d.Ledger.off()` where no tool is open. It records nothing. Marks
+allocate nothing. Call `clear` before the next frame.
+
 ## Publish triangles
 
 Reserve one slot per mesh with `Mesh.new(owner, vertex_capacity, index_capacity)`.

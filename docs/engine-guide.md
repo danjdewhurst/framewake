@@ -50,6 +50,7 @@ failed jump offline and lists the checks for new development tools.
 | [3D particles](../particles3d/README.md) | Give two games the same smoke, sparks and trail. Seek, branch and change the pool limits [in Cinders](../experiments/cinders/README.md). |
 | [3D levels in regions](../regions3d/README.md) | Load a large level in squares under a budget, and draw it with few calls. Slow the disk and fly the camera away [in Longshore](../experiments/longshore/README.md). |
 | [Studio lighting](../lighting3d/README.md) | Edit materials, lamps and shadow casters in Gantry and Skyhook. Replay the same camera path on Linux and in the browser. |
+| [Pixel inspection](../lighting3d/README.md#ask-where-a-pixel-comes-from) | Choose a pixel of a recorded tick. See what drew it, its material and its lamps, repair the cause and compare the two frames. |
 | [Environment lighting](../lighting3d/README.md#add-an-environment) | Follow a [Tideglass recording](../experiments/tideglass/README.md) from a foggy pier into a reflective hall. Blend two local captures with a skybox. |
 | [Skyhook session](../experiments/skyhook/README.md#record-and-inspect-a-session) | Record live controls, inspect a 3D scene, retry a jump and return to the paused original. |
 | [Skyhook player](../experiments/skyview/README.md) | Build a 3D player for Linux or the offline browser. Fly the course and inspect the same jump under two different rules. |
