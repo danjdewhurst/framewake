@@ -18,13 +18,18 @@ pub struct Plan {
     /// A mistake in the client, here.
     pub spoil: u32 = 0
 }
-pub struct Player { pub plan: Plan, pub client: netplay.Client, pub address: u64, pub up: netplay.Link, pub down: netplay.Link, pub views: netplay.Views, spoiled: bool = false }
+pub struct Player { pub plan: Plan, pub client: netplay.Client, pub address: u64, pub up: netplay.Link, pub down: netplay.Link, pub views: netplay.Views, spoiled: bool = false
+    /// What the person there sees, and the sounds of the last tick.
+    pub ahead: Ahead, pub heard: Vec<Sound> = []
+    /// The keys of a person. Without one, the pilot plays.
+    pub hand: Option<u8> = Option<u8>.None
+}
 pub struct Lab { pub server: netplay.Server, pub game: Game, pub journal: netplay.Journal, pub players: Vec<Player>, pub largest: u64 = 0 }
 
 pub fn lab(seed: u64, plans: [Plan], weather: netplay.Weather) -> Lab {
     let players: Vec<Player> = []
     for i in 0u64..plans.len() {
-        players.push(Player { plan: plans[i], client: netplay.client(RULES,plans[i].token,1), address: i+1, up: netplay.link(weather,seed+2*i+1), down: netplay.link(weather,seed+2*i+2), views: netplay.Views {} })
+        players.push(Player { plan: plans[i], client: netplay.client(RULES,plans[i].token,1), address: i+1, up: netplay.link(weather,seed+2*i+1), down: netplay.link(weather,seed+2*i+2), views: netplay.Views {}, ahead: ahead() })
     }
     Lab { server: netplay.server(RULES), game: game(seed), journal: netplay.Journal { rules: RULES, seed }, players: move players }
 }
@@ -41,6 +46,7 @@ pub fn Lab.step(mut l: Lab) {
         let p = l.players[i].plan
         if p.again != 0 && now == p.again {
             l.players[i].client = netplay.client(RULES,p.token,2)
+            l.players[i].ahead = ahead()
             // What the one before sent is still on its way.
             if !p.same { l.players[i].address += 100 }
         }
@@ -59,12 +65,14 @@ pub fn Lab.step(mut l: Lab) {
         l.players[i].views.note(l.players[i].client)
         let out: Vec<Vec<u8>> = []
         if p.leave != 0 && now == p.leave { if l.players[i].client.leave() is .Some(bye) { for _ in 0u32..BYES { out.push(bye.clone()) } } }
-        let keys = pilot(l.players[i].client.rows(),l.players[i].client.seat.to_u64(),now)
+        let keys = l.players[i].hand ?? pilot(l.players[i].client.rows(),l.players[i].client.seat.to_u64(),now)
         l.players[i].client.step(keys,mut out)
+        l.players[i].listen(keys)
         let to = l.players[i].address
         for b in out { if open { l.largest = std.num.max(l.largest,b.len()); l.players[i].up.send(now,to,b) } }
     }
 }
+priv fn Player.listen(mut p: Player, keys: u8) { let heard = p.ahead.follow(p.client,keys); p.heard = heard }
 priv fn Lab.post(mut l: Lab, now: u32, mail: [netplay.Mail]) {
     for m in mail { for i in 0u64..l.players.len() {
         if l.players[i].address != m.to { continue }

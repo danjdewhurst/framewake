@@ -72,6 +72,8 @@ def main():
         ends = [a.end(), b.end()]
         own = s.end()
         assert {e["seat"] for e in ends} == {0, 1} and all(e["line"] == "playing" and e["apart"] == 0 for e in ends), ends
+        # What they guessed is nearly always what came. An uneven machine costs some of it.
+        assert all(e["guessed"] > 250 and e["guessed right"] > 0.8 * e["guessed"] for e in ends), ends
         # 20 in each second. A busy machine can lose a few.
         assert agree(w, 280, 11, 12) == 960
         report["two clients"] = {"server": own, "clients": ends}
@@ -110,6 +112,7 @@ def main():
         assert ends[1]["line"] == "left" and ends[0]["line"] == "playing" and all(e["apart"] == 0 for e in ends), ends
         agree(w, 300, 11), agree(w, 100, 12)
         assert "person 1" not in run("show", w / "journal", 1450)
+        assert ends[0]["guessed"] > 200 and ends[0]["guessed right"] > 0.6 * ends[0]["guessed"], ends
         report["bad line"] = {"server": own, "clients": ends}
 
         # One is killed and starts again with its token. It has the same person. The
@@ -153,7 +156,7 @@ def main():
             while time.monotonic() < until:
                 for _ in range(20):
                     body = noise.randbytes(noise.randrange(0, 1400))
-                    line.sendto(b"FN\x01" + body if noise.random() < 0.5 else body, ("127.0.0.1", s.port))
+                    line.sendto(b"FN\x02" + body if noise.random() < 0.5 else body, ("127.0.0.1", s.port))
                     sent += 1
                 time.sleep(0.005)
         end, own = a.end(), s.end()

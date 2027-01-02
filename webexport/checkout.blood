@@ -40,6 +40,13 @@ priv fn render(work: str, game: str, paths: [str])
             let html = fill(fill(page, "WASM", wasm)?, "SCRIPT", scripts(dir, ["stretch"])?)?
             publish(prepare(work, game, html, paths)?)?
         }
+        "orchard" => {
+            let wasm = module(work, game, "orchardweb")?
+            let dir = "netplay/orchard/web"
+            let page = shell(dir, ("index", "orchard"), notices(".")?)?
+            let html = fill(fill(page, "WASM", wasm)?, "SCRIPT", scripts(dir, ["orchard"])?)?
+            publish(prepare(work, game, html, paths)?)?
+        }
         "night" => {
             let wasm = module(work, game, "nightweb")?
             let dir = "canvas2d/night/web"

@@ -4,7 +4,7 @@ priv fn some_rows(mut r: framewake.Random, most: u32) -> Vec<Row> {
     let out: Vec<Row> = []
     for slot in 0u64..ROWS {
         if (r.below(100) ?? 0) >= most { continue }
-        let row = Row { id: name_of(slot,1+(r.below(3) ?? 0)), words: [0i16; 10] }
+        let row = Row { id: name_of(slot,1+(r.below(3) ?? 0)), words: [0i16; 12] }
         for k in 0u64..WORDS { row.words[k] = ((r.below(65_536) ?? 0).to_i32()-32_768).to_i16() }
         out.push(row)
     }
@@ -12,7 +12,7 @@ priv fn some_rows(mut r: framewake.Random, most: u32) -> Vec<Row> {
 }
 priv fn changed(rows: [Row], mut r: framewake.Random) -> Vec<Row> {
     let out = rows.to_vec()
-    for i in 0u64..out.len() { if (r.below(3) ?? 0) == 0 { out[i].words[(r.below(10) ?? 0).to_u64()] = (r.below(100) ?? 0).to_i16() } }
+    for i in 0u64..out.len() { if (r.below(3) ?? 0) == 0 { out[i].words[(r.below(12) ?? 0).to_u64()] = (r.below(100) ?? 0).to_i16() } }
     out
 }
 priv fn round(base: [Row], now: [Row]) -> bool {
@@ -64,7 +64,7 @@ test "a datagram is a packet as a whole or not at all" {
     }
     // Good sums and bad contents.
     for kind in 0u8..10 { for _ in 0u32..300 {
-        let b: Vec<u8> = [70u8,78,1,kind]
+        let b: Vec<u8> = [70u8,78,VERSION,kind]
         for _ in 0u32..(r.below(80) ?? 0) { b.push((r.below(256) ?? 0).to_u8()) }
         finish(mut b)
         if packet_of(b) is .Some(p) { assert p.bytes() == b }

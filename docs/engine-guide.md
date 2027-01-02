@@ -29,7 +29,7 @@ failed jump offline and lists the checks for new development tools.
 | [Clock](../engine/clock.blood) | Convert nanoseconds to ticks at 60 Hz with `advance` or an integer rate with `advance_hz`. Keep pending ticks and fractional progress across rate changes and catch-up limits. |
 | [Random streams](random.md) | Reproduce a level from a seed. Save a stream's state alongside the world and resume it independently on each branch. |
 | [Input actions](input.md) | Bind keys, mouse, touch and gamepads to named actions. Keep short taps, tune analogue sticks and [replay across hosts](../actions/README.md). |
-| [Play together on one machine](../netplay/README.md) | Run a server and its clients offline. Cut a line, lose packets and bring a player back, then replay what the server decided without a connection. |
+| [Play together on one machine](../netplay/README.md) | Run a server and its clients offline. Cut a line, lose packets and bring a player back, then replay what the server decided without a connection. In the browser, move at once on a slow line and see each guess that the server corrected. |
 | [Gameplay that two games share](../extensions/README.md) | Link one local Blood package into Mote and Crossing. Pin its files, compare old recordings with a new build, take it out and put it back. |
 | [Recorded buttons](buttons.md) | Move a jump, append a tick or trim a recording. Replay the edited copy and keep the original intact. |
 | [Replay comparison](compare.md) | Check each shared boundary, find the first changed field and count differences even if the runs later agree. |

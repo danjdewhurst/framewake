@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f3efe2">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Orchard · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<header>
+  <strong>
+    <svg viewBox="-63 -72 126 144" aria-hidden="true">
+      <path d="M0-72 63-36 0 0-63-36Z" fill="#ffa58a"/>
+      <path d="M-63-36 0 0V72L-63 36Z" fill="#ff665c"/>
+      <path d="M63-36 0 0V72L63 36Z" fill="#bd3244"/>
+    </svg>
+    Framewake
+  </strong>
+  <h1>Orchard</h1>
+  <button id="play" type="button" class="primary">Play</button>
+  <button id="demo" type="button">Watch the pilot</button>
+</header>
+<main>
+  <p id="boot" role="alert">Opening…</p>
+  <canvas id="field" width="1280" height="720" role="img" aria-label="An orchard with six trees, apples and three people"></canvas>
+  <div id="pad" aria-label="Controls" role="group">
+    <button type="button" data-key="1" aria-label="Left">◀</button>
+    <button type="button" data-key="4" aria-label="Up">▲</button>
+    <button type="button" data-key="8" aria-label="Down">▼</button>
+    <button type="button" data-key="2" aria-label="Right">▶</button>
+    <button type="button" data-key="16" class="primary">Throw</button>
+  </div>
+  <p id="goal" role="status"></p>
+  <div class="panels">
+    <section aria-labelledby="line">
+      <h2 id="line">Your line</h2>
+      <label class="slide"><span>Delay each way</span><input type="range" id="delay" min="0" max="30" value="9"><output for="delay"></output></label>
+      <label class="slide"><span>Jitter</span><input type="range" id="jitter" min="0" max="20" value="3"><output for="jitter"></output></label>
+      <label class="slide"><span>Lost</span><input type="range" id="loss" min="0" max="50" value="5"><output for="loss"></output></label>
+      <div class="checks">
+        <label><input type="checkbox" id="ahead" checked> Guess ahead</label>
+        <label><input type="checkbox" id="ghost" checked> Show the last snapshot</label>
+        <label><input type="checkbox" id="loud"> Sound</label>
+      </div>
+      <div class="actions">
+        <button id="pause" type="button" aria-pressed="false">Pause</button>
+        <button id="step" type="button" disabled>One tick</button>
+        <button id="again" type="button">Start again</button>
+      </div>
+      <dl id="facts"></dl>
+      <div class="actions"><button id="check" type="button">Replay the session</button></div>
+      <p id="checked" role="status"></p>
+    </section>
+    <section aria-labelledby="notes">
+      <h2 id="notes">Corrections</h2>
+      <p id="none">None yet. Add delay, or go for the same apple as somebody else.</p>
+      <ol id="list"></ol>
+      <div id="one" hidden>
+        <p id="what"></p>
+        <table>
+          <thead><tr><th scope="col">You</th><th scope="col">Guess</th><th scope="col">Server</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</main>
+<footer>
+  <p>The server, the other two people and the line are all in this page. It works offline. Nothing is uploaded.</p>
+  <details>
+    <summary>Licences and notices</summary>
+    <pre id="credits" tabindex="0"></pre>
+  </details>
+</footer>
+<script id="module" type="application/octet-stream">@@WASM@@</script>
+<script id="notices" type="text/plain">@@NOTICES@@</script>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>

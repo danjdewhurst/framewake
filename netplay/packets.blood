@@ -4,7 +4,7 @@ namespace netplay
 // of a normal network, and each one is good or is refused as a whole.
 
 pub const LARGEST: u64 = 1_200
-const VERSION: u8 = 1
+const VERSION: u8 = 2
 /// No session is longer, and no packet has a later tick: 207 days at 60 ticks in a second.
 pub const LAST: u32 = 1<<30
 /// How many of its last keys a client sends again, so that a lost packet costs none.

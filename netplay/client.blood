@@ -54,6 +54,8 @@ pub struct Tally {
 /// Give another `attempt` each time that your program starts, such as the time. Then no
 /// answer to an earlier one counts.
 pub fn client(rules: u32, token: u64, attempt: u32) -> Client { Client { rules, token, attempt, kept: none_kept() } }
+/// The tick after the last one that this client sent keys for.
+pub fn Client.ahead(c: Client) -> u32 { c.next }
 /// The rows of the newest snapshot.
 pub fn Client.rows(c: Client) -> Vec<Row> { if kept_at(c.kept,c.tick) is .Some(k) { c.kept[k].rows.clone() } else { [] } }
 
@@ -137,8 +139,9 @@ priv fn Client.parts(mut c: Client, tick: u32) {
     c.ack = 0
 }
 // Send keys earlier or later, from how early the last ones came. One that came too late
-// is enough to go ahead, also if a lost datagram made it late and the next one is in time. To go back, all of them must have been too early for a while, as
-// the line can be uneven. It takes some time until the server sees a change, so wait then.
+// is enough to go ahead, also if a lost datagram made it late and the next one is in time.
+// To go back, all of them must have been too early for a while, as the line can be uneven.
+// It takes some time until the server sees a change, so wait then.
 priv fn Client.pace(mut c: Client, s: Snapshot) {
     let more = s.late > c.tally.late && s.margin < EARLY[1]
     c.tally.late = s.late
