@@ -143,6 +143,24 @@ test "a tick that waits changes nothing, and a change of the order is found" {
     assert false
 }
 
+test "a change that the recording has and the game does not is found in its tick" {
+    let f = files()
+    let v = open_it(f)
+    let end = v.player.take.end()
+    // Early in a part between two recorded states, and in the last part.
+    for tick in [longshore.EVERY+7, end-1] {
+        let log = v.player.take.log.clone()
+        let at = 0u64
+        while at < log.len() && log[at].tick <= tick { at += 1 }
+        v.player.take.log.insert(at,longshore.Event { tick, tile: 0, on: true }) ?? { assert false }
+        assert v.player.seek(tick)
+        all_here(mut v,f)
+        assert v.player.run(5000) && v.player.state.tick == tick && v.player.fault() is .None
+        assert v.player.seek(tick+1) && !v.player.run(1) && v.player.fault() == .Some(tick)
+        v.player.take.log = log
+    }
+}
+
 test "damaged files and runs of another level are refused" {
     let f = files()
     let size = effects3d.Size { width: 64, height: 64 }

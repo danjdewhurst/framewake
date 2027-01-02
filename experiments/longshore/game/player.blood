@@ -80,6 +80,9 @@ pub fn Player.run(mut p: Player, most: u32) -> bool {
             let a = p.work.changes[i]
             if from+i >= p.take.log.len() || p.take.log[from+i] != (Event { tick, tile: a.tile, on: a.on }) { p.fault = .Some(tick); return false }
         }
+        // One that the recording has and the game has not is a difference too.
+        let next = p.state.changes.to_u64()
+        if next < p.take.log.len() && p.take.log[next].tick <= tick { p.fault = .Some(tick); return false }
         if p.state.tick%EVERY == 0 {
             p.state.words(mut p.words)
             if p.words != p.take.keys[p.state.tick/EVERY] { p.fault = .Some(tick); return false }

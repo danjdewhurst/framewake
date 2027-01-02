@@ -221,6 +221,29 @@ test "the shelf stays under its budget for any order of arrivals" {
     assert m.shelf(Budget { bytes: heavy, ..budget },2) is .None && m.shelf(Budget { flight: 0, ..budget },1) is .None && m.shelf(Budget { near: 14.0, ..budget },1) is .None
 }
 
+test "a camera that moves never keeps a needed region out" {
+    let (m, _, packs) = level(4,2)
+    // Room for two small regions, or for the heaviest and not even a small one.
+    let most = m.entries[11].bytes.to_u64()+m.entries[0].bytes.to_u64()-1
+    let .Some(s) = m.shelf(Budget { bytes: most, flight: 2, near: 0.5, far: 0.5 },1) else { assert false }
+    let (way, needed): (Vec<u32>, Vec<u32>) = ([], [11])
+    for turn in 0u32..12 {
+        // The eye goes from region to region. One pack comes in each turn.
+        let (w, n) = m.corner(turn%3)
+        let eye = camera3d.vec((w+SIDE).to_f64()/METRE,0.0,(n+SIDE/2).to_f64()/METRE)
+        s.plan(m,needed[if turn < 2 { 1u64 } else { 0 }..],[eye])
+        while s.drop(m) is .Some(_) {}
+        while s.ask(m) is .Some(i) { way.push(i) }
+        assert s.bytes() <= most
+        if turn == 0 { assert way.len() == 2 }
+        if turn == 0 || way.is_empty() { continue }
+        let i = way.remove(0)?
+        assert s.arrive(m,i,packs[i.to_u64()]) == .Shelved
+        if i == 11 { assert turn <= 4; return }
+    }
+    assert false
+}
+
 test "a broken region is asked for three times and then again on demand" {
     let (m, _, packs) = level(4,2)
     let .Some(s) = m.shelf(Budget { bytes: PACK_LIMIT, flight: 12, near: 0.0, far: 0.0 },1) else { assert false }
@@ -230,13 +253,27 @@ test "a broken region is asked for three times and then again on demand" {
         if turn < TRIES { assert s.arrive(m,5,packs[4]) == .Damaged }
         assert s.bytes() == 0
     }
-    s.retry()
-    // One that the host cannot take is asked for again too.
-    for turn in 0u32..2 {
+    // One that the host cannot take is a failure too, also between others.
+    for way in [[false, false, false], [true, false, false], [false, true, false], [true, true, false]] {
+        s.retry()
+        for damaged in way {
+            s.plan(m,[5u32],[])
+            assert !s.broken(5) && s.ask(m) == .Some(5)
+            if damaged { assert s.arrive(m,5,packs[4]) == .Damaged } else { assert s.arrive(m,5,packs[5]) == .Shelved && s.refuse(m,5) && !s.refuse(m,5) }
+            assert !s.has(5) && s.bytes() == 0
+        }
         s.plan(m,[5u32],[])
-        assert s.ask(m) == .Some(5) && s.arrive(m,5,packs[5]) == .Shelved && !s.broken(5) && s.bytes() == m.entries[5].bytes.to_u64()
-        if turn == 0 { assert s.refuse(m,5) && !s.refuse(m,5) && !s.has(5) && s.bytes() == 0 }
+        assert s.broken(5) && s.ask(m) is .None
     }
+    // Two failures are forgotten once it was here and went.
+    s.retry()
+    for turn in 0u32..3 {
+        s.plan(m,[5u32],[])
+        assert s.ask(m) == .Some(5) && s.arrive(m,5,if turn < 2 { packs[4] } else { packs[5] }) == (if turn < 2 { .Damaged } else { .Shelved })
+    }
+    assert s.has(5) && !s.broken(5) && s.bytes() == m.entries[5].bytes.to_u64()
+    s.plan(m,[],[])
+    assert s.drop(m) is .Some(_) && s.tries[5] == 0
     assert s.find(m,Id { tile: 5, thing: 99 }) == .Never && s.find(m,Id { tile: 12, thing: 0 }) == .Never && s.find(m,Id { tile: 6, thing: 0 }) == .Away
 }
 

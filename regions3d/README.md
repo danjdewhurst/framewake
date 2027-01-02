@@ -58,7 +58,7 @@ each frame do this:
 1. Call `shelf.plan(map,must,eyes)`. The regions of `must` come first, in
    your order. Then come those within `near` metres of an eye, the nearest
    first. A region that is here stays until it is beyond `far`, if there
-   is room.
+   is room. If one of `must` has to wait for room, nothing else is asked for.
 2. Take `shelf.drop(map)` until it is empty. Free what you keep for each
    region.
 3. Take `shelf.ask(map)` until it is empty, and start to read each pack.
@@ -68,7 +68,7 @@ each frame do this:
    the shelf asks again. After three attempts `shelf.broken(tile)` is
    true. `shelf.retry()` starts again. If the device has no room for a
    region that arrived, call `shelf.refuse(map,tile)`. That counts as a
-   failed attempt too.
+   failed attempt too. The count starts again when the region goes.
 
 `budget.bytes` counts the packs of all regions that are here or on their
 way. It is never exceeded. The shelf keeps the data of each region once.

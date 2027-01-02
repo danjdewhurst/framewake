@@ -16,7 +16,7 @@ pub struct Budget { pub bytes: u64, pub flight: u32, pub near: f64, pub far: f64
 @derive(Copy, Eq)
 pub enum Arrival { Shelved, Spare, Damaged }
 
-/// Attempts for a region whose pack is damaged or cannot be read.
+/// Attempts for a region whose pack is damaged, cannot be read or is refused.
 pub const TRIES: u32 = 3
 
 @derive(Copy)
@@ -57,7 +57,7 @@ pub fn Shelf.has(s: Shelf, tile: u32) -> bool { s.at(tile) is .Some(_) }
 pub fn Shelf.comes(s: Shelf, tile: u32) -> bool { tile.to_u64() < s.asked.len() && s.asked[tile.to_u64()] }
 /// Bytes of all packs here and on their way.
 pub fn Shelf.bytes(s: Shelf) -> u64 { s.bytes }
-pub fn Shelf.broken(s: Shelf, tile: u32) -> bool { tile.to_u64() < s.tries.len() && s.tries[tile.to_u64()] >= TRIES }
+pub fn Shelf.broken(s: Shelf, tile: u32) -> bool { !s.has(tile) && tile.to_u64() < s.tries.len() && s.tries[tile.to_u64()] >= TRIES }
 /// Try the regions again that could not be read.
 pub fn Shelf.retry(mut s: Shelf) { for i in 0u64..s.tries.len() { s.tries[i] = 0 } }
 
@@ -82,15 +82,17 @@ pub fn Shelf.plan(mut s: Shelf, m: Map, must: [u32], eyes: [camera3d.Vec3]) {
     }
     s.wishes.sort_by({ a, b => if a.rank == b.rank { a.tile.cmp(b.tile) } else { a.rank.cmp(b.rank) } })
     // Those on their way keep their room. The rest get it in order.
-    let room = 0u64
+    // A needed region that has to wait for room holds back all after it. Else a
+    // camera that moves could fill the room again and again.
+    let (room, held) = (0u64, false)
     for i in 0u64..s.asked.len() { if s.asked[i] { room += m.entries[i].bytes.to_u64() } }
     for w in s.wishes {
         let i = w.tile.to_u64()
         if s.asked[i] || (!s.has(w.tile) && s.tries[i] >= TRIES) { continue }
         let bytes = m.entries[i].bytes.to_u64()
-        if room+bytes > s.budget.bytes { if s.has(w.tile) { s.drops.push(w.tile) }; continue }
-        room += bytes
-        if !s.has(w.tile) { s.next.push(w.tile) }
+        if room+bytes > s.budget.bytes { if s.has(w.tile) { s.drops.push(w.tile) } else if w.rank < 0 { held = true }; continue }
+        if s.has(w.tile) { room += bytes }
+        else if !held { room += bytes; s.next.push(w.tile) }
     }
     s.next.reverse()
 }
@@ -99,6 +101,7 @@ pub fn Shelf.plan(mut s: Shelf, m: Map, must: [u32], eyes: [camera3d.Vec3]) {
 pub fn Shelf.drop(mut s: Shelf, m: Map) -> Option<Region> {
     let i = s.drops.pop() ?? return .None
     let out = std.mem.replace(mut s.slots[i.to_u64()],.None)
+    s.tries[i.to_u64()] = 0
     s.bytes -= m.entries[i.to_u64()].bytes.to_u64()
     out
 }
@@ -125,7 +128,7 @@ pub fn Shelf.arrive(mut s: Shelf, m: Map, tile: u32, pack: [u8]) -> Arrival {
         s.bytes -= m.entries[i].bytes.to_u64()
         return .Damaged
     }
-    s.tries[i] = 0
+    // The host can still refuse it, so its failures count until it goes again.
     s.slots[i] = .Some(move g)
     .Shelved
 }
