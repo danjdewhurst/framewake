@@ -1,0 +1,107 @@
+namespace typeset
+
+// GSUB lookup types 1 to 6, and 7 for 32-bit offsets.
+
+/// Apply one lookup to a run. `form` limits it to glyphs in that position.
+fn Font.substitute(f: Font, mut run: Run, index: u64, form: Option<Form>) {
+    let .Some(l) = f.lookup(f.gsub, index) else { return }
+    let i = 0u64
+    while i < run.glyphs.len() {
+        if form is .Some(only) && run.glyphs[i].form != only { i += 1; continue }
+        i = f.replace_with(mut run, l, i, 0) ?? i+1
+    }
+}
+
+priv fn nested(f: Font, mut run: Run, index: u64, at: u64, depth: u32) -> Option<u64> {
+    if depth > 8 { return .None }
+    f.replace_with(mut run, f.lookup(f.gsub, index)?, at, depth)
+}
+
+priv fn Font.replace_with(f: Font, mut run: Run, l: Lookup, at: u64, depth: u32) -> Option<u64> {
+    if f.skips(l, run.glyphs[at]) { return .None }
+    for i in 0u64..l.count {
+        let (sub, kind) = f.subtable(l, i, 7)
+        let done: Option<u64> = match kind {
+            1 => f.single(mut run, sub, at)
+            2 => f.multiple(mut run, sub, at)
+            4 => f.ligate(mut run, l, sub, at)
+            5 => f.context(l, sub, false, mut run, at, depth, nested)
+            6 => f.context(l, sub, true, mut run, at, depth, nested)
+            _ => .None
+        }
+        if done is .Some(_) { return done }
+    }
+    .None
+}
+
+priv fn Font.single(f: Font, mut run: Run, sub: u64, at: u64) -> Option<u64> {
+    let id = run.glyphs[at].id
+    let index = f.covers(sub+f.u16(sub+2).to_u64(), id)?
+    let next = if f.u16(sub) == 1 { (id+f.u16(sub+4)) & 0xffff } else { f.u16(sub+6+index*2) }
+    run.glyphs[at].id = next
+    run.glyphs[at].class = f.kind(next)
+    .Some(at+1)
+}
+
+priv fn Font.multiple(f: Font, mut run: Run, sub: u64, at: u64) -> Option<u64> {
+    let index = f.covers(sub+f.u16(sub+2).to_u64(), run.glyphs[at].id)?
+    let set = sub+f.u16(sub+6+index*2).to_u64()
+    let count = f.u16(set).to_u64()
+    if count > 32 || run.glyphs.len()+count > run.most+1 { return .None }
+    let first = run.glyphs[at]
+    if count == 0 { run.glyphs.remove(at) ?? return .None; return .Some(at) }
+    // Move the rest once. One insertion for each glyph is slow in a long text.
+    let end = run.glyphs.len()
+    for _ in 1u64..count { run.glyphs.push(first) }
+    if count > 1 { for back in 1u64..end-at { run.glyphs[end+count-1-back] = run.glyphs[end-back] } }
+    for i in 0u64..count {
+        let id = f.u16(set+2+i*2)
+        run.glyphs[at+i] = Glyph { id, class: f.kind(id), ..first }
+    }
+    .Some(at+count)
+}
+
+priv fn Font.ligate(f: Font, mut run: Run, l: Lookup, sub: u64, at: u64) -> Option<u64> {
+    let index = f.covers(sub+f.u16(sub+2).to_u64(), run.glyphs[at].id)?
+    let set = sub+f.u16(sub+6+index*2).to_u64()
+    for i in 0u64..f.u16(set).to_u64() {
+        let rule = set+f.u16(set+2+i*2).to_u64()
+        let count = f.u16(rule+2).to_u64()
+        if count == 0 || count > 16 { continue }
+        let hits: Vec<u64> = [at]
+        let pos = at
+        while hits.len() < count {
+            let .Some(next) = f.after(l, run.glyphs, pos) else { break }
+            if run.glyphs[next].id != f.u16(rule+4+(hits.len()-1)*2) { break }
+            hits.push(next)
+            pos = next
+        }
+        if hits.len() != count { continue }
+        let id = f.u16(rule)
+        // A ligature of marks stays a mark on the same base.
+        let marks = !(hits.any { h => run.glyphs[h].class != MARK })
+        let first = run.glyphs[at]
+        let next = Glyph { id, class: f.kind(id), ..first }
+        if !marks {
+            run.ligatures += 1
+            next.ligature = run.ligatures
+            next.part = 0
+            let part = 1u32
+            for k in at+1..hits[count-1] {
+                if hits.contains(k) { part += 1; continue }
+                run.glyphs[k].ligature = run.ligatures
+                run.glyphs[k].part = part
+            }
+            // Marks that follow belong to the last part.
+            for k in hits[count-1]+1..run.glyphs.len() {
+                if run.glyphs[k].class != MARK { break }
+                run.glyphs[k].ligature = run.ligatures
+                run.glyphs[k].part = part+1
+            }
+        }
+        run.glyphs[at] = next
+        for k in 1u64..count { run.glyphs.remove(hits[count-k]) ?? return .None }
+        return .Some(at+1)
+    }
+    .None
+}

@@ -1,0 +1,315 @@
+namespace typeset
+
+// The Unicode Bidirectional Algorithm, UAX 9 revision 50. The class order
+// matches the generated table.
+@derive(Copy, Eq)
+enum Bidi { L, R, AL, EN, ES, ET, AN, CS, NSM, BN, B, S, WS, ON, LRE, LRO, RLE, RLO, PDF, LRI, RLI, FSI, PDI }
+
+priv const CLASSES: [Bidi; 23] = [.L, .R, .AL, .EN, .ES, .ET, .AN, .CS, .NSM, .BN, .B, .S, .WS, .ON,
+    .LRE, .LRO, .RLE, .RLO, .PDF, .LRI, .RLI, .FSI, .PDI]
+
+fn bidi_class(c: u32) -> Bidi { CLASSES[lookup(BIDI, c).to_u64()] }
+
+priv const MAX_DEPTH: u8 = 125
+// X9 removes embedding controls. Keep them in place with this level.
+const REMOVED: u8 = 255
+
+priv fn isolate(c: Bidi) -> bool { c == .LRI || c == .RLI || c == .FSI }
+priv fn removed(c: Bidi) -> bool { c == .LRE || c == .LRO || c == .RLE || c == .RLO || c == .PDF || c == .BN }
+priv fn neutral(c: Bidi) -> bool { c == .B || c == .S || c == .WS || c == .ON || isolate(c) || c == .PDI }
+
+// P2 and P3 over one paragraph, or up to the matching PDI for an FSI.
+fn first_strong(classes: [Bidi], from: u64, inside: bool) -> Option<u8> {
+    let depth = 0u64
+    for i in from..classes.len() {
+        let c = classes[i]
+        if isolate(c) { depth += 1; continue }
+        if c == .PDI {
+            if depth == 0 { if inside { return .None } } else { depth -= 1 }
+            continue
+        }
+        if depth != 0 { continue }
+        match c { .L => return .Some(0), .R | .AL => return .Some(1), .B => return .None, _ => {} }
+    }
+    .None
+}
+
+@derive(Copy)
+priv struct Status { level: u8, force: Option<Bidi>, isolate: bool }
+
+/// Embedding levels for one paragraph. `base` is 0 or 1. `chars` must not
+/// contain a paragraph separator except at the end.
+fn resolve(chars: [u32], base: u8) -> Vec<u8> {
+    let original: Vec<Bidi> = Vec.with_capacity(chars.len())
+    for c in chars { original.push(bidi_class(c)) }
+    levels(chars, original, base)
+}
+
+fn levels(chars: [u32], original: [Bidi], base: u8) -> Vec<u8> {
+    let n = original.len()
+    let classes: Vec<Bidi> = original.to_vec()
+    let out: Vec<u8> = Vec.filled(n, base)
+    // BD9. Pair each isolate initiator with its PDI.
+    let partner: Vec<u64> = Vec.filled(n, n)
+    let open: Vec<u64> = []
+    for i in 0u64..n {
+        if isolate(original[i]) { open.push(i) }
+        else if original[i] == .PDI {
+            if (try open.pop()) is .Ok(start) { partner[start] = i; partner[i] = start }
+        }
+    }
+    // X1 to X8.
+    let stack: Vec<Status> = [Status { level: base, force: .None, isolate: false }]
+    let over_isolate = 0u64
+    let over_embed = 0u64
+    let valid = 0u64
+    for i in 0u64..n {
+        let c = original[i]
+        let top = stack[stack.len()-1]
+        match c {
+            .RLE | .LRE | .RLO | .LRO => {
+                out[i] = REMOVED
+                let right = c == .RLE || c == .RLO
+                let next = if right { (top.level+1) | 1 } else { (top.level+2) & 0xfe }
+                if next <= MAX_DEPTH && over_isolate == 0 && over_embed == 0 {
+                    let force: Option<Bidi> = if c == .RLO { .Some(.R) } else if c == .LRO { .Some(.L) } else { .None }
+                    stack.push(Status { level: next, force, isolate: false })
+                } else if over_isolate == 0 { over_embed += 1 }
+            }
+            .RLI | .LRI | .FSI => {
+                out[i] = top.level
+                if top.force is .Some(to) { classes[i] = to }
+                let right = c == .RLI || (c == .FSI && first_strong(original, i+1, true) == .Some(1))
+                let next = if right { (top.level+1) | 1 } else { (top.level+2) & 0xfe }
+                if next <= MAX_DEPTH && over_isolate == 0 && over_embed == 0 {
+                    valid += 1
+                    stack.push(Status { level: next, force: .None, isolate: true })
+                } else { over_isolate += 1 }
+            }
+            .PDI => {
+                if over_isolate > 0 { over_isolate -= 1 }
+                else if valid > 0 {
+                    over_embed = 0
+                    while !stack[stack.len()-1].isolate { stack.truncate(stack.len()-1) }
+                    stack.truncate(stack.len()-1)
+                    valid -= 1
+                }
+                let now = stack[stack.len()-1]
+                out[i] = now.level
+                if now.force is .Some(to) { classes[i] = to }
+            }
+            .PDF => {
+                out[i] = REMOVED
+                if over_isolate > 0 { continue }
+                if over_embed > 0 { over_embed -= 1 }
+                else if !top.isolate && stack.len() > 1 { stack.truncate(stack.len()-1) }
+            }
+            .BN => out[i] = REMOVED
+            .B => out[i] = base
+            _ => {
+                out[i] = top.level
+                if top.force is .Some(to) { classes[i] = to }
+            }
+        }
+    }
+    sequences(chars, original, partner, mut classes, mut out, base)
+    // L1. Trailing space and separators return to the paragraph level. The
+    // wrapped line applies the same rule to its own end.
+    move out
+}
+
+// X10. Join level runs across isolates, then resolve each sequence.
+priv fn sequences(chars: [u32], original: [Bidi], partner: [u64], mut classes: Vec<Bidi>, mut out: Vec<u8>, base: u8) {
+    let n = original.len()
+    let run_start: Vec<u64> = []
+    let run_end: Vec<u64> = []
+    let run_of: Vec<u64> = Vec.filled(n, 0)
+    let last: Option<u64> = .None
+    for i in 0u64..n {
+        if out[i] == REMOVED { continue }
+        if last is .Some(p) && out[p] == out[i] { run_end[run_end.len()-1] = i }
+        else { run_start.push(i); run_end.push(i) }
+        run_of[i] = run_start.len()-1
+        last = .Some(i)
+    }
+    // Neighbouring runs count with the levels from before W1.
+    let embedded: Vec<u8> = out.clone()
+    let index: Vec<u64> = Vec.with_capacity(n)
+    for r in 0u64..run_start.len() {
+        // A run that starts with a matched PDI continues an earlier sequence.
+        if original[run_start[r]] == .PDI && partner[run_start[r]] != n { continue }
+        index.clear()
+        let at = r
+        while true {
+            for i in run_start[at]..run_end[at]+1 { if out[i] != REMOVED { index.push(i) } }
+            let end = run_end[at]
+            if isolate(original[end]) && partner[end] != n { at = run_of[partner[end]] } else { break }
+        }
+        let level = out[index[0]]
+        let before = base
+        for i in 0u64..index[0] { let k = index[0]-1-i; if embedded[k] != REMOVED { before = embedded[k]; break } }
+        let end = index[index.len()-1]
+        let after = base
+        if !(isolate(original[end]) && partner[end] == n) {
+            for k in end+1..n { if embedded[k] != REMOVED { after = embedded[k]; break } }
+        }
+        let sos: Bidi = if std.num.max(level, before)%2 == 1 { .R } else { .L }
+        let eos: Bidi = if std.num.max(level, after)%2 == 1 { .R } else { .L }
+        weak(index, sos, mut classes)
+        brackets(chars, original, index, level, sos, mut classes)
+        neutrals(index, level, sos, eos, mut classes)
+        for i in index {
+            let c = classes[i]
+            if level%2 == 0 { out[i] = level+(if c == .R { 1u8 } else if c == .AN || c == .EN { 2 } else { 0 }) }
+            else if c == .L || c == .AN || c == .EN { out[i] = level+1 }
+        }
+    }
+}
+
+// W1 to W7.
+priv fn weak(index: [u64], sos: Bidi, mut classes: Vec<Bidi>) {
+    let previous = sos
+    for i in index {
+        if classes[i] == .NSM { classes[i] = if isolate(previous) || previous == .PDI { Bidi.ON } else { previous } }
+        previous = classes[i]
+    }
+    let strong = sos
+    for i in index {
+        match classes[i] {
+            .L | .R | .AL => strong = classes[i]
+            .EN => if strong == .AL { classes[i] = .AN }
+            _ => {}
+        }
+    }
+    for i in index { if classes[i] == .AL { classes[i] = .R } }
+    for k in 1u64..std.num.max(index.len(), 2)-1 {
+        let c = classes[index[k]]
+        let a = classes[index[k-1]]
+        if a != classes[index[k+1]] { continue }
+        if c == .ES && a == .EN { classes[index[k]] = .EN }
+        if c == .CS && (a == .EN || a == .AN) { classes[index[k]] = a }
+    }
+    let k = 0u64
+    while k < index.len() {
+        if classes[index[k]] != .ET { k += 1; continue }
+        let end = k
+        while end < index.len() && classes[index[end]] == .ET { end += 1 }
+        if (k > 0 && classes[index[k-1]] == .EN) || (end < index.len() && classes[index[end]] == .EN) {
+            for j in k..end { classes[index[j]] = .EN }
+        }
+        k = end
+    }
+    strong = sos
+    for i in index {
+        match classes[i] {
+            .ET | .ES | .CS => classes[i] = .ON
+            .L | .R => strong = classes[i]
+            .EN => if strong == .L { classes[i] = .L }
+            _ => {}
+        }
+    }
+}
+
+priv fn side(c: Bidi) -> Option<Bidi> {
+    match c { .L => .Some(.L), .R | .EN | .AN => .Some(.R), _ => .None }
+}
+
+// The angle brackets have two canonically equivalent encodings.
+priv fn canonical(c: u32) -> u32 { if c == 0x2329 { 0x3008 } else if c == 0x232a { 0x3009 } else { c } }
+
+// BD16 and N0.
+priv fn brackets(chars: [u32], original: [Bidi], index: [u64], level: u8, sos: Bidi, mut classes: Vec<Bidi>) {
+    let opened: Vec<(u32, u64)> = []
+    let pairs: Vec<(u64, u64)> = []
+    for k in 0u64..index.len() {
+        if classes[index[k]] != .ON { continue }
+        let c = chars[index[k]]
+        let .Some(found) = pair(BRACKETS, c) else { continue }
+        if found >> 31 == 0 {
+            if opened.len() == 63 { break }
+            opened.push((canonical(found), k))
+            continue
+        }
+        for back in 0u64..opened.len() {
+            let j = opened.len()-1-back
+            if opened[j].0 != canonical(c) { continue }
+            pairs.push((opened[j].1, k))
+            opened.truncate(j)
+            break
+        }
+    }
+    pairs.sort_by(|a, b| a.0.cmp(b.0))
+    let along: Bidi = if level%2 == 1 { .R } else { .L }
+    for (start, end) in pairs {
+        let found: Option<Bidi> = .None
+        for k in start+1..end {
+            let .Some(s) = side(classes[index[k]]) else { continue }
+            found = .Some(s)
+            if s == along { break }
+        }
+        let .Some(inside) = found else { continue }
+        let to = along
+        if inside != along {
+            let context = sos
+            for back in 0u64..start {
+                if side(classes[index[start-1-back]]) is .Some(s) { context = s; break }
+            }
+            if context == inside { to = inside }
+        }
+        for at in [start, end] {
+            classes[index[at]] = to
+            // Marks that followed the bracket before W1 take its direction.
+            for k in at+1..index.len() {
+                if original[index[k]] != .NSM { break }
+                classes[index[k]] = to
+            }
+        }
+    }
+}
+
+// N1 and N2.
+priv fn neutrals(index: [u64], level: u8, sos: Bidi, eos: Bidi, mut classes: Vec<Bidi>) {
+    let along: Bidi = if level%2 == 1 { .R } else { .L }
+    let k = 0u64
+    let before = sos
+    while k < index.len() {
+        let c = classes[index[k]]
+        if !neutral(c) { before = side(c) ?? before; k += 1; continue }
+        let end = k
+        while end < index.len() && neutral(classes[index[end]]) { end += 1 }
+        let after = if end == index.len() { eos } else { side(classes[index[end]]) ?? eos }
+        for j in k..end { classes[index[j]] = if before == after { before } else { along } }
+        k = end
+    }
+}
+
+/// L1 for one line, then L2. Returns the visual order of the kept characters.
+fn reorder(chars: [u32], mut levels: Vec<u8>, from: u64, to: u64, base: u8) -> Vec<u64> {
+    let reset = true
+    for back in 0u64..to-from {
+        let i = to-1-back
+        let c = bidi_class(chars[i])
+        if c == .S || c == .B { levels[i] = base; reset = true }
+        else if c == .WS || isolate(c) || c == .PDI { if reset { levels[i] = base } }
+        else if !removed(c) { reset = false }
+    }
+    let order: Vec<u64> = []
+    let top = 0u8
+    for i in from..to {
+        if levels[i] == REMOVED { continue }
+        order.push(i)
+        top = std.num.max(top, levels[i])
+    }
+    while top > 0 {
+        let k = 0u64
+        while k < order.len() {
+            if levels[order[k]] < top { k += 1; continue }
+            let end = k
+            while end < order.len() && levels[order[end]] >= top { end += 1 }
+            for i in 0u64..(end-k)/2 { order.swap(k+i, end-1-i) }
+            k = end
+        }
+        top -= 1
+    }
+    move order
+}

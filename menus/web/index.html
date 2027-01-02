@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0c1c">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Lamp pond · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<main id="stage">
+  <canvas id="view" tabindex="0" role="application" aria-label="Lamp pond"></canvas>
+  <button id="menu" type="button">Menu</button>
+  <div id="mirror" hidden></div>
+  <p id="boot" role="alert">Opening the pond…</p>
+</main>
+<footer>
+  <details>
+    <summary>Licences and notices</summary>
+    <pre id="credits" tabindex="0"></pre>
+  </details>
+</footer>
+<script id="module" type="application/octet-stream">@@WASM@@</script>
+<script id="files" type="application/json">@@FILES@@</script>
+<script id="notices" type="text/plain">@@NOTICES@@</script>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>

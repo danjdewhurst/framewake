@@ -1,0 +1,316 @@
+namespace typeproof
+
+priv fn fonts(names: [str]) -> typeset.Fonts needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let list: Vec<typeset.Font> = []
+    for name in names { list.push(open("typeset/fonts/$name.ttf")?) }
+    typeset.Fonts.new(move list) ?? fail Problem { message: "fonts" }
+}
+
+priv fn every() -> [str; 4] { ["latin", "arabic", "hebrew", "japanese"] }
+
+test "marks, ligatures and joined letters become the glyphs a reader expects" {
+    provide { std.sys.Host } {
+        let latin = open("typeset/fonts/latin.ttf")?
+        // A combining accent composes into one glyph.
+        let single = latin.shape_run("é", false)
+        let pair = latin.shape_run("e\u{301}", false)
+        assert pair.len() == 1 && pair[0].glyph == single[0].glyph && pair[0].advance == single[0].advance
+        let arabic = open("typeset/fonts/arabic.ttf")?
+        // Lam before alef takes its own shape. Beh has one for each place.
+        assert arabic.shape_run("لا", true)[1].glyph != arabic.shape_run("لب", true)[1].glyph
+        // This font draws the dots as marks without an advance.
+        let word = [g for g in arabic.shape_run("ببب", true) if g.advance > 0]
+        assert word.len() == 3 && word[0].glyph != word[1].glyph && word[1].glyph != word[2].glyph && word[0].glyph != word[2].glyph
+        // Visual order runs from the last letter to the first.
+        assert word[0].cluster == 4 && word[2].cluster == 0
+        // A joiner stops the connection without a glyph of its own.
+        let apart = [g.glyph for g in arabic.shape_run("ب\u{200c}ب", true) if g.advance > 0]
+        let joined = [g.glyph for g in arabic.shape_run("بب", true) if g.advance > 0]
+        assert apart.len() == 2 && apart[0] == apart[1] && joined[0] != joined[1]
+    }
+}
+
+test "a paragraph wraps long words and text, counts missing characters and never exceeds its width" {
+    provide { std.sys.Host } {
+        let set = fonts(every())?
+        let long = "Rindfleischetikettierungsüberwachungsaufgabenübertragungsgesetz "
+        let text = ""
+        for _ in 0u64..40 { text.push(long); text.push("مفتاح الإعدادات 123 "); text.push("はじめる設定。"); text.push("הגדרות ") }
+        for width in [40u32, 120, 360] {
+            for size in [12u32, 32] {
+                let .Some(p) = set.layout(text, typeset.Style { size, width }) else { assert false; return }
+                assert p.missing == 0 && p.unsupported == 0 && p.height == p.lines.len().to_i32()*p.line_height
+                let at = 0u64
+                for line in p.lines {
+                    // No text disappears between two lines except spaces.
+                    assert line.start >= at && text[at..line.start].trim().is_empty()
+                    assert line.width <= width.to_i32() || line.end-line.start <= 4
+                    at = line.end
+                }
+            }
+        }
+        let .Some(rare) = set.layout("a☃b 𝄞 नम", typeset.Style {}) else { assert false; return }
+        assert rare.missing == 4 && rare.unsupported == 2
+        let .Some(shown) = set.layout("a\u{200f}\u{2068}b\u{2069}", typeset.Style {}) else { assert false; return }
+        assert shown.missing == 0
+        let .Some(empty) = set.layout("", typeset.Style {}) else { assert false; return }
+        assert empty.lines.len() == 1 && empty.width == 0 && empty.height == empty.line_height
+        let .Some(lines) = set.layout("a\n\nb\n", typeset.Style {}) else { assert false; return }
+        assert lines.lines.len() == 4
+        assert set.layout("a", typeset.Style { size: 5 }) is .None && set.layout("a", typeset.Style { size: 129 }) is .None
+        assert set.layout(std.text.repeat("a", typeset.MAX_TEXT+1), typeset.Style {}) is .None
+    }
+}
+
+test "a soft hyphen shows only where a line breaks at it and never leaves the line" {
+    provide { std.sys.Host } {
+        let set = fonts(every())?
+        let wide = [if set.layout(text, typeset.Style {}) is .Some(p) { p.lines[0].width } else { 0 }
+                    for text in ["lamp\u{ad}שלום", "lampשלום", "lamp\u{ad}", "lamp", "lamp-"]]
+        assert wide[3] > 0 && wide[0] == wide[1] && wide[2] == wide[3]
+        let whole = wide[4]
+        let .Some(p) = set.layout("lamp\u{ad}light", typeset.Style { width: whole.to_u32() }) else { assert false; return }
+        assert p.lines.len() == 2 && p.lines[0].width == whole
+        for width in 8u32..120 {
+            let text = "a wonder\u{ad}ful lamp\u{ad}light"
+            let .Some(p) = set.layout(text, typeset.Style { width }) else { assert false; return }
+            for line in p.lines { assert line.width <= width.to_i32() || text[line.start..line.end].clone().replace("\u{ad}", "").len() == 1 }
+        }
+        // The hyphen has its own kerning and can need another font.
+        for (names, text) in [(["latin"].to_vec(), "A\u{ad}T"), (["hebrew", "latin"].to_vec(), "שלום\u{ad}עולם"), (["arabic", "latin"].to_vec(), "مفتاح\u{ad}مفتاح"), (["japanese", "latin"].to_vec(), "はじ\u{ad}める")] {
+            let near = fonts(names)?
+            let split = false
+            for width in 20u32..400 {
+                let .Some(p) = near.layout(text, typeset.Style { size: 100, width }) else { assert false; return }
+                assert p.missing == 0
+                for line in p.lines { assert line.width <= width.to_i32() || line.end-line.start <= 5 }
+                if p.lines.len() == 2 && p.split == 0 { split = true }
+            }
+            assert split
+        }
+    }
+}
+
+test "no line is wider than its limit unless it is one letter" {
+    provide { std.sys.Host } {
+        // A ligature gives its whole width to its first letter. A break inside
+        // it makes the rest wider than it was.
+        let set = fonts(["latin"])?
+        for text in ["ffi\u{ad}A", "office ffi\u{ad}ffl AVAVAV To", "ffiffiffiffi", "fi", "ŵ\u{301}ffi"] {
+            for width in 10u32..420 {
+                let .Some(p) = set.layout(text, typeset.Style { size: 100, width }) else { assert false; return }
+                let at = 0u64
+                for line in p.lines {
+                    assert line.start >= at && text[at..line.start].trim().is_empty()
+                    let rest = text[line.start..line.end]
+                    assert line.width <= width.to_i32() || std.text.next_grapheme(text, line.start) >= line.end || rest.ends_with("\u{ad}") && rest.len() <= 4
+                    at = line.end
+                }
+                assert text[at..].trim().is_empty()
+            }
+        }
+        // Spaces before the first letter, such as in a name that a player
+        // typed, take room but no line of their own.
+        for text in ["  W", " \u{200e} W", "\u{200e}  \u{2068} W\u{2069}"] {
+            for width in 10u32..300 {
+                let .Some(p) = set.layout(text, typeset.Style { size: 100, width }) else { assert false; return }
+                assert p.lines.len() == 1
+            }
+        }
+        // What draws nothing adds no line after a letter that is too wide.
+        for (text, count) in [("W\nA", 2u64), ("W\r\nA", 2), ("W  A", 2), ("W  ", 1), ("W\n", 2), ("W\u{ad}A", 2), ("W\u{200b}A", 2), ("W\n\nA", 3), ("W\u{200f}", 1), ("W\u{200b} A", 2), ("W \u{200b}A", 2)
+                              ("\u{2068}W\u{2069}", 1), ("\u{2068}W\u{2069} \u{2068}A\u{2069}", 2), ("W \u{200b} \u{2060}\nA", 2), ("\u{200b}W\u{ad}\u{200b}A", 2)
+                              ("W \u{200e} !", 2), ("W \u{200e} A", 2), ("W \u{ad} A", 2), ("W\u{200e} \u{200e} ", 1)] {
+            let .Some(p) = set.layout(text, typeset.Style { size: 100, width: 10 }) else { assert false; return }
+            let .Some(one) = set.layout("W", typeset.Style { size: 100 }) else { assert false; return }
+            assert p.lines.len() == count && p.lines[0].width == one.width
+            // With exactly enough room the lines are the same.
+            let .Some(near) = set.layout(text, typeset.Style { size: 100, width: one.width.to_u32() }) else { assert false; return }
+            assert near.lines.len() == count && near.lines[0].width == one.width && (near.split == 0 || text.contains("\u{ad}"))
+        }
+    }
+}
+
+test "fallback keeps each run in one font and the first font's box marks a gap" {
+    provide { std.sys.Host } {
+        let alone = fonts(["latin"])?
+        let .Some(gap) = alone.layout("שלום", typeset.Style {}) else { assert false; return }
+        assert gap.missing == 4 && gap.width > 0
+        let both = fonts(["latin", "hebrew"])?
+        let .Some(full) = both.layout("שלום", typeset.Style {}) else { assert false; return }
+        assert full.missing == 0 && full.lines[0].right
+    }
+}
+
+test "a caret and a pointer agree at every letter in both directions" {
+    provide { std.sys.Host } {
+        let set = fonts(every())?
+        for text in ["Wave lamp", "שלום עולם", "はじめる"] {
+            let .Some(p) = set.layout(text, typeset.Style { size: 32, width: 400 }) else { assert false; return }
+            let last: Option<i32> = .None
+            let at = 0u64
+            while at <= text.len() {
+                let caret = p.caret(at)
+                assert caret.height == p.line_height && caret.x >= 0 && caret.x <= 400
+                assert p.offset_at(framewake.Vec2 { x: caret.x, y: 5 }) == at
+                if last is .Some(x) { assert if p.lines[0].right { caret.x < x } else { caret.x > x } }
+                last = .Some(caret.x)
+                if at == text.len() { break }
+                at = std.text.next_grapheme(text, at)
+            }
+        }
+    }
+}
+
+test "a tap after the last letter never lands inside it" {
+    provide { std.sys.Host } {
+        let set = fonts(every())?
+        for text in ["©\u{fe0f}", "a©\u{fe0f}", "©\u{fe0f} ", "©\u{fe0f}b", "ש\u{fe0f}", "W\u{ad}", "a \u{fe0f}", "a \u{fe0f} "] {
+            for width in [0u32, 10, 400] {
+                let .Some(p) = set.layout(text, typeset.Style { size: 32, width }) else { assert false; return }
+                for line in 0i32..p.lines.len().to_i32() {
+                    for x in -5i32..120 {
+                        let at = p.offset_at(framewake.Vec2 { x, y: line*p.line_height+5 })
+                        let edge = 0u64
+                        while edge < at { edge = std.text.next_grapheme(text, edge) }
+                        assert edge == at
+                    }
+                }
+            }
+            let .Some(p) = set.layout(text, typeset.Style { size: 32, width: 400 }) else { assert false; return }
+            let end = p.caret(text.len())
+            assert p.offset_at(framewake.Vec2 { x: end.x, y: 5 }) == text.len()
+        }
+    }
+}
+
+// Damage that keeps the length. A shaped glyph can be wrong, never unsafe.
+@overflow(wrap)
+priv fn damage(mut bytes: Vec<u8>, seed: u64) {
+    let state = seed*0x9e3779b97f4a7c15u64+1
+    for _ in 0u64..24 {
+        state = state*0xd1342543de82ef95u64+0x2545f4914f6cdd1du64
+        bytes[(state >> 20)%bytes.len()] = (state >> 56).to_u8()
+    }
+}
+
+@timeout(ms: 60000)
+test "cut and damaged fonts are refused or drawn without a trap" {
+    provide { std.sys.Host } {
+        let text = "Wave é لا بَّ (12) שָׁ"
+        let view = draw.View { width: 200, height: 40 }
+        for name in ["latin", "arabic", "hebrew"] {
+            let whole = std.sys.Fs.read("typeset/fonts/$name.ttf")?
+            assert typeset.Font.open([]) is .None && typeset.Font.open(whole[..12]) is .None
+            let opened = 0u64
+            for i in 0u64..120 {
+                let bytes = whole.clone()
+                if i%2 == 0 { damage(mut bytes, i) } else { bytes = whole[..whole.len()*i/120].to_vec() }
+                let .Some(font) = typeset.Font.open(bytes) else { continue }
+                opened += 1
+                let .Some(set) = typeset.Fonts.new([move font]) else { assert false; return }
+                let .Some(p) = set.layout(text, typeset.Style { size: 24, width: 150 }) else { assert false; return }
+                let pixels = Vec.filled(8000, 0u32)
+                assert set.paint(view, mut pixels, framewake.Vec2 { x: 0, y: 0 }, p, 0xffffffff)
+            }
+            assert opened > 20
+        }
+    }
+}
+
+priv fn table(bytes: [u8], tag: [u8]) -> u64 {
+    for i in 0u64..std.bytes.load_u16_be(bytes, 4).to_u64() {
+        if bytes[12+i*16..16+i*16] == tag { return std.bytes.load_u32_be(bytes, 20+i*16).to_u64() }
+    }
+    0
+}
+
+priv fn put(mut bytes: Vec<u8>, at: u64, n: u32) { bytes[at] = (n >> 8).to_u8(); bytes[at+1] = (n & 255).to_u8() }
+
+@timeout(ms: 60000)
+test "a font with endless lists, empty contours, nested parts, huge advances or growing text stays small" {
+    provide { std.sys.Host } {
+        let whole = std.sys.Fs.read("typeset/fonts/latin.ttf")?
+        let view = draw.View { width: 200, height: 40 }
+        let wide = open("typeset/fonts/latin.ttf")?.shape_run("W", false)[0].glyph
+        for kind in 0u32..5 {
+            let bytes = whole.clone()
+            if kind == 0 {
+                // Every feature of every script claims 65,535 lookups.
+                for name in [b"GSUB", b"GPOS"] {
+                    let features = table(whole, name)+std.bytes.load_u16_be(whole, table(whole, name)+6).to_u64()
+                    for i in 0u64..std.bytes.load_u16_be(whole, features).to_u64() {
+                        let at = features+std.bytes.load_u16_be(whole, features+6+i*6).to_u64()
+                        put(mut bytes, at+2, 65535)
+                    }
+                }
+            } else if kind == 4 {
+                // Each of four lookups turns one W into 32.
+                let at = table(whole, b"GSUB")
+                let words: Vec<u32> = [1, 0, 10, 30, 50, 1, 0x4446, 0x4c54, 8, 4, 0, 0, 0xffff, 1, 0, 1, 0x6363, 0x6d70, 8, 0, 4, 0, 1, 2, 3
+                                       4, 10, 10, 10, 10, 2, 0, 1, 8, 1, 8, 1, 14, 1, 1, wide, 32]
+                for _ in 0u64..32 { words.push(wide) }
+                for i in 0u64..words.len() { put(mut bytes, at+i*2, words[i]) }
+            } else if kind == 3 {
+                let (from, to) = (table(whole, b"hmtx"), table(whole, b"hmtx")+4*std.bytes.load_u16_be(whole, table(whole, b"hhea")+34).to_u64())
+                for i in 0u64..(to-from)/4 { put(mut bytes, from+i*4, 65535) }
+                put(mut bytes, table(whole, b"head")+18, 16)
+                put(mut bytes, table(whole, b"hhea")+4, 20)
+                put(mut bytes, table(whole, b"hhea")+6, 0)
+            } else {
+                // Glyphs 0, 2, 4 and so on each start 1,000 bytes after the
+                // last. Each holds 64 copies of the next one. The chain ends in
+                // nothing, or in 4,000 contours that share one point.
+                let (glyf, loca) = (table(whole, b"glyf"), table(whole, b"loca"))
+                let depth = if kind == 1 { 2u64 } else { 5 }
+                for g in 0u64..200 {
+                    // Letters have higher numbers. They all start the chain.
+                    let level = if g/2 <= depth { g/2 } else { 0 }
+                    put(mut bytes, loca+g*2, if g%2 == 0 { level.to_u32()*500 } else { 20000 })
+                }
+                for level in 0u64..depth {
+                    let at = glyf+level*1000
+                    put(mut bytes, at, 65535)
+                    for i in 0u64..64 {
+                        put(mut bytes, at+10+i*6, if i == 63 { 2 } else { 0x22 })
+                        put(mut bytes, at+12+i*6, (level.to_u32()+1)*2)
+                        put(mut bytes, at+14+i*6, 0)
+                    }
+                }
+                let end = glyf+depth*1000
+                for i in 0u64..8100 { bytes[end+i] = 0 }
+                if kind == 1 { put(mut bytes, end, 4000) }
+            }
+            let .Some(font) = typeset.Font.open(bytes) else { assert false; return }
+            let .Some(set) = typeset.Fonts.new([move font]) else { assert false; return }
+            let size = if kind >= 3 { 128u32 } else { 24 }
+            let text = if kind >= 3 { std.text.repeat("W", typeset.MAX_TEXT) } else { "Wave office" }
+            let (start, heap) = (std.perf.now_ns(), std.perf.heap_bytes())
+            let .Some(p) = set.layout(text, typeset.Style { size }) else { assert false; return }
+            // No letter takes more than eight times the text size.
+            if kind == 3 { assert p.lines[0].width == 8*128*16384 }
+            if kind == 4 { assert p.lines[0].width > 0 }
+            assert std.perf.heap_bytes()-heap < 64000000
+            let pixels = Vec.filled(8000, 0u32)
+            heap = std.perf.heap_bytes()
+            assert set.paint(view, mut pixels, framewake.Vec2 { x: 0, y: 0 }, p, 0xffffffff)
+            assert std.perf.now_ns()-start < 2000000000 && std.perf.heap_bytes()-heap < 4000000
+        }
+    }
+}
+
+test "painting twice gives the same pixels from a cold and a warm cache" {
+    provide { std.sys.Host } {
+        let set = fonts(every())?
+        let .Some(p) = set.layout("Lamp لا 灯", typeset.Style { size: 28 }) else { assert false; return }
+        let view = draw.View { width: 220, height: 60 }
+        let cold = Vec.filled(220*60, 0xff000000u32)
+        let warm = cold.clone()
+        let blank = cold.clone()
+        assert set.paint(view, mut cold, framewake.Vec2 { x: 4, y: 4 }, p, 0xffffffff)
+        let heap = std.perf.heap_allocs()
+        assert set.paint(view, mut warm, framewake.Vec2 { x: 4, y: 4 }, p, 0xffffffff)
+        assert std.perf.heap_allocs() == heap && warm == cold && cold != blank
+        assert !set.paint(view, mut warm[..100], framewake.Vec2 { x: 4, y: 4 }, p, 0xffffffff)
+    }
+}

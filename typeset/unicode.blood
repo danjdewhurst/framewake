@@ -1,0 +1,56 @@
+namespace typeset
+
+// The value of the last range that starts at or before `c`.
+fn lookup(table: [u32], c: u32) -> u8 {
+    let lo = 0u64
+    let hi = table.len()
+    while hi-lo > 1 {
+        let mid = (lo+hi)/2
+        if table[mid] >> 8 <= c { lo = mid } else { hi = mid }
+    }
+    (table[lo] & 255).to_u8()
+}
+
+// The low half of the entry whose high half is `c`.
+fn pair(table: [u64], c: u32) -> Option<u32> {
+    let lo = 0u64
+    let hi = table.len()
+    while lo < hi {
+        let mid = (lo+hi)/2
+        let key = (table[mid] >> 32).to_u32()
+        if key == c { return .Some((table[mid] & 0xffffffff).to_u32()) }
+        if key < c { lo = mid+1 } else { hi = mid }
+    }
+    .None
+}
+
+/// Scripts that this package can shape. `Other` needs rules that it lacks.
+@derive(Copy, Eq, Show)
+pub enum Script { Other, Common, Latin, Greek, Cyrillic, Hebrew, Arabic, Han, Kana, Hangul, Armenian }
+
+pub fn script(c: u32) -> Script {
+    match lookup(SCRIPTS, c) {
+        1 | 2 => .Common, 3 => .Latin, 4 => .Greek, 5 => .Cyrillic, 6 => .Hebrew, 7 => .Arabic
+        8 => .Han, 9 | 10 => .Kana, 11 => .Hangul, 12 => .Armenian, _ => .Other
+    }
+}
+
+/// Characters that direct layout and never show a glyph.
+fn hidden(c: u32) -> bool {
+    c == 0xad || c == 0x61c || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) ||
+        (c >= 0x2060 && c <= 0x206f) || (c >= 0xfe00 && c <= 0xfe0f) || c == 0xfeff || c < 0x20
+}
+
+/// The letter that a base and a mark compose, if Unicode has one.
+fn compose(base: u32, mark: u32) -> Option<u32> {
+    let key = (base.to_u64() << 21) | mark.to_u64()
+    let lo = 0u64
+    let hi = COMPOSED.len()
+    while lo < hi {
+        let mid = (lo+hi)/2
+        let now = COMPOSED[mid] >> 21
+        if now == key { return .Some((COMPOSED[mid] & 0x1fffff).to_u32()) }
+        if now < key { lo = mid+1 } else { hi = mid }
+    }
+    .None
+}

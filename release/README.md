@@ -414,6 +414,7 @@ JSON implementations. The existing `Live` bundle still provides `Host`.
 | New method | Effect on existing games |
 | --- | --- |
 | [Clock.advance_hz](../engine/clock.blood) | Chooses a tick rate explicitly. `Clock.advance` still uses 60 Hz. |
+| [View.mask](../draw/mask.blood) | Blends one colour through 8-bit coverage, as for an antialiased glyph. Existing drawing calls give the same pixels. |
 | [Track.pump_counted](../desktop/track.blood) | Counts forced audio queue discards up to the maximum `u64`. A reset leaves the count alone. `Track.pump` still works without a counter. |
 | [Track.pump_measured](../desktop/track.blood) | Stores the same count and the queue depth and mixer state at the first discard in `AudioOverflows`. |
 | [reduce_inputs](../docs/replay.md#reduce-a-failing-recording) | Returns a separate input tape that still reproduces a selected failure. The callback and replay budget come from the game. |

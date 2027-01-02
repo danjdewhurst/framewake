@@ -1,0 +1,572 @@
+namespace lampcli
+
+priv fn open(language: str, page: lampmenu.Page, width: i32, height: i32, text: u32 = 100)
+    -> lampmenu.Session needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let s = load()?
+    let ok = s.configure(lampmenu.Settings { language: language.clone(), text, still: true }, []) && s.resize(width, height, 100) && s.preview(page)
+    if !ok { fail Problem { message: "open" } }
+    move s
+}
+
+priv fn press(mut s: lampmenu.Session, key: menus.Key, pad: bool = false) { let _ = s.input(.Key { key, pad }) }
+
+priv fn item(s: lampmenu.Session, id: u32) -> menus.Item {
+    let items = s.menu().report().items
+    for i in items { if i.id == id { return i.clone() } }
+    // The tests below fail on this empty item.
+    menus.Item { id: 0, width: 0, height: 0, ..items[0].clone() }
+}
+
+priv fn tap(mut s: lampmenu.Session, x: i32, y: i32, touch: bool) {
+    let _ = s.input(.Down { x, y, touch })
+    let _ = s.input(.Up { x, y })
+}
+
+priv fn pages() -> [lampmenu.Page; 7] { [.Paused, .Settings, .Satchel, .Again, .Lamp { lit: 2 }, .Story, .Won] }
+
+priv fn lampset() -> typeset.Fonts needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let font = typeset.Font.open(std.sys.Fs.read("typeset/fonts/latin.ttf")?) ?? fail Problem { message: "font" }
+    typeset.Fonts.new([move font]) ?? fail Problem { message: "fonts" }
+}
+
+// Twice the length, with accents and no easy place to break.
+priv fn stretched() -> lampmenu.Session needs { std.sys.Fs } fails { Problem, std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text("menus/demo/text/en.json")?
+    let out = ""
+    for line in text.split("\n") {
+        let parts = line.split("\": \"")
+        if parts.len() == 2 && !line.contains("locale") && !line.contains("\"keys\"") {
+            let end = parts[1].split("\"")[0]
+            let more = end.replace("{n}", "").replace("{name}", "").replace("{item}", "").replace(" ", "ŵ").replace("a", "ä").replace("e", "é")
+            out.push("${parts[0]}\": \"$end $more\"${if line.ends_with(",") { "," } else { "" }}\n")
+        } else { out.push("$line\n") }
+    }
+    let list: Vec<typeset.Font> = []
+    for name in ["latin", "japanese"] { list.push(typeset.Font.open(std.sys.Fs.read("typeset/fonts/$name.ttf")?) ?? fail Problem { message: "font" }) }
+    let set = typeset.Fonts.new(move list) ?? fail Problem { message: "fonts" }
+    let one = typeset.Messages.decode(out) ?? fail Problem { message: "stretched messages" }
+    lampmenu.Session.new(move set, typeset.Catalogue.new([move one]) ?? fail Problem { message: "catalogue" })
+}
+
+// Check what a player needs from one laid-out page, then walk through it.
+priv fn usable(mut s: lampmenu.Session) {
+    let r = s.menu().report()
+    assert s.menu().missing() == 0 && r.x >= 0 && r.y >= 0
+    let controls: Vec<u32> = []
+    for i in r.items {
+        assert i.x >= r.x && i.x+i.width <= r.x+r.width
+        if !i.kind.control() { continue }
+        assert i.height >= menus.TARGET && i.width >= menus.TARGET && !i.text.is_empty()
+        controls.push(i.id)
+    }
+    for a in 0u64..r.items.len() {
+        for b in a+1..r.items.len() {
+            let p = r.items[a]
+            let q = r.items[b]
+            if p.kind == .List || q.kind == .List || p.group != q.group { continue }
+            assert p.x+p.width <= q.x || q.x+q.width <= p.x || p.y+p.height <= q.y || q.y+q.height <= p.y
+        }
+    }
+    // Next visits every control once, in reading order, and shows it.
+    let _ = s.input(.Focus { id: controls[0] })
+    for id in controls {
+        let _ = s.advance(16)
+        let now = s.menu().report()
+        assert now.focus == id
+        let i = item(s, id)
+        assert i.visible
+        press(mut s, .Next)
+    }
+    assert s.menu().focus() == controls[0]
+    // Down alone reaches the end of the page and Up returns.
+    for _ in 0u64..40 { press(mut s, .Down) }
+    let _ = s.advance(16)
+    let last = s.menu().report()
+    let end = last.items[last.items.len()-1]
+    assert end.visible && end.y+end.height <= last.y+last.height
+    for _ in 0u64..40 { press(mut s, .Up) }
+    let _ = s.advance(16)
+    assert s.menu().focus() == controls[0] && s.menu().report().items[0].visible
+}
+
+@timeout(ms: 120000)
+test "every page fits, scrolls and keeps its focus order in each language, size and view" {
+    provide { std.sys.Host } {
+        for language in lampmenu.languages() {
+            for (width, height) in [(960i32, 540i32), (390, 844), (320, 568), (568, 320)] {
+                for text in [100u32, 200] {
+                    let s = open(language, .Paused, width, height, text)?
+                    for page in pages() { assert s.preview(page); usable(mut s) }
+                }
+            }
+        }
+        for (width, height) in [(960i32, 540i32), (320, 568)] {
+            let s = stretched()?
+            assert s.configure(lampmenu.Settings { text: 200, still: true }, []) && s.resize(width, height, 100)
+            for page in pages() { assert s.preview(page); usable(mut s) }
+        }
+        // The smallest view that opens a menu.
+        for language in lampmenu.languages() {
+            for text in [100u32, 200] {
+                let s = open(language, .Paused, 160, 300, text)?
+                for page in pages() { assert s.preview(page); usable(mut s) }
+            }
+        }
+    }
+}
+
+test "opening menus and changing language, text or name never changes the recording" {
+    provide { std.sys.Host } {
+        let quiet = open("en", .Play, 960, 540)?
+        let busy = open("en", .Play, 960, 540)?
+        let pixels = Vec.filled(960*540, 0u32)
+        // Pass all three lamps. The keeper speaks at each one.
+        let route: Vec<(mote.Input, u64)> = [
+            (mote.Input { right: true, up: true }, 28), (mote.Input { right: true }, 48), (mote.Input { down: true }, 30)
+            (mote.Input { right: true, up: true }, 44), (mote.Input { right: true }, 12)
+        ]
+        let n = 0u64
+        let talks = 0u64
+        for (input, count) in route {
+            for _ in 0u64..count {
+                if quiet.tape().current().won() { break }
+                assert quiet.tick(input) && busy.tick(input)
+                if quiet.page() != .Play { talks += 1; assert busy.page() == quiet.page(); press(mut quiet, .Back) }
+                n += 1
+                // A menu stops the game and passes no input to it.
+                if busy.page() == .Play && n%7 == 0 { busy.pause() }
+                if busy.page() == .Play { continue }
+                assert !busy.tick(input)
+                busy.hold(.Left, true)
+                let _ = busy.advance(500)
+                assert busy.preview(.Settings)
+                for id in [10u32, 12, 13] { let _ = busy.input(.Activate { id }) }
+                let _ = busy.input(.Set { id: 11, value: 100+25*(n%5).to_i32() })
+                let _ = busy.input(.Write { id: 14, text: "Zoë $n", caret: 0 })
+                assert busy.paint(mut pixels)
+                press(mut busy, .Back)
+                press(mut busy, .Back)
+                assert busy.page() == .Play
+            }
+        }
+        assert talks == 3 && quiet.tape().current().won() && busy.locale() != "" && busy.settings().name.starts_with("Zoë ")
+        let .Some(a) = quiet.tape().encode() else { assert false; return }
+        let .Some(b) = busy.tape().encode() else { assert false; return }
+        assert a == b && quiet.tape().end() == n
+        let .Some(saved) = motetape.Tape.decode(b) else { assert false; return }
+        assert saved.compare(quiet.tape()).differences is .None && saved.replay() is .Some(_)
+    }
+}
+
+test "a pause keeps the part of a tick that has passed" {
+    provide { std.sys.Host } {
+        let quiet = open("en", .Play, 960, 540)?
+        let busy = open("en", .Play, 960, 540)?
+        for ms in [10u32, 7, 3, 30, 1, 40, 16, 9, 9, 25] {
+            let _ = quiet.advance(ms)
+            let _ = busy.advance(ms)
+            busy.pause()
+            let _ = busy.advance(777)
+            press(mut busy, .Back)
+            assert quiet.tape().end() == busy.tape().end()
+        }
+        // 150 ms are nine ticks of 16.67 ms.
+        assert quiet.tape().end() == 8 || quiet.tape().end() == 9
+    }
+}
+
+test "time moves the game and its menus the same in one step or many" {
+    provide { std.sys.Host } {
+        // Stop just before the tick that lights the first lamp.
+        let route: Vec<mote.Input> = []
+        let scout = open("en", .Play, 960, 540)?
+        while scout.page() == .Play {
+            let input = if route.len() < 28 { mote.Input { right: true, up: true } } else { mote.Input { right: true } }
+            assert scout.tick(input)
+            route.push(input)
+        }
+        let runs: Vec<lampmenu.Session> = []
+        let high: Vec<i32> = []
+        for parts in [[50u32, 0, 0], [17, 33, 0], [1, 16, 33], [25, 24, 1]] {
+            let s = open("en", .Play, 960, 540)?
+            assert s.configure(lampmenu.Settings {}, [])
+            for i in 0u64..route.len()-1 { assert s.tick(route[i]) }
+            s.hold(.Right, true)
+            for ms in parts { let _ = s.advance(ms) }
+            assert s.page() == .Lamp { lit: 1 } && s.tape().end() == route.len()
+            // The dialogue has risen for the same time too.
+            high.push(item(s, 1).y)
+            assert high[high.len()-1] == high[0]
+            press(mut s, .Back)
+            runs.push(move s)
+        }
+        // Afterwards each run is at the same part of a tick.
+        for ms in [16u32, 1, 15, 2, 9, 40] {
+            for s in mut runs { let _ = s.advance(ms) }
+            for s in runs { assert s.tape().end() == runs[0].tape().end() }
+        }
+        // A stall gives its ticks back over the next calls.
+        let s = open("en", .Play, 960, 540)?
+        for _ in 0u64..40 { let _ = s.advance(if s.tape().end() == 0 { 5000 } else { 0 }) }
+        assert s.tape().end() == 300
+    }
+}
+
+test "a finished or full run answers the next move with a new run" {
+    provide { std.sys.Host } {
+        let s = open("en", .Play, 960, 540)?
+        for _ in 0u64..motetape.LIMIT { assert s.tick(mote.Input {}) }
+        assert !s.tick(mote.Input {}) && s.page() == .Play
+        assert !s.tick(mote.Input { left: true }) && s.page() == .Again
+        assert s.menu().report().items[1].text == "This run has reached its limit of ten minutes."
+        press(mut s, .Back)
+        assert s.page() == .Play && s.tape().end() == motetape.LIMIT
+        let _ = s.tick(mote.Input { left: true })
+        let _ = s.input(.Activate { id: 6 })
+        assert s.page() == .Play && s.tape().end() == 0 && s.tick(mote.Input { left: true })
+    }
+}
+
+test "a moving panel takes a tap where it is drawn" {
+    provide { std.sys.Host } {
+        let s = open("en", .Play, 960, 540)?
+        assert s.configure(lampmenu.Settings {}, [])
+        s.pause()
+        let still = open("en", .Paused, 960, 540)?
+        let (low, home) = (item(s, 1), item(still, 1))
+        assert low.y == home.y+20 && low.x == home.x
+        // The bottom edge is over the button only while the panel is low.
+        let _ = s.input(.Down { x: low.x+5, y: low.y+low.height-1, touch: true })
+        assert !s.advance(50) && item(s, 1).y == low.y
+        let _ = s.input(.Up { x: low.x+5, y: low.y+low.height-1 })
+        assert s.page() == .Play
+        // Nor does a scroll that is still moving.
+        assert s.resize(390, 400, 100) && s.preview(.Settings)
+        while s.advance(16) {}
+        press(mut s, .Previous)
+        let _ = s.advance(16)
+        let under = item(s, 5)
+        let _ = s.input(.Down { x: 195, y: 200, touch: true })
+        assert !s.advance(50) && item(s, 5).y == under.y
+        // It scrolls on from where it is, not from where it was going.
+        let _ = s.input(.Move { x: 195, y: 180 })
+        let _ = s.input(.Move { x: 195, y: 190 })
+        assert item(s, 5).y == under.y-10
+        let _ = s.input(.Up { x: 195, y: 190 })
+        assert !s.advance(50) && item(s, 5).y == under.y-10
+        // A tap ends a scroll too. The control under it stays there.
+        press(mut s, .Previous)
+        press(mut s, .Next)
+        let _ = s.advance(16)
+        let there = item(s, 10)
+        tap(mut s, there.x+5, std.num.max(there.y, 20)+5, true)
+        assert !s.advance(50) && item(s, 10).y == there.y && s.menu().focus() == 10
+        while s.advance(16) {}
+        assert s.resize(960, 540, 100) && s.preview(.Play)
+        s.pause()
+        let last = item(s, 1).y
+        while s.advance(10) { assert item(s, 1).y <= last; last = item(s, 1).y }
+        assert last == home.y
+    }
+}
+
+test "the widest slider, the longest page and the narrowest list stay in range" {
+    provide { std.sys.Host } {
+        let set = lampset()?
+        let pixels = Vec.filled(3840*2160, 0u32)
+        let m = menus.Menu.new()
+        for now in [std.i32.MIN, 0, std.i32.MAX] {
+            let range = menus.Screen.new(1, "Range")
+            range.slider(1, "Range", now, std.i32.MIN, std.i32.MAX, 7, "$now")
+            assert m.show(set, move range, menus.Look {}, 400, 300) && m.paint(mut set, mut pixels[..120000])
+            for key in [menus.Key.Left, .Right, .Home, .End, .PageUp, .PageDown] { let _ = m.input(.Key { key }) }
+            let r = m.report().items[0]
+            for x in [r.x, r.x+r.width/2, r.x+r.width-1] {
+                let _ = m.input(.Down { x, y: r.y+r.height-10 })
+                let _ = m.input(.Up { x, y: r.y+r.height-10 })
+            }
+        }
+        let long = menus.Screen.new(2, "Long")
+        long.label(std.text.repeat("\n", 16383))
+        long.button(1, "End")
+        assert m.show(set, move long, menus.Look { text: 200, density: 200, still: true }, 3840, 2160)
+        let _ = m.input(.Focus { id: 1 })
+        assert !m.report().items[1].visible && m.advance(16) && m.report().items[1].visible && m.paint(mut set, mut pixels)
+        // The same distance with motion, over many small steps.
+        let _ = m.input(.Focus { id: 0 })
+        let far = menus.Screen.new(4, "Far")
+        far.button(2, "Start")
+        far.label(std.text.repeat("\n", 16383))
+        far.button(1, "End")
+        assert m.show(set, move far, menus.Look { text: 200, density: 200 }, 3840, 2160)
+        while m.advance(16) {}
+        let _ = m.input(.Key { key: .End })
+        let last = m.report().items[2].y
+        let frames = 0u32
+        while m.advance(59) { let now = m.report().items[2].y; assert now <= last && frames < 200; last = now; frames += 1 }
+        assert m.report().items[2].visible && frames > 3
+        // A short button needs no more room than its name.
+        let short = menus.Screen.new(5, "Short")
+        short.flow()
+        for id in 1u32..9 { short.button(id, "+") }
+        short.close()
+        assert short.valid() && m.show(set, move short, menus.Look {}, 160, 400) && m.report().items.len() == 8
+        for i in m.report().items { assert i.width >= menus.TARGET && i.height >= menus.TARGET }
+        let deep = menus.Screen.new(3, "Deep")
+        for id in 10u32..13 { deep.list(id, "List") }
+        deep.slider(1, "Value", 5, 0, 10, 1, "5")
+        for _ in 0u32..3 { deep.close() }
+        assert deep.valid() && !m.show(set, move deep, menus.Look {}, 176, 300) && m.report().screen == 5
+        // Every control in a list either has room to work or refuses the view.
+        for flow in [false, true] {
+            let s = menus.Screen.new(20, "Group")
+            if flow { s.flow() } else { s.row() }
+            for id in 1u32..4 { s.list(10+id, "List"); s.button(id, "+"); s.close() }
+            s.list(20, "Empty")
+            s.close()
+            s.close()
+            let fresh = menus.Menu.new()
+            for width in [160i32, 240, 300, 960] { assert s.valid() && fresh.show(set, s.clone(), menus.Look {}, width, 1200) }
+            assert fresh.report().items.all { i => i.width >= menus.TARGET } && !fresh.advance(0) && fresh.advance(16)
+        }
+        for kind in 0u64..5 {
+            let shown = 0u32
+            for lists in 1u32..5 {
+                for width in [160i32, 180, 200, 240, 300] {
+                    let s = menus.Screen.new(6+lists, "Nested")
+                    for id in 10u32..10+lists { s.list(id, "List") }
+                    match kind {
+                        0 => s.button(1, "One"), 1 => s.toggle(1, "One", true), 2 => s.slider(1, "One", 5, 0, 10, 1, "5")
+                        3 => s.choice(1, "One", ["a", "b", "c"], 1), _ => s.field(1, "One", "", 9)
+                    }
+                    for _ in 0u32..lists { s.close() }
+                    let fresh = menus.Menu.new()
+                    if !fresh.show(set, move s, menus.Look { still: true }, width, 1200) { continue }
+                    shown += 1
+                    let i = fresh.report().items[lists.to_u64()]
+                    assert i.id == 1 && i.width >= menus.TARGET && i.x >= 0 && i.x+i.width <= width
+                    if kind != 3 { continue }
+                    for (x, want) in [(i.x+14+20, 0i32), (i.x+i.width-14-20, 2)] {
+                        let y = i.y+i.height-30
+                        let _ = fresh.input(.Down { x, y })
+                        assert fresh.input(.Up { x, y }) == .Change { id: 1, value: want }
+                    }
+                }
+            }
+            assert shown > 3 && shown < 20
+        }
+    }
+}
+
+test "keys, a mouse and a finger set the same values in both directions" {
+    provide { std.sys.Host } {
+        for (language, right) in [("en", false), ("ar", true)] {
+            let s = open(language, .Settings, 960, 540)?
+            let (more, less) = if right { (menus.Key.Left, menus.Key.Right) } else { (menus.Key.Right, menus.Key.Left) }
+            press(mut s, .Down)
+            assert s.menu().focus() == 11
+            press(mut s, more)
+            press(mut s, more)
+            press(mut s, less)
+            assert s.settings().text == 125
+            press(mut s, .End)
+            press(mut s, more)
+            assert s.settings().text == 200
+            press(mut s, .Home)
+            assert s.settings().text == 100
+            // The far end of the track, from the side where reading starts.
+            for touch in [false, true] {
+                let i = item(s, 11)
+                let y = i.y+i.height-20
+                let (start, far) = if right { (i.x+i.width-16, i.x+16) } else { (i.x+16, i.x+i.width-16) }
+                let _ = s.input(.Down { x: start, y, touch })
+                let _ = s.input(.Move { x: (start+far)/2, y })
+                assert s.settings().text == 150
+                let j = item(s, 11)
+                let _ = s.input(.Move { x: far, y: j.y+j.height-20 })
+                assert s.settings().text == 200
+                let _ = s.input(.Up { x: far, y })
+                let _ = s.input(.Set { id: 11, value: 100 })
+                assert s.settings().text == 100
+            }
+            let t = item(s, 12)
+            tap(mut s, t.x+5, t.y+5, true)
+            assert s.settings().contrast
+            press(mut s, .Accept)
+            assert !s.settings().contrast && s.menu().focus() == 12
+        }
+        // The arrows of a choice wrap. A language change keeps the focus.
+        let s = open("en", .Settings, 960, 540)?
+        let i = item(s, 10)
+        tap(mut s, i.x+30, i.y+i.height-30, false)
+        assert s.locale() == "ja" && s.menu().focus() == 10
+        let k = item(s, 10)
+        tap(mut s, k.x+k.width-30, k.y+k.height-30, false)
+        assert s.locale() == "en"
+    }
+}
+
+test "a drag scrolls without pressing and a full list passes the rest to the page" {
+    provide { std.sys.Host } {
+        let s = open("en", .Satchel, 390, 400)?
+        let first = item(s, 20)
+        let _ = s.input(.Down { x: first.x+40, y: first.y+20, touch: true })
+        // Small movement is still a tap.
+        assert !s.input(.Move { x: first.x+42, y: first.y+16 })
+        let _ = s.input(.Move { x: first.x+40, y: first.y-40 })
+        assert item(s, 20).y == first.y-60 && item(s, 19).y == item(s, 19).y
+        let _ = s.input(.Up { x: first.x+40, y: first.y-40 })
+        assert s.menu().report().items[1].text == "Choose something to hold it up."
+        // Push far past the end of the list. The page then moves, if it can.
+        let list = item(s, 19)
+        for _ in 0u64..20 { let _ = s.input(.Wheel { x: list.x+40, y: list.y+40, by: 90 }) }
+        let ribbon = item(s, 25)
+        assert ribbon.visible && ribbon.y+ribbon.height <= item(s, 19).y+item(s, 19).height && !item(s, 20).visible
+        let back = item(s, 5)
+        let r = s.menu().report()
+        assert back.y+back.height <= r.y+r.height
+        tap(mut s, ribbon.x+40, ribbon.y+20, true)
+        assert s.menu().report().items[1].text.contains("12\u{2069} ribbons")
+        // A press that ends elsewhere, or is cancelled, does nothing.
+        let now = item(s, 5)
+        let _ = s.input(.Down { x: now.x+20, y: now.y+20 })
+        let _ = s.input(.Up { x: now.x+20, y: now.y-200 })
+        let _ = s.input(.Down { x: now.x+20, y: now.y+20 })
+        let _ = s.input(.Cancel)
+        let _ = s.input(.Up { x: now.x+20, y: now.y+20 })
+        assert s.page() == .Satchel
+    }
+}
+
+test "a long dialogue opens at its first line and Accept shows a button before it presses it" {
+    provide { std.sys.Host } {
+        let s = open("de", .Lamp { lit: 1 }, 568, 320, 200)?
+        assert s.menu().focus() == 1 && s.menu().report().items[0].visible && !item(s, 1).visible
+        press(mut s, .Accept)
+        // The button waits for the next picture, with motion and without.
+        assert s.page() == .Lamp { lit: 1 } && !item(s, 1).visible
+        press(mut s, .Accept)
+        assert s.page() == .Lamp { lit: 1 } && s.advance(16) && item(s, 1).visible
+        press(mut s, .Accept)
+        assert s.page() == .Play
+    }
+}
+
+test "text entry works by letter, caret, paste and controller and refuses the rest" {
+    provide { std.sys.Host } {
+        let s = open("en", .Settings, 390, 844)?
+        let _ = s.input(.Focus { id: 14 })
+        let family = "👨‍👩‍👧"
+        for text in ["Jo", "e\u{301}", family.clone()] { let _ = s.input(.Text { text: text.clone() }) }
+        assert s.settings().name == "Joe\u{301}$family"
+        press(mut s, .Left)
+        press(mut s, .Erase)
+        assert s.settings().name == "Jo$family"
+        press(mut s, .Delete)
+        press(mut s, .Home)
+        let _ = s.input(.Text { text: "A\n\u{202e}\u{7}" })
+        assert s.settings().name == "AJo"
+        let _ = s.input(.Text { text: std.text.repeat("x", 50) })
+        assert s.settings().name == "A${std.text.repeat("x", 17)}Jo"
+        // Many marks on one letter stay one short name.
+        for count in [10u64, 255, 256, 9000] {
+            let text = "a${std.text.repeat("\u{301}", count)}"
+            let _ = s.input(.Write { id: 14, text: "", caret: 0 })
+            let _ = s.input(.Write { id: 14, text: text.clone(), caret: 0 })
+            assert s.settings().name == (if count < 256 { text } else { "" }) && item(s, 14).value == s.settings().name
+            assert lampmenu.Settings.decode(s.settings().encode()) is .Some(_)
+        }
+        // The host's own field sends the whole text.
+        let _ = s.input(.Write { id: 14, text: "", caret: 9 })
+        press(mut s, .Accept)
+        assert s.menu().typing() is .None
+        // A controller opens the keys and walks over the grid.
+        press(mut s, .Accept, true)
+        assert s.menu().typing() == .Some(14)
+        assert s.menu().focus() == menus.KEYS+3
+        press(mut s, .Accept, true)
+        press(mut s, .Right)
+        press(mut s, .Accept, true)
+        assert s.settings().name == "ab"
+        let _ = s.input(.Activate { id: menus.KEYS+1 })
+        let _ = s.input(.Activate { id: menus.KEYS })
+        let _ = s.input(.Activate { id: menus.KEYS+5 })
+        assert s.settings().name == "a c"
+        press(mut s, .Back)
+        assert s.menu().typing() is .None && s.menu().focus() == 14 && s.page() == .Settings
+        press(mut s, .Accept, true)
+        let _ = s.input(.Activate { id: menus.KEYS+2 })
+        assert s.menu().typing() is .None && s.menu().focus() == 14
+    }
+}
+
+test "back restores the focus, disabled buttons stay put and a new run needs a second answer" {
+    provide { std.sys.Host } {
+        let s = open("en", .Play, 960, 540)?
+        s.pause()
+        let _ = s.input(.Activate { id: 4 })
+        assert s.page() == .Paused && item(s, 4).disabled
+        let _ = s.input(.Focus { id: 3 })
+        press(mut s, .Accept)
+        assert s.page() == .Settings && s.menu().focus() == 10
+        press(mut s, .Back)
+        assert s.page() == .Paused && s.menu().focus() == 3
+        press(mut s, .Back)
+        for _ in 0u64..5 { assert s.tick(mote.Input { right: true }) }
+        s.pause()
+        let _ = s.input(.Activate { id: 4 })
+        press(mut s, .Back)
+        assert s.page() == .Paused && s.tape().end() == 5
+        let _ = s.input(.Activate { id: 4 })
+        let _ = s.input(.Activate { id: 6 })
+        assert s.page() == .Play && s.tape().end() == 0
+        // A held direction does not survive a menu.
+        s.hold(.Right, true)
+        s.pause()
+        press(mut s, .Back)
+        let _ = s.advance(100)
+        assert s.tape().end() == 6 && s.tape().current().position == mote.start().position
+    }
+}
+
+test "reduced motion shows each change in the next picture and normal motion ends by itself" {
+    provide { std.sys.Host } {
+        let s = open("en", .Paused, 390, 400)?
+        assert !s.advance(16)
+        press(mut s, .End)
+        assert !s.advance(16)
+        // A scroll is done in the next picture.
+        assert s.preview(.Settings)
+        press(mut s, .Previous)
+        assert !item(s, 5).visible && s.advance(16) && item(s, 5).visible && !s.advance(16)
+        let moving = load()?
+        assert moving.configure(lampmenu.Settings { text: 200 }, ["de-AT"]) && moving.locale() == "de"
+        assert moving.resize(390, 400, 100) && moving.preview(.Settings)
+        assert moving.advance(16)
+        press(mut moving, .Previous)
+        let frames = 0u64
+        while moving.advance(16) { frames += 1; assert frames < 60 }
+        assert frames > 3 && item(moving, 5).visible
+    }
+}
+
+test "damaged settings and impossible views are refused" {
+    provide { std.sys.Host } {
+        let good = lampmenu.Settings { language: "pl", text: 150, contrast: true, name: "Łucja" }
+        let .Some(same) = lampmenu.Settings.decode(good.encode()) else { assert false; return }
+        assert same == good
+        for (from, to) in [("150", "151"), ("150", "9000"), ("Łucja", "a\\nb"), ("Łucja", std.text.repeat("x", 21)), ("settings\":1", "settings\":2"), ("}", "")] {
+            assert lampmenu.Settings.decode(good.encode().replace(from, to)) is .None
+        }
+        let s = open("en", .Paused, 960, 540)?
+        assert !s.resize(100, 540, 100) && !s.resize(960, 540, 99) && !s.resize(300, 300, 400) && !s.resize(300, 800, 200) && s.resize(320, 800, 200)
+        let pixels = Vec.filled(960*540, 0u32)
+        assert s.resize(960, 540, 100) && s.paint(mut pixels) && !s.paint(mut pixels[1..])
+        let empty = menus.Menu.new()
+        assert empty.input(.Key { key: .Accept }) == .Ignored && empty.report().screen == 0
+    }
+}
+
+test "the command draws a page and reports complete languages" {
+    provide { std.sys.Host } { check()?; assert lampmenu.Page.named("nothing") is .None }
+}

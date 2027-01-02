@@ -1,0 +1,96 @@
+namespace typeset
+
+// The joining types of the generated table.
+priv const RIGHT: u8 = 1
+priv const DUAL: u8 = 2
+priv const CAUSING: u8 = 3
+priv const TRANSPARENT: u8 = 4
+priv const LEFT: u8 = 5
+
+/// The contextual form of every character in a paragraph. Line breaks and
+/// font changes must not alter a form, so this runs once for the whole text.
+fn joins(chars: [u32]) -> Vec<Form> {
+    let out: Vec<Form> = Vec.filled(chars.len(), .None)
+    let last: Option<(u64, u8)> = .None
+    for i in 0u64..chars.len() {
+        let t = lookup(JOINING, chars[i])
+        if t == TRANSPARENT { continue }
+        let after = t == RIGHT || t == DUAL || t == CAUSING
+        let joined = after && last is .Some(p) && (p.1 == DUAL || p.1 == LEFT || p.1 == CAUSING)
+        if joined && last is .Some(p) && (p.1 == DUAL || p.1 == LEFT) {
+            out[p.0] = if out[p.0] == .Final { Form.Medial } else { .Initial }
+        }
+        if t == RIGHT || t == DUAL || t == LEFT { out[i] = if joined { Form.Final } else { .Isolated } }
+        last = .Some((i, t))
+    }
+    move out
+}
+
+priv fn tag(s: Script) -> [u8] {
+    match s {
+        .Latin => b"latn", .Greek => b"grek", .Cyrillic => b"cyrl", .Hebrew => b"hebr", .Arabic => b"arab"
+        .Han => b"hani", .Kana => b"kana", .Hangul => b"hang", .Armenian => b"armn", _ => b"DFLT"
+    }
+}
+
+/// Shape characters `from..to`, which share a font, a script and a direction.
+/// Glyphs stay in reading order and in font units. `ending` replaces
+/// a soft hyphen at `to`, where a line breaks. Others stay hidden.
+fn Font.shape(f: Font, chars: [u32], forms: [Form], from: u64, to: u64, s: Script, right: bool, ending: Option<u32>) -> Run {
+    let run = Run { glyphs: Vec.with_capacity(to-from), most: 4*(to-from)+32 }
+    let last: Option<u32> = .None
+    for i in from..to {
+        let c = chars[i]
+        if hidden(c) && c != 0x200c && c != 0xad { continue }
+        if c == 0xad { if i+1 != to || ending is .None { continue }; c = ending ?? c }
+        if right { c = pair(MIRRORS, c) ?? c }
+        // Prefer the font's own accented letter to a stacked mark.
+        if last is .Some(base) && run.glyphs.len() > 0 && compose(base, c) is .Some(whole) && f.glyph(whole) != 0 {
+            let k = run.glyphs.len()-1
+            run.glyphs[k].id = f.glyph(whole)
+            run.glyphs[k].class = f.kind(run.glyphs[k].id)
+            last = .Some(whole)
+            continue
+        }
+        last = .Some(c)
+        let id = if c == 0x200c { NO_GLYPH } else { f.glyph(c) }
+        run.glyphs.push(Glyph { id, char: i, form: forms[i], class: if id == NO_GLYPH { 0 } else { f.kind(id) } })
+        // A shadda sits below other marks, whichever was typed first.
+        if c == 0x651 {
+            let k = run.glyphs.len()-1
+            while k > 0 && run.glyphs[k-1].class == MARK { run.glyphs.swap(k-1, k); k -= 1 }
+        }
+    }
+    let script = tag(s)
+    if s == .Arabic {
+        f.apply(mut run, script, [b"ccmp"], .None)
+        f.apply(mut run, script, [b"isol"], .Some(.Isolated))
+        f.apply(mut run, script, [b"fina"], .Some(.Final))
+        f.apply(mut run, script, [b"medi"], .Some(.Medial))
+        f.apply(mut run, script, [b"init"], .Some(.Initial))
+        f.apply(mut run, script, [b"rlig"], .None)
+        f.apply(mut run, script, [b"calt"], .None)
+        f.apply(mut run, script, [b"liga", b"clig"], .None)
+    } else { f.apply(mut run, script, [b"ccmp", b"rlig", b"calt", b"liga", b"clig"], .None) }
+    for g in mut run.glyphs { g.advance = if g.id == NO_GLYPH { 0 } else { f.advance(g.id) } }
+    let lookups = f.gather(f.gpos, script, [b"kern", b"mark", b"mkmk"])
+    for index in lookups { f.position(mut run, index) }
+    let most = f.furthest()
+    for g in mut run.glyphs { g.advance = std.num.clamp(g.advance, -most, most) }
+    settle(mut run, right)
+    for g in mut run.glyphs { g.x = std.num.clamp(g.x, -most, most); g.y = std.num.clamp(g.y, -most, most) }
+    move run
+}
+
+priv fn Font.gather(f: Font, table: u64, script: [u8], features: [[u8]]) -> Vec<u64> {
+    let all: Vec<u64> = []
+    for feature in features {
+        for index in f.feature(table, script, feature) { if !all.contains(index) { all.push(index) } }
+    }
+    all.sort()
+    move all
+}
+
+priv fn Font.apply(f: Font, mut run: Run, script: [u8], features: [[u8]], form: Option<Form>) {
+    for index in f.gather(f.gsub, script, features) { f.substitute(mut run, index, form) }
+}

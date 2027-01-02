@@ -1,0 +1,46 @@
+namespace lampcli
+
+priv fn line(name: str, mut times: Vec<u64>, heap: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    times.sort()
+    let n = times.len()
+    say("$name: median ${times[n/2]/1000} us, p99 ${times[n*99/100]/1000} us, maximum ${times[n-1]/1000} us, $heap allocations")?
+}
+
+/// Time the longest page on one thread. Report allocations separately from
+/// the time, because a new layout allocates and a repeated picture must not.
+fn cost() needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    say("Release build, one thread, 960x540, 2000 samples")?
+    for language in ["en", "ar", "ja"] {
+        let s = load()?
+        if !s.configure(lampmenu.Settings { language: language.clone(), still: true }, []) || !s.preview(.Settings) { fail Problem { message: "Cannot open the page." } }
+        let scene = Vec.filled(960*540, 0u32)
+        let reference = scene.clone()
+        let play = load()?
+        if !play.paint(mut scene) || !s.paint(mut reference) { fail Problem { message: "Cannot draw the page." } }
+        let times: Vec<u64> = Vec.with_capacity(2000)
+        let heap = 0u64
+        for _ in 0u64..2000 {
+            // Start from the scene without a menu. A draw that skips work fails.
+            let pixels = scene.clone()
+            let before = std.perf.heap_allocs()
+            let start = std.perf.now_ns()
+            let ok = s.paint_menu(mut pixels)
+            times.push(std.perf.now_ns()-start)
+            heap += std.perf.heap_allocs()-before
+            if !ok || pixels != reference { fail Problem { message: "A timed picture is wrong." } }
+        }
+        line("$language draw the open menu", mut times, heap)?
+        let layouts: Vec<u64> = Vec.with_capacity(2000)
+        heap = 0
+        for i in 0u64..2000 {
+            let before = std.perf.heap_allocs()
+            let start = std.perf.now_ns()
+            // Turn one switch. The whole page is built and laid out again.
+            let ok = s.input(.Activate { id: 12 })
+            layouts.push(std.perf.now_ns()-start)
+            heap += std.perf.heap_allocs()-before
+            if !ok || s.settings().contrast != (i%2 == 0) { fail Problem { message: "A switch did not turn." } }
+        }
+        line("$language change one setting", mut layouts, heap)?
+    }
+}

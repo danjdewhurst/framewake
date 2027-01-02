@@ -1,0 +1,361 @@
+namespace typeset
+
+/// Fonts in order of preference. Each one fills the gaps of those before it.
+/// The glyph cache is presentation state. Clear it or drop it at any time.
+pub struct Fonts {
+    priv list: Vec<Font>
+    priv cache: Map<u64, Cached>
+    priv coverage: Vec<u8>
+    priv canvas: Canvas
+    priv shape: Shape
+}
+
+@derive(Copy)
+priv struct Cached { bounds: Bounds, at: u64 }
+
+pub const MAX_FONTS: u64 = 8
+pub const MAX_TEXT: u64 = 16384
+pub const MIN_SIZE: u32 = 6
+pub const MAX_SIZE: u32 = 128
+// Coverage bytes and glyphs before the cache starts again.
+priv const MAX_COVERAGE: u64 = 2097152
+priv const MAX_CACHED: u64 = 8192
+// A damaged font can make a line too long for 32-bit positions.
+priv const FURTHEST: i64 = 1i64 << 30
+
+pub fn Fonts.new(move list: Vec<Font>) -> Option<Fonts> {
+    if list.is_empty() || list.len() > MAX_FONTS { return .None }
+    .Some(Fonts { list: move list, cache: Map.with_capacity(MAX_CACHED), coverage: Vec.with_capacity(MAX_COVERAGE)
+                  canvas: Canvas.new(), shape: Shape.new() })
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Align { Start, Centre, End }
+
+/// `Auto` follows the first letter with a direction in each paragraph, then
+/// falls back to left to right.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Direction { Auto, Left, Right }
+
+/// `width` wraps at that many pixels. 0 never wraps. `leading` is the line
+/// height in percent of the size.
+@derive(Copy, Eq)
+pub struct Style {
+    pub size: u32 = 16
+    pub width: u32 = 0
+    pub align: Align = .Start
+    pub direction: Direction = .Auto
+    pub leading: u32 = 140
+}
+
+/// One positioned glyph in 1/64 pixel from the top left of the text.
+@derive(Copy, Eq)
+priv struct Mark { font: u32, glyph: u32, x: i32, y: i32, line: u32 }
+
+/// Where one character cluster sits, for a caret or a pointer.
+@derive(Copy, Eq)
+priv struct Cell { start: u64, end: u64, x: i32, width: i32, line: u32, right: bool }
+
+@derive(Copy, Eq)
+pub struct Line { pub start: u64, pub end: u64, pub width: i32, pub right: bool }
+
+/// Laid-out text. `missing` counts characters that no font has. They show
+/// as the first font's empty box. `unsupported` counts letters whose script
+/// needs shaping rules that this package lacks. `split` counts lines that ended
+/// inside a word, because the word did not fit in the width.
+pub struct Paragraph {
+    priv marks: Vec<Mark>
+    priv cells: Vec<Cell>
+    pub lines: Vec<Line>
+    pub size: u32
+    pub width: i32
+    pub height: i32
+    pub line_height: i32
+    priv baseline: i32
+    pub missing: u32
+    pub unsupported: u32
+    pub split: u32
+}
+
+@derive(Copy, Eq)
+priv struct Item { level: u8, script: Script, font: u32 }
+
+priv fn scaled(units: i64, size: u32, em: i64) -> i64 {
+    std.i64.div_floor(units*size.to_i64()*64+em/2, em)
+}
+
+/// Lay out UTF-8 text. Return `None` for text over 16 KiB or a size outside
+/// 6 to 128 pixels.
+pub fn Fonts.layout(f: Fonts, text: str, style: Style) -> Option<Paragraph> {
+    if text.len() > MAX_TEXT || style.size < MIN_SIZE || style.size > MAX_SIZE ||
+       style.width > 16384 || style.leading < 100 || style.leading > 300 { return .None }
+    let chars: Vec<u32> = []
+    let offsets: Vec<u64> = []
+    for (at, c) in text.char_indices() {
+        let n: u32 = c
+        chars.push(n)
+        offsets.push(at)
+    }
+    offsets.push(text.len())
+    let wraps = breaks(chars)
+    let main = f.list[0]
+    let line_height = (style.size*style.leading+50)/100
+    // Centre the first font's letters in the line.
+    let ascent = scaled(main.ascent, style.size, main.units)
+    let descent = scaled(main.descent, style.size, main.units)
+    let out = Paragraph {
+        marks: Vec.with_capacity(chars.len()), cells: Vec.with_capacity(chars.len()), lines: [], size: style.size
+        width: style.width.to_i32(), height: 0, line_height: line_height.to_i32()
+        baseline: ((line_height.to_i64()*64-ascent-descent)/2+ascent).to_i32(), missing: 0, unsupported: 0, split: 0
+    }
+    let from = 0u64
+    while from < chars.len() {
+        let to = from+1
+        while to < chars.len() && wraps[to] != .Must { to += 1 }
+        f.paragraph(text, chars[from..to], offsets[from..to+1], wraps[from..to+1], style, mut out)
+        from = to
+    }
+    // A final line feed opens one more empty line.
+    let last = if chars.is_empty() { 10u32 } else { chars[chars.len()-1] }
+    if last == 10 || last == 13 || last == 0x2029 || last == 0x2028 || last == 0x85 {
+        out.lines.push(Line { start: text.len(), end: text.len(), width: 0, right: style.direction == .Right })
+    }
+    if style.width == 0 { for line in out.lines { out.width = std.num.max(out.width, line.width) } }
+    out.align(style.align)
+    out.height = out.lines.len().to_i32()*out.line_height
+    .Some(move out)
+}
+
+priv fn separator(c: u32) -> bool { c == 10 || c == 13 || c == 11 || c == 12 || c == 0x85 || c == 0x2028 || c == 0x2029 }
+
+priv fn Fonts.paragraph(f: Fonts, text: str, chars: [u32], offsets: [u64], wraps: [Wrap], style: Style, mut out: Paragraph) {
+    let n = chars.len()
+    let classes: Vec<Bidi> = Vec.with_capacity(n)
+    for c in chars { classes.push(bidi_class(c)) }
+    let base = match style.direction {
+        .Left => 0u8, .Right => 1, .Auto => first_strong(classes, 0, false) ?? 0
+    }
+    let level = levels(chars, classes, base)
+    let forms = joins(chars)
+    let items = f.itemise(text, chars, offsets, level, mut out)
+    // Measure every cluster in place before choosing line ends.
+    let widths: Vec<i64> = Vec.filled(n, 0)
+    let at = 0u64
+    while at < n {
+        let end = at+1
+        while end < n && items[end] == items[at] { end += 1 }
+        let face = f.list[items[at].font.to_u64()]
+        let run = face.shape(chars, forms, at, end, items[at].script, items[at].level%2 == 1, .None)
+        for g in run.glyphs { widths[g.char] += scaled(g.advance, style.size, face.units) }
+        at = end
+    }
+    let limit = style.width.to_i64()*64
+    let from = 0u64
+    while from < n {
+        // A line holds at least its first visible cluster, however wide, and
+        // whatever around it draws nothing.
+        let first = absorb(chars, from)
+        if first < n { first = cluster(text, offsets, first, first+1) }
+        let least = absorb(chars, first)
+        // The first visible character past the limit, if any.
+        let over = n
+        if limit > 0 {
+            let used = 0i64
+            for i in from..n {
+                if i >= first && used+widths[i] > limit && !quiet(chars[i]) { over = i; break }
+                used += widths[i]
+            }
+        }
+        let to = n
+        let before = over
+        let whole = true
+        for tries in 0u32..40 {
+            // The rest of the text, if it fits. Otherwise prefer a place
+            // between words. After eight of them, cut a word.
+            let chance: Option<u64> = if tries == 0 && over == n { .Some(n) } else if whole && tries < 8 { last_chance(wraps, first, before) } else { .None }
+            if whole && chance is .None { whole = false; before = std.num.min(over, n-1) }
+            let cut = chance ?? std.num.max(cluster(text, offsets, from, before), first)
+            let hyphen = whole && cut != n && chars[cut-1] == 0xad
+            to = if hyphen { cut } else { absorb(chars, cut) }
+            let (marks, cells, lines) = (out.marks.len(), out.cells.len(), out.lines.len())
+            let ink = f.line(chars, offsets, level, forms, items, base, from, to, hyphen, style, mut out)
+            // A hyphen takes room. A break can also undo kerning or a ligature
+            // that made the letters narrower. End such a line earlier.
+            if limit == 0 || ink <= limit || (!hyphen && to <= least) || tries == 39 { break }
+            out.marks.truncate(marks)
+            out.cells.truncate(cells)
+            out.lines.truncate(lines)
+            // Halve a cut that stays too long, so that it ends in time.
+            before = if whole || tries < 16 { cut-1 } else { from+(cut-from)/2 }
+        }
+        if !whole { out.split += 1 }
+        from = to
+    }
+}
+
+priv fn space(c: u32) -> bool { lookup(LINES, c)&127 == 5 || separator(c) }
+// Draws nothing at the end of a line.
+priv fn quiet(c: u32) -> bool { space(c) || hidden(c) }
+
+// What draws nothing stays with the text before a cut.
+priv fn absorb(chars: [u32], from: u64) -> u64 {
+    let to = from
+    while to < chars.len && quiet(chars[to]) { to += 1 }
+    to
+}
+
+// A selector or a mark of direction belongs to the letter or space before it.
+priv fn unseen(chars: [u32], from: u64, to: u64) -> u64 {
+    let at = from
+    while at < to && hidden(chars[at]) && !separator(chars[at]) { at += 1 }
+    at
+}
+
+// The last place from `first` up to `before` where a line can end.
+priv fn last_chance(wraps: [Wrap], first: u64, before: u64) -> Option<u64> {
+    let i = before
+    while i >= first && i > 0 { if wraps[i] != .No { return .Some(i) }; i -= 1 }
+    .None
+}
+
+// The item of a character on a line. A visible hyphen at its end can need
+// another font than the letters before it.
+priv fn Fonts.dash(f: Fonts, items: [Item], at: u64, to: u64, hyphen: bool) -> Item {
+    let item = items[at]
+    if !hyphen || at+1 != to || f.list[item.font.to_u64()].glyph(0x2d) != 0 { return item }
+    for k in 0u64..f.list.len() { if f.list[k].glyph(0x2d) != 0 { return Item { font: k.to_u32(), ..item } } }
+    item
+}
+
+// Break a word that is wider than the line between two clusters. Keep at
+// least one cluster on the line.
+priv fn cluster(text: str, offsets: [u64], from: u64, before: u64) -> u64 {
+    let best = from
+    let i = from
+    while i < before {
+        let end = std.text.next_grapheme(text, offsets[i])
+        while i < offsets.len()-1 && offsets[i] < end { i += 1 }
+        if best != from && i > before { break }
+        best = i
+    }
+    best
+}
+
+priv fn Fonts.itemise(f: Fonts, text: str, chars: [u32], offsets: [u64], level: [u8], mut out: Paragraph) -> Vec<Item> {
+    let items: Vec<Item> = Vec.with_capacity(chars.len())
+    let last = Item { level: 255, script: .Common, font: 0 }
+    let i = 0u64
+    while i < chars.len() {
+        let stop = std.text.next_grapheme(text, offsets[i])
+        let end = i+1
+        while end < chars.len() && offsets[end] < stop { end += 1 }
+        let own = script(chars[i])
+        // Spaces and punctuation follow the text before them.
+        let s = if own == .Common { last.script } else { own }
+        if own == .Other && chars[i] >= 0x80 && !hidden(chars[i]) { out.unsupported += 1 }
+        let font: Option<u32> = .None
+        if own == .Common && f.has(last.font, chars, i, end) { font = .Some(last.font) }
+        for k in 0u64..f.list.len() {
+            if font is .Some(_) { break }
+            if f.has(k.to_u32(), chars, i, end) { font = .Some(k.to_u32()) }
+        }
+        if font is .None {
+            // Keep the base letter when only a mark is missing.
+            for k in 0u64..f.list.len() { if font is .None && f.list[k].glyph(chars[i]) != 0 { font = .Some(k.to_u32()) } }
+            out.missing += 1
+        }
+        last = Item { level: 0, script: s, font: font ?? 0 }
+        for k in i..end {
+            let l = if level[k] == REMOVED { if items.is_empty() { 0u8 } else { items[items.len()-1].level } } else { level[k] }
+            items.push(Item { level: l, ..last })
+        }
+        i = end
+    }
+    move items
+}
+
+priv fn Fonts.has(f: Fonts, font: u32, chars: [u32], from: u64, to: u64) -> bool {
+    for i in from..to {
+        if !hidden(chars[i]) && f.list[font.to_u64()].glyph(chars[i]) == 0 { return false }
+    }
+    true
+}
+
+@derive(Copy)
+priv struct Piece { from: u64, to: u64, item: Item }
+
+priv fn Fonts.line(f: Fonts, chars: [u32], offsets: [u64], level: [u8], forms: [Form], items: [Item], base: u8,
+                   from: u64, to: u64, hyphen: bool, style: Style, mut out: Paragraph) -> i64 {
+    // A shown hyphen is the only trailing character with ink.
+    let end = to
+    while !hyphen && end > from && quiet(chars[end-1]) { end -= 1 }
+    let index = out.lines.len().to_u32()
+    let pieces: Vec<Piece> = []
+    for i in from..end {
+        let item = f.dash(items, i, to, hyphen)
+        if pieces.len() > 0 && pieces[pieces.len()-1].item == item && pieces[pieces.len()-1].to == i {
+            pieces[pieces.len()-1].to = i+1
+        } else { pieces.push(Piece { from: i, to: i+1, item }) }
+    }
+    let top = 0u8
+    for p in pieces { top = std.num.max(top, p.item.level) }
+    while top > 0 {
+        let k = 0u64
+        while k < pieces.len() {
+            if pieces[k].item.level < top { k += 1; continue }
+            let stop = k
+            while stop < pieces.len() && pieces[stop].item.level >= top { stop += 1 }
+            for i in 0u64..(stop-k)/2 { pieces.swap(k+i, stop-1-i) }
+            k = stop
+        }
+        top -= 1
+    }
+    let pen = 0i64
+    let y = index.to_i64()*out.line_height.to_i64()*64+out.baseline.to_i64()
+    for p in pieces {
+        let right = p.item.level%2 == 1
+        let face = f.list[p.item.font.to_u64()]
+        let run = face.shape(chars, forms, p.from, p.to, p.item.script, right, if hyphen && p.to == to { .Some(0x2d) } else { .None })
+        let count = run.glyphs.len()
+        let cell_start = out.cells.len()
+        for k in 0u64..count {
+            let g = run.glyphs[if right { count-1-k } else { k }]
+            let advance = scaled(g.advance, style.size, face.units)
+            if g.id != NO_GLYPH {
+                out.marks.push(Mark {
+                    font: p.item.font, glyph: g.id, x: (pen+scaled(g.x, style.size, face.units)).to_i32()
+                    y: (y-scaled(g.y, style.size, face.units)).to_i32(), line: index
+                })
+            }
+            if g.class != MARK && advance > 0 {
+                out.cells.push(Cell { start: offsets[g.char], end: g.char, x: pen.to_i32(), width: advance.to_i32(), line: index, right })
+            }
+            pen = std.num.clamp(pen+advance, -FURTHEST, FURTHEST)
+        }
+        // A cluster ends where the next one in reading order starts.
+        let starts = Vec.filled(p.to-p.from, false)
+        for k in cell_start..out.cells.len() { starts[out.cells[k].end-p.from] = true }
+        let ends = Vec.filled(p.to-p.from, 0u64)
+        let stop = offsets[if p.to == end { unseen(chars, end, to) } else { p.to }]
+        for back in 1u64..=p.to-p.from {
+            ends[p.to-p.from-back] = stop
+            if starts[p.to-p.from-back] { stop = offsets[p.to-back] }
+        }
+        for k in cell_start..out.cells.len() { out.cells[k].end = ends[out.cells[k].end-p.from] }
+    }
+    let ink = pen
+    // L1. Trailing spaces hang past the end in the paragraph direction.
+    if base == 1 { pen = 0 }
+    for i in end..to {
+        if !space(chars[i]) || separator(chars[i]) { continue }
+        let face = f.list[items[i].font.to_u64()]
+        let width = scaled(face.advance(face.glyph(chars[i])), style.size, face.units)
+        if base == 1 { pen -= width }
+        out.cells.push(Cell { start: offsets[i], end: offsets[unseen(chars, i+1, to)], x: pen.to_i32(), width: width.to_i32(), line: index, right: base == 1 })
+        if base == 0 { pen += width }
+    }
+    let stop = to
+    while stop > end && space(chars[stop-1]) { stop -= 1 }
+    out.lines.push(Line { start: offsets[from], end: offsets[stop], width: ((ink+63)/64).to_i32(), right: base == 1 })
+    ink
+}

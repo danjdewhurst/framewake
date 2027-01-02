@@ -67,6 +67,10 @@ priv fn required_exports(game: str) -> str fails { Problem } {
             names.push(" bay_new bay_info bay_key bay_button bay_axis bay_contact bay_hotplug bay_focus bay_advance")
             names.push(" bay_paint bay_presented bay_save bay_load bay_stored bay_help")
         }
+        "lamps" => {
+            names.push(" blood_free lamp_loader lamp_font lamp_words lamp_open lamp_configure lamp_resize lamp_advance lamp_playing")
+            names.push(" lamp_pause lamp_release lamp_hold lamp_input lamp_paint lamp_query")
+        }
         "animation" => { names.push(" animation_bake") }
         "mix" => {
             names.push(" mix_open mix_close mix_request mix_fill mix_render mix_state mix_control mix_adjust mix_settings")

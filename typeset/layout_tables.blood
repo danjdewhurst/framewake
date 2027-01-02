@@ -1,0 +1,258 @@
+namespace typeset
+
+// Readers that OpenType substitution and positioning share.
+
+@derive(Copy, Eq)
+enum Form { None, Isolated, Final, Medial, Initial }
+
+/// One glyph during shaping. `char` is the first character that it covers.
+/// Marks remember the ligature and the part of it that they followed.
+@derive(Copy)
+struct Glyph {
+    id: u32
+    char: u64
+    form: Form = .None
+    class: u32 = 0
+    ligature: u32 = 0
+    part: u32 = 0
+    advance: i64 = 0
+    x: i64 = 0
+    y: i64 = 0
+    base: Option<u32> = .None
+}
+
+// A character without a glyph. It blocks ligatures and has no width.
+const NO_GLYPH: u32 = 0xffffffff
+priv const MAX_LOOKUPS: u32 = 1024
+const BASE: u32 = 1
+const LIGATURE: u32 = 2
+const MARK: u32 = 3
+
+// `most` bounds the glyphs that substitutions can make from this text.
+struct Run { glyphs: Vec<Glyph>, most: u64, ligatures: u32 = 0 }
+
+/// The index of a glyph in a coverage table.
+fn Font.covers(f: Font, at: u64, glyph: u32) -> Option<u64> {
+    let lo = 0u64
+    let hi = f.u16(at+2).to_u64()
+    if f.u16(at) == 1 {
+        while lo < hi {
+            let mid = (lo+hi)/2
+            let g = f.u16(at+4+mid*2)
+            if g == glyph { return .Some(mid) }
+            if g < glyph { lo = mid+1 } else { hi = mid }
+        }
+        return .None
+    }
+    while lo < hi {
+        let mid = (lo+hi)/2
+        let r = at+4+mid*6
+        if f.u16(r+2) < glyph { lo = mid+1; continue }
+        if f.u16(r) > glyph { hi = mid; continue }
+        return .Some((f.u16(r+4)+glyph-f.u16(r)).to_u64())
+    }
+    .None
+}
+
+fn Font.class_of(f: Font, at: u64, glyph: u32) -> u32 {
+    if f.u16(at) == 1 {
+        let first = f.u16(at+2)
+        if glyph < first || glyph-first >= f.u16(at+4) { return 0 }
+        return f.u16(at+6+(glyph-first).to_u64()*2)
+    }
+    let lo = 0u64
+    let hi = f.u16(at+2).to_u64()
+    while lo < hi {
+        let mid = (lo+hi)/2
+        let r = at+4+mid*6
+        if f.u16(r+2) < glyph { lo = mid+1; continue }
+        if f.u16(r) > glyph { hi = mid; continue }
+        return f.u16(r+4)
+    }
+    0
+}
+
+/// The kind of a glyph from GDEF: base, ligature, mark or 0.
+fn Font.kind(f: Font, glyph: u32) -> u32 {
+    let at = f.u16(f.gdef+4).to_u64()
+    if f.gdef == 0 || at == 0 { 0 } else { f.class_of(f.gdef+at, glyph) }
+}
+
+/// Lookups of one feature for a script, in the font's order.
+fn Font.feature(f: Font, table: u64, script: [u8], tag: [u8]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if table == 0 { return move out }
+    let scripts = table+f.u16(table+4).to_u64()
+    let features = table+f.u16(table+6).to_u64()
+    let found = 0u64
+    for want in [script, b"DFLT", b"latn"] {
+        for i in 0u64..f.u16(scripts).to_u64() {
+            let at = scripts+2+i*6
+            if at+6 > f.data.len() { break }
+            if f.data[at..at+4] == want { found = scripts+f.u16(at+4).to_u64(); break }
+        }
+        if found != 0 { break }
+    }
+    if found == 0 || f.u16(found) == 0 { return move out }
+    let language = found+f.u16(found).to_u64()
+    for i in 0u64..f.u16(language+4).to_u64() {
+        let at = features+2+f.u16(language+6+i*2).to_u64()*6
+        if at+6 > f.data.len() || f.data[at..at+4] != tag { continue }
+        // A language has each feature once. A damaged list cannot grow past it.
+        let feature = features+f.u16(at+4).to_u64()
+        for k in 0u64..std.num.min(f.u16(feature+2), MAX_LOOKUPS).to_u64() { out.push(f.u16(feature+4+k*2).to_u64()) }
+        break
+    }
+    move out
+}
+
+@derive(Copy)
+struct Lookup { at: u64, kind: u32, flag: u32, count: u64, filter: u32 }
+
+fn Font.lookup(f: Font, table: u64, index: u64) -> Option<Lookup> {
+    let list = table+f.u16(table+8).to_u64()
+    if index >= f.u16(list).to_u64() { return .None }
+    let at = list+f.u16(list+2+index*2).to_u64()
+    let count = f.u16(at+4).to_u64()
+    .Some(Lookup { at, kind: f.u16(at), flag: f.u16(at+2), count, filter: f.u16(at+6+count*2) })
+}
+
+/// A subtable and its real type, past any 32-bit extension.
+fn Font.subtable(f: Font, l: Lookup, i: u64, extension: u32) -> (u64, u32) {
+    let at = l.at+f.u16(l.at+6+i*2).to_u64()
+    if l.kind == extension { (at+f.u32(at+4), f.u16(at+2)) } else { (at, l.kind) }
+}
+
+/// Whether a lookup passes over this glyph.
+fn Font.skips(f: Font, l: Lookup, g: Glyph) -> bool {
+    if g.class == BASE { return l.flag & 2 != 0 }
+    if g.class == LIGATURE { return l.flag & 4 != 0 }
+    if g.class != MARK { return false }
+    if l.flag & 8 != 0 { return true }
+    if l.flag & 0x10 != 0 {
+        let sets = f.gdef+f.u16(f.gdef+12).to_u64()
+        if l.filter >= f.u16(sets+2) { return true }
+        return f.covers(sets+f.u32(sets+4+l.filter.to_u64()*4), g.id) is .None
+    }
+    let attach = l.flag >> 8
+    attach != 0 && f.class_of(f.gdef+f.u16(f.gdef+10).to_u64(), g.id) != attach
+}
+
+fn Font.after(f: Font, l: Lookup, glyphs: [Glyph], at: u64) -> Option<u64> {
+    for i in at+1..glyphs.len() { if !f.skips(l, glyphs[i]) { return .Some(i) } }
+    .None
+}
+
+fn Font.before(f: Font, l: Lookup, glyphs: [Glyph], at: u64) -> Option<u64> {
+    for back in 0u64..at { if !f.skips(l, glyphs[at-1-back]) { return .Some(at-1-back) } }
+    .None
+}
+
+// How a contextual rule names its glyphs.
+@derive(Copy)
+priv enum Want { Same, Class { at: u64 }, Covered { at: u64 } }
+
+priv fn Font.wants(f: Font, want: Want, value: u32, glyph: u32) -> bool {
+    match want {
+        .Same => glyph == value
+        .Class { at } => f.class_of(at, glyph) == value
+        .Covered { at } => f.covers(at+value.to_u64(), glyph) is .Some(_)
+    }
+}
+
+priv struct Rule {
+    back: u64, backs: u64, input: u64, inputs: u64, ahead: u64, aheads: u64, records: u64, count: u64
+    look: Want, body: Want, tail: Want
+}
+
+// Read the counts of one rule. `skip` is 1 when the first input is implied.
+priv fn Font.rule(f: Font, at: u64, chained: bool, skip: u64, look: Want, body: Want, tail: Want) -> Rule {
+    if !chained {
+        let n = f.u16(at).to_u64()
+        let own = if n == 0 { 0 } else { n-skip }
+        return Rule { back: at, backs: 0, input: at+4, inputs: own, ahead: at, aheads: 0
+                      records: at+4+own*2, count: f.u16(at+2).to_u64(), look, body, tail }
+    }
+    let backs = f.u16(at).to_u64()
+    let input = at+2+backs*2
+    let n = f.u16(input).to_u64()
+    let inputs = if n == 0 { 0 } else { n-skip }
+    let ahead = input+2+inputs*2
+    let aheads = f.u16(ahead).to_u64()
+    let records = ahead+2+aheads*2
+    Rule { back: at+2, backs, input: input+2, inputs, ahead: ahead+2, aheads
+           records: records+2, count: f.u16(records).to_u64(), look, body, tail }
+}
+
+// The input positions of a rule that matches at `at`.
+priv fn Font.matches(f: Font, l: Lookup, r: Rule, glyphs: [Glyph], at: u64, implied: bool) -> Option<Vec<u64>> {
+    if r.inputs > 64 || r.backs > 64 || r.aheads > 64 { return .None }
+    let found: Vec<u64> = [at]
+    let pos = at
+    for i in 0u64..r.inputs {
+        if i != 0 || implied { pos = f.after(l, glyphs, pos)?; found.push(pos) }
+        if !f.wants(r.body, f.u16(r.input+i*2), glyphs[pos].id) { return .None }
+    }
+    let ahead = pos
+    for i in 0u64..r.aheads {
+        ahead = f.after(l, glyphs, ahead)?
+        if !f.wants(r.tail, f.u16(r.ahead+i*2), glyphs[ahead].id) { return .None }
+    }
+    let back = at
+    for i in 0u64..r.backs {
+        back = f.before(l, glyphs, back)?
+        if !f.wants(r.look, f.u16(r.back+i*2), glyphs[back].id) { return .None }
+    }
+    .Some(move found)
+}
+
+/// Apply a contextual lookup at one glyph. Nested lookups run through `nested`.
+fn Font.context(f: Font, l: Lookup, sub: u64, chained: bool, mut run: Run, at: u64, depth: u32,
+                nested: (Font, mut Run, u64, u64, u32) -> Option<u64>) -> Option<u64> {
+    let id = run.glyphs[at].id
+    let format = f.u16(sub)
+    let found: Option<(Vec<u64>, u64, u64)> = .None
+    if format == 3 {
+        let want = Want.Covered { at: sub }
+        let r = f.rule(sub+2, chained, 0, want, want, want)
+        if f.matches(l, r, run.glyphs, at, false) is .Some(hits) { found = .Some((move hits, r.records, r.count)) }
+    } else if format == 1 || format == 2 {
+        let index = f.covers(sub+f.u16(sub+2).to_u64(), id)?
+        let want: (Want, Want, Want) = (.Same, .Same, .Same)
+        let sets = sub+4
+        if format == 2 {
+            let class = sub+f.u16(sub+4).to_u64()
+            want = (.Class { at: class }, .Class { at: class }, .Class { at: class })
+            sets = sub+6
+            if chained {
+                let body = sub+f.u16(sub+6).to_u64()
+                want = (.Class { at: class }, .Class { at: body }, .Class { at: sub+f.u16(sub+8).to_u64() })
+                class = body
+                sets = sub+10
+            }
+            index = f.class_of(class, id).to_u64()
+        }
+        let offset = f.u16(sets+2+index*2).to_u64()
+        if index >= f.u16(sets).to_u64() || offset == 0 { return .None }
+        let set = sub+offset
+        for i in 0u64..f.u16(set).to_u64() {
+            let r = f.rule(set+f.u16(set+2+i*2).to_u64(), chained, 1, want.0, want.1, want.2)
+            if f.matches(l, r, run.glyphs, at, true) is .Some(hits) {
+                found = .Some((move hits, r.records, r.count))
+                break
+            }
+        }
+    }
+    let .Some((hits, records, count)) = move found else { return .None }
+    for i in 0u64..count {
+        let k = f.u16(records+i*4).to_u64()
+        if k >= hits.len() || hits[k] >= run.glyphs.len() { continue }
+        let before = run.glyphs.len()
+        let _ = nested(f, mut run, f.u16(records+i*4+2).to_u64(), hits[k], depth+1)
+        let now = run.glyphs.len()
+        for j in k+1..hits.len() {
+            hits[j] = if now >= before { hits[j]+(now-before) } else { std.num.max(hits[j], before-now+hits[k])-(before-now) }
+        }
+    }
+    .Some(std.num.min(hits[hits.len()-1]+1, run.glyphs.len()))
+}

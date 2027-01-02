@@ -1,0 +1,38 @@
+namespace lampweb
+
+priv fn utf8(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+test "the page loads files, runs a menu and refuses damaged data without losing its session" {
+    provide { std.sys.Host } {
+        let l = loader()
+        assert !font(l, utf8("not a font")) && !words(l, utf8("{}"))
+        for name in ["latin", "arabic", "hebrew", "japanese"] { assert font(l, std.sys.Fs.read("typeset/fonts/$name.ttf")?) }
+        for name in lampmenu.languages() { assert words(l, std.sys.Fs.read("menus/demo/text/$name.json")?) }
+        let id = open(l)
+        assert id != 0
+        defer std.hot.box_drop<lampmenu.Session>(id)
+        let out = Vec.filled(65536, 99u8)
+        let settings = "{\"lampmenu_settings\":1,\"language\":\"\",\"text\":200,\"contrast\":true,\"still\":true,\"name\":\"Ana\"}"
+        assert configure(id, utf8(settings), utf8("xx pl-PL en"))
+        for bad in ["", "{\"text\":", settings.replace("200", "9000"), settings.replace("_settings\":1", "_settings\":2")] {
+            assert !configure(id, utf8(bad), utf8("de"))
+        }
+        let kept = query(id, 1, mut out)
+        assert kept > 0 && (std.text.from_utf8_slice(out[..kept.to_u64()]) ?? "").contains("Ana")
+        assert !resize(id, 10, 10, 100) && !resize(id, 390, 844, 50) && resize(id, 390, 844, 100)
+        assert playing(id) && !input(id, utf8("\"Erase\"")) && !input(id, [255u8])
+        pause(id)
+        assert !playing(id) && input(id, utf8("{\"Activate\":{\"id\":3}}"))
+        // A short buffer stays whole. The page then reads the state in full.
+        assert query(id, 0, mut out[..8]) == -1 && query(id, 9, mut out) == -1
+        let size = query(id, 0, mut out)
+        let state = std.text.from_utf8_slice(out[..size.to_u64()]) ?? ""
+        assert state.contains("\"locale\":\"pl\"") && state.contains("\"playing\":false")
+        let pixels = Vec.filled(390*844, 7u32)
+        assert !paint(id, mut pixels[..100]) && pixels[0] == 7 && paint(id, mut pixels) && pixels[0] != 7
+    }
+}
+
+test "a page without its fonts or messages gets no session" {
+    assert open(loader()) == 0 && open(12345) == 0
+}

@@ -47,6 +47,8 @@ pub fn Track.pump_counted(mut t: Track, stopped: bool, mut overflows: u64) -> bo
 pub fn Track.pump_measured(mut t: Track, stopped: bool, mut report: AudioOverflows) -> bool needs { Host }
 [fn] draw.Sheet.generate
 pub fn Sheet.generate(s: Sheet, seed: u64, paint: (u64, mut framewake.Random, View, mut [u32]) -> bool) -> Option<Vec<u32>>
+[fn] draw.View.mask
+pub fn View.mask(v: View, mut pixels: [u32], at: framewake.Vec2, width: i32, height: i32, coverage: [u8], color: u32) -> bool
 [fn] framewake.Clock.advance_hz
 pub fn Clock.advance_hz(mut clock: Clock, elapsed_ns: u64, hz: u16, limit: u64) -> u64
 [impl] framewake.Eq_for_JumpAttempt

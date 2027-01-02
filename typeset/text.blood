@@ -1,0 +1,86 @@
+namespace typeset
+
+fn Paragraph.align(mut p: Paragraph, align: Align) {
+    let moves: Vec<i32> = Vec.with_capacity(p.lines.len())
+    for line in p.lines {
+        let room = p.width-line.width
+        moves.push(64*match align {
+            .Centre => room/2, .Start => if line.right { room } else { 0 }, .End => if line.right { 0 } else { room }
+        })
+    }
+    for m in mut p.marks { m.x += moves[m.line.to_u64()] }
+    for c in mut p.cells { c.x += moves[c.line.to_u64()] }
+}
+
+/// Draw laid-out text with its top left at a world position. Glyphs land on
+/// quarter pixels across and whole pixels down. Returns false without a
+/// valid view. A warm cache makes no heap allocation.
+pub fn Fonts.paint(mut f: Fonts, view: draw.View, mut pixels: [u32], at: framewake.Vec2, p: Paragraph, color: u32) -> bool {
+    if view.width <= 0 || view.height <= 0 || view.width.to_u64()*view.height.to_u64() != pixels.len() { return false }
+    let top = at.y.to_i64()-view.camera.y.to_i64()
+    for m in p.marks {
+        // Skip lines that cannot reach the view.
+        let y = top+m.line.to_i64()*p.line_height.to_i64()
+        if y > view.height.to_i64()+p.line_height.to_i64() || y < -2*p.line_height.to_i64() { continue }
+        let quarter = (m.x+8) >> 4
+        let .Some(found) = f.cached(m.font, m.glyph, p.size, (quarter & 3).to_u32()) else { continue }
+        let b = found.bounds
+        if b.width == 0 { continue }
+        let to = framewake.Vec2 { x: at.x+(quarter >> 2)+b.left, y: at.y+((m.y+32) >> 6)+b.top }
+        let bytes = f.coverage[found.at..found.at+b.width.to_u64()*b.height.to_u64()]
+        let _ = view.mask(mut pixels, to, b.width.to_i32(), b.height.to_i32(), bytes, color)
+    }
+    true
+}
+
+priv fn Fonts.cached(mut f: Fonts, font: u32, glyph: u32, size: u32, quarter: u32) -> Option<Cached> {
+    let key = glyph.to_u64() | (size.to_u64() << 16) | (quarter.to_u64() << 24) | (font.to_u64() << 26)
+    if (try f.cache.get(key)) is .Ok(hit) { return .Some(hit) }
+    let room = (MAX_BOX*MAX_BOX).to_u64()
+    if f.cache.len() >= MAX_CACHED || f.coverage.len()+room > MAX_COVERAGE {
+        f.cache.clear()
+        f.coverage.clear()
+    }
+    let at = f.coverage.len()
+    let bounds = f.canvas.draw(f.list[font.to_u64()], glyph, size.to_i64(), quarter.to_i64()*64, mut f.shape, mut f.coverage)
+        ?? Bounds {}
+    let made = Cached { bounds, at }
+    let _ = f.cache.insert(key, made)
+    .Some(made)
+}
+
+/// The caret for a byte offset, as a thin rectangle from the text's top left.
+pub fn Paragraph.caret(p: Paragraph, offset: u64) -> draw.Rect {
+    let line = 0u64
+    for i in 0u64..p.lines.len() { if p.lines[i].start <= offset { line = i } }
+    let now = p.lines[line]
+    let x = if now.right { 64*p.width } else { 0 }
+    let best: Option<Cell> = .None
+    for c in p.cells {
+        if c.line.to_u64() != line || c.start > offset { continue }
+        if best is .None || c.start >= (best ?? c).start { best = .Some(c) }
+    }
+    if best is .Some(c) {
+        // The near edge before a cluster, the far edge after it.
+        let after = offset >= c.end
+        x = if after != c.right { c.x+c.width } else { c.x }
+    }
+    draw.Rect { x: std.num.min((x+32) >> 6, std.num.max(p.width-1, 0)), y: line.to_i32()*p.line_height, width: 1, height: p.line_height }
+}
+
+/// The byte offset nearest to a point, for a click or a touch.
+pub fn Paragraph.offset_at(p: Paragraph, at: framewake.Vec2) -> u64 {
+    let line = std.num.min(std.num.max(at.y, 0)/p.line_height, p.lines.len().to_i32()-1).to_u32()
+    let x = at.x*64
+    let best = p.lines[line.to_u64()].start
+    let distance = std.i32.MAX
+    for c in p.cells {
+        if c.line != line { continue }
+        for end in [false, true] {
+            let edge = if end != c.right { c.x+c.width } else { c.x }
+            let d = (edge-x).abs()
+            if d < distance { distance = d; best = if end { c.end } else { c.start } }
+        }
+    }
+    best
+}

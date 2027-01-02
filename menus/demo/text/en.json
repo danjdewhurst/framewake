@@ -1,0 +1,71 @@
+{
+  "framewake_messages": 1,
+  "locale": "en",
+  "name": "English",
+  "text": {
+    "title": "Lamp pond",
+    "pause": "Pause",
+    "paused": "Paused",
+    "resume": "Continue",
+    "satchel": "Satchel",
+    "settings": "Settings",
+    "again": "Start again",
+    "again_ask": "Start again?",
+    "again_note": "The lamps go out and this run ends.",
+    "full": "This run has reached its limit of ten minutes.",
+    "back": "Back",
+    "language": "Language",
+    "text_size": "Text size",
+    "percent": "{n}%",
+    "contrast": "High contrast",
+    "still": "Reduce motion",
+    "name": "Your name",
+    "name_hint": "Oona uses this name when she talks to you.",
+    "reading": "Menus never change the game behind them. The pond waits until you return.",
+    "speaker": "Oona, lamp keeper",
+    "talk_first": "That is the first lamp, {name}. Two are still dark. Look across the water on the right.",
+    "talk_more": "Well done, {name}. One lamp is left. It hangs high in the reeds.",
+    "talk_last": "All three lamps are lit, {name}. Now the boats can come home.",
+    "won_thanks": "You are welcome, Oona",
+    "thanks": "Thank you",
+    "tell_more": "Tell me more",
+    "more": "My grandmother hung these lamps before there was a harbour. Each one burns until morning. A traveller who lights all three sees the whole pond at once.",
+    "satchel_hint": "Choose something to hold it up.",
+    "held": "Mote holds up {item}.",
+    "nobody": "friend",
+    "space": "Space",
+    "erase": "Erase",
+    "keys_done": "Done",
+    "keys": "abcdefghijklm|nopqrstuvwxyz"
+  },
+  "counts": {
+    "letter": {
+      "one": "{n} letter",
+      "other": "{n} letters"
+    },
+    "match": {
+      "one": "{n} match",
+      "other": "{n} matches"
+    },
+    "candle": {
+      "one": "{n} candle",
+      "other": "{n} candles"
+    },
+    "firefly": {
+      "one": "{n} firefly",
+      "other": "{n} fireflies"
+    },
+    "shell": {
+      "one": "{n} shell",
+      "other": "{n} shells"
+    },
+    "ribbon": {
+      "one": "{n} ribbon",
+      "other": "{n} ribbons"
+    },
+    "seconds": {
+      "one": "It took {n} second.",
+      "other": "It took {n} seconds."
+    }
+  }
+}

@@ -1,0 +1,145 @@
+namespace typeset
+
+// GPOS lookup types 1, 2 and 4 to 8, and 9 for 32-bit offsets. Cursive
+// attachment (3) and device tables are left out.
+
+fn Font.position(f: Font, mut run: Run, index: u64) {
+    let .Some(l) = f.lookup(f.gpos, index) else { return }
+    let i = 0u64
+    while i < run.glyphs.len() { i = std.num.max(f.adjust(mut run, l, i, 0) ?? i+1, i+1) }
+}
+
+priv fn nested_position(f: Font, mut run: Run, index: u64, at: u64, depth: u32) -> Option<u64> {
+    if depth > 8 { return .None }
+    f.adjust(mut run, f.lookup(f.gpos, index)?, at, depth)
+}
+
+priv fn Font.adjust(f: Font, mut run: Run, l: Lookup, at: u64, depth: u32) -> Option<u64> {
+    if f.skips(l, run.glyphs[at]) { return .None }
+    for i in 0u64..l.count {
+        let (sub, kind) = f.subtable(l, i, 9)
+        let done: Option<u64> = match kind {
+            1 => f.shift(mut run, sub, at)
+            2 => f.kern(mut run, l, sub, at)
+            4 | 5 | 6 => f.attach(mut run, l, sub, at, kind)
+            7 => f.context(l, sub, false, mut run, at, depth, nested_position)
+            8 => f.context(l, sub, true, mut run, at, depth, nested_position)
+            _ => .None
+        }
+        if done is .Some(_) { return done }
+    }
+    .None
+}
+
+priv fn value_size(format: u32) -> u64 {
+    let n = 0u64
+    for bit in 0u32..8 { if (format >> bit) & 1 != 0 { n += 2 } }
+    n
+}
+
+priv fn Font.add_value(f: Font, mut g: Glyph, at: u64, format: u32) {
+    let p = at
+    if format & 1 != 0 { g.x += f.i16(p); p += 2 }
+    if format & 2 != 0 { g.y += f.i16(p); p += 2 }
+    if format & 4 != 0 { g.advance += f.i16(p) }
+}
+
+priv fn Font.shift(f: Font, mut run: Run, sub: u64, at: u64) -> Option<u64> {
+    let index = f.covers(sub+f.u16(sub+2).to_u64(), run.glyphs[at].id)?
+    let format = f.u16(sub+4)
+    let from = if f.u16(sub) == 1 { sub+6 } else { sub+8+index*value_size(format) }
+    f.add_value(mut run.glyphs[at], from, format)
+    .Some(at+1)
+}
+
+priv fn Font.kern(f: Font, mut run: Run, l: Lookup, sub: u64, at: u64) -> Option<u64> {
+    let index = f.covers(sub+f.u16(sub+2).to_u64(), run.glyphs[at].id)?
+    let second = f.after(l, run.glyphs, at)?
+    let id = run.glyphs[second].id
+    let one = f.u16(sub+4)
+    let two = f.u16(sub+6)
+    let size = value_size(one)+value_size(two)
+    let values = 0u64
+    if f.u16(sub) == 1 {
+        let set = sub+f.u16(sub+10+index*2).to_u64()
+        let lo = 0u64
+        let hi = f.u16(set).to_u64()
+        while lo < hi {
+            let mid = (lo+hi)/2
+            let record = set+2+mid*(2+size)
+            let g = f.u16(record)
+            if g == id { values = record+2; break }
+            if g < id { lo = mid+1 } else { hi = mid }
+        }
+        if values == 0 { return .None }
+    } else {
+        let a = f.class_of(sub+f.u16(sub+8).to_u64(), run.glyphs[at].id).to_u64()
+        let b = f.class_of(sub+f.u16(sub+10).to_u64(), id).to_u64()
+        let columns = f.u16(sub+14).to_u64()
+        if a >= f.u16(sub+12).to_u64() || b >= columns { return .None }
+        values = sub+16+(a*columns+b)*size
+    }
+    f.add_value(mut run.glyphs[at], values, one)
+    if two == 0 { return .Some(second) }
+    f.add_value(mut run.glyphs[second], values+value_size(one), two)
+    .Some(second+1)
+}
+
+// Mark to base, mark to ligature and mark to mark share one layout.
+priv fn Font.attach(f: Font, mut run: Run, l: Lookup, sub: u64, at: u64, kind: u32) -> Option<u64> {
+    let mark = run.glyphs[at]
+    let index = f.covers(sub+f.u16(sub+2).to_u64(), mark.id)?
+    let on = at
+    if kind == 6 {
+        on = f.before(Lookup { flag: l.flag & 0xfff1, ..l }, run.glyphs, at)?
+        let under = run.glyphs[on]
+        if under.class != MARK { return .None }
+        // Marks stack only when they belong to the same part of a ligature.
+        if under.ligature != mark.ligature || under.part != mark.part { return .None }
+    } else {
+        while true {
+            if on == 0 { return .None }
+            on -= 1
+            if run.glyphs[on].class != MARK { break }
+        }
+    }
+    let base = run.glyphs[on]
+    let row = f.covers(sub+f.u16(sub+4).to_u64(), base.id)?
+    let classes = f.u16(sub+6).to_u64()
+    let marks = sub+f.u16(sub+8).to_u64()
+    let bases = sub+f.u16(sub+10).to_u64()
+    let record = marks+2+index*4
+    let class = f.u16(record).to_u64()
+    if class >= classes { return .None }
+    let table = bases
+    if kind == 5 {
+        table = bases+f.u16(bases+2+row*2).to_u64()
+        let parts = f.u16(table).to_u64()
+        if parts == 0 { return .None }
+        let own = mark.ligature == base.ligature && mark.part > 0
+        row = if own { std.num.min(mark.part.to_u64(), parts)-1 } else { parts-1 }
+    }
+    let offset = f.u16(table+2+(row*classes+class)*2).to_u64()
+    if offset == 0 { return .None }
+    let to = table+offset
+    let from = marks+f.u16(record+2).to_u64()
+    run.glyphs[at].x = f.i16(to+2)-f.i16(from+2)
+    run.glyphs[at].y = f.i16(to+4)-f.i16(from+4)
+    run.glyphs[at].base = .Some(on.to_u32())
+    .Some(at+1)
+}
+
+/// Turn offsets from a base glyph into offsets from each glyph's own pen
+/// position. Right-to-left runs advance in the other direction.
+fn settle(mut run: Run, right: bool) {
+    for i in 0u64..run.glyphs.len() { if run.glyphs[i].class == MARK { run.glyphs[i].advance = 0 } }
+    for i in 0u64..run.glyphs.len() {
+        let .Some(on) = run.glyphs[i].base else { continue }
+        let j = on.to_u64()
+        let x = run.glyphs[i].x+run.glyphs[j].x
+        if right { for k in j+1..i+1 { x += run.glyphs[k].advance } }
+        else { for k in j..i { x -= run.glyphs[k].advance } }
+        run.glyphs[i].x = x
+        run.glyphs[i].y += run.glyphs[j].y
+    }
+}

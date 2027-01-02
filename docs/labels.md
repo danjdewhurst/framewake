@@ -1,5 +1,7 @@
 # Bitmap labels
 
+For other scripts, wrapping or larger text, use [typeset](../typeset/README.md).
+
 Use `draw.View.label` for a single line of printable ASCII (space through
 `~`). Lowercase letters use the same pixels as capitals. Each cell is 5 × 7
 pixels with a one-pixel gap between cells. A positive integer scale multiplies

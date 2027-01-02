@@ -1,0 +1,116 @@
+namespace lampmenu
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Page { Play, Paused, Settings, Satchel, Again, Lamp { lit: u32 }, Story, Won }
+
+const RESUME: u32 = 1
+const SATCHEL: u32 = 2
+const SETTINGS: u32 = 3
+const AGAIN: u32 = 4
+const BACK: u32 = 5
+const YES: u32 = 6
+const MORE: u32 = 7
+const LANGUAGE: u32 = 10
+const TEXT: u32 = 11
+const CONTRAST: u32 = 12
+const STILL: u32 = 13
+const NAME: u32 = 14
+const ITEMS: u32 = 20
+
+fn items() -> [(str, u64); 6] {
+    [("letter", 1), ("match", 2), ("candle", 5), ("firefly", 21), ("shell", 103), ("ribbon", 12)]
+}
+
+priv fn Page.id(p: Page) -> u32 {
+    match p { .Play => 0, .Paused => 1, .Settings => 2, .Satchel => 3, .Again => 4, .Lamp { lit } => 10+lit, .Story => 5, .Won => 6 }
+}
+
+fn Session.say(s: Session, key: str, values: [(str, str)] = []) -> str { s.words.say(s.language, key, values) }
+
+priv fn Session.friend(s: Session) -> str { if s.settings.name.is_empty() { s.say("nobody") } else { s.settings.name.clone() } }
+
+// Build the open page from the session alone. Layout and focus live in Menu.
+fn Session.screen(s: Session) -> Option<menus.Screen> {
+    let title = match s.page {
+        .Play => return .None
+        .Paused => "paused", .Settings => "settings", .Satchel => "satchel", .Again => "again_ask", _ => "speaker"
+    }
+    let talks = match s.page { .Lamp { .. } | .Story | .Won => true, _ => false }
+    let out = menus.Screen.new(s.page.id(), s.say(title), if talks { .Bottom } else { .Centre })
+    out.heading(s.say(title))
+    match s.page {
+        .Play => {}
+        .Paused => {
+            out.button(RESUME, s.say("resume"))
+            out.row()
+            out.button(SATCHEL, s.say("satchel"))
+            out.button(SETTINGS, s.say("settings"))
+            out.close()
+            out.button(AGAIN, s.say("again"), s.tape.end() == 0)
+            out.label(s.say("reading"))
+        }
+        .Settings => {
+            let names = [m.name() for m in s.words.languages()]
+            out.choice(LANGUAGE, s.say("language"), names.view_of(), s.language)
+            out.slider(TEXT, s.say("text_size"), s.settings.text.to_i32(), 100, 200, 25, s.say("percent", [("n", "${s.settings.text}")]))
+            out.toggle(CONTRAST, s.say("contrast"), s.settings.contrast)
+            out.toggle(STILL, s.say("still"), s.settings.still)
+            out.field(NAME, s.say("name"), s.settings.name, MAX_NAME)
+            if s.menu.typing() is .Some(_) {
+                out.keys(s.say("keys").split("|"), s.say("space"), s.say("erase"), s.say("keys_done"))
+            }
+            out.label(s.say("name_hint"))
+            out.button(BACK, s.say("back"))
+        }
+        .Satchel => {
+            let held = if s.held_up == 0 { s.say("satchel_hint") } else {
+                let (key, n) = items()[(s.held_up-ITEMS).to_u64()]
+                s.say("held", [("item", s.words.count(s.language, key, n))])
+            }
+            out.label(held)
+            out.list(ITEMS-1, s.say("satchel"))
+            let id = ITEMS
+            for (key, n) in items() { out.button(id, s.words.count(s.language, key, n)); id += 1 }
+            out.close()
+            out.button(BACK, s.say("back"))
+        }
+        .Again => {
+            if s.full() { out.label(s.say("full")) }
+            out.label(s.say("again_note"))
+            out.row()
+            out.button(BACK, s.say("back"))
+            out.button(YES, s.say("again"))
+            out.close()
+        }
+        .Lamp { lit } => {
+            out.label(s.say(if lit == 1 { "talk_first" } else { "talk_more" }, [("name", s.friend())]))
+            out.row()
+            out.button(RESUME, s.say("thanks"))
+            out.button(MORE, s.say("tell_more"))
+            out.close()
+        }
+        .Story => {
+            out.label(s.say("more"))
+            out.button(RESUME, s.say("thanks"))
+        }
+        .Won => {
+            out.label(s.say("talk_last", [("name", s.friend())]))
+            out.label(s.words.count(s.language, "seconds", s.tape.end()/60))
+            out.row()
+            out.button(RESUME, s.say("won_thanks"))
+            out.button(AGAIN, s.say("again"))
+            out.close()
+        }
+    }
+    .Some(move out)
+}
+
+/// The languages of this game, with the source first.
+pub fn languages() -> [str; 6] { ["en", "de", "pl", "ar", "he", "ja"] }
+
+pub fn Page.named(name: str) -> Option<Page> {
+    match name {
+        "play" => .Some(.Play), "paused" => .Some(.Paused), "settings" => .Some(.Settings), "satchel" => .Some(.Satchel)
+        "again" => .Some(.Again), "lamp" => .Some(.Lamp { lit: 1 }), "story" => .Some(.Story), "won" => .Some(.Won), _ => .None
+    }
+}

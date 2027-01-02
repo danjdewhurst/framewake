@@ -1,0 +1,43 @@
+namespace typeset
+
+fn scalars(text: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(text.len())
+    for c in text.chars() { let n: u32 = c; out.push(n) }
+    move out
+}
+
+/// Embedding levels of one paragraph, with 255 for a removed control, and the
+/// visual order of its characters. `base` is 0, 1 or the first strong one.
+pub fn direction(text: str, base: Option<u8>) -> Option<(Vec<u8>, Vec<u64>)> {
+    let chars = scalars(text)
+    if (base ?? 0) > 1 { return .None }
+    let classes: Vec<Bidi> = Vec.with_capacity(chars.len())
+    for c in chars { classes.push(bidi_class(c)) }
+    let along = base ?? first_strong(classes, 0, false) ?? 0
+    let out = levels(chars, classes, along)
+    let order = reorder(chars, mut out, 0, chars.len(), along)
+    .Some((move out, move order))
+}
+
+/// Where the text can wrap: one entry before each character and one at the end.
+pub fn opportunities(text: str) -> Vec<Wrap> { breaks(scalars(text)) }
+
+@derive(Copy, Eq, std.Json)
+pub struct ShapedGlyph { pub glyph: u32, pub cluster: u64, pub advance: i64, pub x: i64, pub y: i64 }
+
+/// Shape one run in font units, in visual order. `cluster` is a byte offset.
+/// Compare this with another shaper to check a font before you ship it.
+pub fn Font.shape_run(f: Font, text: str, right: bool) -> Vec<ShapedGlyph> {
+    let chars = scalars(text)
+    let offsets: Vec<u64> = []
+    for (at, _) in text.char_indices() { offsets.push(at) }
+    let s: Script = .Common
+    for c in chars { let own = script(c); if own != .Common { s = own; break } }
+    let run = f.shape(chars, joins(chars), 0, chars.len(), s, right, .None)
+    let out: Vec<ShapedGlyph> = []
+    for k in 0u64..run.glyphs.len() {
+        let g = run.glyphs[if right { run.glyphs.len()-1-k } else { k }]
+        out.push(ShapedGlyph { glyph: g.id, cluster: offsets[g.char], advance: g.advance, x: g.x, y: g.y })
+    }
+    move out
+}

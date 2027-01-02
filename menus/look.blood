@@ -1,0 +1,54 @@
+namespace menus
+
+/// How a player wants menus to look. None of this belongs in game state or a
+/// recording.
+@derive(Copy, Eq, std.Json)
+pub struct Look {
+    /// Text size in percent, from 100 to 200.
+    pub text: u32 = 100
+    /// Device pixels for 100 layout pixels, from 100 to 400.
+    pub density: u32 = 100
+    pub contrast: bool = false
+    /// Show every change at once, without sliding.
+    pub still: bool = false
+    /// Mirror the layout for a right-to-left language.
+    pub right: bool = false
+}
+
+pub fn Look.valid(l: Look) -> bool { l.text >= 100 && l.text <= 200 && l.density >= 100 && l.density <= 400 }
+
+fn Look.px(l: Look, n: i32) -> i32 { (n*l.density.to_i32()+50)/100 }
+fn Look.size(l: Look, n: u32) -> u32 { std.num.min((n*l.density*l.text+5000)/10000, typeset.MAX_SIZE) }
+
+@derive(Copy, Eq)
+pub struct Palette {
+    pub back: u32, pub text: u32, pub soft: u32, pub button: u32, pub edge: u32
+    pub accent: u32, pub on_accent: u32
+}
+
+priv fn rgb(n: u32) -> u32 { draw.rgba((n >> 16).to_u8(), ((n >> 8) & 255).to_u8(), (n & 255).to_u8(), 255) }
+
+pub fn Look.palette(l: Look) -> Palette {
+    if l.contrast {
+        return Palette { back: rgb(0), text: rgb(0xffffff), soft: rgb(0xffffff), button: rgb(0), edge: rgb(0xffffff)
+                         accent: rgb(0xffe600), on_accent: rgb(0) }
+    }
+    Palette { back: rgb(0x161a2c), text: rgb(0xf4f1e6), soft: rgb(0xbcc3de), button: rgb(0x2a3256), edge: rgb(0x8f9ad0)
+              accent: rgb(0xffcf73), on_accent: rgb(0x161a2c) }
+}
+
+priv fn light(color: u32) -> f64 {
+    let total = 0.0f64
+    for (shift, weight) in [(0u32, 0.2126f64), (8, 0.7152), (16, 0.0722)] {
+        let c = ((color >> shift) & 255).to_f64()/255.0
+        total += weight*(if c <= 0.04045 { c/12.92 } else { std.f64.pow((c+0.055)/1.055, 2.4) })
+    }
+    total
+}
+
+/// The WCAG contrast ratio of two opaque colours, from 1 to 21.
+pub fn contrast(a: u32, b: u32) -> f64 {
+    let x = light(a)
+    let y = light(b)
+    (std.num.max(x, y)+0.05)/(std.num.min(x, y)+0.05)
+}

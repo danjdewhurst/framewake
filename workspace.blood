@@ -19,6 +19,8 @@ Workspace {
         "scaffold/builder", "author", "webexport", "live", "rebuild",
         "inspection", "inspector", "inspector/cli",
         "actions/map", "actions/bay", "actions/linux", "actions/web",
+        "menus", "menus/demo", "menus/cli", "menus/web",
+        "typeset", "typeset/tables", "typeset/proof",
         "studio/session", "studio/levels", "studio/projects", "studio/terrain", "studio/terrain/cli"
     ]
 }

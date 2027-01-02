@@ -26,6 +26,22 @@ priv fn render(work: str, game: str, paths: [str])
             let html = fill(fill(page, "WASM", wasm)?, "SCRIPT", scripts(dir, ["bay"])?)?
             publish(prepare(work, game, html, paths)?)?
         }
+        "lamps" => {
+            let wasm = module(work, game, "lampweb")?
+            let dir = "menus/web"
+            let credits = "${notices(".")?}\nNoto Sans, Noto Sans Arabic, Noto Sans Hebrew and Noto Sans JP\n${read("typeset/fonts/OFL.txt")?}"
+            let page = shell(dir, ("index", "lamps"), credits)?
+            let files: Vec<PageFile> = []
+            for name in ["latin", "arabic", "hebrew", "japanese"] {
+                let data = std.sys.Fs.read_regular_bounded("typeset/fonts/$name.ttf", 8*1024*1024)?
+                files.push(PageFile { kind: "font", data: std.enc.base64_str(data, .Standard) })
+            }
+            for name in ["en", "de", "pl", "ar", "he", "ja"] {
+                files.push(PageFile { kind: "words", data: std.enc.base64_str(read("menus/demo/text/$name.json")?, .Standard) })
+            }
+            let html = fill(fill(page, "WASM", wasm)?, "FILES", std.json.encode(files))?
+            publish(prepare(work, game, fill(html, "SCRIPT", scripts(dir, ["lamps"])?)?, paths)?)?
+        }
         "trace" => {
             let wasm = module(work, game, "traceweb")?
             let dir = "traces/web"
@@ -60,6 +76,9 @@ priv fn render(work: str, game: str, paths: [str])
         _ => fail Problem { message: "Unknown game: $game" }
     }
 }
+
+@derive(std.Json)
+priv struct PageFile { kind: str, data: str }
 
 priv fn studio(work: str, paths: [str])
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {

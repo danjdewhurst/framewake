@@ -61,6 +61,8 @@ failed jump offline and lists the checks for new development tools.
 | [Enemy decisions](decisions.md) | Follow a guard from patrol to chase and attack. Replay the branch tests, target selection and ordered signals for one tick. |
 | [Sprite sheets](sheets.md) | Select a frame by tick. Loop a sequence or hold its final frame. Clip, flip and blend it through the camera. |
 | [Bitmap labels](labels.md) | Measure and paint a line of 5 × 7 text with clipping, scaling and alpha blending. |
+| [Text in many languages](../typeset/README.md) | Shape, wrap and draw scalable fonts in both directions. Translate messages and choose plural forms. |
+| [Menus and dialogue](../menus/README.md) | Lay out buttons, lists, sliders and text entry. Operate them with a keyboard, finger or controller and report them to a screen reader. |
 | [Sound effects](cues.md) | Schedule effects by tick, mix stereo audio in blocks and report missed starts. |
 | [Desktop host](../desktop/README.md) | Open an SDL2 window on Linux, read keyboard and focus changes, present RGBA pixels and queue stereo sound. |
 | [Traces](../traces/README.md) | Time ticks, frames, workers and drawing with allocations and memory. Open a spike at its tick, compare two runs and export the samples offline. |

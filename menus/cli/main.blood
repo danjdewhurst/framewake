@@ -1,0 +1,90 @@
+namespace lampcli
+
+priv struct Problem { message: str }
+
+priv const USAGE: str = "usage: lampmenu frame PAGE LANGUAGE WIDTHxHEIGHT OUT.png [--text PERCENT] [--density PERCENT] [--contrast] [--down COUNT]
+       lampmenu check
+       lampmenu cost
+PAGE is play, paused, settings, satchel, again, lamp, story or won. Run this from the repository root."
+
+priv fn load() -> lampmenu.Session needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let fonts: Vec<typeset.Font> = []
+    for name in ["latin", "arabic", "hebrew", "japanese"] {
+        let bytes = std.sys.Fs.read_regular_bounded("typeset/fonts/$name.ttf", typeset.MAX_FONT)?
+        fonts.push(typeset.Font.open(bytes) ?? fail Problem { message: "Cannot read the $name font." })
+    }
+    let set = typeset.Fonts.new(move fonts) ?? fail Problem { message: "Cannot use the fonts." }
+    lampmenu.Session.new(move set, words()?)
+}
+
+priv fn words() -> typeset.Catalogue needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let list: Vec<typeset.Messages> = []
+    for name in lampmenu.languages() {
+        let bytes = std.sys.Fs.read_regular_bounded("menus/demo/text/$name.json", typeset.MAX_MESSAGES)?
+        let text = bytes.to_str() ?? fail Problem { message: "The $name messages are not valid UTF-8." }
+        list.push(typeset.Messages.decode(text) ?? fail Problem { message: "Cannot read the $name messages." })
+    }
+    typeset.Catalogue.new(move list) ?? fail Problem { message: "Cannot use the messages." }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+
+priv fn number(text: str) -> i32 fails { Problem } {
+    let n = std.num.parse_u64(text) ?? fail Problem { message: USAGE.clone() }
+    if n > 16384 { fail Problem { message: USAGE.clone() } }
+    n.to_i32()
+}
+
+priv fn frame(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    if args.len() < 5 { fail Problem { message: USAGE.clone() } }
+    let size = args[3].split("x")
+    if size.len() != 2 { fail Problem { message: USAGE.clone() } }
+    let (width, height) = (number(size[0])?, number(size[1])?)
+    let look = lampmenu.Settings { language: args[2].clone(), name: "Ana", still: true }
+    let density = 100u32
+    let down = 0
+    let i = 5u64
+    while i < args.len() {
+        if args[i] == "--contrast" { look.contrast = true; i += 1; continue }
+        if i+1 == args.len() { fail Problem { message: USAGE.clone() } }
+        let n = number(args[i+1])?
+        match args[i] {
+            "--text" => look.text = n.to_u32(), "--density" => density = n.to_u32(), "--down" => down = n
+            _ => fail Problem { message: USAGE.clone() }
+        }
+        i += 2
+    }
+    let s = load()?
+    let page = lampmenu.Page.named(args[1]) ?? fail Problem { message: USAGE.clone() }
+    if !s.configure(move look, []) || !s.resize(width, height, density) || !s.preview(page) { fail Problem { message: "Cannot lay out this page." } }
+    for _ in 0i32..down { let _ = s.input(.Key { key: .Down }) }
+    let pixels = Vec.filled(width.to_u64()*height.to_u64(), 0u32)
+    if !s.paint(mut pixels) { fail Problem { message: "Cannot draw this page." } }
+    let png = draw.encode_png(width, height, pixels) ?? fail Problem { message: "Cannot encode the picture." }
+    std.sys.Fs.write_atomic(args[4], png)?
+    say("${s.menu().report().title}, ${s.menu().missing()} missing characters")?
+}
+
+priv fn check() needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let c = words()?
+    let gaps = c.gaps()
+    for g in gaps { say("${g.locale} ${g.key}: ${g.kind}")? }
+    let s = load()?
+    let missing = s.missing(c.characters())
+    if !gaps.is_empty() || missing != 0 { fail Problem { message: "${gaps.len()} gaps and $missing characters without a glyph." } }
+    say("${c.languages().len()} languages are complete and every character has a glyph.")?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    try {
+        if args.len() > 0 && args[0] == "frame" { frame(args)? }
+        else if args.len() == 1 && args[0] == "check" { check()? }
+        else if args.len() == 1 && args[0] == "cost" { cost()? }
+        else { fail Problem { message: USAGE.clone() } }
+        0
+    } catch {
+        Problem { message } => { std.sys.Stdio.eprintln("$message"); 1 }
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Cannot read or write a file. Run this from the repository root."); 1 }
+    }
+}
