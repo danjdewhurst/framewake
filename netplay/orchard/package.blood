@@ -1,6 +1,5 @@
 Package {
     name: "orchard"
-    entry: "orchard.main"
     deps: [Dep { name: "births" }, Dep { name: "netplay" }]
-    caps: [.Clock, .Env, .Fs, .Net, .Stdio]
+    caps: []
 }
