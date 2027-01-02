@@ -1,0 +1,121 @@
+namespace fbx
+
+// The outer layer of a binary FBX file: nodes with values, and nodes in them. There is no
+// public description of the format. This reads what two exporters write and refuses the rest.
+
+pub const MAX_FILE: u64 = 64*1024*1024
+const MAX_NODES: u64 = 400_000
+const MAX_DEPTH: u32 = 32
+
+pub struct Refused { pub reason: str }
+fn no(reason: str) -> Refused { Refused { reason: reason.clone() } }
+
+pub enum Value { Int(i64), Real(f64), Text(str), Raw(u64), Ints(Vec<i64>), Reals(Vec<f64>) }
+pub struct Node { pub name: str, pub values: Vec<Value>, pub inner: Vec<u32> }
+/// Node 0 is the file. Its inner nodes are the sections.
+pub struct Tree { pub version: u32, pub nodes: Vec<Node> }
+
+priv const MAGIC: [u8] = b"Kaydara FBX Binary  \x00\x1a\x00"
+priv struct Input { r: std.bytes.Reader, wide: bool, left: u64 }
+
+priv fn Input.size(mut i: Input) -> u64 fails { Refused } {
+    if !i.wide { return i.word()? }
+    i.r.u64_le() ?? fail no("The file ends in the middle of a node.")
+}
+priv fn Input.word(mut i: Input) -> u64 fails { Refused } { (i.r.u32_le() ?? fail no("The file ends in the middle of a value.")).to_u64() }
+
+priv fn Input.list(mut i: Input, width: u64) -> Vec<u8> fails { Refused } {
+    let (count, packed, size) = (i.word()?, i.word()?, i.word()?)
+    // All lists of a file share one budget, so a small file cannot fill the memory.
+    if count > i.left/width { fail no("The lists in this file are too large.") }
+    let raw = i.r.take(size) ?? fail no("The file ends in the middle of a list.")
+    let out = if packed == 0 { raw.to_vec() } else if packed == 1 {
+        try { std.compress.deflate.inflate_zlib(raw,std.compress.deflate.Options { max_out: count*width })? } catch { _ => fail no("A packed list is damaged.") }
+    } else { fail no("A list has a packing that this reader does not know.") }
+    if out.len() != count*width { fail no("A list is shorter or longer than it says.") }
+    i.left -= out.len()
+    out
+}
+priv fn Input.value(mut i: Input) -> Value fails { Refused } {
+    let short = no("The file ends in the middle of a value.")
+    let kind = i.r.u8() ?? fail short
+    match kind {
+        'Y' => .Int((i.r.i16_le() ?? fail short).to_i64())
+        'C' | 'B' => .Int((i.r.u8() ?? fail short).to_i64())
+        'I' => .Int((i.r.i32_le() ?? fail short).to_i64())
+        'L' => .Int(i.r.i64_le() ?? fail short)
+        'F' => .Real(std.f32.from_bits(i.r.u32_le() ?? fail short).to_f64())
+        'D' => .Real(std.f64.from_bits(i.r.u64_le() ?? fail short))
+        'S' => {
+            let n = i.word()?
+            let raw = i.r.take(n) ?? fail short
+            .Text(std.text.from_utf8_slice(raw) ?? fail no("A name is not UTF-8."))
+        }
+        'R' => { let n = i.word()?; i.r.skip(n) ?? fail short; .Raw(n) }
+        'f' => { let b = i.list(4)?; .Reals([std.f32.from_bits(std.bytes.load_u32_le(b,4*k)).to_f64() for k in 0u64..b.len()/4]) }
+        'd' => { let b = i.list(8)?; .Reals([std.f64.from_bits(std.bytes.load_u64_le(b,8*k)) for k in 0u64..b.len()/8]) }
+        'i' => { let b = i.list(4)?; let r = std.bytes.Reader.new(b); let out: Vec<i64> = []; while r.i32_le() is .Some(v) { out.push(v.to_i64()) }; .Ints(move out) }
+        'l' => { let b = i.list(8)?; let r = std.bytes.Reader.new(b); let out: Vec<i64> = []; while r.i64_le() is .Some(v) { out.push(v) }; .Ints(move out) }
+        'b' => { let b = i.list(1)?; .Ints([v.to_i64() for v in b]) }
+        _ => fail no("A value has a type that this reader does not know.")
+    }
+}
+// False at the empty record that ends a list of nodes.
+priv fn Input.node(mut i: Input, mut t: Tree, parent: u64, depth: u32) -> bool fails { Refused } {
+    let (end, count, size) = (i.size()?, i.size()?, i.size()?)
+    let length = i.r.u8() ?? fail no("The file ends in the middle of a node.")
+    if end == 0 { if count != 0 || size != 0 || length != 0 { fail no("A node has no end.") }; return false }
+    if depth > MAX_DEPTH || t.nodes.len() >= MAX_NODES { fail no("This file has too many nodes.") }
+    let word = i.r.take(length.to_u64()) ?? fail no("The file ends in the middle of a name.")
+    let node = Node { name: std.text.from_utf8_slice(word) ?? fail no("A name is not UTF-8."), values: [], inner: [] }
+    if size > i.r.remaining() { fail no("The file ends in the middle of a node.") }
+    let stop = i.r.pos()+size
+    if end < stop { fail no("A node ends before its values.") }
+    for _ in 0u64..count { node.values.push(i.value()?) }
+    if i.r.pos() != stop { fail no("The values of ${node.name} have another size than it says.") }
+    let me = t.nodes.len()
+    t.nodes.push(move node)
+    t.nodes[parent].inner.push(me.to_u32())
+    while i.r.pos() < end { if !i.node(mut t,me,depth+1)? { break } }
+    if i.r.pos() != end { fail no("A node ends at another place than it says.") }
+    true
+}
+pub fn parse(bytes: [u8]) -> Tree fails { Refused } {
+    if bytes.len() > MAX_FILE { fail no("This file has more than 64 MiB.") }
+    if bytes.len() < 27 || bytes[..23] != MAGIC { fail no("This is no binary FBX file. A text FBX file has to go through a converter first.") }
+    let i = Input { r: std.bytes.Reader.new(bytes[23..]), wide: false, left: 256*1024*1024 }
+    let version = i.word()?.to_u32()
+    if version < 7100 || version > 7700 { fail no("This is FBX version $version. This reader knows 7100 to 7700.") }
+    i.r = std.bytes.Reader.new(bytes)
+    i.r.skip(27) ?? fail no("The file has no content.")
+    i.wide = version >= 7500
+    let t = Tree { version, nodes: [Node { name: "", values: [], inner: [] }] }
+    while i.node(mut t,0,0)? {}
+    // What follows is a fixed foot. It has no content.
+    t
+}
+
+fn Tree.find(t: Tree, at: u64, name: str) -> Option<u64> { for k in t.nodes[at].inner { if t.nodes[k.to_u64()].name == name { return .Some(k.to_u64()) } }; .None }
+fn Tree.all(t: Tree, at: u64, name: str) -> Vec<u64> { [k.to_u64() for k in t.nodes[at].inner if t.nodes[k.to_u64()].name == name] }
+fn Node.int(n: Node, i: u64) -> Option<i64> { if i < n.values.len() && n.values[i] is .Int(v) { .Some(v) } else { .None } }
+fn Node.text(n: Node, i: u64) -> Option<str> { if i < n.values.len() && n.values[i] is .Text(v) { .Some(v.clone()) } else { .None } }
+fn Node.real(n: Node, i: u64) -> Option<f64> {
+    if i >= n.values.len() { return .None }
+    match n.values[i] { .Real(v) => .Some(v), .Int(v) => .Some(v.to_f64()), _ => .None }
+}
+fn Tree.reals(t: Tree, at: u64, name: str) -> Vec<f64> { if t.find(at,name) is .Some(k) && t.nodes[k].values.len() > 0 && t.nodes[k].values[0] is .Reals(v) { v.clone() } else { [] } }
+fn Tree.ints(t: Tree, at: u64, name: str) -> Vec<i64> { if t.find(at,name) is .Some(k) && t.nodes[k].values.len() > 0 && t.nodes[k].values[0] is .Ints(v) { v.clone() } else { [] } }
+fn Tree.length(t: Tree, at: u64, name: str) -> u64 { if t.find(at,name) is .Some(k) && t.nodes[k].values.len() > 0 { match t.nodes[k].values[0] { .Reals(v) => v.len(), .Ints(v) => v.len(), _ => 0 } } else { 0 } }
+fn Tree.word(t: Tree, at: u64, name: str) -> str { if t.find(at,name) is .Some(k) { t.nodes[k].text(0) ?? "" } else { "" } }
+
+// Settings of an object are in a list of rows: name, type, label, flags and then the values.
+fn Tree.row(t: Tree, at: u64, name: str) -> Option<view Node> {
+    let list = t.find(at,"Properties70")?
+    for k in t.nodes[list].inner { let n = t.nodes[k.to_u64()]; if (n.text(0) ?? "") == name { return .Some(t.nodes[k.to_u64()]) } }
+    .None
+}
+fn Tree.number(t: Tree, at: u64, name: str, otherwise: f64) -> f64 { if t.row(at,name) is .Some(n) { n.real(4) ?? otherwise } else { otherwise } }
+fn Tree.triple(t: Tree, at: u64, name: str, otherwise: f64) -> [f64; 3] {
+    let .Some(n) = t.row(at,name) else { return [otherwise, otherwise, otherwise] }
+    [n.real(4) ?? otherwise, n.real(5) ?? otherwise, n.real(6) ?? otherwise]
+}

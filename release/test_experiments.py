@@ -91,7 +91,7 @@ def main():
             shutil.copy(f"{temp}/{name}/{art}", work / name)
         members = ", ".join(f'"{name}"' for name in named)
         (work / "workspace.blood").write_text(f'Workspace {{ toolchain: "0.0.25", members: [{members}] }}\n')
-        (work / "blood-lint.json").write_text('{"affine":["gantry.SceneIds","replay3d.Runs","skyhook.Runs"]}\n')
+        (work / "blood-lint.json").write_text('{"affine":["fbx.Input","gantry.SceneIds","replay3d.Runs","skyhook.Runs"]}\n')
 
         for path, reason in EXCLUDED.items():
             print(f"Excluded {path}: {reason}")

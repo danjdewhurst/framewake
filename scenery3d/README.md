@@ -53,6 +53,8 @@ same pack on Linux and offline in a browser.
 
 ## Prepare a Blender export
 
+For an FBX file, see [Bring in an FBX file](../experiments/fbx/README.md).
+
 1. Use one default scene. Give the scene five custom properties. Set
    `fw_project` to the project's numeric ID and `fw_id` to the scene ID.
    Set `fw_source`, `fw_licence` and `fw_credit` to nonblank text of at most
