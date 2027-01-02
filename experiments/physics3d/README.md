@@ -1,5 +1,8 @@
 # Which parts of a jump need a rigid-body solver?
 
+[Hoist](../hoist/README.md) answers this in a game with a stack, a swinging load
+and a person. It has the supported subset, the costs and the fallback.
+
 Keep the Blood controller responsible for gameplay. Use the optional
 solver adapters only for experiments with decoration that cannot change
 a player's path, rules or recorded outcome. Keep solver state out of

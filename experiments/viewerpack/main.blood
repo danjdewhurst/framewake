@@ -215,7 +215,7 @@ priv fn pack(args: [str]) needs { std.sys.Fs } fails { Problem } {
     let spec = viewer(app)?
     let fonts = "$here/../../site/public"
     let credits = notices(here, if native { "" } else { fonts.clone() }, args[3])?
-    if app == "hoist" { credits.push("\n\nJolt Physics 5.5.0\n\n${read("$work/jolt-license.txt")?}") }
+    if app == "hoist" { credits.push(read("$work/solver-license.txt")?) }
     let (vert, frag) = shaders(here, app, spec.define)?
     let prefix = spec.prefix
     // Keep the original owner-only Blood Rush outputs. Other viewers use the host umask.

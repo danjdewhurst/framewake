@@ -420,6 +420,24 @@ def without(page, where):
     later(page, 484)
     pause(page)
     assert "awake" in facts(page)["Solver"]
+    # As in the guide: on at tick 620 without the solver, and with it after that.
+    page.click("#take0")
+    seek(page, 620)
+    page.click("#solver")
+    page.locator("canvas").focus()
+    page.keyboard.press("x")
+    later(page, 660)
+    pause(page)
+    assert facts(page)["Stands on"] == stood and facts(page)["Load"] == "fell"
+    page.click("#solver")
+    seek(page, 620)
+    page.locator("canvas").focus()
+    page.keyboard.press("x")
+    later(page, 660)
+    pause(page)
+    assert any("Crate 4 goes from under the person" in line for line in shown(page)[2])
+    page.click("#again")
+    expect(page.locator("#source")).to_contain_text("ticks are the same.")
 
 
 def files(page, where):

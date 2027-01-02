@@ -65,7 +65,12 @@ if $alone; then exit; fi
 (cd "$src" && run bash ../physics3d/jolt/isolate.sh "$cache" make -s -j4 -f /src/solver.mk)
 cp "$cache/hoist/solver.so" "$work/bin/"
 cp "$cache/hoist/solver.wasm" "$work/"
-cp "$cache/LICENSE" "$work/jolt-license.txt"
+# What is in the WebAssembly of the solver: Jolt, and the run time that its compiler adds.
+sdk="$cache/sdk/emscripten"
+for part in "Jolt Physics 5.5.0|$cache/LICENSE" "Emscripten|$sdk/LICENSE" "musl|$sdk/system/lib/libc/musl/COPYRIGHT" "LLVM libraries|$sdk/system/lib/libcxx/LICENSE.TXT"; do
+    printf '\n\n%s\n\n' "${part%%|*}"
+    cat "${part#*|}"
+done > "$work/solver-license.txt"
 if $verify; then
     run node "$src/trace.mjs" "$work/hst.wasm" "$work/solver.wasm" "$work/wasm.trace" "$src/recording.json"
     run python3 -IB "$src/verify.py" --numbers "$work/bin" "$work/wasm.trace"
