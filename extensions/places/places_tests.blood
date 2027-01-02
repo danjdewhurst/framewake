@@ -1,0 +1,57 @@
+namespace places
+
+priv fn id(serial: u64) -> inspection.Entity { inspection.Entity { birth_run: 1, serial } }
+priv fn number(field: u32, component: str, name: str, max: i32, editable: bool) -> inspection.Field {
+    inspection.Field { id: field, component: component.clone(), name: name.clone(), unit: "px", kind: .I32 { min: 0, max }, editable }
+}
+priv fn at(serial: u64, field: u32, n: i32) -> inspection.Row { inspection.Row { entity: id(serial), field, value: .I32(n) } }
+priv fn lamp(serial: u64) -> inspection.Subject { inspection.Subject { id: id(serial), name: "Lantern", fields: [number(1,"Level","Centre X",319,true), number(2,"Level","Centre Y",179,true)] } }
+// A pond like the one in Mote, and a pier and a beacon like those in Crossing.
+priv fn pond(chosen: u64) -> desk.Ask {
+    let spirit = inspection.Subject { id: id(1), name: "Spirit", fields: [number(1,"Transform","Position X",319,false), number(2,"Transform","Position Y",179,false)] }
+    desk.Ask { game: "Pond", width: 320, height: 180, entity: id(chosen), subjects: [spirit, lamp(11), lamp(12)]
+        rows: [at(1,1,5), at(1,2,6), at(11,1,64), at(11,2,90), at(12,1,163), at(12,2,40)] }
+}
+priv fn harbour(x: i32) -> desk.Ask {
+    let pier = inspection.Subject { id: id(21), name: "Pier", fields: [
+        number(1,"Level","Position X",16383,true), number(2,"Level","Position Y",260,true), number(3,"Level","Width",16384,true), number(4,"Level","Height",270,true)] }
+    let beacon = inspection.Subject { id: id(30), name: "Beacon", fields: [number(1,"Level","Position X",16383,true), number(2,"Level","Position Y",260,true)] }
+    desk.Ask { game: "Harbour", width: 480, height: 270, entity: id(30), subjects: [pier, beacon]
+        rows: [at(21,1,0), at(21,2,200), at(21,3,130), at(21,4,70), at(30,1,x), at(30,2,180)] }
+}
+
+test "a thing with an editable X and Y is a point on a map with the others" {
+    let .Some(p) = desk.Editor.panel<Places>(pond(12)) else { assert false; return }
+    let .Some(m) = p.map else { assert false; return }
+    assert m.x == 1 && m.y == 2 && m.left == 0 && m.top == 0 && m.width == 320 && m.height == 180
+    // The spirit has a place too, but nobody can edit it.
+    assert m.marks.len() == 2 && !m.marks[0].here && m.marks[1].here && m.marks[1].x == 163 && m.marks[1].y == 40
+    assert p.choices.len() == 1 && p.choices[0].name == "Snap X to 8" && p.choices[0].rows.view_of() == [at(12,1,160)]
+    assert desk.Editor.panel<Places>(pond(1)).is_none() && desk.Editor.panel<Places>(pond(99)).is_none()
+}
+test "the map of a wide level is where the thing is, and keeps still under a small move" {
+    let last = -1i32
+    let moves = 0u32
+    for x in 0i32..16_384 {
+        let .Some(p) = desk.Editor.panel<Places>(harbour(x)) else { assert false; return }
+        let .Some(m) = p.map else { assert false; return }
+        assert m.width == 600 && m.height == 261 && x >= m.left && x < m.left+m.width
+        if m.left != last { moves += 1; last = m.left }
+        // The pier is there only while some of it is.
+        assert (m.marks.len() == 2) == (m.left <= 130)
+        for c in p.choices { assert c.rows[0].field == (if c.name == "Snap X to 8" { 1u32 } else { 2 }) }
+    }
+    assert moves > 40 && moves < 60
+}
+test "the module answers as Studio asks, and says no to other questions" {
+    let out = Vec.filled(65_536,0u8)
+    let n = panel(std.bytes.of_str(std.json.encode(pond(11))),mut out)
+    assert n > 0
+    let .Ok(text) = try std.text.from_utf8_slice(out[..n.to_u64()]) else { assert false; return }
+    assert text.contains("\"Place Lantern\"")
+    assert panel(std.bytes.of_str(std.json.encode(pond(1))),mut out) == 0
+    for bad in ["", "{}", "[1]", "{\"game\":\"Pond\"}"] { assert panel(std.bytes.of_str(bad),mut out) == -1 }
+    assert panel(std.bytes.of_str(std.json.encode(pond(99))),mut out) == -1
+    let small = [0u8; 8]
+    assert panel(std.bytes.of_str(std.json.encode(pond(11))),mut small) == -1 && contract() == 1 && hello(mut out) > 20
+}

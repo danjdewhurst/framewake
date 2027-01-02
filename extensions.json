@@ -2,7 +2,8 @@
   "format": 1,
   "extensions": ["extensions/streaks"],
   "editor": [
-    "assetindex", "assettool", "author", "bench", "extensions/tool", "inspector",
-    "live", "rebuild", "scaffold", "studio", "tools", "webexport"
+    "assetindex", "assettool", "author", "bench", "extensions/desk", "extensions/fit",
+    "extensions/places", "extensions/tool", "inspector", "live", "rebuild", "scaffold",
+    "studio", "tools", "webexport"
   ]
 }

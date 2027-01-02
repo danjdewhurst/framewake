@@ -98,6 +98,7 @@ pack a sprite atlas and check the runner's landing on a one-way bridge.
 [import Bloodsynth effects into Windpost](../windpost/README.md#import-bloodsynth-sound-effects).
 [Browse and reimport project assets](../assettool/README.md) to see which
 packs use a file and keep its credits when you move it.
+[Add a tool to Studio](../extensions/TOOLS.md) to make nearly any WAV file fit for them.
 
 ### Export a game for three targets
 

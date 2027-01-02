@@ -242,6 +242,10 @@ jobs:
         run: bash experiments/cinders/build.sh --regression
       - name: Stream a level under four cameras, and compare Linux with Wasm
         run: bash experiments/longshore/build.sh --regression
+      - name: Add, upgrade, refuse and remove tools for Studio in two games
+        env:
+          BLOOD_THREADS: "4"
+        run: python3 -IB extensions/tools_verify.py "$RUNNER_TEMP/tools"
       - name: Open a generated game in Studio and export it
         env:
           BLOOD_THREADS: "4"

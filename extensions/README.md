@@ -169,5 +169,5 @@ about its new rules and one that is not, takes the package out and puts it back.
 check needs `target/stretch.html` and Google Chrome. It compares the recordings of the page
 with those of the native program, byte for byte.
 
-Not tried: Windows, macOS, and browsers other than Chrome. Tools for the editor are not part
-of this. They need other calls, such as a panel, and no place in a save.
+Not tried: Windows, macOS, and browsers other than Chrome. [Tools for Studio](TOOLS.md) are
+packages too, with other calls and no place in a save.

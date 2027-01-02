@@ -1,0 +1,126 @@
+namespace fit
+
+priv fn wav(rate: u32, channels: u16, bits: u16, data: [u8], kind: u16 = 1) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let each = channels*bits/8
+    out.push_str("RIFF")
+    out.push_u32_le((data.len()+36).to_u32())
+    out.push_str("WAVEfmt ")
+    out.push_u32_le(16)
+    out.push_u16_le(kind)
+    out.push_u16_le(channels)
+    out.push_u32_le(rate)
+    out.push_u32_le(rate*each.to_u32())
+    out.push_u16_le(each)
+    out.push_u16_le(bits)
+    out.push_str("data")
+    out.push_u32_le(data.len().to_u32())
+    out.push_bytes(data)
+    out.into_vec()
+}
+priv fn words(all: [i16]) -> Vec<u8> { let out = std.bytes.Bytes.new(); for s in all { out.push_u16_le(s.to_u16()) }; out.into_vec() }
+priv fn why(name: str, data: [u8]) -> str { try { let m = desk.convert<Fit>(name,data)?; "made ${m.name}" } catch { desk.Broken {} => desk.BROKEN.clone(), desk.Refused { message } => message } }
+
+test "a sound that fits already stays as it is" {
+    let samples: Vec<i16> = []
+    for i in 0i32..2_000 { samples.push((i*7919%65536-32768).to_i16()) }
+    let file = wav(48_000,1,16,words(samples))
+    let m = desk.convert<Fit>("Hop.wav",file)?
+    assert m.bytes == file && m.name == "hop-48k.wav"
+    assert m.text == "From 48000 Hz, 1 channel and 16 bits to 2000 samples at 48000 Hz."
+}
+test "each width and the mean of two channels give the same loudness" {
+    let want = [0i16, 16384, -16384, 32512, -32768]
+    let (one, three, four): (Vec<u8>, Vec<u8>, std.bytes.Bytes) = ([], [], std.bytes.Bytes.new())
+    for s in want {
+        one.push((s.to_i32()/256+128).to_u8())
+        let n = s.to_i32().to_u32()
+        for b in [0u32, n & 255, n >> 8 & 255] { three.push(b.to_u8()) }
+        four.push_u32_le(n << 16)
+    }
+    for (bits, data) in [(8u16, one), (24, three), (32, four.into_vec())] {
+        assert read(wav(48_000,1,bits,data),100)?.samples.view_of() == want
+    }
+    // Left and right of the same loudness with other signs are silent.
+    assert read(wav(48_000,2,16,words([1000, -1000, 300, 101])),100)?.samples.view_of() == [0i16, 201]
+}
+test "another rate keeps the length, the level and the tone" {
+    for rate in [4_000i64, 8_000, 11_025, 22_050, 44_100, 48_000, 96_000, 192_000] {
+        // A triangle with 200 waves in a second, and a level that is not zero.
+        let samples: Vec<i16> = []
+        for i in 0i64..rate/2 { let p = i*200%rate; samples.push((if p*2 < rate { p*40_000/rate-10_000 } else { 30_000-p*40_000/rate }).to_i16()) }
+        let s = read(wav(rate.to_u32(),1,16,words(samples)),100_000)?
+        assert s.samples.len() >= 24_000-12 && s.samples.len() <= 24_000+12
+        let (ups, high) = (0u32, 0i32)
+        for i in 1u64..s.samples.len() {
+            if s.samples[i-1] < 0 && s.samples[i] >= 0 { ups += 1 }
+            high = std.num.max(high,s.samples[i].to_i32())
+        }
+        assert ups >= 99 && ups <= 101 && high <= 10_000 && high > 8_500
+        let flat = read(wav(rate.to_u32(),1,16,words(Vec.filled(50,-1234i16))),10_000)?
+        for v in flat.samples { assert v == -1234 }
+    }
+    // A tone above what 48 kHz can hold goes away, and does not come back as another one.
+    let high: Vec<i16> = []
+    for i in 0u32..1_920 { high.push(if i%4 < 2 { 20_000i16 } else { -20_000 }) }
+    for v in read(wav(192_000,1,16,words(high)),1_000)?.samples[2..470] { assert v > -3_000 && v < 3_000 }
+}
+test "a damaged or unknown sound says why, and makes nothing" {
+    let good = wav(44_100,2,16,words([1, 2, 3, 4]))
+    assert why("a.wav",good) == "made a-48k.wav" && why(".wav",good) == "made sound-48k.wav" && why("My  Rec (2).WAV",good) == "made my-rec-2-48k.wav"
+    assert why("a.mp3",good) == "This tool reads .wav."
+    assert why("a.wav",[]).contains("must have") && why("a.wav",[1, 2, 3]) == "This is not a WAV file."
+    for n in 12u64..good.len() { assert why("a.wav",good[..n]) != "made a-48k.wav" }
+    assert why("a.wav",wav(44_100,2,32,words([1, 2, 3, 4]),3)).contains("PCM only")
+    assert why("a.wav",wav(3_999,1,16,words([1]))).contains("rate") && why("a.wav",wav(44_100,9,8,Vec.filled(9,0u8))).contains("channels")
+    assert why("a.wav",wav(44_100,1,12,words([1]))).contains("PCM only") && why("a.wav",wav(44_100,2,16,words([1, 2, 3]))).contains("no whole sound")
+    // A file that says more than it has.
+    let liar = good.clone()
+    liar[40] = 255
+    assert why("a.wav",liar).contains("do not fit together")
+}
+test "the longest sound is the one that both games take" {
+    for (rate, frames, ok) in [(48_000u32, 24_000u64, true), (48_000, 24_001, false), (8_000, 4_000, true), (8_000, 4_001, false)] {
+        let said = why("a.wav",wav(rate,1,16,words(Vec.filled(frames,9i16))))
+        assert if ok { said == "made a-48k.wav" } else { said.contains("too long") && said.contains("24000 samples") }
+    }
+}
+// Put other bytes at one place.
+priv fn with(file: [u8], at: u64, new: [u8]) -> Vec<u8> { let out = file.to_vec(); for i in 0u64..new.len() { out[at+i] = new[i] }; out }
+priv fn part(name: str, body: [u8]) -> Vec<u8> { let out = std.bytes.Bytes.new(); out.push_str(name); out.push_u32_le(body.len().to_u32()); out.push_bytes(body); if body.len()%2 == 1 { out.push_str("\0") }; out.into_vec() }
+priv fn riff(parts: [Vec<u8>]) -> Vec<u8> { let body = b"WAVE".to_vec(); for p in parts { for b in p { body.push(b) } }; part("RIFF",body) }
+test "the parts of a file have to agree" {
+    let good = wav(44_100,2,16,words([1, 2, 3, 4]))
+    let (form, data, note) = (good[12..36].to_vec(), good[36..].to_vec(), part("LIST",[1, 2, 3]))
+    for file in [riff([form.clone(), data.clone()]), riff([note.clone(), form.clone(), note.clone(), data.clone(), note.clone()])] { assert why("a.wav",file) == "made a-48k.wav" }
+    // Something behind the end, and an end without the byte that makes it even.
+    let more = good.clone()
+    more.push(7)
+    let odd = riff([form.clone(), data.clone(), note.clone()])
+    let _ = odd.pop()?
+    odd = with(odd,4,[(odd.len()-8).to_u8()])
+    assert why("a.wav",more) == "made a-48k.wav" && why("a.wav",odd) == "made a-48k.wav"
+    for file in [
+        with(good,4,[255]), with(good,4,[30]), with(good,28,[1]), riff([data.clone(), form.clone()]), riff([form.clone(), form.clone(), data.clone()]),
+        riff([form.clone(), data.clone(), data.clone()]), riff([form.clone(), data.clone(), [1u8, 2, 3].to_vec()]), riff([form.clone(), data.clone(), with(note,4,[9])]), riff([form.clone()]), riff([data.clone()])
+    ] { assert !why("a.wav",file).starts_with("made") }
+    // The long form has the kind in a longer name.
+    let long = form[8..].to_vec()
+    for b in [22u8, 0, 16, 0, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113] { long.push(b) }
+    long = with(long,0,[0xfe, 0xff])
+    assert why("a.wav",riff([part("fmt ",long), data.clone()])) == "made a-48k.wav"
+    for (at, new) in [(16u64, 20u8), (18, 17), (24, 3), (26, 1), (39, 0)] { assert !why("a.wav",riff([part("fmt ",with(long,at,[new])), data.clone()])).starts_with("made") }
+}
+test "the module answers as Studio asks" {
+    let good = wav(44_100,1,16,words([1, 2, 3, 4]))
+    let (ask, out) = (std.bytes.of_str("a.wav"), Vec.filled(4_096,0u8))
+    for b in good { ask.push(b) }
+    let n = convert(5,ask,mut out)
+    assert n > 4
+    let head = out[0].to_u64()+out[1].to_u64()*256
+    let .Ok(say) = try std.text.from_utf8_slice(out[4..4+head]) else { assert false; return }
+    assert say.contains("\"ok\":true") && out[4+head..n.to_u64()] == desk.convert<Fit>("a.wav",good)?.bytes.view_of()
+    assert convert(0,ask,mut out) == -1 && convert(5_000,ask,mut out) == -1 && contract() == 1 && hello(mut out) > 20
+    let small = [0u8; 9]
+    assert convert(5,ask,mut small) == -1
+}

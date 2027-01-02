@@ -94,7 +94,7 @@ pub fn Loaded.names(l: Loaded) -> str {
     if all.is_empty() { "no gameplay package" } else { std.text.join(all,", ") }
 }
 pub fn Loaded.named(l: Loaded, name: str) -> Option<u64> { for i in 0u64..l.members.len() { if l.members[i].package.name == name { return .Some(i) } }; .None }
-priv fn Loaded.at(l: Loaded, folder: str) -> Option<u64> { for i in 0u64..l.members.len() { if l.members[i].folder == folder { return .Some(i) } }; .None }
+fn Loaded.at(l: Loaded, folder: str) -> Option<u64> { for i in 0u64..l.members.len() { if l.members[i].folder == folder { return .Some(i) } }; .None }
 
 priv fn manifest(root: str, folder: str, all: Loaded) -> Manifest needs { std.sys.Fs } fails { Problem } {
     let path = "$folder/$MANIFEST"
@@ -194,7 +194,7 @@ pub fn Loaded.exported(l: Loaded, entry: str, target: str) -> Export fails { Pro
 }
 // A package and all that it needs, each with the way that leads to it. If `pure`, none of
 // them may have another way out than the capabilities.
-priv fn Loaded.reach(l: Loaded, first: u64, pure: bool) -> Vec<(u64, str)> fails { Problem } {
+fn Loaded.reach(l: Loaded, first: u64, pure: bool) -> Vec<(u64, str)> fails { Problem } {
     let (out, seen, i): (Vec<(u64, str)>, Vec<u64>, u64) = ([(first, l.members[first].package.name.clone())], [first], 0)
     while i < out.len() {
         let (at, way) = (out[i].0, out[i].1.clone())

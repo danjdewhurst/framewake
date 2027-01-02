@@ -2,23 +2,36 @@ namespace extend
 
 const USAGE: str = "Usage: extend (pin | check) PROJECT
        extend export PROJECT FOLDER (linux-x86_64 | web)
-pin writes extensions.lock.json. check and export compare with it, and write nothing."
+       extend pack PROJECT FOLDER MODULE.wasm NEW.fwtool
+       extend install PROJECT TOOL.fwtool
+       extend remove PROJECT NAME
+       extend tools PROJECT
+       extend studio PROJECT STUDIO.html PAGE.html
+pin writes extensions.lock.json. check and export compare with it, and write nothing.
+install, remove, tools and studio are for the tools of the editor, in studio-tools.json."
 
 priv fn run(args: [str]) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     let n = args.len()
-    if !(n == 2 && (args[0] == "pin" || args[0] == "check")) && !(n == 4 && args[0] == "export") { fail Problem { message: USAGE } }
+    let what = if n == 0 { "" } else { args[0].clone() }
+    let want = match what { "pin" | "check" | "tools" => 2u64, "install" | "remove" => 3, "export" | "studio" => 4, "pack" => 5, _ => 0 }
+    if n != want || n == 0 { fail Problem { message: USAGE } }
     let root = args[1]
+    match what {
+        "pack" => return pack(root,args[2..])?
+        "install" => return install(root,args[2])?
+        "remove" => return remove(root,args[2])?
+        "tools" => return tools(root)?
+        "studio" => return studio(root,args[2],args[3])?
+        _ => {}
+    }
     let all = load(root)?
     all.sound()?
-    if args[0] == "pin" {
-        // A whole file takes the place of the old one, or the old one stays.
-        let temporary = "$root/.$LOCK.new"
-        std.sys.Fs.write(temporary,std.bytes.of_str(all.lock()))?
-        std.sys.Fs.rename(temporary,"$root/$LOCK")?
+    if what == "pin" {
+        std.sys.Fs.write_atomic("$root/$LOCK",std.bytes.of_str(all.lock()))?
         return "Pinned ${all.names()}."
     }
     all.pinned(read(root,LOCK,MOST_BYTES)?)?
-    if args[0] == "check" { return "As it was pinned: ${all.names()}." }
+    if what == "check" { return "As it was pinned: ${all.names()}." }
     std.json.encode(all.exported(args[2],args[3])?)
 }
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

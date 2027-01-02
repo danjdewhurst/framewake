@@ -31,6 +31,7 @@ failed jump offline and lists the checks for new development tools.
 | [Input actions](input.md) | Bind keys, mouse, touch and gamepads to named actions. Keep short taps, tune analogue sticks and [replay across hosts](../actions/README.md). |
 | [Play together on one machine](../netplay/README.md) | Run a server and its clients offline. Cut a line, lose packets and bring a player back, then replay what the server decided without a connection. In the browser, move at once on a slow line and see each guess that the server corrected. |
 | [Gameplay that two games share](../extensions/README.md) | Link one local Blood package into Mote and Crossing. Pin its files, compare old recordings with a new build, take it out and put it back. |
+| [Tools for Studio](../extensions/TOOLS.md) | Add a map for the fields of a thing, or an importer for sounds, to one project. Upgrade it, take it out, or start Studio without any tools. |
 | [Recorded buttons](buttons.md) | Move a jump, append a tick or trim a recording. Replay the edited copy and keep the original intact. |
 | [Replay comparison](compare.md) | Check each shared boundary, find the first changed field and count differences even if the runs later agree. |
 | [Movement runs](movement.md#compare-two-runs-on-a-tile-map) | [Record a controller as you play](movement.md#record-a-live-controller). Replay the same inputs on two tile maps or with different rules. Find the first field that changed and count all differing poses. |

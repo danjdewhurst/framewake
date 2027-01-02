@@ -1,0 +1,6 @@
+Package {
+    name: "fit"
+    deps: [Dep { name: "desk" }, Dep { name: "sound" }]
+    caps: []
+    ffi: Ffi { symbols: ["tool_*"] }
+}

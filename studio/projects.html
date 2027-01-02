@@ -7,10 +7,10 @@
             <span class="separator"></span>
             <h2 id="deskTitle"><svg><use href="#cube"/></svg>Projects</h2>
             <select id="deskGames" aria-label="Game project"></select>
-            <button class="flat" id="deskOpen" aria-label="Open game project" title="Open a recording, saved trial, failed case, suite report or game module">
+            <button class="flat" id="deskOpen" aria-label="Open game project" title="Open a recording, saved trial, failed case, suite report, game module or tool">
                 <svg><use href="#folder"/></svg><span>Open</span>
             </button>
-            <input id="deskFile" type="file" accept=".fwrn,.fwtrial,.fwcase,.json,.wasm" hidden>
+            <input id="deskFile" type="file" accept=".fwrn,.fwtrial,.fwcase,.json,.wasm,.fwtool" hidden>
             <div class="space"></div>
             <div class="bar history">
                 <button class="icon flat" id="deskUndo" aria-label="Undo" title="Undo (Ctrl Z)"><svg><use href="#undoIcon"/></svg></button>
@@ -119,6 +119,7 @@
                 <h3 id="deskEntity"></h3>
                 <p id="deskOutside" hidden>Outside this frame</p>
                 <div id="deskValues"></div>
+                <div id="deskTool"></div>
                 <form id="deskEdit">
                     <div id="deskFields"></div>
                     <div class="bar">
@@ -135,6 +136,16 @@
                     <button id="deskDownloadOriginal" title="Download the unchanged recording">Original <small>.fwrn</small></button>
                     <button id="deskDownloadTrial" title="Download this trial as a standalone recording">Trial <small>.fwrn</small></button>
                 </div>
+            </section>
+            <section class="deskPanel" id="deskToolbox" aria-labelledby="deskToolsTitle">
+                <div class="bar sectionTitle">
+                    <h2 id="deskToolsTitle"><svg><use href="#sliders"/></svg>Tools</h2>
+                    <button id="deskAddTool" title="Open a tool (.fwtool)">Add a tool</button>
+                </div>
+                <p id="deskSafe" hidden>Studio started with all tools off. Turn on the ones that you trust.</p>
+                <p id="deskNoTools">A tool adds its own editor or importer to Studio. It cannot reach your files, the network or the game.</p>
+                <ul id="deskToolList"></ul>
+                <input id="deskImport" type="file" hidden>
             </section>
         </div>
     </div>

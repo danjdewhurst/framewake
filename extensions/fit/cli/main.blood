@@ -1,0 +1,21 @@
+namespace fitcli
+
+// The same importer as in Studio, for a script or an agent.
+priv fn run(args: [str]) -> str needs { std.sys.Fs } fails { desk.Refused, desk.Broken, std.sys.IoError } {
+    if args.len() != 2 { fail desk.Refused { message: "Usage: fit SOUND.wav NEW_FILE.wav" } }
+    let data = std.sys.Fs.read_regular_bounded(args[0],desk.MOST_BYTES)?
+    let made = desk.convert<fit.Fit>(std.path.file_name(args[0]) ?? "",data.view_of())?
+    // Never take the place of a file that is there.
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(args[1]),.CreateNew,0o644)?
+    let written = try std.sys.Fs.write_all(fd,made.bytes)
+    std.sys.Fs.close(move fd)?
+    if written is .Err(e) { fail e }
+    made.text
+}
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try { let text = run(std.os.args())?; std.sys.Stdio.write_out("$text\n")?; 0 } catch {
+        desk.Broken {} => { std.sys.Stdio.eprintln(desk.BROKEN); 1 }
+        desk.Refused { message } => { std.sys.Stdio.eprintln(message); 1 }
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("$kind at $path"); 1 }
+    }
+}

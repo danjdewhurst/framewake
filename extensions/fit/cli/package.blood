@@ -1,0 +1,6 @@
+Package {
+    name: "fitcli"
+    entry: "fitcli.main"
+    deps: [Dep { name: "desk" }, Dep { name: "fit" }]
+    caps: [.Env, .Fs, .Stdio]
+}
