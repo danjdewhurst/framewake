@@ -23,6 +23,7 @@ async function yard(name) {
         row:() => read((p,n)=>a.hst_read(id,p,n) ? n : -1,NUMBERS,Int32Array),
         log:() => { const v = read((p,n)=>3*a.hst_log(id,p,n),30000,Int32Array); return Array.from({length:v.length/3},(_,i)=>[...v.slice(3*i,3*i+3)]).reverse() },
         result:() => read((p,n)=>a.hst_result(id,p,n),8000,Uint32Array),
+        state:() => read((p,n)=>a.hst_state(id,p,n),1000,Int32Array),
         file:() => Buffer.from(read((p,n)=>a.hst_write(id,p,n),1<<20,Uint8Array)).toString(),
         load:text => { const b = Buffer.from(text); return lend(a,b,p=>lend(a,new Uint8Array(200),q=>{ const n = a.hst_load(id,p,b.length,q,200); return Buffer.from(new Uint8Array(a.memory.buffer,q,n)).toString() })) },
     }
@@ -36,8 +37,9 @@ function look(y,take,tick) {
     y.seek(take,tick)
     const v = y.row()
     v[0] = v[2] = 0
-    for (let i=18;i<27;i++) v[i] = 0
-    return Buffer.concat([Buffer.from(v.buffer),Buffer.from(y.result().buffer)])
+    for (let i=18;i<30;i++) if (i !== 27) v[i] = 0
+    const game = y.state()
+    return Buffer.concat([v,Int32Array.of(game.length),game,y.result()].map(x=>Buffer.from(x.buffer)))
 }
 const run = (y,take,from=0,to=END) => Array.from({length:to-from+1},(_,i)=>look(y,take,from+i))
 const same = (p,q,say) => { assert.equal(p.length,q.length); p.forEach((v,t)=>assert(v.equals(q[t]),`${say} at ${t}`)) }
@@ -61,7 +63,7 @@ for (const tick of [-1,0,59,60,61,180,199,240,400,655,700,957,END]) {
     y.seek(0,Math.max(tick,0))
     assert(y.a.hst_again(y.id,tick<0 ? 1 : 0) && work(y.a,y.id,solver))
     const v = y.row()
-    assert(v[4] === 1 && v[21] === -1 && v[19] === END-v[20] && v[20] === (tick<0 ? 0 : Math.min(Math.floor(tick/60)*60,900)),`${tick}: ${v.slice(18,23)}`)
+    assert(v[4] === 1 && v[21] === -1 && v[28] === END && !v[29] && v[19] === END-v[20] && v[20] === (tick<0 ? 0 : Math.min(Math.floor(tick/60)*60,900)),`${tick}: ${v.slice(18,23)}`)
 }
 same(run(y,0),first,"the recording")
 // Your run begins as the recording. With the same keys it stays the same, also in a
@@ -79,6 +81,15 @@ assert.equal(y.row()[24],-1)
 let seed = 421
 const random = n => { seed = (Math.imul(seed,1664525)+1013904223)>>>0; return Math.floor(seed/2**32*n) }
 const takes = [], kinds = [LEFT,RIGHT,UP,DOWN,JUMP,CRANE_LEFT,CRANE_RIGHT,SHOVE,FIRE]
+// Play the run of `y` from its keys in a new world. Each tick has to be the same.
+async function afresh(say) {
+    const end = y.row()[2], take = y.row()[0], rows = run(y,take,0,end), file = y.file()
+    const other = await openSolver(physics), z = await yard(other.name)
+    assert(work(z.a,z.id,other) && z.load(file) === "" && work(z.a,z.id,other))
+    assert(z.row()[22] === -1 && z.row()[4] === 1 && z.row()[18] === y.row()[18])
+    same(run(z,1,0,end),rows,say)
+    return [file,rows]
+}
 for (const from of [1,330,600]) for (let end=0;end<2;end++) {
     y.seek(0,from)
     let now = 0
@@ -86,19 +97,37 @@ for (const from of [1,330,600]) for (let end=0;end<2;end++) {
         if (t%23 === 0) now = kinds.reduce((m,k)=>m|(random(4) ? 0 : k),0)|(random(30) ? 0 : DROP)
         press(y,solver,now)
     }
-    const end = from+600, rows = run(y,1,0,end), file = y.file()
-    assert.equal(y.row()[2],end)
-    const other = await openSolver(physics), z = await yard(other.name)
-    assert(work(z.a,z.id,other) && z.load(file) === "" && work(z.a,z.id,other))
-    assert.equal(z.row()[22],-1)
-    same(run(z,1,0,end),rows,"a branch")
-    takes.push([file,rows])
+    assert.equal(y.row()[2],from+600)
+    takes.push(await afresh("a branch"))
+}
+// A second run from the recording starts after the end of the first one, or inside
+// it. The world of the first one has a bolt that the second one never fired.
+for (const [first,second] of [[0,1],[0,0],[0,30],[59,61],[300,310]]) {
+    y.seek(0,first)
+    press(y,solver,FIRE)
+    if (second === 30) for (let t=0;t<50;t++) press(y,solver,RIGHT)
+    y.seek(0,second)
+    press(y,solver,FIRE)
+    for (let t=0;t<70;t++) press(y,solver,t%9 ? UP : CRANE_RIGHT)
+    await afresh(`a run from ${second} after one from ${first}`)
+}
+// The longest run, and another end of it from late ticks. Each one needs a world that
+// gets all that came and went before.
+y.seek(0,END)
+for (let t=END,now=0;t<2400;t++) {
+    if (t%23 === 0) now = kinds.reduce((m,k)=>m|(random(4) ? 0 : k),0)
+    press(y,solver,now)
+}
+takes.push(await afresh("the longest run"))
+for (const from of [2395,1690]) {
+    y.seek(1,from)
+    for (let t=0;t<200 && from+t<2400;t++) press(y,solver,t%40<20 ? UP|FIRE : LEFT|SHOVE)
+    takes.push(await afresh("a late end"))
 }
 
 // --- Without the solver --------------------------------------------------------------
-// The keys and the boxes of what rests give the same game.
-const GAME = [...Array(15).keys()].filter(i=>![0,2,3,4,14].includes(i)).concat(15)
-const played = (y,take,end) => Array.from({length:end+1},(_,t)=>{ y.seek(take,t); const v = y.row(); return GAME.map(i=>v[i]).join() })
+// The keys and the boxes of what rests give the same game, in each of its numbers.
+const played = (y,take,end) => Array.from({length:end+1},(_,t)=>{ y.seek(take,t); return y.state().join() })
 const alone = await yard("")
 assert.equal(alone.a.hst_job(alone.id),0)
 y.seek(0,0)
@@ -111,6 +140,53 @@ for (const [file,rows] of takes) {
     assert.deepEqual(played(alone,1,end),played(y,1,end))
     alone.seek(1,end)
     assert(alone.row()[4] === 0 && alone.row()[18] === 0 && alone.result().length === 0)
+}
+// The solver goes at tick 620, and the load falls through its own boxes. With the
+// solver this run would be another one. So it has to stop where the run says.
+const off = on => assert(y.a.hst_live(y.id,on ? 1 : 0))
+y.seek(0,620)
+off(false)
+for (let t=620;t<660;t++) press(y,solver,t === 620 ? DROP : 0)
+assert(y.row()[18] === 620 && y.row()[8] === 43)
+const apart = played(y,1,660), halfway = y.file()
+off(true)
+for (const z of [y,alone]) {
+    assert.equal(z.load(halfway),"")
+    assert(work(z.a,z.id,solver))
+    assert.deepEqual(played(z,1,660),apart)
+    assert(z.row()[22] === -1 && z.row()[18] === (z === y ? 620 : 0))
+}
+// The check knows that it cannot do the rest.
+assert(y.a.hst_again(y.id,1) && work(y.a,y.id,solver))
+assert(y.row()[21] === -1 && y.row()[19] === 620 && y.row()[28] === 620 && y.row()[2] === 660)
+// And a run that never had a solver.
+y.seek(0,0)
+off(false)
+for (let t=0;t<200;t++) press(y,solver,t%30 ? RIGHT : JUMP)
+const without = played(y,1,200), bare = y.file()
+off(true)
+assert(y.load(bare) === "" && y.a.hst_job(y.id) === 0)
+assert.deepEqual(played(y,1,200),without)
+assert(y.row()[18] === 0 && y.row()[22] === -1 && !y.a.hst_again(y.id,1))
+// A check that cannot open, restore or go on says so, and it did not finish.
+for (const [name,start] of [["open",1],["load",0],["tick",1]]) {
+    const z = await yard(solver.name)
+    assert(work(z.a,z.id,solver))
+    z.seek(0,500)
+    let n = 0
+    const fails = name === "open" ? {...solver,open() { throw new WebAssembly.RuntimeError("no room") }} : name === "load" ? {...solver,load:()=>false} : {...solver,tick:(words,build)=>n++ === 40 ? null : solver.tick(words,build)}
+    assert(z.a.hst_again(z.id,start) && work(z.a,z.id,fails))
+    const v = z.row()
+    assert(v[29] === 1 && v[4] === 0 && v[21] === -1 && v[20]+v[19]<v[28] && v[28] === END,`${name}: ${v.slice(18,30)}`)
+}
+// A restored world that is not the one of the run does not go on with it.
+{
+    const z = await yard(solver.name)
+    assert(work(z.a,z.id,solver))
+    z.seek(0,500)
+    const turned = {...solver,tick:(words,build)=>{ const out = solver.tick(words,build); if (out && !build) out[5] ^= 1; return out }}
+    assert(z.a.hst_press(z.id,0) && work(z.a,z.id,turned))
+    assert(z.row()[4] === 0 && z.row()[1] === 501 && z.row()[18] === 500)
 }
 // A file from another solver keeps its boxes from the tick on at which both differ.
 const bent = {...solver,tick:(words,build)=>{ const out = solver.tick(words,build); if (out && !build && ++bent.ticks === 300) out[4+15*(out[0]-1)+1] ^= 1; return out },ticks:0}
@@ -225,7 +301,7 @@ if (target) {
     }
     const blobs = [], put = b => { const v = Buffer.from(b.buffer ?? b,b.byteOffset ?? 0,b.byteLength); blobs.push(v); return v.length }
     const head = {
-        solver:solver.name, game:GAME,
+        solver:solver.name, late:takes.length-1,
         takes:takes.map(([file,rows])=>({file,rows:rows.map(put)})),
         states:states.map(([take,tick,parts,bytes,jobs])=>({take,tick,parts:put(parts),bytes:put(bytes),jobs:jobs.map(put)})),
     }

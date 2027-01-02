@@ -79,8 +79,13 @@ def joints(path):
     yield "a hinge with limits", at is not None and abs(math.atan2(5 - at[1], at[0]) - .5) < .03
     at = hang(3, 0., 5., 0., 1., 5., 0., 0., 2.)
     yield "a rope with a longest length", at is not None and 1.9 < math.dist(at, (0, 5, 0)) < 2.03
-    at = hang(3, 0., 5., 0., 1., 5., 0., .9, 2.)
-    yield "a rope with a shortest length too", at is not None
+    # The ball starts above and to the side. Without a shortest length it falls past the box.
+    def nearest(shortest):
+        w = World(path)
+        if not w.build(body(2, BOX, STILL, (0., 5., 0.), (.1, .1, .1)), body(3, BALL, FREE, (.3, 6., 0.), (.1, .1, .1)), words(JOIN, 1, 3, 2, 3, 0., 5., 0., .3, 6., 0., shortest, 2.)):
+            return 0
+        return min(math.dist(w.place(w.run(1), 3), (0, 5, 0)) for _ in range(300))
+    yield "a rope with a shortest length too", nearest(0.) < .6 and nearest(.9) > .87
     at = hang(1, 0., 5., 0., 0., 0., 0., 0., 0., other=0)
     yield "a joint to the world without a body", at is not None and abs(math.dist(at, (0, 5, 0)) - 1) < .02
 

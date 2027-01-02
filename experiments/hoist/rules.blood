@@ -47,8 +47,9 @@ pub fn judge(part: Part, words: [u32], held: Option<controller3d.Bounds>) -> (Ve
     if words[ASLEEP] == 0 { (.Moves, .None) } else { (v, b) }
 }
 const DRIFT: i32 = 360
-// Its box if it lies flat. The box is never larger than the body, so nobody stands
-// on air.
+// Its box if it lies flat. The box has the height of the body and fits into its
+// outline from above. A body that leans by the one and a half degrees that count as
+// flat has edges up to 22 mm lower than that, and a box that stays can be 10 mm off.
 priv fn shaped(part: Part, words: [u32]) -> (Verdict, Option<controller3d.Bounds>) {
     if part.shape == .Ball || part.shape == .Pill || part.shape == .Wedge { return (.Round, .None) }
     let a = axes(number(words,TURN),number(words,TURN+1),number(words,TURN+2),number(words,TURN+3))
@@ -112,6 +113,26 @@ fn rested(x: f64, y: f64, z: f64, w: f64) -> [u32; 15] {
     out
 }
 fn leaning(d: f64) -> [u32; 15] { rested((d*std.f64.PI/360.0).sin(),0.0,0.0,(d*std.f64.PI/360.0).cos()) }
+test "a box stands out of a body that leans by less than 23 mm" {
+    let most = 0.0f64
+    for half in [[0.4f32,0.4,0.4],[0.6f32,0.45,0.6]] {
+        let p = Part { id: 40, shape: .Box, motion: .Free, at: [0.0f32,0.0,0.0], half, layer: LOOSE, mask: 1 }
+        for way in 0u32..16 { for turned in 0u32..4 {
+            // Turn it on the spot first, and then lean it to one of 16 sides.
+            let (a, b, d) = (way.to_f64()*std.f64.PI/8.0, turned.to_f64()*std.f64.PI/12.0, 1.49*std.f64.PI/360.0)
+            let (x, z, w) = (a.cos()*d.sin(),a.sin()*d.sin(),d.cos())
+            let (s, c) = (b.sin(),b.cos())
+            let words = rested(x*c-z*s,w*s,x*s+z*c,w*c)
+            let .Some(r) = judge(p,words,.None).1 else { assert false; return }
+            let t = axes(number(words,TURN),number(words,TURN+1),number(words,TURN+2),number(words,TURN+3))
+            for k in 0u32..8 {
+                let v = [(if k&1 == 0 { r.lo.x } else { r.hi.x }).to_f64()/36_000.0-2.0,(if k&2 == 0 { r.lo.y } else { r.hi.y }).to_f64()/36_000.0-number(words,AT+1),(if k&4 == 0 { r.lo.z } else { r.hi.z }).to_f64()/36_000.0+1.0]
+                for i in 0u64..3 { most = most.max((v[0]*t[i][0]+v[1]*t[i][1]+v[2]*t[i][2]).abs()-half[i].to_f64()) }
+            }
+        } }
+    }
+    assert most > 0.015 && most < 0.023
+}
 test "only what lies still and flat is solid, and its box fits into it" {
     let crate = Part { id: 40, shape: .Box, motion: .Free, at: [0.0f32,0.0,0.0], half: [0.4f32,0.4,0.4], layer: LOOSE, mask: 1 }
     let flat = rested(0.0,0.0,0.0,1.0)

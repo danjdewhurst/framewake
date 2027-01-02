@@ -14,13 +14,13 @@ like a player's keys: as something that comes in once a tick and is recorded.
 
 1. The solver does its tick. The game reads the result as a list of bodies.
 2. A body that sleeps and lies flat becomes **solid**. The game keeps a box of it in
-   whole units, and the box is never larger than the body.
+   whole units. It has the height of the body and fits into it from above.
 3. The controller walks on those boxes and on the walls. It knows nothing else.
 4. A body that has gone one centimetre from its box is solid no more. Who stood on it
    falls.
 
 So a run is its keys and those boxes. This recording of 16 seconds has 47 of them in a
-file of 15 kB, with a checksum for each tick. It plays again **without any solver**.
+file of 15 kB, with a checksum for each tick and one for the whole file. It plays again **without any solver**.
 That is the fallback for a device that cannot run one, and for the day when a new build
 of the solver gives other results.
 
@@ -80,32 +80,39 @@ Any of the first keys starts your run from the tick on the screen. The recording
 3. Choose **Solver** again and go back to tick 620. Press X. The load falls, and the
    crate goes from under the person.
 4. Choose **Check**. The solver plays your run again from its first tick and compares
-   each bit of each body.
+   each bit of each body. It says so if it could not compare all of them.
 
 ## What holds, and what does not
 
 These come from runs in [trace.mjs](trace.mjs), [alone.mjs](alone.mjs) and
-[verify.py](verify.py). "Same" means each bit: game, place, turn, speed, sleep, touching
-pairs and hits.
+[verify.py](verify.py). "Same" means each bit: every number of the game, place, turn,
+speed, sleep, touching pairs and hits.
 
-- **Hosts.** Linux and WebAssembly have the same 6,422 ticks of seven runs. Linux also
-  goes on from three saved states that the solver in WebAssembly wrote.
+- **Hosts.** Linux and WebAssembly have the same 13,112 ticks of ten runs, and one of
+  them has the full 2,400. Linux also goes on from three saved states that the solver in
+  WebAssembly wrote.
 - **Workers.** With 0, 1, 3 and 8 worker threads Linux has the same ticks. The page uses
   none.
-- **Branches.** Two ends of the same start are the same again in a new world.
+- **Branches.** Two ends of the same start are the same again in a new world. So are two
+  runs from the recording one after the other, and new ends from ticks 1,690 and 2,395.
 - **Saved states.** A session keeps one each second, and goes on from there. Twelve
   ticks were tried, also at the edges of those seconds. A state needs the same bodies and joints
   in the same order, and the same build of the same solver. It is never in a file.
-- **No solver.** All seven runs give the same game from keys and boxes alone. Seven
-  more runs, with other keys, are the same on both hosts.
+- **No solver.** All ten runs give the same game from keys and boxes alone, in every
+  number that the next tick needs. Seven more runs, with other keys, are the same on both
+  hosts. If the solver was off for a part of a run, it stays off there when you open the
+  file.
+- **Damaged files.** A file is played on the side first. Its boxes must come one at a
+  time, and none may come to rest in the person. If it is no good, nothing changes.
 - **Another result.** If a solver gives one bit that is not in the file, the page says
-  from which tick on, and the boxes of the file go on.
+  from which tick on, and the boxes of the file go on. A saved state that leads to
+  another result is not used any further.
 - **A solver that fails** stays off, and the game goes on with what was solid.
 - **Fast bodies.** A bolt goes four metres in a tick and stops at a fence of four
   centimetres. It goes through without `fast` in its part.
 - **The same questions.** Rays, moving boxes and standing boxes went to the solver and to
   the controller, with layers, masks and one excluded body as in `controller3d`. In the
-  stack that stands, both gave the same 872 hits. In the pile that fell over the solver
+  stack that stands, both gave the same 929 hits. In the pile that fell over the solver
   also hits what leans. Ask the controller for all that must count.
 
 ## Each solver
@@ -132,7 +139,7 @@ time and says what came out.
 
 "Not supported" is about these adapters and bindings. Rapier itself may do more. A light
 ball on a one metre arm went about three degrees past its hinge limit in Jolt, so do not
-count on limits to the degree.
+count on limits to the degree. A rope gave up to 3 cm in either direction before it held.
 
 Build the Rapier adapter with the cache from its
 [own guide](../physics3d/rapier/native/README.md):
@@ -153,23 +160,26 @@ step of the solver and reading all bodies. Times are milliseconds.
 
 | | Median | 99 of 100 | Most | With 15 or more awake, median |
 |---|---:|---:|---:|---:|
-| Linux, on the calling thread | 0.013 | 0.081 | 0.118 | 0.046 |
-| Linux, 1 worker | 0.025 | 0.113 | 2.056 | 0.061 |
-| Linux, 3 workers | 0.056 | 0.169 | 3.276 | 0.095 |
-| WebAssembly in Node | 0.019 | 0.107 | 0.26 | 0.058 |
+| Linux, on the calling thread | 0.012 | 0.080 | 0.133 | 0.044 |
+| Linux, 1 worker | 0.028 | 0.115 | 0.150 | 0.071 |
+| Linux, 3 workers | 0.040 | 0.112 | 0.162 | 0.073 |
+| WebAssembly in Node | 0.019 | 0.101 | 1.08 | 0.056 |
 
 Chrome only tells tenths of a millisecond. There the median was under one tenth, 99 of
-100 ticks took at most 0.2 ms, and the slowest took 1 ms. At most 25 bodies were awake.
+100 ticks took at most 0.2 ms, and the slowest took 0.3 ms. With other heavy work on the
+machine, single ticks took up to 16 ms on Linux and 4 ms in Chrome. At most 25 bodies were awake.
 Workers cost more than they save in a yard of this size.
 
 | | With Jolt | Without |
 |---|---:|---:|
-| A tick of the game, Linux | 0.036 ms | 0.0014 ms |
-| A tick of the game, Chrome | 0.047 ms | 0.0021 ms |
-| Memory on the page | 33.6 MB more | 4.9 MB |
-| Linux library | 1,370,520 bytes more | 386,968 bytes |
-| WebAssembly | 1,254,919 bytes more | 264,977 bytes |
-| Solver ready on the page | 6 ms | – |
+| A tick of the game, Linux | 0.030 ms | 0.0027 ms |
+| A tick of the game, Chrome | 0.045 ms | 0.0037 ms |
+| Memory on the page | 38.5 MB | 2.4 MB |
+| Linux library | 1,370,520 bytes more | 398,392 bytes |
+| WebAssembly | 1,254,919 bytes more | 274,584 bytes |
+| Solver ready on the page | 8 ms | – |
+
+Without a solver, the time is for opening a file, which plays each tick twice.
 
 The page is one file of 2.2 MB, and it has the licences of Jolt and of the run time that
 its compiler adds. Jolt asked for memory twice in a median tick and five
@@ -212,6 +222,9 @@ solver no longer gives the same one.
   pushes it away. Use a mover of `controller3d` for a lift.
 - A box in the game has its sides along the axes. A crate that is turned on the spot has
   a smaller one, up to 30 percent, so its corners are not solid.
+- A body can lean by one and a half degrees and still be solid. Then the edge of its box
+  stands up to 23 mm out of it. A box that stays while its body settles can be another
+  10 mm off.
 - Two crates that lean on each other are never solid, also when they are still.
 - A run has at most 2,400 ticks. A new tick after one without a solver has none either.
 - The window opens no files. Its keys and mouse have no test.

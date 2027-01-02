@@ -99,7 +99,8 @@ pub const ROW: u64 = 4
 ///  ticks played again, 20 from where, 21 the first that was not the same or -1,
 ///  22 the tick from which a file went on alone or -1, 23 last tick of the other
 ///  take, 24 first tick at which both takes differ or -1, 25 bytes of the saved
-///  states, 26 how many, 27 whether this tick came from a solver.
+///  states, 26 how many, 27 whether this tick came from a solver, 28 up to which tick
+///  the take should be played again, 29 whether the solver failed at that.
 /// From 40 on each body that can rest has 4: its ID, why it is solid or not, or -1
 /// without a result, how often it is touched, and its lean in tenths of a degree.
 @export("hst_read")
@@ -125,6 +126,7 @@ pub fn read(id: u64, mut out: [i32]) -> bool {
         if r is .Some(x) { x.awake.to_i32() } else { 0 }, if r is .Some(x) { (x.touches.len()/TOUCH).to_i32() } else { 0 }, t.known().to_i32()
         s.report.ticks.to_i32(), s.report.from.to_i32(), if s.report.first is .Some(v) { v.to_i32() } else { -1 }, if s.parted is .Some(v) { v.to_i32() } else { -1 }
         s.takes[1-s.take].end().to_i32(), if s.differs() is .Some(v) { v.to_i32() } else { -1 }, saved.to_i32(), t.copies.len().to_i32(), if r is .Some(_) { 1 } else { 0 }
+        s.report.to.to_i32(), if s.report.failed { 1 } else { 0 }
     ]
     for i in 0u64..head.len() { out[i] = head[i] }
     for k in 0u64..free.len() {
@@ -154,6 +156,15 @@ pub fn log(id: u64, mut out: [i32]) -> i32 {
         n += 1
     }
     n.to_i32()
+}
+/// Every number of the game at this tick, without what only the solver gets.
+@export("hst_state")
+pub fn state(id: u64, mut out: [i32]) -> i32 {
+    let l = std.hot.try_box_take<Live>(id) ?? return -1
+    defer std.hot.box_put(id,move l)
+    let v = l.s.takes[l.s.take].games[l.s.tick.to_u64()].words()
+    if v.len() <= out.len() { for i in 0u64..v.len() { out[i] = v[i] } }
+    v.len().to_i32()
 }
 /// The result of the solver at this tick, or nothing. For a test.
 @export("hst_result")

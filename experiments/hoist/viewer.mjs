@@ -48,7 +48,7 @@ async function startHoist({wasm,solver:library,vert,frag}) {
         if (body<70) return "barrel "+(body-59)
         return {70:"the ball",72:"the wedge"}[body] ?? "bolt "+(body-199)
     }
-    const KINDS = [["Solid","#1f9d55"],["Moves","#e5761c"],["Leans","#9a3fd0"],["No flat top","#2a79d0"],["In the way","#d02f3d"]]
+    const KINDS = [["Solid","#1f9d55"],["Moves","#e5761c"],["Leans","#9a3fd0"],["No flat top","#2a79d0"],["In the way","#d02f3d"],["Old place","#6c757d"]]
     const WHY = ["solid","it moves","it leans","it has no flat top","the person is in the way"]
     const SAID = [n=>n+" is solid now",n=>n+" is no longer solid",n=>"Shoves "+n,()=>"Fires a bolt",()=>"Drops the load",n=>"Hits "+n,n=>n+" goes from under the person",()=>"Shoves at nothing"]
     const big = text => text[0].toUpperCase()+text.slice(1)
@@ -249,7 +249,11 @@ async function startHoist({wasm,solver:library,vert,frag}) {
         stop()
         ask(()=>a.hst_again(id,1))
         draw()
-        checked = state[21]<0 ? `Played again from the start. All ${state[19]} ticks are the same.` : `Played again from the start. Tick ${state[21]} is the first that is not the same.`
+        const [count,from,first] = state.subarray(19,22), to = state[28], whole = from+count === to
+        const rest = state[2]>to ? ` No solver made the ${state[2]-to} after them.` : ""
+        checked = first>=0 ? `Played again from the start. Tick ${first} is the first that is not the same.`
+            : state[29] || !whole ? `The solver failed after ${count} of ${to} ticks. It is off now.`
+            : rest ? `Played again from the start. The first ${count} ticks are the same.${rest}` : `Played again from the start. All ${count} ticks are the same.`
         draw()
     }
     el("save").onclick = () => {

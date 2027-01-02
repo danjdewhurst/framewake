@@ -65,9 +65,9 @@ class Yard:
         self.lib.hst_open.argtypes = [pointer, size]
         for call, args in {"drop": [], "job": [], "words": [pointer, size], "bytes": [pointer, size], "done": [c.c_uint32, c.c_bool, pointer, size, pointer, size],
                            "seek": [c.c_uint32, c.c_uint32], "again": [c.c_bool], "write": [pointer, size], "load": [pointer, size, pointer, size],
-                           "read": [pointer, size], "result": [pointer, size]}.items():
+                           "read": [pointer, size], "state": [pointer, size], "result": [pointer, size], "press": [c.c_uint32]}.items():
             getattr(self.lib, "hst_" + call).argtypes = [c.c_uint64, *args]
-        for call in ("seek", "again", "read"):
+        for call in ("seek", "again", "read", "press"):
             getattr(self.lib, "hst_" + call).restype = c.c_bool
         self.id = self.lib.hst_open(name, len(name))
         self.states = {}
@@ -105,9 +105,17 @@ class Yard:
     def look(self, take, tick):
         """What the game is at a boundary, without what is only about the session."""
         v = self.row(take, tick)
-        for i in (0, 2, *range(18, 27)):
+        for i in (0, 2, *range(18, 27), 28, 29):
             v[i] = 0
-        return bytes(v) + self.get("hst_result", c.c_uint32)
+        state = self.get("hst_state", c.c_int32)
+        return bytes(v) + struct.pack("<I", len(state) // 4) + state + self.get("hst_result", c.c_uint32)
+
+
+def parted(row):
+    """What the page shows, every number of the game, and the result of the solver."""
+    at = 4 * NUMBERS + 4
+    end = at + 4 * struct.unpack_from("<I", row, at - 4)[0]
+    return row[:at - 4], row[at:end], row[end:]
 
 
 def runs(trace):
@@ -140,23 +148,34 @@ def numbers(root, trace):
             for tick, row in enumerate(rows):
                 assert y.look(1, tick) == row, (workers, tick)
             assert y.row(1, 0)[22] == -1
-        # From a saved state of its own.
+        # From a saved state of its own, up to the last tick.
         for tick in (199, 700):
             assert y.lib.hst_seek(y.id, 0, tick) and y.lib.hst_again(y.id, False)
             y.work()
-            assert y.row(0, tick)[21] == -1
+            v = y.row(0, tick)
+            assert v[21] == -1 and v[29] == 0 and v[28] == END and v[20] + v[19] == END and v[20] == tick // 60 * 60
+        # And a late end of the longest run, which goes on from tick 1,690.
+        whole, late = takes[head["late"] - 2], takes[head["late"]]
+        y.load(whole[0])
+        y.work()
+        assert y.row(1, 1690)[2] == 2400
+        for keys in json.loads(late[0])["keys"][1690:]:
+            assert y.lib.hst_press(y.id, keys)
+            y.work()
+        for tick, row in enumerate(late[1]):
+            assert y.look(1, tick) == row, (workers, tick)
         # And from a state of the other host.
         for take, tick, parts, state, jobs in states:
             solver.open()
             assert solver.tick(parts, True) == b"" and solver.load(state) and solver.save() == state
             for k, words in enumerate(jobs):
-                assert solver.tick(words) == takes[take][1][tick + 1 + k][4 * NUMBERS:], (workers, take, tick + k)
+                assert solver.tick(words) == parted(takes[take][1][tick + 1 + k])[2], (workers, take, tick + k)
             # A state that ends too early, or is of other bodies.
             solver.open()
             assert solver.tick(parts, True) == b"" and not solver.load(state[:-1])
         y.lib.hst_drop(y.id)
         solver.close()
-    alone(root, head["game"], takes)
+    alone(root, takes)
     ticks = sum(len(rows) - 1 for _, rows in takes)
     print(f"Linux and Wasm have the same {ticks} ticks of {len(takes)} runs: game, bodies, touches, sleep and hits, with 0, 1, 3 and 8 workers.")
     print(f"Linux goes on from {len(states)} states of the Wasm solver, and each tick is the same.")
@@ -164,21 +183,19 @@ def numbers(root, trace):
 
 def still(root, trace):
     """The runs of alone.mjs, which needs no solver either."""
-    head, takes, _ = runs(trace)
-    alone(root, head["game"], takes)
+    _, takes, _ = runs(trace)
+    alone(root, takes)
     print(f"Linux and Wasm have the same {sum(len(rows) - 1 for _, rows in takes)} ticks of {len(takes)} runs without a solver.")
 
 
-def alone(root, game, takes):
+def alone(root, takes):
     """Without any solver, the keys and the boxes give the same game."""
     y = Yard(root / "hst.so", None)
     for file, rows in takes:
         y.load(file)
         assert y.lib.hst_job(y.id) == 0
         for tick, row in enumerate(rows):
-            want = struct.unpack_from(f"<{NUMBERS}i", row)
-            v = y.row(1, tick)
-            assert all(v[i] == want[i] for i in game), tick
+            assert parted(y.look(1, tick))[1] == parted(row)[1], tick
     y.lib.hst_drop(y.id)
 
 
@@ -437,7 +454,16 @@ def without(page, where):
     pause(page)
     assert any("Crate 4 goes from under the person" in line for line in shown(page)[2])
     page.click("#again")
-    expect(page.locator("#source")).to_contain_text("ticks are the same.")
+    expect(page.locator("#source")).to_contain_text(f"All {at(page)} ticks are the same.")
+
+
+def seal(run):
+    """The checksum of a file, as session.blood has it."""
+    h = 0xcbf29ce484222325
+    boxes = [v for b in run["boxes"] for v in (b["tick"], b["id"], len(b["at"]), *b["at"])]
+    for v in (len(run["keys"]), len(run["boxes"]), *run["keys"], *boxes, *run["checks"]):
+        h = ((h ^ (v & 0xffffffff)) * 0x100000001b3) % 2**64
+    run["sum"] = max(1, h >> 32 ^ h & 0xffffffff)
 
 
 def files(page, where):
@@ -445,8 +471,9 @@ def files(page, where):
     good = json.dumps(file(page, where)).encode()
     other = json.loads(good)
     other["checks"][299] ^= 1
+    seal(other)
     for data, say in ((b"{}", "no run"), (b"\xff\xfe", "no run"), (good[:-3], "no run"), (b"", "no run"), (b" " * 4_000_001, "too large"),
-                      (good.replace(b'"format": "hoist 1"', b'"format": "hoist 2"'), "no run"), (good.replace(b'"keys": [0', b'"keys": [4096'), "damaged")):
+                      (good.replace(b'"format": "hoist 2"', b'"format": "hoist 1"'), "no run"), (good.replace(b'"keys": [0', b'"keys": [4096'), "damaged")):
         before = shown(page)
         give(page, data)
         expect(page.locator("#message")).to_contain_text(say)

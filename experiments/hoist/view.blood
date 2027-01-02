@@ -213,7 +213,7 @@ priv fn Pen.person(mut p: Pen, mut out: [f32], g: Game) {
 }
 
 /// What a body is for the person, each with its own colour.
-const KINDS: [u32; 5] = [0x1f9d55, 0xe5761c, 0x9a3fd0, 0x2a79d0, 0xd02f3d]
+const KINDS: [u32; 6] = [0x1f9d55, 0xe5761c, 0x9a3fd0, 0x2a79d0, 0xd02f3d, 0x6c757d]
 
 /// The words of a picture. It returns how many corners it has, or -1.
 pub fn Session.frame(s: Session, l: Look, mut out: [f32]) -> i32 {
@@ -229,6 +229,7 @@ pub fn Session.frame(s: Session, l: Look, mut out: [f32]) -> i32 {
     // Without a solver the last result stays in the picture. It shows nothing that
     // the game counts on.
     let words: Vec<u32> = match t.last(s.tick) { .Some(k) => t.results[k.to_u64()].clone(), .None => [] }
+    let old = t.results[s.tick.to_u64()].is_empty() && s.tick > 0
     let r = result(words)
     let all = parts()
     for b in g.shots { all.push(bolt(b.n,START,1,0)) }
@@ -239,7 +240,8 @@ pub fn Session.frame(s: Session, l: Look, mut out: [f32]) -> i32 {
         if b.id == LOAD && g.hooked { for x in [-0.5f64, 0.5] { for z in [-0.5f64, 0.5] { p.w.mat = METAL; p.w.beam(mut out,at.to(x,0.45,z),at.to(0.0,0.58,0.0),0.025,0x23272a) } } }
         if !l.solid || !can_rest(b) { continue }
         if g.rests.any(|o| o.id == b.id) { continue }
-        let kind = if r is .Some(x) && x.body(b.id) is .Some(w) { match g.verdict(b,w).0 { .Solid => 0u64, .Moves => 1, .Leans => 2, .Round => 3, .Near => 4 } } else { 1 }
+        // An old place says nothing about now.
+        let kind = if old { 5u64 } else if r is .Some(x) && x.body(b.id) is .Some(w) { match g.verdict(b,w).0 { .Solid => 0u64, .Moves => 1, .Leans => 2, .Round => 3, .Near => 4 } } else { 1 }
         let h = halves(b)
         if b.shape == .Can { h = [h[1],h[0],h[1]] }
         p.frame(mut out,at,h,0.014,KINDS[kind],LINE)

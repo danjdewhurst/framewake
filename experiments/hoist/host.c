@@ -94,7 +94,7 @@ static int present(void) {
     if (s[27]) snprintf(solver,sizeof solver,"%d awake",s[16]);
     else snprintf(solver,sizeof solver,"no solver at this tick");
     snprintf(title,sizeof title,"Hoist  /  %s  %d / %d   |   on %s, looks at %s   |   %d solid, %s%s   |   Arrows Walk   Space Jump   Q E Crane   F Shove   R Bolt   X Drop   |   P Play   , . Step   Tab Take   V Solver   B Solid   C Check   Drag Look",
-             take ? "Your run" : "Recording",tick,s[2],on,sees,s[15],solver,s[21]>=0 ? ", THE CHECK IS NOT THE SAME" : "");
+             take ? "Your run" : "Recording",tick,s[2],on,sees,s[15],solver,s[21]>=0 ? ", THE CHECK IS NOT THE SAME" : s[29] ? ", THE SOLVER FAILED IN THE CHECK" : s[28] && s[20]+s[19]==s[28] ? ", checked" : "");
     SDL_SetWindowTitle(window,title);
     SDL_GL_SwapWindow(window);
     return 1;
@@ -225,26 +225,30 @@ static int cost(void) {
     static uint8_t file[ROOM],why[200];
     const char *title=sol_name();
     Watch w={took,awake,memory,0,0};
-    double session=0,alone=0;
+    enum { ALONE = 12 };
+    double session[ROUNDS],alone[ALONE];
     int size=0,most=0,many=0;
     for (int i=0;i<ROUNDS;i++) {
         if (i==1) w.count=0;
         yard=hst_open((const uint8_t *)title,strlen(title));
         double from=now();
         work(&w);
-        session=(now()-from)/TICKS;
+        session[i]=(now()-from)/TICKS;
         size=hst_write(yard,file,ROOM);
         hst_drop(yard);
     }
     if (size<=0 || size>ROOM || w.count!=(ROUNDS-1)*TICKS) return 0;
-    for (int i=0;i<12;i++) {
+    for (int i=0;i<ALONE;i++) {
         yard=hst_open((const uint8_t *)"",0);
         double from=now();
         if (hst_load(yard,file,(size_t)size,why,sizeof why)) return 0;
-        if (!i || (now()-from)/TICKS<alone) alone=(now()-from)/TICKS;
+        alone[i]=(now()-from)/TICKS;
         hst_drop(yard);
     }
     yard=0;
+    // Both without the first round, and the median of the rest.
+    qsort(session+1,ROUNDS-1,sizeof *session,order);
+    qsort(alone+1,ALONE-1,sizeof *alone,order);
     for (int i=0;i<w.count;i++) {
         if (awake[i]>most) most=awake[i];
         if (awake[i]>=15) busy[many++]=took[i];
@@ -254,7 +258,7 @@ static int cost(void) {
     figures("solver",took,w.count);
     figures("busy",busy,many);
     figures("asked",asked,w.count);
-    printf("\"awake\":%d,\"session\":%.5f,\"alone\":%.5f,\"state\":%d,\"file\":%d}\n",most,session,alone,w.saved,size);
+    printf("\"awake\":%d,\"session\":%.5f,\"alone\":%.5f,\"state\":%d,\"file\":%d}\n",most,session[1+(ROUNDS-1)/2],alone[1+(ALONE-1)/2],w.saved,size);
     return 1;
 }
 

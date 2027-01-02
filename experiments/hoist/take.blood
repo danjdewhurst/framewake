@@ -37,13 +37,14 @@ priv fn keep(log: [Note], tick: u32) -> Vec<Note> { let out: Vec<Note> = []; for
 pub fn Take.ask(t: Take, tick: u32, keys: u32, mut out: Vec<u32>) {
     let g = t.games[tick.to_u64()].clone()
     let log: Vec<Note> = []
-    commands(g,g.led(keys,mut log),keys,false,mut out)
+    commands(g,g.led(keys,mut log),keys,.None,mut out)
 }
 /// What came and went from the start up to this boundary. It gives an empty solver
-/// the same bodies and joints in the same order.
+/// the same bodies and joints in the same order. It only says what changed, so the
+/// longest run still fits into the room of both hosts.
 pub fn Take.parts_at(t: Take, tick: u32, mut out: Vec<u32>) {
     build(mut out)
-    for k in 0u64..tick.to_u64() { commands(t.games[k],t.games[k+1],t.keys[k],true,mut out) }
+    for k in 0u64..tick.to_u64() { commands(t.games[k],t.games[k+1],t.keys[k],.Some(if k == 0 { [] } else { t.games[k-1].rests.clone() }),mut out) }
 }
 /// Go on by one tick with the result of a solver. Nothing changes if it is damaged.
 pub fn Take.push(mut t: Take, keys: u32, words: [u32]) -> bool {
@@ -77,9 +78,9 @@ pub fn Take.last(t: Take, tick: u32) -> Option<u32> {
     while t.results[k].is_empty() { if k == 0 { return .None }; k -= 1 }
     .Some(k.to_u32())
 }
-/// A checksum of a result.
+/// A checksum of a result. It is never zero, which stands for no result.
 pub fn digest(words: [u32]) -> u32 {
     let h = 0xcbf29ce484222325u64
     for w in words { h = (h^w.to_u64()).wrapping_mul(0x100000001b3) }
-    ((h>>32)^(h&0xffffffff)).to_u32()
+    std.num.max(1u32,((h>>32)^(h&0xffffffff)).to_u32())
 }
