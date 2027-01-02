@@ -1,0 +1,239 @@
+namespace layout3d
+
+// The arrows, rings and boxes around the selected thing. They turn a drag on
+// the screen into an edit. All lengths on the screen are in pixels.
+
+@derive(Copy, Eq, std.Json, Show)
+pub enum Tool { Move, Turn, Size }
+
+/// One axis, the plane across an axis, or the middle.
+@derive(Copy, Eq, std.Json, Show)
+pub enum Grip { Along(Axis), Across(Axis), Middle }
+
+pub struct View { pub camera: camera3d.Camera, pub width: i32, pub height: i32 }
+
+const ARM: f64 = 92.0
+/// A flat handle starts and ends at these parts of an arm.
+pub const PLATE: [f64; 2] = [0.3,0.58]
+/// Less than this, and a ring or plate is seen from its edge.
+const EDGE: f64 = 0.12
+
+pub struct Handles {
+    pub tool: Tool
+    pub world: bool
+    pub centre: camera3d.Vec3
+    pub axes: [camera3d.Vec3; 3]
+    /// Length of an arm in metres. It is always the same on the screen.
+    pub arm: f64
+    /// Metres of the scene in one metre of the parent, along each axis.
+    priv gain: [f64; 3]
+}
+
+priv fn wide(v: scene3d.Vector) -> camera3d.Vec3 { camera3d.vec(v.x,v.y,v.z) }
+fn Axis.number(a: Axis) -> u64 { match a { .X => 0, .Y => 1, .Z => 2 } }
+pub const AXES: [Axis; 3] = [.X,.Y,.Z]
+
+/// The handles of a piece. `.None` if it is behind the camera or gone.
+pub fn Stage.handles(s: Stage, path: [u32], tool: Tool, world: bool, v: View) -> Option<Handles> {
+    let i = s.find(path)?
+    let now = s.pose(i)?
+    let centre = wide(now.t)
+    let holder = if s.pieces[i].parent == 0 { scene3d.Affine {} } else { s.pose(s.pieces[i].parent.to_u64()-1)? }
+    let axes = [camera3d.vec(1.0,0.0,0.0),camera3d.vec(0.0,1.0,0.0),camera3d.vec(0.0,0.0,1.0)]
+    let gain = [1.0f64;3]
+    if !world {
+        let own = Place { turn: s.pieces[i].place.turn }.affine()
+        let all = [holder.direction(own.x),holder.direction(own.y),holder.direction(own.z)]
+        for a in 0u64..3 {
+            gain[a] = all[a].dot(all[a]).sqrt()
+            axes[a] = wide(all[a]).unit()
+        }
+    }
+    let here = v.pixel(centre)?
+    let side = v.pixel(centre.add(v.camera.right()))?
+    let pixels = gap(here,side)
+    if !(pixels > 1e-9) { return .None }
+    .Some(Handles { tool, world, centre, axes, arm: ARM/pixels, gain })
+}
+
+// A handle can reach over the edge of the picture, so this does not clip.
+fn View.pixel(v: View, p: camera3d.Vec3) -> Option<camera3d.Vec3> {
+    let q = v.camera.project(p)?
+    .Some(camera3d.vec((1.0+q.x)*0.5*v.width.to_f64(),(1.0-q.y)*0.5*v.height.to_f64(),q.z))
+}
+
+priv fn gap(a: camera3d.Vec3, b: camera3d.Vec3) -> f64 { ((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)).sqrt() }
+
+// From a point to a line between two points, all on the screen.
+priv fn reach(x: f64, y: f64, a: camera3d.Vec3, b: camera3d.Vec3) -> f64 {
+    let (dx,dy) = (b.x-a.x,b.y-a.y)
+    let n = dx*dx+dy*dy
+    let k = if n == 0.0 { 0.0 } else { std.num.clamp(((x-a.x)*dx+(y-a.y)*dy)/n,0.0,1.0) }
+    gap(camera3d.vec(x,y,0.0),camera3d.vec(a.x+k*dx,a.y+k*dy,0.0))
+}
+
+// Under a parent of uneven size the own axes may not be square. So the plane
+// across one of them is the one that holds the other two.
+priv fn Handles.plane(h: Handles, n: u64) -> camera3d.Vec3 {
+    let v = h.axes[(n+1)%3].cross(h.axes[(n+2)%3])
+    if v.dot(v) > 1e-12 { v.unit() } else { h.axes[n] }
+}
+// A way in that plane as so much of one axis and so much of the other.
+priv fn Handles.shares(h: Handles, n: u64, way: camera3d.Vec3) -> Option<(f64,f64)> {
+    let (u,w) = (h.axes[(n+1)%3],h.axes[(n+2)%3])
+    let slant = u.dot(w)
+    let whole = 1.0-slant*slant
+    if !(whole > 1e-6) { return .None }
+    .Some(((way.dot(u)-slant*way.dot(w))/whole,(way.dot(w)-slant*way.dot(u))/whole))
+}
+
+/// A point on the ring around an axis, at a part of a full turn.
+pub fn Handles.ring(h: Handles, a: Axis, part: f64) -> camera3d.Vec3 {
+    let n = a.number()
+    let (s,c) = (part*2.0*std.f64.PI).sin_cos()
+    h.centre.add(h.axes[(n+1)%3].mul(c*h.arm)).add(h.axes[(n+2)%3].mul(s*h.arm))
+}
+
+priv fn cut(ray: camera3d.Ray, at: camera3d.Vec3, normal: camera3d.Vec3) -> Option<camera3d.Vec3> {
+    let down = ray.direction.dot(normal)
+    if down.abs() < 1e-6 { return .None }
+    let t = at.sub(ray.origin).dot(normal)/down
+    if !(t >= 0.0) { return .None }
+    .Some(ray.origin.add(ray.direction.mul(t)))
+}
+
+priv fn Handles.toward(h: Handles, v: View) -> camera3d.Vec3 {
+    if v.camera.is_orthographic() { v.camera.forward() } else { h.centre.sub(v.camera.eye()).unit() }
+}
+
+/// Whether the handle can be seen well enough to drag it.
+pub fn Handles.usable(h: Handles, g: Grip, v: View) -> bool {
+    let away = h.toward(v)
+    match g {
+        .Middle => h.tool != .Turn
+        .Along(a) => {
+            if h.tool == .Turn { h.plane(a.number()).dot(away).abs() > EDGE } else { h.axes[a.number()].dot(away).abs() < 0.985 }
+        }
+        .Across(a) => h.tool == .Move && h.plane(a.number()).dot(away).abs() > EDGE
+    }
+}
+
+/// The handle under the pointer. Give a finger a larger radius than a mouse.
+pub fn Handles.hit(h: Handles, v: View, x: f64, y: f64, radius: f64) -> Option<Grip> {
+    let here = v.pixel(h.centre)?
+    if h.usable(.Middle,v) && gap(camera3d.vec(x,y,0.0),here) <= std.num.max(radius*0.75,9.0) { return .Some(.Middle) }
+    let best = Option<Grip>.None
+    let least = radius
+    for a in AXES {
+        if !h.usable(.Along(a),v) { continue }
+        let far = radius+1.0
+        if h.tool == .Turn {
+            let last = v.pixel(h.ring(a,0.0))
+            for i in 1u64..49 {
+                let next = v.pixel(h.ring(a,i.to_f64()/48.0))
+                if last is .Some(p) && next is .Some(q) { far = std.num.min(far,reach(x,y,p,q)) }
+                last = next
+            }
+        } else if v.pixel(h.centre.add(h.axes[a.number()].mul(h.arm*1.12))) is .Some(tip) { far = reach(x,y,here,tip) }
+        if far < least { least = far; best = .Some(.Along(a)) }
+    }
+    if best is .Some(_) || h.tool != .Move { return best }
+    let ray = v.camera.pick(x,y,v.width,v.height)?
+    for a in AXES {
+        if !h.usable(.Across(a),v) { continue }
+        let n = a.number()
+        let p = cut(ray,h.centre,h.plane(n)) ?? continue
+        let (s,t) = h.shares(n,p.sub(h.centre).mul(1.0/h.arm)) ?? continue
+        if s >= PLATE[0] && s <= PLATE[1] && t >= PLATE[0] && t <= PLATE[1] { return .Some(.Across(a)) }
+    }
+    .None
+}
+
+/// One drag from press to release. The start stays fixed, so the way that the
+/// pointer takes does not matter.
+pub struct Drag {
+    pub path: Vec<u32>
+    pub handles: Handles
+    pub grip: Grip
+    priv from: camera3d.Vec3
+    priv x: f64
+    priv y: f64
+    priv angle: f64 = 0.0
+}
+
+@derive(Copy)
+pub struct Pull { pub world: bool, pub by: Delta }
+
+// A plane that holds the axis and faces the viewer as well as it can.
+priv fn Handles.sheet(h: Handles, g: Grip, v: View) -> camera3d.Vec3 {
+    match g {
+        .Middle => v.camera.forward()
+        .Across(a) => h.plane(a.number())
+        .Along(a) => {
+            let axis = h.axes[a.number()]
+            if h.tool == .Turn { h.plane(a.number()) } else { axis.cross(h.toward(v)).cross(axis).unit() }
+        }
+    }
+}
+
+// In the metres of the parent, where the turn happens. So the same point of the
+// thing stays under the pointer.
+priv fn Handles.angle(h: Handles, a: Axis, p: camera3d.Vec3) -> Option<f64> {
+    let n = a.number()
+    let (s,t) = h.shares(n,p.sub(h.centre))?
+    .Some((t/h.gain[(n+2)%3]).atan2(s/h.gain[(n+1)%3])*180.0/std.f64.PI)
+}
+
+pub fn Drag.start(path: [u32], move h: Handles, grip: Grip, v: View, x: f64, y: f64) -> Option<Drag> {
+    if !h.usable(grip,v) { return .None }
+    let from = cut(v.camera.pick(x,y,v.width,v.height)?,h.centre,h.sheet(grip,v))?
+    let angle = if h.tool == .Turn && grip is .Along(a) { h.angle(a,from)? } else { 0.0 }
+    .Some(Drag { path: path.to_vec(), handles: move h, grip, from, x, y, angle })
+}
+
+/// How far the pointer went since the press. `.None` if it is where the
+/// handle has no meaning, such as behind the horizon of its plane.
+pub fn Drag.to(d: Drag, v: View, x: f64, y: f64) -> Option<Pull> {
+    let h = d.handles
+    if h.tool == .Size && d.grip == .Middle {
+        let k = (((x-d.x)-(y-d.y))/110.0).exp2()
+        return .Some(Pull { world: h.world, by: .Size(vector(k,k,k)) })
+    }
+    let p = cut(v.camera.pick(x,y,v.width,v.height)?,h.centre,h.sheet(d.grip,v))?
+    let way = p.sub(d.from)
+    match d.grip {
+        .Middle => .Some(Pull { world: true, by: .Move(vector(way.x,way.y,way.z)) })
+        .Across(a) => {
+            let n = a.number()
+            let (i,j) = ((n+1)%3,(n+2)%3)
+            let (s,t) = h.shares(n,way)?
+            let out = [0.0f64;3]
+            out[i] = s/h.gain[i]
+            out[j] = t/h.gain[j]
+            .Some(Pull { world: h.world, by: .Move(vector(out[0],out[1],out[2])) })
+        }
+        .Along(a) => {
+            let n = a.number()
+            match h.tool {
+                .Move => {
+                    let out = [0.0f64;3]
+                    out[n] = way.dot(h.axes[n])/h.gain[n]
+                    .Some(Pull { world: h.world, by: .Move(vector(out[0],out[1],out[2])) })
+                }
+                .Size => {
+                    let start = d.from.sub(h.centre).dot(h.axes[n])
+                    if start.abs() < h.arm*0.05 { return .None }
+                    let out = [1.0f64;3]
+                    out[n] = std.num.max(p.sub(h.centre).dot(h.axes[n])/start,0.001)
+                    .Some(Pull { world: h.world, by: .Size(vector(out[0],out[1],out[2])) })
+                }
+                .Turn => {
+                    // The short way round. A whole turn more would end at the same place.
+                    let went = h.angle(a,p)?-d.angle
+                    if went > 180.0 { went -= 360.0 } else if went < -180.0 { went += 360.0 }
+                    .Some(Pull { world: h.world, by: .Turn { axis: a, degrees: went } })
+                }
+            }
+        }
+    }
+}

@@ -111,6 +111,9 @@ Keep the scene runnable without either host.
   correction of feet and hands off and on at any tick of a walk over two hills.
 - [Cinders](cinders/README.md) puts one particle effect over Gantry and
   Skyhook. Seek around a landing, try the other take and fill the pool.
+- [Setpiece](setpiece/README.md) edits the 3D scenes of two games in one
+  page. Move, turn and size with handles, use a scene many times, and
+  play the result at once.
 - [Longshore](longshore/README.md) runs a courier along 1.1 km of coast
   that loads in squares. Compare batches, culling and levels of detail,
   slow the disk and see the same game from four cameras.

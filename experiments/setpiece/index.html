@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Scenes 3D · Framewake Studio</title>
+<style>
+/* STYLE */
+</style>
+</head>
+<body>
+<header>
+  <p class="brand"><strong>Framewake</strong> Studio <span>/</span></p>
+  <h1>Scenes 3D</h1>
+  <label class="pick">Game <select id="game"><option value="0">Causeway</option><option value="1">Swift</option></select></label>
+  <input id="project" aria-label="Project name" maxlength="40" spellcheck="false">
+  <span id="saved" role="status"></span>
+  <div class="files">
+    <button id="example">Example</button>
+    <button id="open">Open</button>
+    <button id="save">Save</button>
+    <button id="export">Export game</button>
+    <input id="file" type="file" accept=".json,.scene3d" hidden>
+  </div>
+</header>
+<main>
+  <section id="centre" aria-label="Scene">
+    <div class="bar edit">
+      <div role="group" aria-label="Tool" class="choice">
+        <button data-tool="0" title="Move (W)">Move</button><button data-tool="1" title="Turn (E)">Turn</button><button data-tool="2" title="Size (R)">Size</button>
+      </div>
+      <div role="group" aria-label="Axes" class="choice">
+        <button data-world="1" title="Axes of the world (Q)">World</button><button data-world="0" title="Axes of the thing (Q)">Own</button>
+      </div>
+      <label class="pick">Step <select id="step"></select></label>
+      <span class="gap"></span>
+      <button id="undo" title="Ctrl Z">Undo</button><button id="redo" title="Ctrl Shift Z">Redo</button>
+      <button id="frame" title="Show the selection, or all (F)">Frame</button>
+      <button id="play" class="primary">Play</button>
+    </div>
+    <div class="bar playing">
+      <button id="stop" class="primary">Stop</button><button id="pause">Pause</button>
+      <strong id="score" role="status"></strong><span id="help"></span>
+    </div>
+    <div class="stage">
+      <canvas id="view" tabindex="0" aria-label="The scene. Click a thing to select it. Drag a handle to change it, or the background to look around. Arrow keys move the selection."></canvas>
+      <p id="hint"></p>
+      <div id="notice" role="alert" hidden><span></span><button id="again" hidden>Try again</button><button id="dismiss" aria-label="Close">×</button></div>
+      <div class="pad" aria-label="Controls">
+        <div><button data-hold="left" aria-label="Left">←</button><button data-hold="up" aria-label="Ahead or up">↑</button><button data-hold="down" aria-label="Back or down">↓</button><button data-hold="right" aria-label="Right">→</button></div>
+        <button data-hold="jump">Jump</button>
+      </div>
+    </div>
+  </section>
+  <aside id="left" class="edit">
+    <section>
+      <h2>Scenes <button id="addScene" aria-label="Add a scene">+</button></h2>
+      <ul id="scenes"></ul>
+      <div class="row scene"><input id="sceneName" aria-label="Name of the open scene" maxlength="40"><button id="startScene" title="The game starts here">Start here</button><button id="deleteScene" aria-label="Delete the open scene">Delete</button></div>
+    </section>
+    <section>
+      <h2>Things</h2>
+      <ul id="tree" aria-label="Things in the open scene"></ul>
+    </section>
+  </aside>
+  <aside id="right" class="edit">
+    <section id="chosen">
+      <h2><span id="kind"></span> <small id="number"></small></h2>
+      <p id="note"></p>
+      <label class="line">Name <input id="name" maxlength="40"></label>
+      <div class="grid" role="group" aria-label="Place">
+        <span></span><b class="x">X</b><b class="y">Y</b><b class="z">Z</b><span></span>
+        <span>At <small>m</small></span><input id="at0" aria-label="At X" inputmode="decimal"><input id="at1" aria-label="At Y" inputmode="decimal"><input id="at2" aria-label="At Z" inputmode="decimal"><button data-revert="At" title="Follow the source again">↺</button>
+        <span>Turn <small>°</small></span><input id="turn0" aria-label="Turn X" inputmode="decimal"><input id="turn1" aria-label="Turn Y" inputmode="decimal"><input id="turn2" aria-label="Turn Z" inputmode="decimal"><button data-revert="Turn" title="Follow the source again">↺</button>
+        <span>Size</span><input id="size0" aria-label="Size X" inputmode="decimal"><input id="size1" aria-label="Size Y" inputmode="decimal"><input id="size2" aria-label="Size Z" inputmode="decimal"><button data-revert="Size" title="Follow the source again">↺</button>
+      </div>
+      <label class="line" id="shapeLine">Shape <select id="shape"></select></label>
+      <label class="line" id="parentLine">Inside <select id="parent"></select></label>
+      <label class="check" id="stayLine"><input id="stay" type="checkbox" checked> Stay in place when it moves inside another thing</label>
+      <label class="check"><input id="hidden" type="checkbox"> Hidden</label>
+      <p id="own"></p>
+      <div class="row"><button id="duplicate" title="Ctrl D">Duplicate</button><button id="share" title="Turn this into a scene that you can use again">Make a scene</button><button id="enter">Open its scene</button><button id="delete" title="Delete">Delete</button></div>
+    </section>
+    <p id="nothing">Click a thing in the picture or in the list. Click again to go inside a copy.</p>
+    <section>
+      <h2>Add</h2>
+      <div id="shapes" class="tiles"></div>
+      <h3>Copies of a scene</h3>
+      <div id="copies" class="tiles"></div>
+    </section>
+  </aside>
+</main>
+<script type="module">
+/* BUNDLE */
+</script>
+</body>
+</html>

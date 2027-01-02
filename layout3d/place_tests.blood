@@ -1,0 +1,44 @@
+namespace layout3d
+
+priv fn alike(a: Turn, b: Turn, off: f64) -> bool { (a.x-b.x).abs() < off && (a.y-b.y).abs() < off && (a.z-b.z).abs() < off && (a.w-b.w).abs() < off }
+
+test "a place survives its matrix and its angles, also when it is mirrored" {
+    for tilt in [-90.0f64,-61.0,0.0,35.5,90.0] {
+        for heading in [-179.0f64,-90.0,0.0,12.25,180.0] {
+            for roll in [-170.0f64,0.0,90.0] {
+                let turn = Turn.angles(tilt,heading,roll)
+                let shown = turn.degrees()
+                assert alike(Turn.angles(shown.x,shown.y,shown.z),turn,2e-6)
+                for size in [vector(1.0,1.0,1.0),vector(0.25,3.0,40.0),vector(-1.5,1.0,2.0)] {
+                    let p = Place { at: vector(-12.5,0.125,900.0), turn, size }
+                    assert p.valid()
+                    let .Some(back) = Place.of(p.affine()) else { assert false }
+                    assert alike(back.turn,turn,3e-9) && back.at == p.at && back.size == p.size
+                }
+            }
+        }
+    }
+    assert Turn.angles(20.0,130.0,-40.0).degrees() == vector(20.0,130.0,-40.0)
+    assert Turn.about(Axis.Y.unit(),90.0).after(Turn.about(Axis.X.unit(),90.0)) == Turn.angles(90.0,90.0,0.0)
+}
+
+test "a matrix with shear and a flat one are not places" {
+    let a = scene3d.Affine { y: vector(0.001,1.0,0.0) }
+    assert Place.of(a) is .None
+    assert Place.of(scene3d.Affine { z: vector(0.0,0.0,0.0) }) is .None
+    assert Place.of(scene3d.Affine { t: vector(std.f64.NAN,0.0,0.0) }) is .None
+    // Uneven size after a turn is the usual way to get shear.
+    let wide = Place { size: vector(2.0,1.0,1.0) }.affine()
+    assert Place.of(wide.compose(Place { turn: Turn.about(Axis.Z.unit(),30.0) }.affine())) is .None
+    assert Place.of(wide.compose(Place { turn: Turn.about(Axis.Z.unit(),90.0) }.affine())) is .Some(p) && p.size == vector(1.0,2.0,1.0)
+}
+
+test "limits refuse what would vanish, overflow or not be a turn" {
+    let good = Place {}
+    assert good.valid()
+    for bad in [
+        Place { at: vector(REACH+1.0,0.0,0.0), ..good }, Place { at: vector(0.0,std.f64.NAN,0.0), ..good }
+        Place { size: vector(0.0,1.0,1.0), ..good }, Place { size: vector(1.0,0.009,1.0), ..good }, Place { size: vector(1.0,1.0,-1001.0), ..good }
+        Place { turn: Turn { w: 0.0 }, ..good }, Place { turn: Turn { x: 1.0 }, ..good }, Place { turn: Turn { w: std.f64.INFINITY }, ..good }
+    ] { assert !bad.valid() }
+}

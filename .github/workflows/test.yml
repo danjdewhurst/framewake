@@ -226,6 +226,8 @@ jobs:
         run: bash experiments/cinders/build.sh --regression
       - name: Stream a level under four cameras, and compare Linux with Wasm
         run: bash experiments/longshore/build.sh --regression
+      - name: Edit 3D scenes of two games, and compare Linux with Wasm
+        run: bash experiments/setpiece/build.sh --regression
       - name: Open a generated game in Studio and export it
         env:
           BLOOD_THREADS: "4"

@@ -1,0 +1,117 @@
+namespace swift
+
+// Fly a bird through every hoop, in the order of the scene. Here the turn and
+// size of a thing matter to the game: a hoop counts from its own side, and a
+// stretched crag is a stretched obstacle.
+
+pub fn kit() -> layout3d.Kit {
+    let shapes: Vec<layout3d.Shape> = []
+    for (key,label) in [("start","Start"),("hoop","Hoop"),("pillar","Pillar"),("crag","Crag"),("cloud","Cloud")] { shapes.push(layout3d.Shape { key: key.clone(), label: label.clone() }) }
+    layout3d.Kit { game: "swift", shapes: move shapes }
+}
+
+pub struct Problem { pub path: Vec<u32>, pub text: str }
+pub struct Problems { pub list: Vec<Problem> }
+
+pub struct Thing { pub piece: u64, pub pose: scene3d.Affine, priv back: scene3d.Affine, priv round: bool }
+
+pub struct Level { start: scene3d.Vector, ahead: scene3d.Vector, pub hoops: Vec<Thing>, pub solids: Vec<Thing> }
+
+pub fn read(s: layout3d.Stage) -> Level fails { Problems } {
+    let list: Vec<Problem> = []
+    let (hoops,solids): (Vec<Thing>,Vec<Thing>) = ([],[])
+    let start = Option<(scene3d.Vector,scene3d.Vector)>.None
+    for i in 0u64..s.pieces.len() {
+        let .Shape { key } = s.pieces[i].what else { continue }
+        if !s.shown(i) { continue }
+        let m = s.pose(i) ?? continue
+        let back = m.inverse() ?? continue
+        match key {
+            "start" => {
+                if start is .Some(_) { list.push(Problem { path: s.pieces[i].path.clone(), text: "There is more than one start." }) }
+                let way = unit(m.direction(layout3d.vector(0.0,0.0,-1.0)))
+                if way.y.abs() > STEEP { list.push(Problem { path: s.pieces[i].path.clone(), text: "The start looks too far up or down." }) }
+                if !(m.t.y > 0.0) { list.push(Problem { path: s.pieces[i].path.clone(), text: "The start is below the ground." }) }
+                start = .Some((m.t,way))
+            }
+            "hoop" => hoops.push(Thing { piece: i, pose: move m, back: move back, round: true })
+            "pillar" | "crag" => solids.push(Thing { piece: i, pose: move m, back: move back, round: key == "crag" })
+            _ => {}
+        }
+    }
+    if hoops.is_empty() { list.push(Problem { path: [], text: "Add a hoop." }) }
+    if start is .None { list.push(Problem { path: [], text: "Add a start." }) }
+    if !list.is_empty() { fail Problems { list: move list } }
+    let .Some((at,ahead)) = start else { assert false }
+    Level { start: at, ahead, hoops: move hoops, solids: move solids }
+}
+
+@derive(Copy, Eq)
+pub struct Input { pub turn: i32 = 0, pub climb: i32 = 0 }
+
+@derive(Copy, Eq)
+pub struct State {
+    pub tick: u32 = 0
+    pub at: scene3d.Vector
+    pub ahead: scene3d.Vector
+    pub hoop: u32 = 0
+    pub crashes: u32 = 0
+    pub won: bool = false
+}
+
+pub struct Game { pub level: Level, pub state: State }
+
+const STEEP: f64 = 0.8
+// Nine metres in a second, and about 100 degrees in one.
+const PACE: f64 = 0.15
+const BEND: f64 = 0.03
+
+fn unit(v: scene3d.Vector) -> scene3d.Vector { v.times(1.0/v.dot(v).sqrt()) }
+
+pub fn Game.start(s: layout3d.Stage) -> Game fails { Problems } {
+    let level = read(s)?
+    Game { state: State { at: level.start, ahead: level.ahead }, level: move level }
+}
+
+// Only sums, products, divisions and roots, so both hosts fly the same way.
+pub fn Game.tick(mut g: Game, input: Input) -> bool {
+    if g.state.won { return false }
+    let s = g.state
+    let side = unit(s.ahead.cross(layout3d.vector(0.0,1.0,0.0)))
+    let turn = std.num.clamp(input.turn,-1,1).to_f64()*BEND
+    let climb = std.num.clamp(input.climb,-1,1).to_f64()*BEND*0.8
+    let way = unit(s.ahead.plus(side.times(turn)).plus(layout3d.vector(0.0,climb,0.0)))
+    if way.y.abs() > STEEP { way = unit(layout3d.vector(way.x,s.ahead.y,way.z)) }
+    let next = s.at.plus(way.times(PACE))
+    let goal = g.level.hoops[s.hoop.to_u64()]
+    if goal.passed(s.at,next) { g.state.hoop += 1 }
+    g.state.at = next
+    g.state.ahead = way
+    g.state.tick += 1
+    g.state.won = g.state.hoop.to_u64() == g.level.hoops.len()
+    // The ground is at zero, and the sky ends 20 km away.
+    let hit = next.y < 0.0 || next.dot(next) > 4e8
+    for t in g.level.solids { if t.holds(next) { hit = true } }
+    if hit {
+        g.state.at = g.level.start
+        g.state.ahead = g.level.ahead
+        g.state.crashes += 1
+    }
+    true
+}
+
+// Across the plane of the hoop, inside its ring. Either way counts.
+fn Thing.passed(t: Thing, a: scene3d.Vector, b: scene3d.Vector) -> bool {
+    let p = t.back.direction(a).plus(t.back.t)
+    let q = t.back.direction(b).plus(t.back.t)
+    if (p.z > 0.0) == (q.z > 0.0) { return false }
+    let k = p.z/(p.z-q.z)
+    let (x,y) = (p.x+(q.x-p.x)*k,p.y+(q.y-p.y)*k)
+    x*x+y*y < 1.0
+}
+
+fn Thing.holds(t: Thing, a: scene3d.Vector) -> bool {
+    let p = t.back.direction(a).plus(t.back.t)
+    if t.round { return p.dot(p) < 1.0 }
+    p.x.abs() < 0.5 && p.z.abs() < 0.5 && p.y > 0.0 && p.y < 1.0
+}

@@ -1,0 +1,165 @@
+namespace layout3d
+
+// One open project: the draft, its history and what is selected.
+
+@derive(std.Json)
+pub enum Action {
+    Open { scene: u32 }
+    /// An empty path selects nothing.
+    Select { path: Vec<u32> }
+    Edit(Edit)
+    /// Show an edit without making it. Any other action puts it back.
+    Try(Edit)
+    Undo
+    Redo
+}
+
+/// `at` is the revision that the sender saw. An older one is refused.
+@derive(std.Json)
+pub struct Command { pub at: u64, pub action: Action }
+
+pub const HISTORY: u64 = 100
+
+pub struct Editor {
+    pub kit: Kit
+    priv draft: Draft
+    priv past: Vec<Draft> = []
+    priv future: Vec<Draft> = []
+    priv stage: Stage
+    priv trial: Option<Stage> = .None
+    priv numbered: Vec<str>
+    priv revision: u64 = 1
+    priv session: u64
+    priv saved: Option<Project> = .None
+}
+
+priv fn Editor.begin(kit: Kit, move p: Project, saved: bool, session: u64) -> Editor fails { Refusal } {
+    let numbered: Vec<str> = []
+    for s in kit.shapes { numbered.push(s.key.clone()) }
+    let .Some(scene) = p.index(p.start) else { fail .File }
+    let stage = p.stage(p.start,numbered,session)?
+    let old = if saved { Option<Project>.Some(p.clone()) } else { Option<Project>.None }
+    Editor { kit: kit.clone(), draft: Draft { project: move p, scene, selected: [] }, stage: move stage, numbered: move numbered, session, saved: move old }
+}
+
+/// `session` is the number of its first stage. If this editor takes over from
+/// another one, give it `next_session()` of that one.
+pub fn Editor.new(kit: Kit, name: str, session: u64 = 1) -> Editor fails { Refusal } {
+    let .Some(p) = Project.empty(kit,name) else { fail .Name }
+    Editor.begin(kit,move p,false,session)?
+}
+pub fn Editor.open(kit: Kit, text: str, session: u64 = 1) -> Editor fails { Refusal } { Editor.begin(kit,Project.decode(text,kit)?,true,session)? }
+/// Every stage that this editor shows has a new number, so an old pick finds
+/// nothing. This is the next one.
+pub fn Editor.next_session(e: Editor) -> u64 { e.session+1 }
+/// A number for a stage that you make beside this editor, such as the one of a
+/// game. No other stage has it.
+pub fn Editor.take_session(mut e: Editor) -> u64 { e.session += 1; e.session }
+
+pub fn Editor.project(e: Editor) -> view Project { e.draft.project }
+pub fn Editor.scene(e: Editor) -> view Scene { e.draft.project.scenes[e.draft.scene] }
+pub fn Editor.selected(e: Editor) -> [u32] { e.draft.selected.view_of() }
+pub fn Editor.revision(e: Editor) -> u64 { e.revision }
+pub fn Editor.undoable(e: Editor) -> bool { !e.past.is_empty() }
+pub fn Editor.redoable(e: Editor) -> bool { !e.future.is_empty() }
+pub fn Editor.numbered(e: Editor) -> [str] { e.numbered.view_of() }
+
+/// The open scene, or the edit that is being tried.
+pub fn Editor.stage(e: Editor) -> view Stage {
+    if e.trial is .Some(s) { return s }
+    e.stage
+}
+pub fn Editor.trying(e: Editor) -> bool { e.trial is .Some(_) }
+
+priv fn same(a: Project, b: Project) -> bool { a.name == b.name && a.start == b.start && a.scenes == b.scenes }
+
+/// Whether the last opened or saved file differs from the draft. It does as well
+/// if an id came and went, because the file must not give it again.
+pub fn Editor.dirty(e: Editor) -> bool {
+    if e.saved is .Some(p) { return p != e.draft.project }
+    true
+}
+/// Call this after a file with this text is safe. The draft can have changed
+/// while it was written, and then it is still dirty.
+pub fn Editor.keep(mut e: Editor, text: str) -> bool {
+    let .Ok(p) = try Project.decode(text,e.kit) else { return false }
+    e.saved = .Some(move p)
+    true
+}
+
+/// What the copy around this piece says about it, for the inspector.
+pub fn Editor.change(e: Editor, path: [u32]) -> Option<view Change> {
+    if path.len() < 2 { return .None }
+    let s = e.scene()
+    let i = s.index(path[0])?
+    let c = s.things[i].change(path[1..])?
+    .Some(s.things[i].changes[c])
+}
+
+priv fn remember(mut list: Vec<Draft>, move d: Draft) {
+    if list.len() == HISTORY { let _ = list.remove(0) ?? return }
+    list.push(move d)
+}
+
+priv fn Editor.candidate(e: Editor, edit: Edit) -> (Draft,Stage) fails { Refusal } {
+    let next = e.draft.clone()
+    next.change(e.stage,edit)?
+    if same(next.project,e.draft.project) { fail .Nothing }
+    next.project.check(e.kit)?
+    let stage = next.project.stage(next.project.scenes[next.scene].id,e.numbered,e.next_session())?
+    (move next,move stage)
+}
+
+priv fn Editor.travel(mut e: Editor, redo: bool) fails { Refusal } {
+    let next = if redo { e.future.pop() ?? fail .Nothing } else { e.past.pop() ?? fail .Nothing }
+    // An id that came and went is never given to another thing.
+    next.project.next_id = std.num.max(next.project.next_id,e.draft.project.next_id)
+    let .Ok(stage) = try next.project.stage(next.project.scenes[next.scene].id,e.numbered,e.next_session()) else { assert false }
+    e.stage = move stage
+    e.session += 1
+    let old = std.mem.replace(mut e.draft,move next)
+    if redo { remember(mut e.past,move old) } else { remember(mut e.future,move old) }
+}
+
+/// Do all of it or nothing. A refusal keeps the project, the selection, the
+/// history and the revision.
+pub fn Editor.apply(mut e: Editor, c: Command) fails { Refusal } {
+    if c.at != e.revision { fail .Stale }
+    match c.action {
+        .Try(edit) => {
+            // The selection and revision stay, so the next try starts here too.
+            let (_,stage) = e.candidate(edit)?
+            e.trial = .Some(move stage)
+            e.session += 1
+            return
+        }
+        .Edit(edit) => {
+            let (next,stage) = e.candidate(edit)?
+            // What cannot be saved must not be built.
+            if !next.project.fits() { fail .Limit }
+            let old = std.mem.replace(mut e.draft,move next)
+            remember(mut e.past,move old)
+            e.future.clear()
+            e.stage = move stage
+            e.session += 1
+        }
+        .Undo => e.travel(false)?
+        .Redo => e.travel(true)?
+        .Select { path } => {
+            if !path.is_empty() && e.stage.find(path) is .None { fail .Gone }
+            e.draft.selected = path.clone()
+        }
+        .Open { scene } => {
+            let .Some(i) = e.draft.project.index(scene) else { fail .Gone }
+            e.stage = e.draft.project.stage(scene,e.numbered,e.next_session())?
+            e.session += 1
+            e.draft.scene = i
+            e.draft.selected = []
+        }
+    }
+    e.trial = .None
+    e.revision += 1
+}
+
+/// Put an edit that was only tried back.
+pub fn Editor.cancel(mut e: Editor) { e.trial = .None }

@@ -1,0 +1,59 @@
+namespace swift
+
+priv fn opened(p: layout3d.Project) -> layout3d.Stage {
+    if (try p.check(kit())) is .Err(r) { let _ = dbg(r.reason()); assert false }
+    let .Ok(s) = try p.stage(p.start) else { assert false }
+    move s
+}
+
+// Steer at the middle of the next hoop.
+fn Game.seeks(g: Game) -> Input {
+    let s = g.state
+    let to = g.level.hoops[s.hoop.to_u64()].pose.t.plus(s.at.times(-1.0))
+    let side = s.ahead.cross(layout3d.vector(0.0,1.0,0.0))
+    let (a,b) = (to.dot(side),to.y-s.ahead.y*to.dot(s.ahead))
+    Input { turn: if a > 0.1 { 1 } else if a < -0.1 { -1 } else { 0 }, climb: if b > 0.1 { 1 } else if b < -0.1 { -1 } else { 0 } }
+}
+
+test "the example can be won by steering at the hoops" {
+    let .Ok(g) = try Game.start(opened(example())) else { assert false }
+    assert g.level.hoops.len() == 4 && g.level.solids.len() == 10
+    while !g.state.won && g.state.tick < 900 { let _ = g.tick(g.seeks()) }
+    assert g.state.won && g.state.crashes == 0 && g.state.tick > 300
+}
+
+test "only the next hoop counts, on its own axes" {
+    let .Ok(s) = try Game.start(opened(example())) else { assert false }
+    // The high hoop is 2.1 wide along its own side, and only 1.6 high.
+    let h = s.level.hoops[3]
+    let side = unit(h.pose.x)
+    let up = unit(h.pose.y)
+    let through = unit(h.pose.z)
+    for (way,far,want) in [(side,1.9f64,true),(side,2.2,false),(up,1.5,true),(up,1.9,false)] {
+        let at = h.pose.t.plus(way.times(far))
+        assert h.passed(at.plus(through.times(-0.05)),at.plus(through.times(0.05))) == want
+        assert h.passed(at.plus(through.times(0.05)),at.plus(through.times(-0.05))) == want
+        assert !h.passed(at.plus(through.times(0.02)),at.plus(through.times(0.05)))
+    }
+}
+
+test "a stretched crag is as large as it looks" {
+    let .Ok(g) = try Game.start(opened(example())) else { assert false }
+    let c = g.level.solids[g.level.solids.len()-2]
+    let long = unit(c.pose.x)
+    assert c.holds(c.pose.t.plus(long.times(4.9))) && !c.holds(c.pose.t.plus(long.times(5.1))) && !c.holds(c.pose.t.plus(unit(c.pose.z).times(3.1)))
+    let p = example()
+    p.scenes[0].things[0].hidden = true
+    let .Err(e) = try Game.start(opened(p)) else { assert false }
+    assert e.list.len() == 1 && e.list[0].text == "Add a start."
+}
+
+test "the ground is a crash, and no place to start" {
+    let .Ok(g) = try Game.start(opened(example())) else { assert false }
+    while g.state.crashes == 0 && g.state.tick < 300 { let _ = g.tick(Input { climb: -1 }) }
+    assert g.state.crashes == 1 && g.state.at == g.level.start
+    let p = example()
+    p.scenes[0].things[0].place.at.y = 0.0
+    let .Err(e) = try Game.start(opened(p)) else { assert false }
+    assert e.list.len() == 1 && e.list[0].path == [10] && e.list[0].text == "The start is below the ground."
+}

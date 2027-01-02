@@ -1,0 +1,130 @@
+namespace layout3d
+
+test "a file comes back as the same text" {
+    let p = yard()
+    p.scenes[0].things[2].changes = [Change { path: [23,31], name: .Some("Mine"), at: .Some(vector(0.1,-0.0,1e-7)), hidden: .Some(true) }]
+    let .Some(text) = p.encode() else { assert false }
+    let .Ok(q) = try Project.decode(text,kit()) else { assert false }
+    assert q == p && q.encode() == .Some(text.clone())
+    // One line, or other line ends, is the same project.
+    let .Ok(r) = try Project.decode(std.json.encode(p),kit()) else { assert false }
+    assert r == p
+}
+
+test "a file that is not right is refused with its reason" {
+    let .Some(text) = yard().encode() else { assert false }
+    for (old,new,why) in [
+        ("\"framewake_layout\": 1","\"framewake_layout\": 2",Refusal.Version)
+        ("\"framewake_layout\": 1","\"framewake_scene\": 1",.File)
+        ("\"framewake_layout\": 1","\"framewake_layout\": 0",.File)
+        ("\"game\": \"yard\"","\"game\": \"attic\"",.Game)
+        ("\"hidden\"","\"hiden\"",.File)
+        ("\"start\": 1","\"start\": 7",.File)
+        ("\"next_id\": 40","\"next_id\": 20",.File)
+        ("\"id\": 31","\"id\": 23",.File)
+        ("\"id\": 30,","\"id\": 32,",.File)
+        ("\"key\": \"ball\"","\"key\": \"bell\"",.Shape)
+        ("\"parent\": 21","\"parent\": 23",.File)
+        ("\"x\": 10.0","\"x\": 1e300",.Number)
+        ("\"name\": \"Lamp\"","\"name\": \"\"",.Name)
+        ("}","",.File)
+    ] {
+        let broken = text.replace(old,new)
+        assert broken != text
+        let .Err(e) = try Project.decode(broken,kit()) else { let _ = dbg("$new"); assert false }
+        if e != why { let _ = dbg("$new: ${e.reason()}") }
+        assert e == why
+    }
+    for bad in ["","null","[]","{","{}","\u{0}"] { assert (try Project.decode(bad,kit())) is .Err(.File) }
+}
+
+test "a file cannot hold a scene inside itself" {
+    let p = yard()
+    p.scenes[2].things.push(Thing { what: .Scene { id: 20 }, ..box(32,0,vector(0.0,0.0,0.0)) })
+    let .Err(e) = try Project.decode(std.json.encode(p),kit()) else { assert false }
+    assert e == .Cycle
+    let q = yard()
+    q.scenes[1].things[2].what = .Scene { id: 20 }
+    assert (try Project.decode(std.json.encode(q),kit())) is .Err(.Cycle)
+}
+
+test "a project that can be built can be saved" {
+    let p = yard()
+    let id = 100u32
+    while (p.encode() ?? "").len() <= 1_000_000 && p.fits() {
+        let things: Vec<Thing> = []
+        for _ in 0u32..256 { things.push(box(id,0,vector(0.123456,0.123456,0.123456))); id += 1 }
+        p.scenes.push(Scene { id, name: "Hall", things: move things })
+        id += 1
+    }
+    let _ = p.scenes.pop() ?? return
+    p.scenes.push(Scene { id, name: "Hall", things: [] })
+    p.next_id = id+1
+    let text = p.encode() ?? ""
+    let .Ok(e) = try Editor.open(kit(),text) else { assert false }
+    assert e.acts(.Open { scene: id }) is .None
+    let long = ""
+    for _ in 0u32..40 { long.push("x") }
+    let (full,tries) = (false,0u32)
+    while !full && tries < 256 {
+        tries += 1
+        let was = e.revision()
+        let r = e.does(.Add { what: .Group, name: long.clone(), parent: 0, place: Place {} })
+        full = r == .Some(.Limit)
+        assert full || r is .None
+        assert e.revision() == (if full { was } else { was+1 })
+    }
+    let last = e.project().encode() ?? ""
+    assert last.len() > 1_000_000 && (try Editor.open(kit(),last)) is .Ok(_)
+    assert full
+}
+
+priv fn room(p: Project) -> u64 { let n = (p.encode() ?? "").len()+6; if n == 6 || n > MAX_FILE { 0 } else { MAX_FILE-n } }
+test "the longest file can still be saved after an edit and an undo" {
+    // Fill scenes and then names, so that no byte is left for a longer id.
+    let p = yard()
+    p.next_id = 9999
+    let (id,hall) = (100u32,100u32)
+    while room(p) > 120_000 {
+        let things: Vec<Thing> = []
+        for _ in 0u32..256 { things.push(box(id,0,vector(0.0,0.0,0.0))); id += 1 }
+        hall = id
+        p.scenes.push(Scene { id, name: "Hall", things: move things })
+        id += 1
+    }
+    let last = p.scenes.len()
+    p.scenes.push(Scene { id, name: "Hall", things: [] })
+    hall = id
+    id += 1
+    while room(p) > 1000 { p.scenes[last].things.push(box(id,0,vector(0.0,0.0,0.0))); id += 1 }
+    for n in 0u64..40 {
+        for _ in 0u32..30 { if room(p) > 0 { p.scenes[last].things[n].name.push("x") } }
+    }
+    assert room(p) == 0 && id < 9999
+    let text = p.encode() ?? ""
+    let .Ok(e) = try Editor.open(kit(),text) else { assert false }
+    assert e.acts(.Open { scene: hall }) is .None
+    let first = e.scene().things[0].id
+    assert e.does(.Rename { name: "Yards" }) == .Some(.Limit)
+    assert e.does(.Delete { id: first }) is .None
+    assert e.does(.Add { what: .Group, name: "G", parent: 0, place: Place {} }) is .None && e.selected() == [9999]
+    assert e.acts(.Undo) is .None && e.acts(.Undo) is .None && e.project().next_id == 10_000
+    let longer = e.project().encode() ?? ""
+    assert longer.len() == text.len()+1
+    assert (try Project.decode(longer,kit())) is .Ok(q) && q == e.project()
+    p.name.push("s")
+    assert (try Project.decode(p.encode() ?? "",kit())) is .Err(.Limit)
+}
+
+test "a file cannot grow without an end" {
+    // Each scene holds the one before it ten times.
+    let p = yard()
+    p.scenes = [Scene { id: 1, name: "S", things: [box(2,0,vector(0.0,0.0,0.0))] }]
+    p.next_id = 1000
+    for n in 1u32..5 {
+        let things: Vec<Thing> = []
+        for k in 0u32..10 { things.push(Thing { what: .Scene { id: if n == 1 { 1 } else { n*100 } }, ..box((n+1)*100+1+k,0,vector(0.0,0.0,0.0)) }) }
+        p.scenes.push(Scene { id: (n+1)*100, name: "S", things: move things })
+    }
+    assert (try Project.decode(std.json.encode(p),kit())) is .Err(.Limit)
+}

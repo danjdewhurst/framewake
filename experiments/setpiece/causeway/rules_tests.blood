@@ -1,0 +1,63 @@
+namespace causeway
+
+priv fn opened(p: layout3d.Project) -> layout3d.Stage {
+    if (try p.check(kit())) is .Err(r) { let _ = dbg(r.reason()); assert false }
+    let .Ok(s) = try p.stage(p.start) else { assert false }
+    move s
+}
+priv fn refused(p: layout3d.Project) -> Vec<Problem> {
+    match try Game.start(opened(p)) { .Ok(_) => [], .Err(e) => e.list.clone() }
+}
+
+fn Game.ground(g: Game, x: i32, deep: i32) -> bool {
+    let at = g.feet()
+    for b in g.level.solids() {
+        if b.lo.x < at.x+x && b.hi.x > at.x+x && b.lo.z < at.z && b.hi.z > at.z && b.hi.y <= at.y+9_000 && b.hi.y >= at.y-deep { return true }
+    }
+    false
+}
+
+// Run ahead, jump where the ground ends and stop above the next stone.
+fn Game.runs(mut g: Game, most: u32) -> u32 {
+    let n = 0u32
+    while n < most && !g.state.won {
+        let air = !g.ground(0,40)
+        let hold = air && g.state.body.velocity.y <= 72_000 && g.ground(0,72_000) && g.ground(18_000,72_000)
+        if !g.tick(controller3d.Input { x: if hold { 0 } else { 1 }, jump: !air && !g.ground(12_000,9_000) }) { break }
+        n += 1
+    }
+    n
+}
+
+test "the example can be won, and each beacon on the way counts" {
+    let .Ok(g) = try Game.start(opened(example())) else { assert false }
+    assert g.level.beacons.len() == 3
+    let n = g.runs(900)
+    let _ = dbg(n); let _ = dbg(g.state.falls); let _ = dbg(g.feet().x); let _ = dbg(g.feet().y); for l in g.state.lit { let _ = dbg(l) }
+    assert g.state.won && g.state.falls == 0 && n > 200
+    assert !g.tick(controller3d.Input {})
+}
+
+test "a level that cannot be played says which thing is in the way" {
+    let p = example()
+    p.scenes[2].things[0].place.turn = layout3d.Turn.angles(0.0,0.0,20.0)
+    let list = refused(p)
+    assert list.len() == 3 && list[0].path == [15,33,41] && list[0].text.contains("Lamp post")
+    p = example()
+    p.scenes[0].things[0].hidden = true
+    p.scenes[0].things[12].what = .Shape { key: "crate" }
+    list = refused(p)
+    assert list.len() == 2 && list[0].text == "Add a start." && list[1].text == "Add a gate."
+    p = example()
+    p.scenes[0].things[0].place.at.y = 0.5
+    list = refused(p)
+    assert list.len() == 1 && list[0].path == [10] && list[0].text.contains("inside")
+}
+
+test "whoever falls comes back to the start and keeps the light" {
+    let .Ok(g) = try Game.start(opened(example())) else { assert false }
+    while g.feet().x < 220_000 && g.state.tick < 300 { let _ = g.runs(1) }
+    assert g.state.lit[0]
+    while g.state.falls == 0 && g.state.tick < 900 { assert g.tick(controller3d.Input { z: 1 }) }
+    assert g.state.falls == 1 && g.state.lit[0] && g.feet() == g.level.start.at
+}

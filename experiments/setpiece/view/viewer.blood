@@ -1,0 +1,469 @@
+namespace setpiece
+
+// One window of the studio or the player: the open project, the camera, the
+// drag in progress and the game that plays. The same picture code draws the
+// scene that is being edited and the one that plays.
+
+@derive(Copy, Eq)
+pub enum Theme { Causeway, Swift }
+pub fn theme(n: u32) -> Option<Theme> { match n { 0 => .Some(.Causeway), 1 => .Some(.Swift), _ => .None } }
+pub fn Theme.kit(t: Theme) -> layout3d.Kit { if t == .Causeway { causeway.kit() } else { swift.kit() } }
+pub fn Theme.example(t: Theme) -> layout3d.Project { if t == .Causeway { causeway.example() } else { swift.example() } }
+
+pub enum Live { Causeway(causeway.Game), Swift(swift.Game) }
+
+const GROUND: u64 = 0
+const ACTORS: [str; 2] = ["walker","bird"]
+const WORDS: u64 = 160_000
+pub const MAX_COPIES: u64 = layout3d.MAX_PIECES+2
+
+@derive(Copy)
+pub struct Orbit { at: camera3d.Vec3, yaw: f64, pitch: f64, far: f64 }
+
+pub struct Viewer {
+    pub theme: Theme
+    pub editor: layout3d.Editor
+    pub size: effects3d.Size
+    pub tool: layout3d.Tool = .Move
+    pub world: bool = true
+    /// Metres, degrees and sizes. Zero is no step.
+    pub steps: [f64; 3] = [0.5,15.0,0.25]
+    pub orbit: Orbit
+    pub live: Option<Live> = .None
+    pub playing: Option<layout3d.Stage> = .None
+    /// Without grid, handles, actors and lights, to compare two pictures.
+    pub plain: bool = false
+    pub follow: bool = true
+    /// Yaw from behind the player, and pitch. The view of the editor stays as it is.
+    chase: [f64; 2] = [0.0; 2]
+    drag: Option<layout3d.Drag> = .None
+    last: Option<layout3d.Edit> = .None
+    hot: Option<layout3d.Grip> = .None
+    priv shapes: Vec<geometry3d.Mesh>
+    priv models: Vec<renderer3d.Model>
+    priv rows: Vec<f32>
+    priv runs: Vec<effects3d.Run>
+    priv words: Vec<f32>
+    priv sky: geometry3d.Mesh
+    priv sky_key: geometry3d.MeshHandle
+    priv kept: Vec<effects3d.Kept> = []
+    priv ground: Option<effects3d.Kept> = .None
+    priv renderer: Option<effects3d.Renderer> = .None
+    /// The renderer has a context. Some meshes can still be missing.
+    priv ready: bool = false
+    pub draws: u64 = 0
+}
+
+priv fn flat(x: f64, y: f64) -> geometry3d.Vertex { geometry3d.Vertex { position: camera3d.vec(x,y,1.0) } }
+
+/// Empty text opens the example that comes with the game.
+pub fn Viewer.open(theme: Theme, text: str, size: effects3d.Size) -> Viewer fails { layout3d.Refusal } {
+    let kit = theme.kit()
+    let source = if text.is_empty() { theme.example().encode() ?? "" } else { text.clone() }
+    let editor = layout3d.Editor.open(kit,source)?
+    let (shapes,models): (Vec<geometry3d.Mesh>,Vec<renderer3d.Model>) = ([],[])
+    let names: Vec<str> = editor.numbered().to_vec()
+    for a in ACTORS { names.push(a.clone()) }
+    for i in 0u64..names.len() {
+        let art = shape(names[i])
+        let .Some(mesh) = geometry3d.Mesh.new(i+10,art.words.len()/geometry3d.STRIDE,0) else { fail .Limit }
+        let .Some(key) = mesh.publish_stream(art.words) else { fail .Limit }
+        models.push(renderer3d.Model { slot: i, key })
+        shapes.push(move mesh)
+    }
+    let .Some(sky) = geometry3d.Mesh.new(1,3,0) else { fail .Limit }
+    let .Some(sky_key) = sky.publish([flat(-1.0,-1.0),flat(3.0,-1.0),flat(-1.0,3.0)],[]) else { fail .Limit }
+    let v = Viewer {
+        theme, editor: move editor, size, orbit: Orbit { at: camera3d.vec(0.0,0.0,0.0), yaw: 0.6, pitch: 0.5, far: 20.0 }
+        shapes: move shapes, models: move models, rows: Vec.filled(MAX_COPIES*effects3d.ROW,0.0f32), runs: Vec.with_capacity(MAX_COPIES)
+        words: Vec.filled(WORDS,0.0f32), sky: move sky, sky_key
+    }
+    v.frame_all()
+    move v
+}
+
+pub fn Viewer.stage(v: Viewer) -> view layout3d.Stage {
+    if v.playing is .Some(s) { return s }
+    v.editor.stage()
+}
+
+pub fn Viewer.camera(v: Viewer) -> Option<camera3d.Camera> {
+    let aspect = v.size.width.to_f64()/v.size.height.to_f64()
+    // A narrow window keeps its width in sight.
+    let lens = camera3d.Perspective { aspect, scale: 1.8*std.num.min(1.0,std.num.max(0.55,aspect/1.3)), near: 0.1, far: 1200.0 }
+    let o = v.orbit
+    if v.follow && v.live is .Some(g) {
+        let (at,heading,pitch,far) = match g {
+            .Causeway(c) => { let p = c.feet(); (camera3d.vec(p.x.to_f64()/36_000.0,p.y.to_f64()/36_000.0+0.9,p.z.to_f64()/36_000.0),0.0f64,0.0f64,11.0f64) }
+            .Swift(s) => { let d = s.state.ahead; (camera3d.vec(s.state.at.x,s.state.at.y,s.state.at.z),(-d.z).atan2(d.x),-0.35*d.y,7.0f64) }
+        }
+        return camera3d.orbit(at,camera3d.Orbit { yaw: v.chase[0]+heading, pitch: std.num.clamp(v.chase[1]+pitch,-0.2,1.5), distance: far, height: 0.0 },lens)
+    }
+    camera3d.orbit(o.at,camera3d.Orbit { yaw: o.yaw, pitch: o.pitch, distance: o.far, height: 0.0 },lens)
+}
+pub fn Viewer.lens(v: Viewer) -> Option<layout3d.View> {
+    .Some(layout3d.View { camera: v.camera()?, width: v.size.width.to_i32(), height: v.size.height.to_i32() })
+}
+
+// The box around a piece with all that is below it, on the axes of the piece.
+priv fn Viewer.extent(v: Viewer, piece: u64) -> Option<(scene3d.Affine,camera3d.Vec3,camera3d.Vec3)> {
+    let s = v.stage()
+    let own = s.pose(piece)?
+    let back = own.inverse()?
+    let (lo,hi) = (camera3d.vec(1e9,1e9,1e9),camera3d.vec(-1e9,-1e9,-1e9))
+    let below: Vec<bool> = Vec.filled(s.pieces.len(),false)
+    below[piece] = true
+    for i in piece..s.pieces.len() {
+        if i != piece && (s.pieces[i].parent == 0 || !below[s.pieces[i].parent.to_u64()-1]) { continue }
+        below[i] = true
+        let .Shape { key } = s.pieces[i].what else { continue }
+        let b = v.bounds(key) ?? continue
+        let m = back.compose(s.pose(i)?)
+        for k in 0u64..8 {
+            let p = corner_of(m,b.min,b.max,k)
+            lo = camera3d.vec(std.num.min(lo.x,p.x),std.num.min(lo.y,p.y),std.num.min(lo.z,p.z))
+            hi = camera3d.vec(std.num.max(hi.x,p.x),std.num.max(hi.y,p.y),std.num.max(hi.z,p.z))
+        }
+    }
+    if lo.x > hi.x { return .Some((move own,camera3d.vec(-0.3,-0.3,-0.3),camera3d.vec(0.3,0.3,0.3))) }
+    .Some((move own,lo,hi))
+}
+fn Viewer.bounds(v: Viewer, key: str) -> Option<geometry3d.Bounds> {
+    let names = v.editor.numbered()
+    for i in 0u64..names.len() { if names[i] == key { return .Some(v.shapes[i].view(v.models[i].key)?.bounds()) } }
+    .None
+}
+
+/// Bring a thing, or all of the scene, into the picture.
+pub fn Viewer.frame(mut v: Viewer, path: [u32]) -> bool {
+    let i = v.stage().find(path) ?? return false
+    let (m,lo,hi) = v.extent(i) ?? return false
+    v.frame_box(corner_of(m,lo,hi,0),corner_of(m,lo,hi,7))
+    true
+}
+pub fn Viewer.frame_all(mut v: Viewer) {
+    let (lo,hi) = (camera3d.vec(1e9,1e9,1e9),camera3d.vec(-1e9,-1e9,-1e9))
+    for i in 0u64..v.stage().pieces.len() {
+        if v.stage().pieces[i].parent != 0 { continue }
+        let (m,a,b) = v.extent(i) ?? continue
+        for k in 0u64..8 {
+            let p = corner_of(m,a,b,k)
+            lo = camera3d.vec(std.num.min(lo.x,p.x),std.num.min(lo.y,p.y),std.num.min(lo.z,p.z))
+            hi = camera3d.vec(std.num.max(hi.x,p.x),std.num.max(hi.y,p.y),std.num.max(hi.z,p.z))
+        }
+    }
+    if lo.x > hi.x { lo = camera3d.vec(-4.0,0.0,-4.0); hi = camera3d.vec(4.0,2.0,4.0) }
+    v.frame_box(lo,hi)
+}
+priv fn Viewer.frame_box(mut v: Viewer, a: camera3d.Vec3, b: camera3d.Vec3) {
+    let wide = b.sub(a)
+    v.orbit.at = a.add(b).mul(0.5)
+    v.orbit.far = std.num.clamp(wide.dot(wide).sqrt()*0.95,3.0,300.0)
+}
+
+pub fn Viewer.turn_camera(mut v: Viewer, yaw: f64, pitch: f64) {
+    if !yaw.is_finite() || !pitch.is_finite() { return }
+    if v.live is .Some(_) { v.chase = [v.chase[0]+yaw,std.num.clamp(v.chase[1]+pitch,-0.2,1.5)]; return }
+    v.orbit.yaw += yaw
+    v.orbit.pitch = std.num.clamp(v.orbit.pitch+pitch,-0.2,1.5)
+}
+/// Pixels of the picture. What is under the pointer goes with it.
+pub fn Viewer.pan(mut v: Viewer, x: f64, y: f64) {
+    let c = v.camera() ?? return
+    if !x.is_finite() || !y.is_finite() { return }
+    let up = c.right().cross(c.forward())
+    let k = 2.0*v.orbit.far/(c.scale()*v.size.height.to_f64())
+    let at = v.orbit.at.add(c.right().mul(-x*k)).add(up.mul(y*k))
+    if at.dot(at) < 1e8 { v.orbit.at = at }
+}
+pub fn Viewer.zoom(mut v: Viewer, factor: f64) {
+    if factor > 0.01 && factor < 100.0 { v.orbit.far = std.num.clamp(v.orbit.far*factor,1.0,400.0) }
+}
+
+/// The piece under a pixel.
+pub fn Viewer.under(v: Viewer, x: f64, y: f64) -> Option<u64> {
+    let c = v.camera()?
+    let (a,b) = (2.0*x/v.size.width.to_f64()-1.0,1.0-2.0*y/v.size.height.to_f64())
+    let hit = renderer3d.pick(v.stage().forest,c,v.shapes,v.models,a,b)?.hit?
+    v.stage().piece_of(hit.instance)
+}
+
+/// Select what is under a pixel. The first time this takes the whole copy, and
+/// again on the same copy it goes one scene deeper.
+pub fn Viewer.choose(mut v: Viewer, x: f64, y: f64) -> bool {
+    let path: Vec<u32> = []
+    if v.under(x,y) is .Some(i) {
+        let all = v.stage().pieces[i].path.clone()
+        let now = v.editor.selected()
+        let depth = if all.len() > now.len() && all.view_of()[..now.len()] == now { now.len()+1 } else if all.view_of() == now { all.len() } else { 1 }
+        path = all[..depth].to_vec()
+    }
+    let c = layout3d.Command { at: v.editor.revision(), action: .Select { path: move path } }
+    (try v.editor.apply(c)) is .Ok(_)
+}
+
+pub fn Viewer.step(v: Viewer) -> f64 { v.steps[match v.tool { .Move => 0u64, .Turn => 1, .Size => 2 }] }
+
+fn Viewer.handles(v: Viewer) -> Option<layout3d.Handles> {
+    if v.live is .Some(_) || v.plain || v.editor.selected().is_empty() { return .None }
+    v.stage().handles(v.editor.selected(),v.tool,v.world,v.lens()?)
+}
+pub fn Viewer.hover(mut v: Viewer, x: f64, y: f64, radius: f64) {
+    v.hot = .None
+    if v.handles() is .Some(h) { if v.lens() is .Some(l) { v.hot = h.hit(l,x,y,radius) } }
+}
+/// Take the handle under the pointer, if there is one.
+pub fn Viewer.press(mut v: Viewer, x: f64, y: f64, radius: f64) -> bool {
+    v.drag = .None
+    v.last = .None
+    let h = v.handles() ?? return false
+    let l = v.lens() ?? return false
+    let grip = h.hit(l,x,y,radius) ?? return false
+    v.drag = layout3d.Drag.start(v.editor.selected(),move h,grip,l,x,y)
+    v.hot = .Some(grip)
+    v.drag is .Some(_)
+}
+/// Show what the drag would do so far. At a place that is refused the thing is
+/// back where it began, and the reason comes back. So only the place where the
+/// pointer is counts, and not the way to it.
+pub fn Viewer.pull(mut v: Viewer, x: f64, y: f64, free: bool) -> Option<layout3d.Refusal> {
+    let l = v.lens()?
+    let step = if free { 0.0 } else { v.step() }
+    let .Some(d) = v.drag else { return .None }
+    // Beyond the horizon there is no place for the pointer.
+    let .Some(pull) = d.to(l,x,y) else { v.editor.cancel(); v.last = .None; return .Some(.Number) }
+    let edit = layout3d.Edit.Shift { path: d.path.clone(), world: pull.world, by: pull.by, step }
+    let c = layout3d.Command { at: v.editor.revision(), action: .Try(edit.clone()) }
+    match try v.editor.apply(c) {
+        .Ok(_) => { v.last = .Some(move edit); .None }
+        .Err(e) => {
+            v.editor.cancel()
+            v.last = .None
+            // Back at the start there is nothing to change.
+            if e == .Nothing { .None } else { .Some(e) }
+        }
+    }
+}
+/// Make the edit that the drag shows, in one step of the history.
+pub fn Viewer.release(mut v: Viewer, keep: bool) -> Option<layout3d.Refusal> {
+    v.drag = .None
+    v.editor.cancel()
+    let edit = v.last.clone()?
+    v.last = .None
+    if !keep { return .None }
+    let c = layout3d.Command { at: v.editor.revision(), action: .Edit(move edit) }
+    match try v.editor.apply(c) { .Ok(_) => .None, .Err(e) => .Some(e) }
+}
+pub fn Viewer.dragging(v: Viewer) -> bool { v.drag is .Some(_) }
+
+/// One step with the keyboard: right, away from the viewer, and up.
+pub fn Viewer.nudge(mut v: Viewer, right: i32, ahead: i32, up: i32) -> Option<layout3d.Refusal> {
+    if v.editor.selected().is_empty() { return .Some(.Gone) }
+    // A key goes one step. Without steps it goes a little, and does not snap.
+    let grid = v.step()
+    let step = if grid > 0.0 { grid } else { match v.tool { .Move => 0.1, .Turn => 5.0, .Size => 0.1 } }
+    // The world axis that is nearest to the way of the key.
+    let q = quarter(v.orbit.yaw)
+    let (x,z) = turned(q,right,ahead)
+    let by = match v.tool {
+        .Move => layout3d.Delta.Move(layout3d.vector(x.to_f64()*step,up.to_f64()*step,z.to_f64()*step))
+        .Turn => {
+            let flat = if q%2 == 0 { layout3d.Axis.Z } else { layout3d.Axis.X }
+            let n = if up != 0 { up } else if ahead != 0 { -ahead } else { -right }
+            layout3d.Delta.Turn { axis: if up == 0 && ahead == 0 { .Y } else { flat }, degrees: n.to_f64()*step }
+        }
+        .Size => {
+            let i = v.stage().find(v.editor.selected()) ?? return .Some(.Gone)
+            let s = v.stage().pieces[i].place.size
+            let n = right+ahead+up
+            // All three sizes grow together. They are those of its own axes, or
+            // how long these are in the world. So a thing at an angle does not bend.
+            let long = if v.world { let m = v.stage().pose(i) ?? return .Some(.Number); layout3d.vector(m.x.dot(m.x).sqrt(),m.y.dot(m.y).sqrt(),m.z.dot(m.z).sqrt()) } else { s }
+            layout3d.Delta.Size(layout3d.vector(grow(long.x,s.x,n,step,grid),grow(long.y,s.y,n,step,grid),grow(long.z,s.z,n,step,grid)))
+        }
+    }
+    // A size has its steps already.
+    let size = v.tool == .Size
+    let world = v.world && !size
+    let c = layout3d.Command { at: v.editor.revision(), action: .Edit(.Shift { path: v.editor.selected().to_vec(), world, by, step: if size { 0.0 } else { grid } }) }
+    match try v.editor.apply(c) { .Ok(_) => .None, .Err(e) => .Some(e) }
+}
+// The factor to the next size. With a grid that is a whole number of steps, and
+// at least one. Without, it ends where the size of the thing itself is smallest.
+// A key for smaller never makes a thing larger.
+priv fn grow(size: f64, own: f64, n: i32, step: f64, grid: f64) -> f64 {
+    let was = size.abs()
+    let to = was+n.to_f64()*step
+    if grid == 0.0 { return std.num.max(to/was,layout3d.SMALLEST/own.abs()) }
+    let near = std.num.max((to/grid).round(),1.0)*grid
+    if n < 0 && near > was { 1.0 } else { near/was }
+}
+fn quarter(yaw: f64) -> i32 { ((yaw/(0.5*std.f64.PI)).round().to_i64()%4+4).to_i32()%4 }
+// Zero looks along X with Z on the right. Each quarter more turns to the left.
+fn turned(q: i32, right: i32, ahead: i32) -> (i32,i32) {
+    match q { 0 => (ahead,right), 1 => (right,-ahead), 2 => (-ahead,-right), _ => (-right,ahead) }
+}
+
+pub struct Report { pub path: Vec<u32>, pub text: str }
+
+/// Play the text that a save would write, from the scene that starts the game.
+pub fn Viewer.play(mut v: Viewer) -> Vec<Report> {
+    let said: Vec<Report> = []
+    v.release(false)
+    let text = v.editor.project().encode() ?? return [Report { path: [], text: layout3d.Refusal.Limit.reason() }]
+    let .Ok(p) = try layout3d.Project.decode(text,v.editor.kit) else { return [Report { path: [], text: layout3d.Refusal.File.reason() }] }
+    let session = v.editor.take_session()
+    let .Ok(s) = try p.stage(p.start,v.editor.numbered(),session) else { return [Report { path: [], text: layout3d.Refusal.File.reason() }] }
+    match v.theme {
+        .Causeway => match try causeway.Game.start(s) { .Ok(g) => { v.live = .Some(.Causeway(move g)) }, .Err(e) => for x in e.list { said.push(Report { path: x.path.clone(), text: x.text.clone() }) } }
+        .Swift => match try swift.Game.start(s) { .Ok(g) => { v.live = .Some(.Swift(move g)) }, .Err(e) => for x in e.list { said.push(Report { path: x.path.clone(), text: x.text.clone() }) } }
+    }
+    if said.is_empty() {
+        v.playing = .Some(move s)
+        v.chase = if v.theme == .Causeway { [0.0,0.42] } else { [0.0,0.2] }
+    }
+    move said
+}
+pub fn Viewer.stop(mut v: Viewer) { v.live = .None; v.playing = .None }
+
+/// Right, ahead and jump as the player sees them.
+pub fn Viewer.tick(mut v: Viewer, right: i32, ahead: i32, jump: bool) -> bool {
+    let q = quarter(v.chase[0])
+    match move std.mem.replace(mut v.live,.None) {
+        .None => false
+        .Some(.Causeway(g)) => {
+            let game = g
+            let (x,z) = turned(q,std.num.clamp(right,-1,1),std.num.clamp(ahead,-1,1))
+            let went = game.tick(controller3d.Input { x, z, jump })
+            v.live = .Some(.Causeway(move game))
+            went
+        }
+        .Some(.Swift(g)) => {
+            let game = g
+            let went = game.tick(swift.Input { turn: right, climb: ahead })
+            v.live = .Some(.Swift(move game))
+            went
+        }
+    }
+}
+
+/// Get the device ready, also after it was lost. If this fails, call it again.
+pub fn Viewer.install(mut v: Viewer, size: effects3d.Size) needs { effects3d.GL } fails { effects3d.Error } {
+    if v.renderer is .Some(r) { if v.ready { r.resize(size)? } else { r.restore(size)? } } else { v.renderer = .Some(effects3d.Renderer.open(effect(),size)?) }
+    v.ready = true
+    v.size = size
+    let .Some(r) = v.renderer else { return }
+    for i in v.kept.len()..v.shapes.len() {
+        let .Some(m) = v.shapes[i].view(v.models[i].key) else { fail effects3d.Error { message: "A shape is missing." } }
+        let all: Vec<u32> = []
+        for k in 0u64..m.corner_count() { all.push(k.to_u32()) }
+        v.kept.push(r.keep(m.words(),all)?)
+    }
+    if v.ground is .Some(_) { return }
+    let (w,all): (Vec<f32>,Vec<u32>) = ([],[])
+    // Small squares near the middle keep the rounding small where it shows.
+    let n = 16u32
+    for i in 0u32..n+1 { for j in 0u32..n+1 { for x in [spread(i),0.0,spread(j),0.0,1.0,0.0,1.0,1.0,1.0,2.0] { w.push(x.to_f32()) } } }
+    for i in 0u32..n { for j in 0u32..n { let a = i*(n+1)+j; for k in [a,a+1,a+n+2,a,a+n+2,a+n+1] { all.push(k) } } }
+    v.ground = .Some(r.keep(w,all)?)
+}
+priv const GROUND_CORNERS: u32 = 1536
+priv fn spread(i: u32) -> f64 { let t = i.to_f64()/8.0-1.0; t*t.abs()*600.0 }
+pub fn Viewer.resize(mut v: Viewer, size: effects3d.Size) needs { effects3d.GL } fails { effects3d.Error } {
+    if v.renderer is .Some(r) { r.resize(size)? }
+    v.size = size
+}
+pub fn Viewer.lost(mut v: Viewer) -> bool {
+    v.ready = false
+    v.kept = []
+    v.ground = .None
+    if v.renderer is .Some(r) { (try r.lost()) is .Ok(_) } else { true }
+}
+pub fn Viewer.close(v: Viewer) -> bool needs { effects3d.GL } { if v.renderer is .Some(r) { r.close() } else { true } }
+
+priv fn row(mut rows: [f32], n: u64, m: scene3d.Affine, eye: camera3d.Vec3, tint: camera3d.Vec3, flag: f64) {
+    let k = n*effects3d.ROW
+    for (i,x) in [(0u64,m.x.x),(1,m.y.x),(2,m.z.x),(3,m.t.x-eye.x),(4,m.x.y),(5,m.y.y),(6,m.z.y),(7,m.t.y-eye.y),(8,m.x.z),(9,m.y.z),(10,m.z.z),(11,m.t.z-eye.z),(12,tint.x),(13,tint.y),(14,tint.z),(15,flag)] { rows[k+i] = x.to_f32() }
+}
+
+priv fn Viewer.flag(v: Viewer, piece: u64) -> f64 {
+    if v.plain { return 0.0 }
+    let .Some(g) = v.live else { return 0.0 }
+    match g {
+        .Causeway(c) => for i in 0u64..c.level.beacons.len() { if c.level.beacons[i].piece == piece && c.state.lit[i] { return 1.0 } }
+        .Swift(s) => { let n = s.state.hoop.to_u64(); if n < s.level.hoops.len() && s.level.hoops[n].piece == piece { return 2.0 } }
+    }
+    0.0
+}
+
+// Where the one who plays is, and how it is turned.
+priv fn Viewer.actor(v: Viewer) -> Option<(u64,scene3d.Affine)> {
+    let .Some(g) = v.live else { return .None }
+    let base = v.editor.numbered().len()
+    match g {
+        .Causeway(c) => {
+            let p = c.feet()
+            .Some((base,scene3d.Affine { t: layout3d.vector(p.x.to_f64()/36_000.0,p.y.to_f64()/36_000.0,p.z.to_f64()/36_000.0) }))
+        }
+        .Swift(s) => {
+            let d = s.state.ahead
+            let side = d.cross(layout3d.vector(0.0,1.0,0.0))
+            let x = side.times(1.0/side.dot(side).sqrt())
+            .Some((base+1,scene3d.Affine { x, y: x.cross(d), z: d.times(-1.0), t: s.state.at }))
+        }
+    }
+}
+
+/// Draw one picture. It returns the bytes that went to the device.
+pub fn Viewer.draw(mut v: Viewer) -> u64 needs { effects3d.GL } fails { effects3d.Error } {
+    let .Some(c) = v.camera() else { fail effects3d.Error { message: "There is no picture from here." } }
+    let (.Some(r),.Some(ground)) = (v.renderer,v.ground) else { fail effects3d.Error { message: "The device is not ready." } }
+    let eye = c.eye()
+    let white = camera3d.vec(1.0,1.0,1.0)
+    // The ground goes with the eye in whole metres, so its lines stay in place.
+    row(mut v.rows,0,scene3d.Affine { t: layout3d.vector(eye.x.round(),0.0,eye.z.round()) },eye,white,0.0)
+    v.runs.clear()
+    v.runs.push(effects3d.Run { mesh: ground, first: 0, count: GROUND_CORNERS, row: 0, rows: 1 })
+    let used = 1u64
+    let n = v.stage().forest.len()
+    for model in 0u64..v.kept.len() {
+        let first = used
+        for i in 0u64..n {
+            let d = v.stage().forest.draw_at(i) ?? continue
+            if d.mesh.to_u64() != model { continue }
+            let flag = v.flag(v.stage().piece_of(d.instance) ?? 0)
+            row(mut v.rows,used,d.transform,eye,white,flag)
+            used += 1
+        }
+        if v.actor() is .Some((who,m)) { if who == model && !v.plain { row(mut v.rows,used,m,eye,white,0.0); used += 1 } }
+        let .Some(art) = v.shapes[model].view(v.models[model].key) else { fail effects3d.Error { message: "A shape is missing." } }
+        if used > first { v.runs.push(effects3d.Run { mesh: v.kept[model], first: 0, count: art.corner_count().to_u32(), row: first.to_u32(), rows: (used-first).to_u32() }) }
+    }
+    if !geometry3d.write_view(mut v.words,c,geometry3d.Uniforms {}) { fail effects3d.Error { message: "There is no picture from here." } }
+    let end = v.paint(c) ?? fail effects3d.Error { message: "The handles are too large." }
+    let .Some(sky) = v.sky.view(v.sky_key) else { fail effects3d.Error { message: "The sky is gone." } }
+    let h = v.words[..geometry3d.HEADER]
+    let wide = [effects3d.Argument { name: "ahead", value: .Vector([h[24],h[25],h[26],h[27]]) }, effects3d.Argument { name: "right", value: .Vector([h[28],h[29],h[30],h[31]]) }]
+    let tint = geometry3d.rgb(if v.theme == .Causeway { 0x2b7c86 } else { 0x7fa35d })
+    let grid = if v.live is .Some(_) || v.plain { 0.0f32 } else { 1.0 }
+    let more = [effects3d.Argument { name: "eye", value: .Vector([h[16],h[17],h[18],h[19]]) }, effects3d.Argument { name: "floor_", value: .Vector([tint.x.to_f32(),tint.y.to_f32(),tint.z.to_f32(),grid]) }]
+    v.draws = v.runs.len()+2
+    r.draw([
+        effects3d.Batch { geometry: .Mesh(sky), arguments: wide }
+        effects3d.Batch { geometry: .Copies(effects3d.Copies { view: h, rows: v.rows[..used*effects3d.ROW], runs: v.runs }), arguments: more }
+        effects3d.Batch { geometry: .Stream(v.words[..end]) }
+    ])?
+}
+
+// The frame around the selection, and its handles. Words used in all.
+priv fn Viewer.paint(mut v: Viewer, c: camera3d.Camera) -> Option<u64> {
+    let p = Painter { out: geometry3d.Writer.for_camera(v.words,geometry3d.HEADER,c)?, hot: v.hot }
+    if v.live is .None && !v.plain {
+        if v.stage().find(v.editor.selected()) is .Some(i) {
+            let (m,lo,hi) = v.extent(i)?
+            p.frame(mut v.words,m,lo,hi,2.0/(c.scale()*v.size.height.to_f64())*1.6,0xffe9b0)
+        }
+        if v.handles() is .Some(h) { let l = v.lens()?; p.handles(mut v.words,h,l) }
+    }
+    .Some(geometry3d.HEADER+p.out.count()?*geometry3d.STRIDE)
+}

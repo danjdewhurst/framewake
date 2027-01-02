@@ -1,0 +1,10 @@
+Package {
+    name: "setpiece"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "layout3d" }, Dep { name: "causeway" }, Dep { name: "swift" }, Dep { name: "controller3d" }
+        Dep { name: "effects3d", allow_ffi: true }, Dep { name: "renderer3d" }, Dep { name: "scene3d" }, Dep { name: "geometry3d" }, Dep { name: "camera3d" }
+    ]
+    caps: []
+    ffi: Ffi { symbols: ["piece_*"] }
+}

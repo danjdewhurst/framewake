@@ -2,7 +2,8 @@
 
 Edit [Relay](../relay/README.md), play the level, compare a missed jump
 and export an offline game. This experiment supports one station layout.
-It runs in Chrome with WebAssembly and WebGL 2.
+It runs in Chrome with WebAssembly and WebGL 2. To build scenes from parts
+that you use again, with handles, see [Setpiece](../setpiece/README.md).
 
 ![After — a missed jump and a successful launch at boundary 350](after/desktop.png)
 

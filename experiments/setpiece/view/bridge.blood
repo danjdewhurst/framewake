@@ -1,0 +1,231 @@
+namespace setpiece
+
+// The calls of the hosts. The host owns the window, the clock and the files.
+
+// The length of the text. If it is longer than `out`, nothing was written.
+priv fn put(words: str, mut out: [u8]) -> u32 {
+    if words.len() <= out.len() { for i in 0u64..words.len() { out[i] = words.byte(i) } }
+    words.len().to_u32()
+}
+// A reason ends with a zero byte.
+priv fn reject(why: str, mut log: [u8]) -> bool {
+    if log.is_empty() { return false }
+    let n = std.num.min(why.len(),log.len()-1)
+    for i in 0u64..n { log[i] = why.byte(i) }
+    log[n] = 0
+    false
+}
+priv fn answer(r: Option<layout3d.Refusal>, mut log: [u8]) -> bool { if r is .Some(e) { reject(e.reason(),mut log) } else { true } }
+priv fn words_of(bytes: [u8]) -> Option<str> { if bytes.len() > layout3d.MAX_FILE { return .None }; let .Ok(t) = try std.text.from_utf8(bytes.to_vec()) else { return .None }; .Some(move t) }
+
+/// No text opens the example. Zero comes back with a reason in `log`.
+@export("piece_open")
+pub fn open(game: u32, file: [u8], width: u32, height: u32, mut log: [u8]) -> u64 {
+    let .Some(t) = theme(game) else { reject("There is no such game.",mut log); return 0 }
+    let .Some(text) = words_of(file) else { reject(layout3d.Refusal.File.reason(),mut log); return 0 }
+    match try Viewer.open(t,text,effects3d.Size { width, height }) {
+        .Ok(v) => { let .Ok(id) = std.hot.try_box_new(move v) else { reject("There is no more memory.",mut log); return 0 }; id }
+        .Err(e) => { reject(e.reason(),mut log); 0 }
+    }
+}
+@export("piece_install")
+pub fn install(id: u64, width: u32, height: u32, mut log: [u8]) -> bool needs { effects3d.GL } {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return reject("This project is closed.",mut log)
+    defer std.hot.box_put(id,move v)
+    if (try v.install(effects3d.Size { width, height })) is .Err(e) { return reject(e.message,mut log) }
+    true
+}
+@export("piece_resize")
+pub fn resize(id: u64, width: u32, height: u32, mut log: [u8]) -> bool needs { effects3d.GL } {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return reject("This project is closed.",mut log)
+    defer std.hot.box_put(id,move v)
+    if (try v.resize(effects3d.Size { width, height })) is .Err(e) { return reject(e.message,mut log) }
+    true
+}
+@export("piece_lost")
+pub fn lost(id: u64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.lost()
+}
+@export("piece_close")
+pub fn close(id: u64) -> bool needs { effects3d.GL } {
+    let v = std.hot.try_box_into_inner<Viewer>(id) ?? return false
+    v.close()
+}
+@export("piece_draw")
+pub fn draw(id: u64, mut log: [u8]) -> bool needs { effects3d.GL } {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return reject("This project is closed.",mut log)
+    defer std.hot.box_put(id,move v)
+    if (try v.draw()) is .Err(e) { return reject(e.message,mut log) }
+    true
+}
+
+/// One `Command` as JSON.
+@export("piece_act")
+pub fn act(id: u64, command: [u8], mut log: [u8]) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return reject("This project is closed.",mut log)
+    defer std.hot.box_put(id,move v)
+    if v.live is .Some(_) { return answer(.Some(.Playing),mut log) }
+    let text = words_of(command) ?? return reject("This is not a command.",mut log)
+    let .Ok(c) = try std.json.decode<layout3d.Command>(text) else { return reject("This is not a command.",mut log) }
+    // A drag would go on from a place that this can change.
+    let _ = v.release(false)
+    match try v.editor.apply(c) { .Ok(_) => true, .Err(e) => reject(e.reason(),mut log) }
+}
+@export("piece_panel")
+pub fn panel(id: u64, mut out: [u8]) -> u32 {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return 0
+    defer std.hot.box_put(id,move v)
+    put(v.panel(),mut out)
+}
+@export("piece_text")
+pub fn text(id: u64, mut out: [u8]) -> u32 {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return 0
+    defer std.hot.box_put(id,move v)
+    let all = v.editor.project().encode() ?? return 0
+    put(all,mut out)
+}
+/// A file with this text is safe now.
+@export("piece_saved")
+pub fn saved(id: u64, text: [u8]) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.editor.keep(words_of(text) ?? return false)
+}
+
+/// 0 move, 1 turn, 2 size. The steps are in metres, degrees and sizes.
+@export("piece_tool")
+pub fn tool(id: u64, which: u32, world: bool, metres: f64, degrees: f64, size: f64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    for s in [metres,degrees,size] { if !(s >= 0.0 && s <= 1000.0) { return false } }
+    v.tool = match which { 0 => layout3d.Tool.Move, 1 => layout3d.Tool.Turn, 2 => layout3d.Tool.Size, _ => return false }
+    v.world = world
+    v.steps = [metres,degrees,size]
+    true
+}
+@export("piece_camera")
+pub fn camera(id: u64, yaw: f64, pitch: f64, right: f64, down: f64, zoom: f64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.turn_camera(yaw,pitch)
+    v.pan(right,down)
+    v.zoom(zoom)
+    true
+}
+/// Put the camera in one place: a point to look at, two angles and metres.
+@export("piece_look")
+pub fn look(id: u64, x: f64, y: f64, z: f64, yaw: f64, pitch: f64, far: f64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    for n in [x,y,z,yaw] { if !(n.abs() < 10_000.0) { return false } }
+    if !(pitch >= -0.2 && pitch <= 1.5 && far >= 1.0 && far <= 400.0) { return false }
+    v.orbit = Orbit { at: camera3d.vec(x,y,z), yaw, pitch, far }
+    true
+}
+/// Bring the selection into the picture, or all if nothing is selected.
+@export("piece_frame")
+pub fn frame(id: u64, all: bool) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    let path = v.editor.selected().to_vec()
+    if all || path.is_empty() { v.frame_all(); return true }
+    v.frame(path)
+}
+/// 0 for all that the studio shows, 1 for just the scene, and 2 for the camera
+/// that follows the player.
+@export("piece_show")
+pub fn show(id: u64, what: u32) -> bool {
+    if what > 2 { return false }
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.plain = what == 1
+    v.follow = what == 2
+    true
+}
+
+/// The handle under the pointer: 1 to 3 along an axis, 4 to 6 across one, 7 in
+/// the middle, and 0 for none. It lights up in the next picture.
+@export("piece_hover")
+pub fn hover(id: u64, x: f64, y: f64, radius: f64) -> u32 {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return 0
+    defer std.hot.box_put(id,move v)
+    v.hover(x,y,radius)
+    match v.hot {
+        .None => 0, .Some(.Middle) => 7
+        .Some(.Along(a)) => match a { .X => 1, .Y => 2, .Z => 3 }
+        .Some(.Across(a)) => match a { .X => 4, .Y => 5, .Z => 6 }
+    }
+}
+@export("piece_press")
+pub fn press(id: u64, x: f64, y: f64, radius: f64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.press(x,y,radius)
+}
+@export("piece_pull")
+pub fn pull(id: u64, x: f64, y: f64, free: bool, mut log: [u8]) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return reject("This project is closed.",mut log)
+    defer std.hot.box_put(id,move v)
+    answer(v.pull(x,y,free),mut log)
+}
+@export("piece_release")
+pub fn release(id: u64, keep: bool, mut log: [u8]) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return reject("This project is closed.",mut log)
+    defer std.hot.box_put(id,move v)
+    answer(v.release(keep),mut log)
+}
+@export("piece_choose")
+pub fn choose(id: u64, x: f64, y: f64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.live is .None && v.choose(x,y)
+}
+@export("piece_nudge")
+pub fn nudge(id: u64, right: i32, ahead: i32, up: i32, mut log: [u8]) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return reject("This project is closed.",mut log)
+    defer std.hot.box_put(id,move v)
+    if v.live is .Some(_) { return answer(.Some(.Playing),mut log) }
+    let _ = v.release(false)
+    answer(v.nudge(right,ahead,up),mut log)
+}
+
+@derive(std.Json)
+priv struct Said { path: Vec<u32>, text: str }
+/// `[]` if the game started, or else what is in the way.
+@export("piece_play")
+pub fn play(id: u64, mut out: [u8]) -> u32 {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return 0
+    defer std.hot.box_put(id,move v)
+    let all: Vec<Said> = []
+    for r in v.play() { all.push(Said { path: r.path.clone(), text: r.text.clone() }) }
+    put(std.json.encode(all),mut out)
+}
+@export("piece_stop")
+pub fn stop(id: u64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.stop()
+    true
+}
+/// All numbers of the game that plays, to compare two hosts bit by bit.
+@export("piece_state")
+pub fn state(id: u64, mut out: [u8]) -> u32 {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return 0
+    defer std.hot.box_put(id,move v)
+    put(v.state(),mut out)
+}
+/// One tick. False if the game is over or does not run.
+@export("piece_tick")
+pub fn tick(id: u64, right: i32, ahead: i32, jump: bool) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.tick(right,ahead,jump)
+}
+@export("piece_score")
+pub fn score(id: u64, mut out: [u8]) -> u32 {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return 0
+    defer std.hot.box_put(id,move v)
+    put(v.score(),mut out)
+}

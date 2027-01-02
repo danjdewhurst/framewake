@@ -1,0 +1,242 @@
+namespace layout3d
+
+// What a project file holds: scenes of things. A thing can be a copy of a
+// whole other scene, with a list of what is different in this copy.
+
+pub const FORMAT: u32 = 1
+pub const MAX_FILE: u64 = 1_048_576
+pub const MAX_SCENES: u64 = 32
+pub const MAX_THINGS: u64 = 256
+/// Things in one open scene, with all copies inside it.
+pub const MAX_PIECES: u64 = 2048
+/// Parents above a thing, and scenes around it, each.
+pub const MAX_DEPTH: u64 = 8
+pub const MAX_CHANGES: u64 = 256
+
+/// A group only holds other things. A shape names an entry of the game's kit.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub enum What { Group, Shape { key: str }, Scene { id: u32 } }
+
+/// A difference in one copy. The path has the ids from the copied scene
+/// inwards. A part that is not named here follows its source.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Change {
+    pub path: Vec<u32>
+    @std.Json(omit_empty) pub name: Option<str> = .None
+    @std.Json(omit_empty) pub at: Option<scene3d.Vector> = .None
+    @std.Json(omit_empty) pub turn: Option<Turn> = .None
+    @std.Json(omit_empty) pub size: Option<scene3d.Vector> = .None
+    @std.Json(omit_empty) pub shape: Option<str> = .None
+    @std.Json(omit_empty) pub hidden: Option<bool> = .None
+}
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Thing {
+    /// Unique in the project and never used again.
+    pub id: u32
+    /// Zero, or an earlier thing of the same scene.
+    pub parent: u32
+    pub name: str
+    pub what: What
+    pub place: Place
+    pub hidden: bool
+    pub changes: Vec<Change>
+}
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Scene { pub id: u32, pub name: str, pub things: Vec<Thing> }
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Project {
+    pub framewake_layout: u32
+    /// The game that can play it. Another game does not open the file.
+    pub game: str
+    pub name: str
+    pub next_id: u32
+    pub start: u32
+    pub scenes: Vec<Scene>
+}
+
+/// What a game offers to build with.
+pub struct Shape { pub key: str, pub label: str }
+pub struct Kit { pub game: str, pub shapes: Vec<Shape> }
+pub fn Kit.has(k: Kit, key: str) -> bool { k.shapes.any { s => s.key == key } }
+
+/// Why something is refused. Nothing changes then.
+@derive(Copy, Eq, std.Json, Show)
+pub enum Refusal {
+    Stale, Gone, Nothing, Limit, Number, Name, Cycle, Shear, Inside, Used, Parent, Shape, File, Version, Game, Playing
+}
+
+pub fn Refusal.reason(r: Refusal) -> str {
+    match r {
+        .Stale => "The project changed in the meantime. Try again."
+        .Gone => "This thing is no longer there."
+        .Nothing => "That changes nothing."
+        .Limit => "There is no more room for this."
+        .Number => "A number is outside its limits."
+        .Name => "Use 1 to 40 characters for a name."
+        .Cycle => "A thing or scene cannot be inside itself."
+        .Shear => "This would bend the thing out of square. Use its own axes, or one size for all three."
+        .Inside => "This belongs to the copied scene. Open that scene to change its parts."
+        .Used => "Another scene still uses this one."
+        .Parent => "Only things of this scene can hold others."
+        .Shape => "This game has no such shape."
+        .File => "This is not a scene project, or the file is damaged."
+        .Version => "A newer version made this file."
+        .Game => "This project is for another game."
+        .Playing => "Stop the game first."
+    }
+}
+
+pub fn valid_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 160 || name.trim() != name { return false }
+    let count = 0u32
+    for c in name.chars() {
+        if c < 32 || (c >= 127 && c <= 159) { return false }
+        count += 1
+    }
+    count <= 40
+}
+
+pub fn Project.empty(kit: Kit, name: str) -> Option<Project> {
+    if !valid_name(name) { return .None }
+    .Some(Project { framewake_layout: FORMAT, game: kit.game.clone(), name: name.clone(), next_id: 2, start: 1,
+        scenes: [Scene { id: 1, name: "Scene 1", things: [] }] })
+}
+
+pub fn Project.index(p: Project, scene: u32) -> Option<u64> {
+    for i in 0u64..p.scenes.len() { if p.scenes[i].id == scene { return .Some(i) } }
+    .None
+}
+pub fn Scene.index(s: Scene, id: u32) -> Option<u64> {
+    for i in 0u64..s.things.len() { if s.things[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// A thing with everything below it is one unbroken row [first, end).
+fn Scene.end(s: Scene, first: u64) -> u64 {
+    let open: Vec<u32> = [s.things[first].id]
+    let i = first+1
+    while i < s.things.len() {
+        while !open.is_empty() && open[open.len()-1] != s.things[i].parent { open.truncate(open.len()-1) }
+        if open.is_empty() { break }
+        open.push(s.things[i].id)
+        i += 1
+    }
+    i
+}
+
+// Parents come first and a branch is unbroken. So only an open ancestor can be
+// a parent, and that leaves no room for a cycle.
+priv fn Scene.check(s: Scene, kit: Kit, p: Project, mut used: Set<u32>) fails { Refusal } {
+    if !valid_name(s.name) { fail .Name }
+    if s.things.len() > MAX_THINGS { fail .Limit }
+    if s.id == 0 || s.id >= p.next_id || !used.insert(s.id) { fail .File }
+    let open: Vec<u32> = [0]
+    for t in s.things {
+        if t.id == 0 || t.id >= p.next_id || !used.insert(t.id) { fail .File }
+        if !valid_name(t.name) { fail .Name }
+        if !t.place.valid() { fail .Number }
+        while !open.is_empty() && open[open.len()-1] != t.parent { open.truncate(open.len()-1) }
+        if open.is_empty() { fail .File }
+        if open.len() > MAX_DEPTH { fail .Limit }
+        open.push(t.id)
+        match t.what {
+            .Group => {}
+            .Shape { key } => { if !kit.has(key) { fail .Shape } }
+            .Scene { id } => { if p.index(id) is .None { fail .File } }
+        }
+        if t.what is .Scene { id: _ } { if t.changes.len() > MAX_CHANGES { fail .Limit } } else if !t.changes.is_empty() { fail .File }
+    }
+}
+
+priv fn Project.check_change(p: Project, kit: Kit, scene: u32, c: Change) fails { Refusal } {
+    let .Some(links) = p.chain(scene,c.path) else { fail .File }
+    let t = p.scenes[links[links.len()-1].scene].things[links[links.len()-1].row]
+    if c.empty() { fail .File }
+    if c.name is .Some(n) && !valid_name(n) { fail .Name }
+    if c.shape is .Some(key) {
+        if !(t.what is .Shape { key: _ }) { fail .File }
+        if !kit.has(key) { fail .Shape }
+    }
+    if !(Place { at: c.at ?? t.place.at, turn: c.turn ?? t.place.turn, size: c.size ?? t.place.size }).valid() { fail .Number }
+}
+
+/// Pieces of each scene with its copies, and scenes around one another.
+@derive(Copy)
+priv struct Load { pieces: u64 = 0, depth: u64 = 0, open: bool = false }
+
+priv fn Project.load(p: Project, i: u64, mut known: Vec<Load>) fails { Refusal } {
+    if known[i].open { fail .Cycle }
+    if known[i].depth != 0 { return }
+    known[i].open = true
+    let all = Load { depth: 1 }
+    for t in p.scenes[i].things {
+        all.pieces += 1
+        if t.what is .Scene { id } {
+            let .Some(j) = p.index(id) else { fail .File }
+            p.load(j,mut known)?
+            all.pieces += known[j].pieces
+            all.depth = std.num.max(all.depth,known[j].depth+1)
+        }
+        if all.pieces > MAX_PIECES || all.depth > MAX_DEPTH { fail .Limit }
+    }
+    known[i] = all
+}
+
+/// Check everything in the file, and that each scene has a picture.
+pub fn Project.check(p: Project, kit: Kit) fails { Refusal } {
+    if p.framewake_layout != FORMAT { fail .File }
+    if p.game != kit.game { fail .Game }
+    if !valid_name(p.name) { fail .Name }
+    if p.scenes.len() > MAX_SCENES { fail .Limit }
+    if p.index(p.start) is .None { fail .File }
+    let used = Set.new<u32>()
+    for s in p.scenes { s.check(kit,p,mut used)? }
+    let known: Vec<Load> = Vec.filled(p.scenes.len(),Load {})
+    for i in 0u64..p.scenes.len() { p.load(i,mut known)? }
+    for s in p.scenes {
+        for t in s.things {
+            let .Scene { id } = t.what else { continue }
+            for i in 0u64..t.changes.len() {
+                p.check_change(kit,id,t.changes[i])?
+                for j in 0u64..i { if t.changes[j].path == t.changes[i].path { fail .File } }
+            }
+        }
+    }
+    for s in p.scenes { let _ = p.stage(s.id)? }
+}
+
+// A misspelled member would get lost at the next save, so an unknown one fails.
+pub fn Project.decode(text: str, kit: Kit) -> Project fails { Refusal } {
+    if text.len() > MAX_FILE { fail .File }
+    let .Ok(top) = try std.json.Cursor.new(text).field("framewake_layout") else { fail .File }
+    let .Ok(version) = try top.as_u64() else { fail .File }
+    if version > FORMAT.to_u64() { fail .Version }
+    let .Ok(p) = try std.json.decode<Project>(text) else { fail .File }
+    p.check(kit)?
+    // A file without line breaks can be short and still too long to save again.
+    if !p.fits() { fail .Limit }
+    move p
+}
+
+// Whether this can be saved, and also after an undo. The next id never goes
+// back, so it can get up to ten digits while all else is as it was.
+fn Project.fits(p: Project) -> bool {
+    let .Some(t) = p.encode() else { return false }
+    t.len()+10 <= MAX_FILE+"${p.next_id}".len()
+}
+
+/// The same project always gives the same text.
+pub fn Project.encode(p: Project) -> Option<str> {
+    let .Ok(text) = try std.json.format_pretty(std.json.encode(p)) else { return .None }
+    text.push("\n")
+    if text.len() > MAX_FILE { return .None }
+    .Some(move text)
+}

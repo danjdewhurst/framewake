@@ -1,0 +1,44 @@
+namespace causeway
+
+// The level that comes with the game. An islet is a scene with a lamp in it,
+// and the lamp is a scene too. The crossing has three islets. The last one has
+// a lower lamp and a longer stone than the others.
+
+priv fn thing(id: u32, parent: u32, name: str, what: layout3d.What, at: [f64; 3], size: [f64; 3] = [1.0; 3], heading: f64 = 0.0) -> layout3d.Thing {
+    layout3d.Thing {
+        id, parent, name: name.clone(), what: what.clone(), hidden: false, changes: []
+        place: layout3d.Place { at: layout3d.vector(at[0],at[1],at[2]), size: layout3d.vector(size[0],size[1],size[2]), turn: layout3d.Turn.angles(0.0,heading,0.0) }
+    }
+}
+
+pub fn example() -> layout3d.Project {
+    let last = thing(18,0,"Islet 3",.Scene { id: 3 },[16.0,0.0,0.0])
+    last.changes = [
+        layout3d.Change { path: [31], size: .Some(layout3d.vector(3.0,1.0,2.0)) }
+        layout3d.Change { path: [33,42], at: .Some(layout3d.vector(0.0,0.9,0.0)), size: .Some(layout3d.vector(0.8,0.8,0.8)) }
+        layout3d.Change { path: [33,41], size: .Some(layout3d.vector(1.0,0.45,1.0)) }
+    ]
+    let crossing: Vec<layout3d.Thing> = [
+        thing(10,0,"Start",.Shape { key: "start" },[-0.8,1.0,0.0])
+        thing(11,0,"Near bank",.Group,[0.0,0.0,0.0])
+        thing(12,11,"Bank stone",.Shape { key: "stone" },[0.0,0.0,0.0],[4.0,1.0,4.0])
+        thing(13,11,"Crate",.Shape { key: "crate" },[-1.2,1.0,-1.3],[0.8,0.8,0.8])
+        thing(14,11,"Reeds",.Shape { key: "reeds" },[1.4,1.0,1.5],[1.2,1.2,1.2])
+        thing(15,0,"Islet 1",.Scene { id: 3 },[6.0,0.0,0.0]), thing(17,0,"Islet 2",.Scene { id: 3 },[11.0,0.0,0.0],[1.0,1.0,1.0],180.0), move last
+        thing(20,0,"Bridge",.Group,[18.9,0.88,0.0])
+        thing(21,20,"Plank 1",.Shape { key: "plank" },[0.0,0.0,0.0],[1.7,1.0,1.4]), thing(22,20,"Plank 2",.Shape { key: "plank" },[2.3,0.0,0.0],[1.7,1.0,1.4])
+        thing(23,0,"Far bank",.Shape { key: "stone" },[24.6,0.0,0.0],[4.6,1.2,4.0])
+        thing(24,0,"Gate",.Shape { key: "gate" },[25.4,1.2,0.0],[1.0,1.0,1.0],90.0)
+    ]
+    layout3d.Project {
+        framewake_layout: layout3d.FORMAT, game: "causeway", name: "The crossing", next_id: 50, start: 1
+        scenes: [
+            layout3d.Scene { id: 1, name: "Crossing", things: move crossing }
+            layout3d.Scene { id: 3, name: "Islet", things: [
+                thing(31,0,"Islet stone",.Shape { key: "stone" },[0.0,0.0,0.0],[2.5,1.0,2.5]), thing(32,31,"Islet reeds",.Shape { key: "reeds" },[-0.34,1.0,0.36],[0.4,1.0,0.4])
+                thing(33,0,"Lamp",.Scene { id: 4 },[0.7,1.0,-0.8])
+            ] }
+            layout3d.Scene { id: 4, name: "Lamp", things: [thing(41,0,"Lamp post",.Shape { key: "post" },[0.0,0.0,0.0],[0.8,0.55,0.8]), thing(42,0,"Lamp light",.Shape { key: "beacon" },[0.0,1.1,0.0])] }
+        ]
+    }
+}
