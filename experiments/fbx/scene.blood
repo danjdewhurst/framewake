@@ -1,0 +1,221 @@
+namespace fbx
+
+// What the nodes mean: things in a tree, meshes, materials, joints and clips. All places
+// come out in metres, with Y up and the front at +Z, as in glTF.
+
+/// FBX counts time in these parts of a second.
+pub const SECOND: i64 = 46_186_158_000
+const MAX_TICKS: u64 = 36_000
+// A day. No clip begins later, and sums of times stay far from the end of the numbers.
+const LATEST: i64 = 86_400*SECOND
+// Many things can share one mesh, and a clip can be long with few keys. So a small file can ask
+// for a lot. These are the numbers that the result can hold, and the steps to work it out.
+const MAX_NUMBERS: u64 = 16_000_000
+const MAX_STEPS: u64 = 1_000_000_000
+const MAX_THINGS: u64 = 4_000
+
+@derive(std.Json)
+pub struct Thing { pub id: u32, pub name: str, pub kind: str, pub parent: i32, pub world: Vec<f64> }
+@derive(std.Json)
+pub struct Texture { pub use_for: str, pub file: str, pub embedded: u64 }
+@derive(std.Json)
+pub struct Material { pub id: u32, pub name: str, pub colour: Vec<f64>, pub glow: Vec<f64>, pub metal: f64, pub rough: f64, pub textures: Vec<Texture> }
+/// How much one joint moves some of the points.
+@derive(std.Json)
+pub struct Hold { pub joint: str, pub points: Vec<i64>, pub weights: Vec<f64> }
+/// Each corner of a polygon has eight numbers in `corners`: its place in the world, its side and
+/// its texture place. A skinned mesh is in its bind pose. `point` and `paint` have one number for
+/// each corner: the point of the mesh, and the material in `materials`.
+@derive(std.Json)
+pub struct Mesh {
+    pub thing: u32, pub geometry: i64, pub points: u64, pub triangles: u64, pub corners: Vec<f64>, pub point: Vec<u32>, pub paint: Vec<u32>
+    pub materials: Vec<str>, pub shapes: Vec<str>, pub holds: Vec<Hold>, pub most_joints: u64
+}
+/// The points of one skinned mesh at one tick.
+@derive(std.Json)
+pub struct Pose { pub tick: u64, pub thing: u32, pub points: Vec<f64> }
+/// `joints` has the place of each joint for each tick, in the order of `Report.joints`. There is a
+/// pose for each tenth tick, and for the last one.
+@derive(std.Json)
+pub struct Clip { pub name: str, pub start: f64, pub ticks: u64, pub joints: Vec<f64>, pub poses: Vec<Pose> }
+@derive(std.Json)
+pub struct Report {
+    pub version: u32, pub metres: f64, pub axes: str, pub rate: f64
+    pub things: Vec<Thing>, pub materials: Vec<Material>, pub meshes: Vec<Mesh>, pub joints: Vec<str>, pub clips: Vec<Clip>
+    /// What is in the file and not in this report.
+    pub left_out: Vec<str>
+}
+
+@derive(Copy)
+struct Link { child: i64, prop: u32 }
+@derive(Copy)
+struct Key { time: i64, value: f64 }
+// The curves of one value of one object, for X, Y and Z.
+struct Track { what: u32, otherwise: [f64; 3], axes: Vec<Vec<Key>> }
+struct Bind { joint: i64, points: Vec<i64>, weights: Vec<f64>, from: Matrix }
+struct Body { thing: u32, points: Vec<f64>, binds: Vec<Bind> }
+
+struct Reading {
+    t: Tree, at: Map<i64,u64>, under: Map<i64,u64>, links: Vec<Vec<Link>>, props: Vec<str>, base: Matrix, rate: f64, left: Vec<str>
+    models: Vec<i64>, parents: Map<i64,i64>, numbers: u64 = MAX_NUMBERS, steps: u64 = MAX_STEPS
+}
+// Ask before the work and before the memory.
+fn Reading.need(mut r: Reading, numbers: u64, steps: u64) fails { Refused } {
+    if numbers > r.numbers || steps > r.steps { fail no("This file is small, but what it describes is too large for this reader.") }
+    r.numbers -= numbers
+    r.steps -= steps
+}
+fn named(text: str) -> str { let parts = text.split("\x00"); parts[0].clone() }
+fn Reading.name(r: Reading, id: i64) -> str { if r.at.lookup(id) is .Some(k) { named(r.t.nodes[k].text(1) ?? "") } else { "" } }
+fn Reading.kind(r: Reading, id: i64) -> str { if r.at.lookup(id) is .Some(k) { r.t.nodes[k].name.clone() } else { "" } }
+fn Reading.sub(r: Reading, id: i64) -> str { if r.at.lookup(id) is .Some(k) { r.t.nodes[k].text(2) ?? "" } else { "" } }
+// The objects that point at this one, with the value that they stand for.
+fn Reading.below(r: Reading, id: i64, kind: str) -> Vec<(i64, str)> {
+    let .Some(list) = r.under.lookup(id) else { return [] }
+    [(l.child, r.props[l.prop.to_u64()].clone()) for l in r.links[list] if r.kind(l.child) == kind]
+}
+fn Reading.ids(r: Reading, id: i64, kind: str) -> Vec<i64> { [child for (child, _) in r.below(id,kind)] }
+fn Reading.skip(mut r: Reading, what: str) { if !r.left.contains(what) { r.left.push(what.clone()) } }
+fn whole(v: f64) -> u32 { if v >= 1.0 && v <= 2147483647.0 { v.to_u32() } else { 0 } }
+
+// The tree of moves of one object, as FBX defines it. Most files use three of them.
+fn Reading.local(r: Reading, id: i64, place: Option<[f64; 3]>, angle: Option<[f64; 3]>, size: Option<[f64; 3]>) -> Matrix {
+    let .Some(k) = r.at.lookup(id) else { return ONE }
+    let order = r.t.number(k,"RotationOrder",0.0)
+    let (pivot, centre) = (r.t.triple(k,"RotationPivot",0.0), r.t.triple(k,"ScalingPivot",0.0))
+    let post = turn(r.t.triple(k,"PostRotation",0.0),0).inverse() ?? ONE
+    move_by(place ?? r.t.triple(k,"Lcl Translation",0.0)).times(move_by(r.t.triple(k,"RotationOffset",0.0))).times(move_by(pivot))
+        .times(turn(r.t.triple(k,"PreRotation",0.0),0)).times(turn(angle ?? r.t.triple(k,"Lcl Rotation",0.0),if order >= 0.0 && order <= 5.0 { order.to_u64() } else { 0 }))
+        .times(post).times(back_by(pivot)).times(move_by(r.t.triple(k,"ScalingOffset",0.0))).times(move_by(centre))
+        .times(grow_by(size ?? r.t.triple(k,"Lcl Scaling",1.0))).times(back_by(centre))
+}
+fn value(t: Map<i64,Vec<Track>>, id: i64, what: u32, time: i64) -> Option<[f64; 3]> {
+    let .Some(list) = t.lookup(id) else { return .None }
+    for one in list {
+        if one.what != what { continue }
+        let out = one.otherwise
+        for axis in 0u64..3 {
+            let keys = one.axes[axis]
+            if keys.is_empty() { continue }
+            let n = keys.len()
+            out[axis] = if time <= keys[0].time { keys[0].value } else { keys[n-1].value }
+            if time <= keys[0].time || time >= keys[n-1].time { continue }
+            let (low, high) = (0u64, n-1)
+            while high-low > 1 { let mid = (low+high)/2; if keys[mid].time < time { low = mid } else { high = mid } }
+            let part = (time-keys[low].time).to_f64()/(keys[high].time-keys[low].time).to_f64()
+            out[axis] = keys[low].value+(keys[high].value-keys[low].value)*part
+        }
+        return .Some(out)
+    }
+    .None
+}
+// Where all objects are at one time. Without tracks it is the pose of the file.
+fn Reading.worlds(r: Reading, tracks: Map<i64,Vec<Track>>, time: i64) -> Map<i64,Matrix> {
+    let out = Map.new<i64,Matrix>()
+    for id in r.models {
+        let parent = r.parents.lookup(id) ?? 0
+        let above = if out.lookup(parent) is .Some(m) { m } else { r.base }
+        out.insert(id,above.times(r.local(id,value(tracks,id,0,time),value(tracks,id,1,time),value(tracks,id,2,time))))
+    }
+    out
+}
+
+fn start(move t: Tree) -> Reading fails { Refused } {
+    let set = t.find(0,"GlobalSettings") ?? fail no("There are no global settings, so the axes and units are unknown.")
+    let axes: [u64; 3] = [0, 0, 0]
+    let signs: [f64; 3] = [1.0, 1.0, 1.0]
+    for i in 0u64..3 {
+        let name = ["CoordAxis", "UpAxis", "FrontAxis"][i].clone()
+        let (a, s) = (t.number(set,name,-9.0), t.number(set,"${name}Sign",1.0))
+        if (a != 0.0 && a != 1.0 && a != 2.0) || (s != 1.0 && s != -1.0) { fail no("The axes of this file are unknown.") }
+        axes[i] = a.to_u64()
+        signs[i] = s
+    }
+    let (side, up, front) = (axes[0], axes[1], axes[2])
+    if up == front || up == side || front == side { fail no("Two axes of this file are the same.") }
+    let unit = t.number(set,"UnitScaleFactor",0.0)
+    if !(unit > 0.0 && unit < 1000000.0) { fail no("The unit of this file is unknown.") }
+    let base = Matrix { m: [0.0; 12] }
+    let metre = unit/100.0
+    base.m[side] = metre*signs[0]
+    base.m[4+up] = metre*signs[1]
+    base.m[8+front] = metre*signs[2]
+    // A mirror turns each triangle inside out. Neither importer takes one.
+    if ((side == 0 && up == 1) || (side == 1 && up == 2) || (side == 2 && up == 0)) != (signs[0]*signs[1]*signs[2] > 0.0) { fail no("This file is left-handed. Export it with right-handed axes.") }
+    // The names of the rates that a file can have. 14 has its own number.
+    let mode = whole(t.number(set,"TimeMode",0.0))
+    let rate: f64 = match mode { 1 => 120.0, 2 => 100.0, 3 => 60.0, 4 => 50.0, 5 => 48.0, 6 => 30.0, 10 => 25.0, 11 => 24.0, 14 => t.number(set,"CustomFrameRate",0.0), _ => 0.0 }
+    let r = Reading { t: move t, at: Map.new<i64,u64>(), under: Map.new<i64,u64>(), links: [], props: [""], base, rate, left: [], models: [], parents: Map.new<i64,i64>() }
+    let objects = r.t.find(0,"Objects") ?? fail no("There are no objects.")
+    for k in r.t.nodes[objects].inner {
+        let .Some(id) = r.t.nodes[k.to_u64()].int(0) else { continue }
+        if id == 0 || r.at.lookup(id) is .Some(_) { fail no("Two objects have one number.") }
+        r.at.insert(id,k.to_u64())
+    }
+    let links = r.t.find(0,"Connections") ?? fail no("There are no connections.")
+    let words = Map.new<str,u32>()
+    words.insert("",0)
+    for k in r.t.all(links,"C") {
+        let n = r.t.nodes[k]
+        let (.Some(child), .Some(parent)) = (n.int(1), n.int(2)) else { continue }
+        let word = n.text(3) ?? ""
+        let prop = words.lookup(word) ?? r.props.len().to_u32()
+        if prop.to_u64() == r.props.len() { r.props.push(word.clone()); words.insert(move word,prop) }
+        let list = r.under.lookup(parent) ?? r.links.len()
+        if list == r.links.len() { r.links.push([]); r.under.insert(parent,list) }
+        r.links[list].push(Link { child, prop })
+    }
+    // Parents first. An object that is in itself is never reached.
+    let todo: Vec<i64> = [0]
+    let i = 0u64
+    while i < todo.len() {
+        let parent = todo[i]
+        i += 1
+        for (id, _) in r.below(parent,"Model") {
+            if r.parents.lookup(id) is .Some(_) { fail no("${r.name(id)} is in two places of the tree.") }
+            r.parents.insert(id,parent)
+            r.models.push(id)
+            todo.push(id)
+            if r.models.len() > MAX_THINGS { fail no("This file has more than $MAX_THINGS things.") }
+        }
+    }
+    r
+}
+
+fn Reading.material(mut r: Reading, id: i64) -> Material {
+    let k = r.at.lookup(id) ?? 0
+    let (c, g) = (r.t.triple(k,"DiffuseColor",0.8), r.t.triple(k,"EmissiveColor",0.0))
+    let (cf, gf) = (r.t.number(k,"DiffuseFactor",1.0), r.t.number(k,"EmissiveFactor",1.0))
+    let out = Material { id: whole(r.t.number(k,"fw_id",0.0)), name: r.name(id), colour: [v*cf for v in c], glow: [v*gf for v in g], metal: r.t.number(k,"ReflectionFactor",0.0)
+        // There is no roughness in FBX. Blender writes it in this way into the shine of an old light model.
+        rough: 1.0-std.f64.sqrt(std.num.clamp(r.t.number(k,"Shininess",25.0),0.0,100.0)/100.0), textures: [] }
+    for (texture, use_for) in r.below(id,"Texture") {
+        let size = 0u64
+        for (video, _) in r.below(texture,"Video") {
+            if r.at.lookup(video) is .Some(v) && r.t.find(v,"Content") is .Some(c) && r.t.nodes[c].values.len() > 0 && r.t.nodes[c].values[0] is .Raw(n) { size = n }
+        }
+        out.textures.push(Texture { use_for: use_for.clone(), file: r.t.word(r.at.lookup(texture) ?? 0,"RelativeFilename"), embedded: size })
+    }
+    if !r.below(id,"LayeredTexture").is_empty() { r.skip("layered textures") }
+    out
+}
+
+// A list with a value for each corner, point or polygon, or with one for all.
+struct Layer { by: str, values: Vec<f64>, places: Option<Vec<i64>> }
+fn layer(t: Tree, at: u64, values: str, order: str) -> Option<Layer> {
+    let places: Option<Vec<i64>> = match t.word(at,"ReferenceInformationType") { "Direct" => .None, "IndexToDirect" | "Index" => .Some(t.ints(at,order)), _ => return .None }
+    .Some(Layer { by: t.word(at,"MappingInformationType"), values: t.reals(at,values), places })
+}
+fn Layer.at(l: Layer, corner: u64, point: u64, polygon: u64) -> Option<u64> {
+    let at = match l.by { "ByPolygonVertex" => corner, "ByVertice" | "ByVertex" => point, "ByPolygon" => polygon, "AllSame" => 0, _ => return .None }
+    if l.places is .Some(places) {
+        if at >= places.len() || places[at] < 0 { return .None }
+        at = places[at].to_u64()
+    }
+    .Some(at)
+}
+// Where the value of a corner begins. Each has `width` numbers, and all of them are there.
+fn Layer.spot(l: Layer, corner: u64, point: u64, polygon: u64, width: u64) -> Option<u64> {
+    let at = l.at(corner,point,polygon)?
+    if at < l.values.len()/width { .Some(width*at) } else { .None }
+}

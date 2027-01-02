@@ -1,0 +1,47 @@
+namespace fbx
+
+// A 3 by 4 matrix in rows. A point is a column, so a*b moves by b first.
+@derive(Eq)
+pub struct Matrix { pub m: [f64; 12] }
+pub const ONE: Matrix = Matrix { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0] }
+
+fn Matrix.times(a: Matrix, b: Matrix) -> Matrix {
+    let out = Matrix { m: [0.0; 12] }
+    for r in 0u64..3 { for c in 0u64..4 {
+        let sum = if c == 3 { a.m[4*r+3] } else { 0.0 }
+        for k in 0u64..3 { sum += a.m[4*r+k]*b.m[4*k+c] }
+        out.m[4*r+c] = sum
+    } }
+    out
+}
+fn Matrix.point(a: Matrix, p: [f64; 3]) -> [f64; 3] { [a.m[0]*p[0]+a.m[1]*p[1]+a.m[2]*p[2]+a.m[3], a.m[4]*p[0]+a.m[5]*p[1]+a.m[6]*p[2]+a.m[7], a.m[8]*p[0]+a.m[9]*p[1]+a.m[10]*p[2]+a.m[11]] }
+fn Matrix.inverse(a: Matrix) -> Option<Matrix> {
+    let m = a.m
+    let (x, y, z) = (m[5]*m[10]-m[6]*m[9], m[6]*m[8]-m[4]*m[10], m[4]*m[9]-m[5]*m[8])
+    let det = m[0]*x+m[1]*y+m[2]*z
+    if det == 0.0 || det != det { return .None }
+    let d = 1.0/det
+    let out = Matrix { m: [x*d, (m[2]*m[9]-m[1]*m[10])*d, (m[1]*m[6]-m[2]*m[5])*d, 0.0, y*d, (m[0]*m[10]-m[2]*m[8])*d, (m[2]*m[4]-m[0]*m[6])*d, 0.0, z*d, (m[1]*m[8]-m[0]*m[9])*d, (m[0]*m[5]-m[1]*m[4])*d, 0.0] }
+    let p = out.point([m[3], m[7], m[11]])
+    for r in 0u64..3 { out.m[4*r+3] = -p[r] }
+    .Some(out)
+}
+fn move_by(v: [f64; 3]) -> Matrix { let out = ONE; for r in 0u64..3 { out.m[4*r+3] = v[r] }; out }
+fn back_by(v: [f64; 3]) -> Matrix { move_by([-v[0], -v[1], -v[2]]) }
+fn grow_by(v: [f64; 3]) -> Matrix { let out = ONE; for r in 0u64..3 { out.m[5*r] = v[r] }; out }
+fn about(axis: u64, degrees: f64) -> Matrix {
+    let (s, c) = std.f64.sin_cos(degrees*0.017453292519943295)
+    let (a, b) = ((axis+1)%3, (axis+2)%3)
+    let out = ONE
+    out.m[5*a] = c
+    out.m[5*b] = c
+    out.m[4*a+b] = -s
+    out.m[4*b+a] = s
+    out
+}
+// The orders that FBX knows, as the axis that turns first, second and third.
+priv const ORDERS: [[u64; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 2, 0], [1, 0, 2], [2, 0, 1], [2, 1, 0]]
+fn turn(v: [f64; 3], order: u64) -> Matrix {
+    let o = ORDERS[order]
+    about(o[2],v[o[2]]).times(about(o[1],v[o[1]])).times(about(o[0],v[o[0]]))
+}

@@ -1,0 +1,11 @@
+{
+  "project": 720, "id": 9100,
+  "source": "Lamplighter · original mesh, rig and clips", "licence": "MIT", "credit": "Framewake contributors",
+  "clips": {
+    "greet": {"marks": [[25, 3]]},
+    "hop": {"travel": true, "marks": [[12, 4], [36, 5]]},
+    "idle": {"loop": true},
+    "run": {"loop": true, "travel": true, "marks": [[0, 1], [12, 2]]},
+    "walk": {"loop": true, "travel": true, "marks": [[0, 1], [18, 2]]}
+  }
+}
