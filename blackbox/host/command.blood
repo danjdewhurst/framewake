@@ -85,6 +85,10 @@ priv fn warn(dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoErr
     if std.sys.Fs.exists(dir)? && !expires(dir) { say("$dir/reports.list is damaged, so no old report is deleted. Move that file away to start a new list.")? }
 }
 
+priv fn gone(dir: str, n: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if n != 0 { say("${if n == 1 { "1 more run was cut off. Its report is" } else { "$n more runs were cut off. Their reports are" }} gone, because $dir keeps the last $KEEP.")? }
+}
+
 /// The commands that every game with a recorder has. `name` is how a player
 /// starts it. The game handles `game JOURNAL [REPORT]` itself, because this
 /// starts the program again with those words.
@@ -95,9 +99,10 @@ pub fn command(name: str, args: [str], about: blackbox.About) -> u8 needs { std.
     match (what, rest.len()) {
         ("play", 0) => {
             let p = play(path, about)?
-            for old in p.before { say("An earlier run was cut off. Its report is $old.")? }
+            for old in p.before.paths { say("An earlier run was cut off. Its report is $old.")? }
+            gone(path, p.before.dropped)?
             if !p.log.is_empty() { for line in p.log.trim_end().split("\n") { std.sys.Stdio.eprintln(blackbox.visible(line)) } }
-            let .Some(made) = p.path else { return 0 }
+            let .Some(made) = p.path else { warn(path)?; return 0 }
             for line in p.report.summary() { say(line)? }
             say("The report is $made. It stays on this computer. See it with: $name show $made")?
             warn(path)?
@@ -105,8 +110,9 @@ pub fn command(name: str, args: [str], about: blackbox.About) -> u8 needs { std.
         }
         ("recover", 0) => {
             let all = recover(path, about)?
-            if all.is_empty() { say("No run was cut off in $path.")? }
-            for made in all {
+            if all.paths.is_empty() && all.dropped == 0 { say("No run was cut off in $path.")? }
+            gone(path, all.dropped)?
+            for made in all.paths {
                 for line in read(made)?.summary() { say(line)? }
                 say("The report is $made.")?
             }

@@ -352,6 +352,15 @@ def strangers(chimes, where):
             (same / "log").write_text("")
         run("recover", where, code=0)
         assert len(list(where.glob("report-*.json"))) == 8 and not list(where.glob("run-5-1*")), round
+    # One more than a directory keeps. The oldest goes, and the rest are read.
+    for k in range(9):
+        same = where / f"run-5-{200 + k}"
+        same.mkdir()
+        (same / "made-by").write_text("framewake blackbox 1\n")
+        (same / "log").write_text("")
+    said = run("recover", where, code=0)
+    has(said, "1 more run was cut off. Its report is gone, because")
+    assert said.count("The report is ") == 8 and len(list(where.glob("report-*.json"))) == 8
     (where / "report-0001.json").write_text("mine")
     # Both names of a run can be somebody's empty directory. Each stays.
     for name, other in [("run-7-8", "old-7-8"), ("old-9-8", "run-9-8")]:
@@ -479,6 +488,8 @@ def main():
         # The fixed game ends well and leaves no report.
         clean.run("chimes-fixed", "play", "/home/well")
         assert [p.name for p in (clean.root / "home/well").iterdir()] == ["run.lock"]
+        (clean.root / "home/well/reports.list").write_text("no list")
+        has(clean.run("chimes-fixed", "play", "/home/well"), "reports.list is damaged")
         interruption(clean.root / "home/chimes", Path(temporary) / "cut")
         strangers(clean.root / "home/chimes", Path(temporary) / "strangers")
         delayed(clean.root / "home/chimes", Path(temporary) / "delayed")

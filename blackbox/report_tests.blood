@@ -206,6 +206,25 @@ test "a replay is the same, different, or another build, and never more" {
     }
 }
 
+priv fn loading(end: str) -> str { TRAP.replace("index 3", "loading /home/jo/$end, index 3") }
+test "two messages that differ after a path are not called the same" {
+    let old = failed(8, loading("a failed checksum"))
+    assert compare(old, old).verdict == .Same
+    for end in ["a failed decompression", "b"] {
+        let new = failed(8, loading(end))
+        for (a, b) in [(old.clone(), new.clone()), (old.share(Share {}), new.clone()), (old.share(Share {}), new.share(Share {}))] {
+            let c = compare(a, b)
+            assert c.verdict == .Unknown && c.lines[c.lines.len()-1].contains("a path hides")
+        }
+    }
+    // What stands before the path, or another tick, is enough to tell.
+    assert compare(old, failed(8, TRAP.replace("index 3", "saving /home/jo/a, index 3"))).verdict == .Other && compare(old, failed(7, loading("b"))).verdict == .Other
+    // An export hides the same words, and a source file with a path, too.
+    assert compare(old.share(Share {}), old).verdict == .Unknown && compare(old.share(Share { detail: false }), old).verdict == .Same
+    let far = failed(8, TRAP.replace("src/game.blood", "/home/jo/src/game.blood"))
+    assert far.failure is .Some(f) && f.file is .Some(_) && compare(far, far).verdict == .Same && compare(far.share(Share {}), far).verdict == .Unknown
+}
+
 test "a report whose parts do not fit each other is refused" {
     let r = failed(8, TRAP)
     assert Report.decode(r.encode()) == .Some(r.clone()) && Report.decode(r.share(Share { inputs: false }).encode()) is .Some(_)
@@ -346,6 +365,11 @@ test "a crash is the same only if its stack is" {
         assert a.verdict == .Unknown && a.lines[a.lines.len()-1].contains("Nothing tells if it was the same place")
     }
     assert compare(died(bare), died(bare)).verdict == .Unknown
+    // Two places in a library look alike, and so does a caller there.
+    for (one, two) in [("0x1234", "0x7af177e2a600"), ("0x1300", "0x7af177e2a600")] {
+        let (a, b) = (died(text.replace(one, two)), died(text.replace(one, "0x7af177e2b900")))
+        assert a.stack == b.stack && compare(a, b).verdict == .Unknown && compare(a, a).verdict == .Unknown
+    }
     let other = died(text)
     other.build = .Some("ffff")
     assert compare(old, other).verdict == .Unknown

@@ -173,7 +173,8 @@ runs. Both ended in the same state. Only the save allocates, twice each.
 | Values and events | The last 64 ticks and the last 64 events |
 | Log | The last 4 KiB of standard error. The game's own file for it grows with what the game writes, until the game ends. |
 
-A report has at most 256 KiB. `play` keeps the last eight in its directory. The
+A report has at most 256 KiB. `play` keeps the last eight in its directory. If
+`recover` finds more runs than that, it says how many reports are gone. The
 directory that it makes, its reports and its journal are open to their owner
 alone. Each run has a marked directory of its own in there. The recorder reads
 and deletes only files that it wrote itself. `reports.list` has the checksum of
@@ -197,6 +198,9 @@ each report that it made, so one that you changed or put there stays.
 - **Another build.** `explain` compares the IDs and stops before it looks up an
   address. `replay` runs and says that its result belongs to another build. It shows both
   failures, and never calls them the same.
+- **A path in the message.** `replay` compares the words of two failures. If they
+  differ only from a path on, or an export hides it, it cannot tell. The same
+  goes for a failure inside a library of the system.
 - **Changed or missing sources.** The symbols hold a SHA-256 checksum of each
   source file as it was when you ran `keep`. `explain` still names the place, and shows the text only if the
   file is the same. It shows none for Blood's own library.

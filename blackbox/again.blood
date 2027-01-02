@@ -33,6 +33,14 @@ priv fn seen(f: Failure) -> str { if f.confirmed { "The replay stopped with ${to
 // What a list that starts at `from` has for a tick.
 priv fn known<T: Copy>(list: [Option<T>], from: u64, tick: u64) -> Option<T> { if tick < from || tick-from >= list.len() { .None } else { list[tick-from] } }
 
+// Whether two texts of a failure are the same, or nothing if a path hides that.
+// An export has `<path>` for the rest of a line, and a file can be in another
+// directory the next time. Then the texts can differ and still mean one thing,
+// or look alike and mean two.
+priv fn alike(a: str, b: str) -> Option<bool> {
+    if a == b && !a.contains("<path>") { .Some(true) } else if no_paths(a) == no_paths(b) { .None } else { .Some(false) }
+}
+
 /// Compare a replay with the run that it repeats. Lines can move between two
 /// builds, so those count only when both have the same ID.
 pub fn compare(old: Report, new: Report) -> Again {
@@ -87,8 +95,13 @@ pub fn compare(old: Report, new: Report) -> Again {
         // Between two ticks, the last whole one says when it was.
         let when = old.open == new.open && (old.open is .Some(_) || old.complete == new.complete)
         // The same state fails with the same words, if nobody left them out.
-        let words = old.removed.contains("detail") || new.removed.contains("detail") || no_paths(a.detail) == no_paths(b.detail)
-        let place: Option<bool> = if a.kind == b.kind && a.code == b.code && when && (words || build != .Some(true)) { one_place(old, new, a, b) } else { .Some(false) }
+        let words: Option<bool> = if old.removed.contains("detail") || new.removed.contains("detail") { .Some(true) } else { alike(a.detail, b.detail) }
+        let code = alike(a.code, b.code)
+        let place: Option<bool> = if a.kind == b.kind && code != .Some(false) && when && (words != .Some(false) || build != .Some(true)) { one_place(old, new, a, b) } else { .Some(false) }
+        if place == .Some(true) && (words is .None || code is .None) {
+            lines.push("The replay stopped with ${told(b)}${within(new)}. The report has the same place, but a path hides if both say the same.")
+            return Again { verdict: .Unknown, matched, lines: move lines }
+        }
         if place is .None {
             lines.push("The replay stopped with ${told(b)}${within(new)}. The report has ${told(a)}${within(old)}. Nothing tells if it was the same place in the program.")
             return Again { verdict: .Unknown, matched, lines: move lines }
@@ -123,20 +136,22 @@ priv fn one_place(old: Report, new: Report, a: Failure, b: Failure) -> Option<bo
     if named && a.function != b.function { return .Some(false) }
     if same_build(old, new) != .Some(true) { return .None }
     let placed = named && a.line is .Some(_) && b.line is .Some(_)
-    if placed && (a.file != b.file || a.line != b.line) { return .Some(false) }
-    if old.stack.is_empty() || new.stack.is_empty() { return .None }
-    let apart = old.stack[0].at is .Some(x) && new.stack[0].at is .Some(y) && x != y
-    if placed { return if old.stack[0].at is .Some(_) && old.stack[0].at == new.stack[0].at { .Some(true) } else { .None } }
+    if placed {
+        let file = alike(a.file ?? "", b.file ?? "")
+        if file == .Some(false) || a.line != b.line { return .Some(false) }
+        if file is .None { return .None }
+    }
+    // Without the address of the innermost place, two different ones in a
+    // library of the system look the same.
+    if old.stack.is_empty() || new.stack.is_empty() || old.stack[0].at is .None || new.stack[0].at is .None { return .None }
+    let apart = old.stack[0].at != new.stack[0].at
+    if placed { return if apart { .None } else { .Some(true) } }
     if apart { return .Some(false) }
-    // The same innermost place can have another caller, and a place in a
+    // The same innermost place can have another caller, and a caller in a
     // library has no address here. Only whole stacks are alike then.
     if old.stack.len() != new.stack.len() { return .None }
-    let known = false
-    for i in 0u64..old.stack.len() {
-        if old.stack[i].at != new.stack[i].at { return .None }
-        if old.stack[i].at is .Some(_) { known = true }
-    }
-    if known { .Some(true) } else { .None }
+    for i in 0u64..old.stack.len() { if old.stack[i].at is .None || old.stack[i].at != new.stack[i].at { return .None } }
+    .Some(true)
 }
 
 priv fn within(r: Report) -> str { if r.open is .Some(t) { ", in tick $t" } else { "" } }

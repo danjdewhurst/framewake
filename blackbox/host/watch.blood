@@ -162,11 +162,20 @@ priv fn keep(dir: str, r: blackbox.Report) -> str needs { std.sys.Fs } fails { P
     path
 }
 
+/// The new reports that are still there, and how many were older than the last
+/// eight and went at once.
+pub struct Recovered { pub paths: Vec<str>, pub dropped: u64 }
+priv fn there(all: [str]) -> Recovered needs { std.sys.Fs } {
+    let out = Recovered { paths: [], dropped: 0 }
+    for path in all { if regular(path) { out.paths.push(path.clone()) } else { out.dropped += 1 } }
+    out
+}
+
 /// Make a report of each run whose recorder stopped before the game did.
-pub fn recover(dir: str, about: blackbox.About) -> Vec<str> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+pub fn recover(dir: str, about: blackbox.About) -> Recovered needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     let lock = claim(dir)?
     defer std.sys.Fs.close_quiet(move lock)
-    left(dir, about)?
+    there(left(dir, about)?)
 }
 
 priv fn claim(dir: str) -> std.os.Fd needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
@@ -236,7 +245,7 @@ priv fn watch(run: str, about: blackbox.About, move args: Vec<str>, limit_ns: u6
     }
 }
 
-pub struct Played { pub report: blackbox.Report, pub path: Option<str>, pub before: Vec<str>, pub log: str }
+pub struct Played { pub report: blackbox.Report, pub path: Option<str>, pub before: Recovered, pub log: str }
 
 /// Play in a second process. Any end but a normal one leaves a report in `dir`.
 pub fn play(dir: str, about: blackbox.About) -> Played needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
@@ -250,7 +259,8 @@ pub fn play(dir: str, about: blackbox.About) -> Played needs { std.sys.Fs, std.s
     let normal = report.failure is .None && report.ending == (blackbox.Ending { kind: "exit", number: .Some(0) })
     let path: Option<str> = if normal { .None } else { .Some(keep(dir, report)?) }
     clear(run)?
-    Played { report: move report, path: move path, before: move before, log: move log }
+    // The report of this run can push out one of those.
+    Played { report: move report, path: move path, before: there(before), log: move log }
 }
 
 /// Repeat the inputs of a report in a second process and compare the two. The
