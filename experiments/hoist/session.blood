@@ -85,8 +85,9 @@ pub fn Session.press(mut s: Session, keys: u32) -> bool {
 }
 /// The first tick at which both takes are not the same.
 pub fn Session.differs(s: Session) -> Option<u32> {
-    let (a, b) = (s.takes[0], s.takes[1])
-    for k in 0u64..std.num.min(a.games.len(),b.games.len()) { if a.games[k] != b.games[k] || a.results[k] != b.results[k] { return .Some(k.to_u32()) } }
+    for k in 0u64..std.num.min(s.takes[0].games.len(),s.takes[1].games.len()) {
+        if s.takes[0].games[k] != s.takes[1].games[k] || s.takes[0].results[k] != s.takes[1].results[k] { return .Some(k.to_u32()) }
+    }
     .None
 }
 /// Play a take again from its start, or from the saved state before the tick on the
@@ -96,8 +97,8 @@ pub fn Session.again(mut s: Session, start: bool) -> bool {
     let end = s.takes[s.take].known()
     if end == 0 { return false }
     s.world = .None
-    s.fresh = .Some((if start { 0 } else { s.before(s.take,std.num.min(s.tick,end-1)) },false))
-    s.report = Report { from: if s.fresh is .Some((at, _)) { at } else { 0 } }
+    s.fresh = .None
+    s.report = Report { from: if start { 0 } else { s.before(s.take,std.num.min(s.tick,end-1)) } }
     s.todo = .Again { take: s.take, to: end }
     true
 }

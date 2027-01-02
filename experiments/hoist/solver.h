@@ -2,7 +2,7 @@
 // commands and comes out as one list of results. All of it is 32-bit words, and a
 // decimal number is the bits of a float. Metres, seconds and kilograms.
 //
-// The commands are in scene.blood. A result has four counts, then bodies by ID,
+// The commands are in yard.blood. A result has four counts, then bodies by ID,
 // then touching pairs by ID, then what the queries hit.
 //   head   bodies, touches, hits, bodies awake
 //   body   id, place 3, turn 4, speed 3, spin 3, asleep

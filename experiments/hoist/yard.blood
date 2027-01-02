@@ -12,7 +12,9 @@ const LINK: u32 = 10
 const LINKS: u32 = 4
 const FIXED: u32 = 20
 pub const CRATE: u32 = 40
-pub const CRATES: u32 = 12
+/// Twelve are a stack. The last one is a step up to it.
+pub const CRATES: u32 = 13
+const STACKED: u32 = 12
 pub const BARREL: u32 = 60
 pub const BARRELS: u32 = 4
 pub const BALL: u32 = 70
@@ -27,6 +29,8 @@ pub const BODY: u32 = 2
 pub const LOOSE: u32 = 4
 pub const ROPE: u32 = 8
 pub const SHOT: u32 = 16
+/// A question of the person, and no body.
+pub const HAND: u32 = 32
 
 @derive(Copy, Eq)
 pub enum Shape { Box, Ball, Can, Pill, Wedge }
@@ -92,8 +96,10 @@ pub fn parts() -> Vec<Part> {
     out.push(Part { id: TROLLEY, shape: .Box, motion: .Led, at: trolley_at(TROLLEY_FROM), half: [0.35f32,0.12,0.3], layer: YARD, mask: 0 })
     for i in 0u32..LINKS { out.push(Part { id: LINK+i, shape: .Pill, motion: .Free, at: [metres(TROLLEY_FROM),DECK-0.12-LINK_HALF*(2*i+1).to_f32(),0.0], half: [LINK_HALF-0.08,0.05,0.05], layer: ROPE, mask: 0, density: 4_000.0 }) }
     out.push(Part { id: LOAD, shape: .Box, motion: .Free, at: [metres(TROLLEY_FROM),DECK-0.12-LINK_HALF*(2*LINKS).to_f32()-0.55,0.0], half: [0.6f32,0.45,0.6], layer: LOOSE, mask: all, density: 900.0 })
-    out.push(Part { id: DOOR, shape: .Box, motion: .Free, at: [-1.68f32,1.05,3.2], half: [0.76f32,1.0,0.04], layer: LOOSE, mask: BODY|LOOSE|SHOT, density: 250.0 })
-    for i in 0u32..CRATES { out.push(Part { id: CRATE+i, shape: .Box, motion: .Free, at: [4.2+0.82*(i%3).to_f32(),0.4+0.8*(i/3).to_f32(),0.0], half: [0.4f32,0.4,0.4], layer: LOOSE, mask: all, density: 220.0 }) }
+    out.push(Part { id: DOOR, shape: .Box, motion: .Free, at: [-1.68f32,1.05,3.2], half: [0.76f32,1.0,0.04], layer: LOOSE, mask: BODY|LOOSE|SHOT|HAND, density: 250.0 })
+    // The stack stands a little aside of the load, so that it turns when it is hit.
+    for i in 0u32..STACKED { out.push(Part { id: CRATE+i, shape: .Box, motion: .Free, at: [4.2+0.82*(i%3).to_f32(),0.4+0.8*(i/3).to_f32(),0.25], half: [0.4f32,0.4,0.4], layer: LOOSE, mask: all, density: 220.0 }) }
+    out.push(Part { id: CRATE+STACKED, shape: .Box, motion: .Free, at: [4.2f32,0.4,1.4], half: [0.4f32,0.4,0.4], layer: LOOSE, mask: all, density: 220.0 })
     for i in 0u32..BARRELS { out.push(Part { id: BARREL+i, shape: .Can, motion: .Free, at: [-3.2+0.78*(i%2).to_f32(),0.5,-3.4+0.78*(i/2).to_f32()], half: [0.5f32,0.36,0.36], layer: LOOSE, mask: all, density: 180.0 }) }
     out.push(Part { id: BALL, shape: .Ball, motion: .Free, at: [1.6f32,0.35,-2.4], half: [0.35f32,0.35,0.35], layer: LOOSE, mask: all, density: 150.0 })
     out.push(Part { id: WEDGE, shape: .Wedge, motion: .Free, at: [5.0f32,0.3,-3.4], half: [0.6f32,0.3,0.45], layer: LOOSE, mask: all, density: 700.0 })
@@ -121,6 +127,7 @@ const SPEED: u32 = 7
 const RAY: u32 = 8
 const SWEEP: u32 = 9
 const OVERLAP: u32 = 10
+const MEET: u32 = 11
 /// The joint that holds the load, and the one that keeps the rope from stretching.
 const HOOK: u32 = 20
 const REACH: u32 = 21
@@ -139,6 +146,8 @@ fn cut(mut out: Vec<u32>, id: u32) { out.push(CUT); out.push(id) }
 fn remove(mut out: Vec<u32>, id: u32) { out.push(REMOVE); out.push(id) }
 fn lead(mut out: Vec<u32>, id: u32, at: [f32; 3]) { out.push(MOVE); out.push(id); put(mut out,at); put(mut out,[0.0f32,0.0,0.0,1.0]) }
 fn push(mut out: Vec<u32>, id: u32, v: [f32; 3]) { out.push(PUSH); out.push(id); put(mut out,v) }
+// Whom a body meets from now on.
+fn meet(mut out: Vec<u32>, id: u32, layer: u32, mask: u32) { for w in [MEET,id,layer,mask] { out.push(w) } }
 fn speed(mut out: Vec<u32>, id: u32, v: [f32; 3]) { out.push(SPEED); out.push(id); put(mut out,v) }
 /// Ask what a box meets on its way. `number` comes back with each hit.
 pub fn sweep(mut out: Vec<u32>, number: u32, probe: controller3d.Probe, at: [f32; 3], way: [f32; 3], half: [f32; 3]) {

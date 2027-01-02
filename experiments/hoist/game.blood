@@ -92,6 +92,9 @@ fn commands(g: Game, next: Game, keys: u32, build: bool, mut out: Vec<u32>) {
     for s in g.shots { if s.tick+GONE <= g.tick { remove(mut out,BOLT+s.n) } }
     if g.hooked && !next.hooked { cut(mut out,HOOK); cut(mut out,REACH) }
     if next.fired > g.fired { add(mut out,bolt(g.fired,g.feet(),g.face_x,g.face_z)) }
+    // The person in the solver would wake what they stand on. So they go through what
+    // rests, and the game keeps them apart. What moves can still meet them.
+    for p in parts() { if can_rest(p) { meet(mut out,p.id,p.layer,if g.rests.any(|r| r.id == p.id) { p.mask&~BODY } else { p.mask }) } }
     if build { return }
     if next.fired > g.fired {
         let k = if g.face_x != 0 && g.face_z != 0 { 0.70710677f32 } else { 1.0 }
@@ -107,8 +110,8 @@ fn commands(g: Game, next: Game, keys: u32, build: bool, mut out: Vec<u32>) {
 }
 const PUSH_BY: f32 = 260.0
 /// Only loose bodies can be pushed.
-pub fn reach() -> controller3d.Probe { controller3d.Probe { filter: controller3d.Filter { layer: BODY, mask: LOOSE }, exclude: PERSON } }
-pub fn sight() -> controller3d.Probe { controller3d.Probe { filter: controller3d.Filter { layer: BODY, mask: YARD|LOOSE }, exclude: PERSON } }
+pub fn reach() -> controller3d.Probe { controller3d.Probe { filter: controller3d.Filter { layer: HAND, mask: LOOSE }, exclude: PERSON } }
+pub fn sight() -> controller3d.Probe { controller3d.Probe { filter: controller3d.Filter { layer: HAND, mask: YARD|LOOSE }, exclude: PERSON } }
 
 // --- Results ------------------------------------------------------------------------
 
@@ -142,7 +145,9 @@ pub fn can_rest(p: Part) -> bool { p.motion == .Free && p.layer == LOOSE && p.id
 
 /// Why each body is solid or not, at a boundary of a game.
 pub fn Game.verdict(g: Game, p: Part, words: [u32]) -> (Verdict, Option<controller3d.Bounds>) {
-    let (v, b) = judge(p,words)
+    let held = Option<controller3d.Bounds>.None
+    for r in g.rests { if r.id == p.id { held = .Some(r.bounds) } }
+    let (v, b) = judge(p,words,held)
     let .Some(b) = b else { return (v, .None) }
     // It can come to rest where the person is. Then they are no ground for it.
     if touches(b,g.person.bounds) { (.Near, .None) } else { (v, .Some(b)) }

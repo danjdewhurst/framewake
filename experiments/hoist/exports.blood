@@ -164,3 +164,23 @@ pub fn result_of(id: u64, mut out: [u32]) -> i32 {
     if r.len() <= out.len() { for i in 0u64..r.len() { out[i] = r[i] } }
     r.len().to_i32()
 }
+
+/// Ask the collision of the person instead of a solver. `kind` is 0 for a ray, 1 for
+/// a box on its way and 2 for a box that stands. `at`, `way` and `half` are in the
+/// units of the game. Each hit has its ID and a millionth part of the way.
+@export("hst_ask")
+pub fn ask(id: u64, kind: u32, layer: u32, mask: u32, exclude: u32, v: [i32], mut out: [i32]) -> i32 {
+    let l = std.hot.try_box_take<Live>(id) ?? return -1
+    defer std.hot.box_put(id,move l)
+    if v.len() != 9 { return -1 }
+    let (at, way) = (controller3d.V3 { x: v[0], y: v[1], z: v[2] }, controller3d.V3 { x: v[3], y: v[4], z: v[5] })
+    let bounds = controller3d.Bounds { lo: controller3d.V3 { x: v[0]-v[6], y: v[1]-v[7], z: v[2]-v[8] }, hi: controller3d.V3 { x: v[0]+v[6], y: v[1]+v[7], z: v[2]+v[8] } }
+    let shape = match kind { 0 => controller3d.ShapeQuery.Ray { start: at, end: controller3d.V3 { x: at.x+way.x, y: at.y+way.y, z: at.z+way.z } }, 1 => controller3d.ShapeQuery.Sweep { bounds, delta: way }, _ => controller3d.ShapeQuery.Overlap { bounds } }
+    let probe = controller3d.Probe { filter: controller3d.Filter { layer, mask }, exclude }
+    let hits = [controller3d.Hit {}; 32]
+    let rest = [controller3d.Hit {}; 32]
+    let .Some(r) = probe.query(shape,ground(l.s.takes[l.s.take].games[l.s.tick.to_u64()].rests),mut hits[..],mut rest[..]) else { return -1 }
+    if r.accepted > 32 || r.accepted*2 > out.len() { return -1 }
+    for i in 0u64..r.accepted { out[2*i] = hits[i].id.to_i32(); out[2*i+1] = (hits[i].at.numerator.to_u64()*1_000_000/hits[i].at.denominator.to_u64()).to_i32() }
+    r.accepted.to_i32()
+}

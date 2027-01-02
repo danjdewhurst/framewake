@@ -33,10 +33,10 @@
 using namespace JPH;
 
 namespace {
-enum { ADD = 1, REMOVE, JOIN, CUT, MOVE, PUSH, SPEED, RAY, SWEEP, OVERLAP };
+enum { ADD = 1, REMOVE, JOIN, CUT, MOVE, PUSH, SPEED, RAY, SWEEP, OVERLAP, MEET };
 enum { MAX_ID = 1024, MAX_JOINTS = 64, MAX_LAYERS = 64 };
 constexpr float DT = 1.0f / 60;
-constexpr int LENGTH[] = {0, 19, 2, 13, 2, 9, 5, 5, 11, 14, 11};
+constexpr int LENGTH[] = {0, 19, 2, 13, 2, 9, 5, 5, 11, 14, 11, 4};
 
 std::atomic<int> asked;
 AllocateFunction plain;
@@ -292,7 +292,10 @@ bool query(World &w, uint32 op, Reader r) {
         box.SetEmbedded();
         if (op == SWEEP) {
             AllHitCollisionCollector<CastShapeCollector> all;
-            scene.CastShape(RShapeCast(&box, Vec3::sReplicate(1), RMat44::sTranslation(at), way), {}, at, all, {}, wanted, other);
+            // A box that is in something already has hit it, also on its way out.
+            ShapeCastSettings settings;
+            settings.mBackFaceModeConvex = EBackFaceMode::CollideWithBackFaces;
+            scene.CastShape(RShapeCast(&box, Vec3::sReplicate(1), RMat44::sTranslation(at), way), settings, at, all, {}, wanted, other);
             for (const auto &h : all.mHits) w.hits.push_back({number, name(h.mBodyID2), h.mFraction, -h.mPenetrationAxis.NormalizedOr(Vec3::sZero())});
         } else {
             AllHitCollisionCollector<CollideShapeCollector> all;
@@ -326,6 +329,14 @@ bool command(World &w, const uint32_t *p) {
         else w.api().SetLinearVelocity(b->GetID(), r.vec());
         return true;
     }
+    case MEET: {
+        const uint32 id = r.word(), layer = r.word();
+        const Body *b = w.body(id);
+        const int rule = b && b->IsDynamic() ? w.layers.find(layer, r.word(), true) : -1;
+        if (rule < 0) return false;
+        w.api().SetObjectLayer(b->GetID(), ObjectLayer(rule));
+        return true;
+    }
     }
     return false;
 }
@@ -355,9 +366,9 @@ int sol_tick(void *world, const uint32_t *commands, int count, int build, uint32
     for (int pass = 0; pass < 2; ++pass) {
         for (int at = 0; at < count;) {
             const uint32 op = commands[at];
-            if (op < ADD || op > OVERLAP || at + LENGTH[op] > count) return -1;
-            const bool asks = op >= RAY;
-            if (asks == (pass == 0) && !(build && op > CUT)) {
+            if (op < ADD || op > MEET || at + LENGTH[op] > count) return -1;
+            const bool asks = op >= RAY && op <= OVERLAP;
+            if (asks == (pass == 0) && !(build && op > CUT && op != MEET)) {
                 if (!(asks ? query(w, op, Reader{commands + at + 1}) : command(w, commands + at))) return -1;
             }
             at += LENGTH[op];

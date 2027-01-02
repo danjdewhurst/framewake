@@ -34,10 +34,22 @@ pub fn axes(x: f64, y: f64, z: f64, w: f64) -> [[f64; 3]; 3] {
     [[1.0-2.0*(y*y+z*z),2.0*(x*y+z*w),2.0*(x*z-y*w)],[2.0*(x*y-z*w),1.0-2.0*(x*x+z*z),2.0*(y*z+x*w)],[2.0*(x*z+y*w),2.0*(y*z-x*w),1.0-2.0*(x*x+y*y)]]
 }
 
-/// Is a body of a result solid for the person? `words` are its 15. The box is
-/// never larger than the body, so nobody stands on air.
-pub fn judge(part: Part, words: [u32]) -> (Verdict, Option<controller3d.Bounds>) {
-    if words[ASLEEP] == 0 { return (.Moves, .None) }
+/// Is a body of a result solid for the person? `words` are its 15. It becomes solid
+/// when it is asleep. It stays so, with the same box, until it has gone a centimetre
+/// from there. A pile often wakes for a moment and hardly moves.
+pub fn judge(part: Part, words: [u32], held: Option<controller3d.Bounds>) -> (Verdict, Option<controller3d.Bounds>) {
+    let (v, b) = shaped(part,words)
+    if held is .Some(h) && b is .Some(n) {
+        let far = 0i32
+        for (p, q) in [(h.lo.x,n.lo.x),(h.lo.y,n.lo.y),(h.lo.z,n.lo.z),(h.hi.x,n.hi.x),(h.hi.y,n.hi.y),(h.hi.z,n.hi.z)] { far = std.num.max(far,(p-q).abs()) }
+        if far <= DRIFT { return (.Solid, .Some(h)) }
+    }
+    if words[ASLEEP] == 0 { (.Moves, .None) } else { (v, b) }
+}
+const DRIFT: i32 = 360
+// Its box if it lies flat. The box is never larger than the body, so nobody stands
+// on air.
+priv fn shaped(part: Part, words: [u32]) -> (Verdict, Option<controller3d.Bounds>) {
     if part.shape == .Ball || part.shape == .Pill || part.shape == .Wedge { return (.Round, .None) }
     let a = axes(number(words,TURN),number(words,TURN+1),number(words,TURN+2),number(words,TURN+3))
     // Which side is up? About one and a half degrees of lean is flat enough.
@@ -103,25 +115,31 @@ fn leaning(d: f64) -> [u32; 15] { rested((d*std.f64.PI/360.0).sin(),0.0,0.0,(d*s
 test "only what lies still and flat is solid, and its box fits into it" {
     let crate = Part { id: 40, shape: .Box, motion: .Free, at: [0.0f32,0.0,0.0], half: [0.4f32,0.4,0.4], layer: LOOSE, mask: 1 }
     let flat = rested(0.0,0.0,0.0,1.0)
-    let (v, b) = judge(crate,flat)
+    let (v, b) = judge(crate,flat,.None)
     assert v == .Solid && b == .Some(controller3d.Bounds { lo: controller3d.V3 { x: 57_600, y: 0, z: -50_400 }, hi: controller3d.V3 { x: 86_400, y: 28_800, z: -21_600 } })
     flat[14] = 0
-    assert judge(crate,flat).0 == .Moves
+    assert judge(crate,flat,.None).0 == .Moves
+    // It wakes up where it is. Then it goes half a centimetre, and then two.
+    assert judge(crate,flat,b) == (.Solid, b)
+    flat[1] = 2.005f32.to_bits()
+    assert judge(crate,flat,b) == (.Solid, b)
+    flat[1] = 2.02f32.to_bits()
+    assert judge(crate,flat,b).0 == .Moves
     // On its side it is as good as before.
     let r = (0.5f64).sqrt()
-    assert judge(crate,rested(r,0.0,0.0,r)).1 == b
+    assert judge(crate,rested(r,0.0,0.0,r),.None).1 == b
     // Turned on the spot by 30 degrees the box is smaller, and all its corners are in the crate.
     let (c, s) = ((std.f64.PI/12.0).cos(), (std.f64.PI/12.0).sin())
-    let (v, b) = judge(crate,rested(0.0,s,0.0,c))
+    let (v, b) = judge(crate,rested(0.0,s,0.0,c),.None)
     let .Some(b) = b else { assert false }
     let half = (b.hi.x-b.lo.x).to_f64()/72_000.0
     assert v == .Solid && half*((std.f64.PI/6.0).cos()+(std.f64.PI/6.0).sin()) < 0.40002 && half > 0.29
     // Two degrees are too much, and one is not.
-    assert judge(crate,leaning(1.0)).0 == .Solid && judge(crate,leaning(2.0)).0 == .Leans
+    assert judge(crate,leaning(1.0),.None).0 == .Solid && judge(crate,leaning(2.0),.None).0 == .Leans
     let can = Part { shape: .Can, half: [0.5f32,0.36,0.36], ..crate }
-    assert judge(can,rested(0.0,0.0,0.0,1.0)).0 == .Solid && judge(can,rested(r,0.0,0.0,r)).0 == .Round
-    assert judge(Part { shape: .Ball, ..crate },rested(0.0,0.0,0.0,1.0)).0 == .Round
+    assert judge(can,rested(0.0,0.0,0.0,1.0),.None).0 == .Solid && judge(can,rested(r,0.0,0.0,r),.None).0 == .Round
+    assert judge(Part { shape: .Ball, ..crate },rested(0.0,0.0,0.0,1.0),.None).0 == .Round
     flat[14] = 1
     flat[1] = std.f32.NAN.to_bits()
-    assert judge(crate,flat).0 == .Moves
+    assert judge(crate,flat,.None).0 == .Moves
 }
