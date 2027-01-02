@@ -52,6 +52,13 @@ priv fn Ramp.top(r: Ramp, a: Bounds) -> i32 {
     (b.lo.y.to_i64() + ((d*rise+run-1)/run).to_i64()).to_i32()
 }
 
+/// How high this footprint stands on the incline. It is the highest point
+/// under it, rounded up. The footprint must overlap the ramp on X and Z.
+pub fn Ramp.height(r: Ramp, footprint: Bounds) -> Option<i32> {
+    if !r.bounds.valid() || !footprint.valid() || !footprint.crosses(r.bounds,.Y) { return .None }
+    .Some(r.top(footprint))
+}
+
 // At a fixed foot height a wedge blocks exactly one rectangular region.
 // This is the inverse of top(), rounded down. Sweep the whole horizontal
 // segment against it, including ramps crossed between the two endpoints.
@@ -119,6 +126,12 @@ priv fn terrain_support(t: Terrain, mut q: Query, a: Bounds, filter: Filter,
     gather(t.map, mut q, a, radius)
     vertical(t, mut q, a)
     support_in(a, filter, q.candidates, true)
+}
+
+/// What an upright box stands on. It gives nothing for a box inside a solid.
+/// Without a support the result has ID zero.
+pub fn Terrain.inspect(t: Terrain, mut q: Query, actor: Bounds, filter: Filter) -> Option<Support> {
+    terrain_support(t, mut q, actor, filter, 0)
 }
 
 /// Validate the saved pose against the actual incline at this boundary.

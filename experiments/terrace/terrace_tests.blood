@@ -1,0 +1,80 @@
+namespace terrace
+
+fn ready() -> Session { match try session() { .Ok(s) => s, .Err(e) => { dbg(e.reason); assert false } } }
+
+test "in the recording the gardeners turn, wait, ride and get there, and every check agrees" {
+    let s = ready()
+    let t = s.takes[0]
+    assert t.bad is .None && t.checks > 0
+    for what in 0u32..6 { assert t.log.any(|n| n.what == what) }
+    assert s.differs() is .None
+}
+
+test "an edit changes nothing before its tick, and what is refused changes nothing at all" {
+    let s = ready()
+    assert s.seek(1,400)
+    let old = s.save()
+    assert (try s.gate()) is .Ok(_)
+    assert s.differs() == .Some(400)
+    // A hedge over the lift, and a place outside the garden.
+    for (tool, at) in [(7u32,11u32+4*WIDE), (7u32,TILES.to_u32())] {
+        let plan = s.save()
+        assert (try s.tool(tool,at,at)) is .Err(_)
+        assert s.save() == plan
+    }
+    assert s.undo() && s.save() == old && s.differs() is .None
+    assert s.redo() && s.differs() == .Some(400)
+    assert s.undo() && !s.undo()
+    // The recording takes no change.
+    assert s.seek(0,400) && (try s.gate()) is .Err(_)
+}
+
+// As much on each tile as there can be.
+fn full() -> Plan {
+    let p = Plan { limits: Limits {}, tiles: garden(), acts: [] }
+    for i in 0u32..TILES.to_u32() { if owner(i%WIDE,i/WIDE).is_empty() {
+        p.tiles[i.to_u64()] = Tile { shape: STEPS+i%4, rise: 40, thing: PLANTER, deck: 90+((i%WIDE+i/WIDE)%2).to_i32()*6 }
+    } }
+    p
+}
+
+test "a picture has room for the fullest garden" {
+    let s = ready()
+    assert (try s.change(full())) is .Ok(_)
+    assert s.seek(1,300) && (try s.aim(1,place(17*UNIT,100*STEP,11*UNIT))) is .Ok(_)
+    s.mark = .Some((0,TILES.to_u32()-1))
+    let out = Vec.filled(WORDS,0.0f32)
+    let most = 0i32
+    for k in 0u32..24 { for pitch in [0.2f64, 0.8, 1.5] {
+        let n = s.frame(Look { aspect: 1.5, yaw: k.to_f64()*std.f64.PI/12.0, pitch, near: (k%3).to_f64()*0.5, mesh: true, ways: true, who: 1 },mut out)
+        assert n > 30_000 && n <= CORNERS.to_i32()
+        most = std.num.max(most,n)
+    } }
+    // It needs nearly all, so the test is about something.
+    assert most > 50_000
+}
+
+test "a plan with any numbers is refused and not a crash" {
+    let s = ready()
+    let old = s.save()
+    for v in [std.i32.MIN, std.i32.MAX, -1_000_001, 1_000_001] { for k in 0u32..11 {
+        let p = recording()
+        match k {
+            0 => p.acts[0].x = v, 1 => p.acts[0].y = v, 2 => p.acts[0].z = v, 3 => p.tiles[30].height = v, 4 => p.tiles[30].deck = v
+            5 => { p.tiles[30].rise = v; p.tiles[30].shape = SLOPE }, 6 => p.limits.width = v, 7 => p.limits.height = v, 8 => p.limits.step = v, 9 => p.limits.slope = v
+            _ => p.put(Act { tick: 5, what: EDIT, tiles: [Put { at: 40, tile: Tile { deck: v } }] })
+        }
+        assert (try s.load(std.bytes.of_str(std.json.encode(p)))) is .Err(_) && s.save() == old
+    } }
+    assert (try s.gate()) is .Ok(_)
+}
+
+test "nobody is left on a slope that is too steep for them" {
+    let s = ready()
+    let p = recording()
+    p.acts = []
+    // Birch stands on this tile. Its slope has their height where they are.
+    p.put(Act { tick: 100, what: EDIT, tiles: [Put { at: 9*WIDE+7, tile: Tile { height: -20, shape: SLOPE, rise: 40 } }] })
+    let old = s.save()
+    assert (try s.change(p)) is .Err(e) && e.reason.contains("Birch") && e.reason.contains("too steep") && s.save() == old
+}

@@ -96,6 +96,8 @@ priv fn viewer(app: str) -> Viewer fails { Problem } {
             scripts: ["viewer.mjs"] },
         "towpath" => Viewer { prefix: "tow", define: "TOWPATH", start: "startTowpath",
             scripts: ["viewer.mjs"] },
+        "terrace" => Viewer { prefix: "ter", define: "TERRACE", start: "startTerrace",
+            scripts: ["viewer.mjs"] },
         "porters" => Viewer { prefix: "por", define: "PORTERS", start: "startPorters",
             scripts: ["viewer.mjs"] },
         "bloodrush" => Viewer { prefix: "rush", define: "RUSH_SCENE", start: "startRush",
@@ -106,7 +108,7 @@ priv fn viewer(app: str) -> Viewer fails { Problem } {
 
 priv fn shaders(here: str, app: str, define: str) -> (str, str) needs { std.sys.Fs } fails { Problem } {
     let base = match app {
-        "skyview" | "bloodrush" | "lookout" | "lamplighter" | "towpath" | "porters" => here.clone(),
+        "skyview" | "bloodrush" | "lookout" | "lamplighter" | "towpath" | "terrace" | "porters" => here.clone(),
         "clearance" => "$here/../lookout",
         _ => "$here/../gantryart"
     }

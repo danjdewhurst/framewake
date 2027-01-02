@@ -1,0 +1,389 @@
+namespace walk3d
+
+fn block(id: u32, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32) -> controller3d.Body {
+    controller3d.Body { id, bounds: controller3d.Bounds { lo: at(x0*9_000,y0*900,z0*9_000), hi: at(x1*9_000,y1*900,z1*9_000) } }
+}
+fn slope_of(id: u32, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32, uphill: controller3d.Uphill) -> controller3d.Ramp {
+    controller3d.Ramp { id, bounds: block(id,x0,y0,z0,x1,y1,z1).bounds, uphill }
+}
+// A floor of 12 by 8 metres at zero. Lengths are 25 cm across and 2.5 cm up.
+fn floor() -> Level { Level { area: Area { west: 0, north: 0, cell: 18_000, columns: 24, rows: 16 }, boxes: [block(1,0,-40,0,48,0,32)] } }
+fn baked(l: Level) -> Mesh { match try bake(l,Walker {}) { .Ok(m) => m, .Err(e) => { dbg(e.reason); assert false } } }
+fn Mesh.spot(m: Mesh, i: u32, j: u32, n: u32) -> Cell { let (a, b) = m.column(j*24+i); assert a+n < b; m.cells[(a+n).to_u64()] }
+
+test "an open floor has a cell in each square and all its ways" {
+    let m = baked(floor())
+    assert m.cells.len() == 24*16 && m.docks.is_empty()
+    for c in m.cells { assert c.verdict == .Open && c.feet.y == 0 && c.floor == 1 }
+    let n = 0u32
+    for k in 0u32..384 { for way in 0u64..8 { if m.link(k,way) is .Some(t) {
+        n += 1
+        // Each way also leads back.
+        assert m.link(t,if way < 4 { (way+2)%4 } else { 4+(way+2)%4 }) == .Some(k)
+    } } }
+    assert n == 2*(23*16+24*15)+4*23*15
+}
+
+test "a slope, a low roof, a wall and a step are open or not for their reason" {
+    for (rise, want) in [(40i32,Verdict.Open),(48,.Open),(49,.Steep),(90,.Steep)] {
+        // Two metres long. 48 is 1.2 metres, so 60 percent.
+        let l = floor()
+        l.ramps.push(slope_of(2,8,0,4,16,rise,12,.PositiveX))
+        l.boxes.push(block(3,16,0,4,24,rise,12))
+        let m = baked(l)
+        assert m.spot(5,3,0).verdict == want && m.spot(5,3,0).floor == 2
+        assert m.spot(9,3,0).verdict == .Open && m.spot(9,3,0).feet.y == rise*900
+        // The top is open, but only a slope that is not too steep gets there.
+        let (top, _) = m.column(3*24+9)
+        assert (m.link(top,2) is .Some(_)) && m.route(0,top) == (want == .Open)
+    }
+    for (height, want) in [(72i32,Verdict.Open),(71,.Low)] {
+        let l = floor()
+        l.boxes.push(block(2,8,height,4,16,height+10,12))
+        assert baked(l).spot(5,3,0).verdict == want
+    }
+    // One stride up is at most 6000 units. 6 is 5400 and 7 is 6300.
+    for (height, can) in [(6i32,true),(7,false)] {
+        let l = floor()
+        l.boxes.push(block(2,8,0,4,16,height,12))
+        let m = baked(l)
+        let (top, end) = m.column(3*24+5)
+        assert m.cells[end.to_u64()-1].feet.y == height*900 && m.route(0,end-1) == can
+        // The ground under something is no floor.
+        assert end-top == 1
+    }
+    // A gap of half a metre is enough. One of 25 cm is not.
+    for (gap, can) in [(2i32,true),(1,false)] {
+        let l = floor()
+        l.boxes.push(block(2,20,0,0,22,100,14))
+        l.boxes.push(block(3,20,0,14+gap,22,100,32))
+        let m = baked(l)
+        assert m.route(0,m.cells.len().to_u32()-1) == can
+    }
+}
+
+test "a wide walker finds no room beside a wall" {
+    let l = floor()
+    l.boxes.push(block(2,20,0,12,22,40,14))
+    for (width, want) in [(18_000i32,Verdict.Open),(18_200,.Tight)] {
+        let .Ok(m) = try bake(l,Walker { width }) else { assert false }
+        assert m.spot(9,6,0).verdict == want && m.spot(10,6,0).feet.y == 36_000 && m.spot(8,6,0).verdict == .Open
+    }
+}
+
+// Is there any way at all? This is a plain flood, to compare with.
+fn Mesh.route(m: Mesh, a: u32, b: u32) -> bool {
+    let seen = Vec.filled(m.cells.len(),false)
+    let open: Vec<u32> = [a]
+    seen[a.to_u64()] = true
+    while !open.is_empty() {
+        let .Ok(k) = try open.pop() else { break }
+        if k == b { return true }
+        for way in 0u64..8 { if m.link(k,way) is .Some(t) && !seen[t.to_u64()] { seen[t.to_u64()] = true; open.push(t) } }
+    }
+    false
+}
+
+test "one floor over another has its own cells, and a hole joins them by a ferry" {
+    let l = floor()
+    l.boxes.push(block(2,0,100,0,48,104,12))
+    l.boxes.push(block(3,0,100,16,48,104,32))
+    l.boxes.push(block(4,4,100,12,48,104,16))
+    l.ferries.push(Ferry { id: 9, bounds: block(9,0,0,12,4,4,16).bounds, way: at(0,90_000,0), wait: 60, ride: 120 })
+    let m = baked(l)
+    assert m.spot(8,2,0).feet.y == 0 && m.spot(8,2,1).feet.y == 93_600
+    assert m.spot(0,6,0).verdict == .Swept
+    let (_, top) = m.column(2*24+8)
+    assert !m.route(0,top-1) && !m.docks.is_empty()
+    for stop in [0u32,1] { let n = 0u32; for d in m.docks { if d.stop == stop { n += 1; assert m.cells[d.cell.to_u64()].feet.y == (if stop == 0 { 0 } else { 93_600 }) } }; assert n > 2 }
+    // It goes up and down, and waits.
+    let f = m.ferries[0]
+    assert f.period() == 360 && f.offset(0) == at(0,0,0) && f.offset(60) == at(0,0,0) && f.offset(120) == at(0,45_000,0) && f.offset(180) == at(0,90_000,0) && f.offset(240) == at(0,90_000,0) && f.offset(359) == at(0,750,0)
+    assert f.docked(59) == .Some((0,1)) && f.docked(60) is .None && f.docked(180) == .Some((1,60)) && f.docked(240) is .None
+    for t in 0u64..800 { for stop in [0u32,1] { for need in [1u64,20,60] {
+        let .Some(r) = f.ready(t,stop,need) else { assert false }
+        assert r >= t && f.docked(r) is .Some((s, n)) && s == stop && n >= need
+        for u in t..r { assert !(f.docked(u) is .Some((s, n)) && s == stop && n >= need) }
+    } } }
+    assert f.ready(0,0,61) is .None
+}
+
+test "a part of a bake is the same as a whole one" {
+    let l = floor()
+    l.ramps.push(slope_of(2,8,0,4,16,40,12,.PositiveX))
+    l.boxes.push(block(3,16,0,4,24,40,12))
+    l.boxes.push(block(4,30,80,10,40,84,20))
+    l.ferries.push(Ferry { id: 9, bounds: block(9,24,36,4,28,40,8).bounds, way: at(0,0,90_000), wait: 60, ride: 120 })
+    let old = baked(l)
+    let seed = 7u32
+    for round in 0u32..60 {
+        let next = l.clone()
+        seed = (seed*1_103%65_521+12_345)%65_521
+        let d = (seed%5).to_i32()-2
+        match round%6 {
+            0 => next.ramps[0].bounds.hi.y = high(next.ramps[0].bounds.hi.y+d*4_500,900)
+            1 => next.boxes[1].bounds.hi.y = high(next.boxes[1].bounds.hi.y+d*4_500,900)
+            2 => { next.boxes[2].bounds.lo.x += d*4_500; next.boxes[2].bounds.hi.x += d*4_500 }
+            3 => next.boxes.push(block(100+round,(seed%40).to_i32(),0,(seed%24).to_i32(),(seed%40).to_i32()+3,12+d*6,(seed%24).to_i32()+5))
+            4 => next.ferries[0].way.z += d*9_000
+            _ => if next.boxes.len() > 3 { let .Ok(_) = try next.boxes.pop() else { assert false } }
+        }
+        let .Ok(both) = try old.rebake(l,next) else { continue }
+        let (part, renewed) = both
+        assert part.same(baked(next))
+        assert renewed.cells <= renewed.links && renewed.links <= renewed.all
+        if next == l { assert renewed.cells == 0 && renewed.links == 0 }
+        old = move part
+        l = move next
+    }
+}
+
+test "a level that cannot work is refused by name" {
+    for k in 0u32..8 {
+        let (l, w) = (floor(), Walker {})
+        match k {
+            0 => l.boxes.push(block(1,0,0,0,1,1,1))
+            1 => l.boxes.push(block(0,0,0,0,1,1,1))
+            2 => l.boxes.push(block(5,2,0,0,1,1,1))
+            3 => l.ferries.push(Ferry { id: 1, bounds: block(9,0,0,0,4,4,4).bounds, way: at(0,900,0), wait: 60, ride: 120 })
+            4 => l.ferries.push(Ferry { id: 7, bounds: block(9,0,0,0,4,4,4).bounds, way: at(0,0,0), wait: 60, ride: 120 })
+            5 => w.width = 0
+            6 => l.area.cell = 0
+            _ => l.area.columns = 100_000
+        }
+        assert (try bake(l,w)) is .Err(_)
+    }
+}
+
+test "the figures of a way are those of what it goes over" {
+    let l = floor()
+    // Up a slope of 40 percent to 80 cm, one step of 15 cm more, and a beam over it.
+    l.ramps.push(slope_of(2,8,0,0,16,32,32,.PositiveX))
+    l.boxes.push(block(3,16,0,0,24,32,32))
+    l.boxes.push(block(4,24,0,0,48,38,32))
+    l.boxes.push(block(5,30,118,0,32,130,32))
+    let m = baked(l)
+    let p = Planner.new()
+    let (a, b) = (m.spot(0,4,0), m.column(4*24+20).1-1)
+    let .Some(r) = p.plan(m,a.feet,b,0,[]) else { assert false }
+    let .Some(g) = m.gauge(a.feet,r.legs,108_000) else { assert false }
+    assert g == (Gauge { distance: 360_000, up: 38*900, slope: 40, step: 5_400, headroom: 80*900 })
+    let back: Vec<Leg> = [Leg { to: a.feet }]
+    let .Some(g) = m.gauge(m.cells[b.to_u64()].feet,back,60_000) else { assert false }
+    assert g.down == 38*900 && g.up == 0 && g.step == 5_400 && g.headroom == 60_000
+    // Another mesh may not have it.
+    l.boxes.push(block(6,30,0,0,32,80,32))
+    assert baked(l).gauge(a.feet,r.legs,1) is .None
+}
+
+test "a ferry needs all the room of its way, also over its deck" {
+    for (x, y0, y1, want) in [(40i32,0i32,40i32,""),(46,0,40,"Ferry 9 cannot go its way. Solid 2 is in it."),(44,150,160,"Somebody on ferry 9 would hit solid 2."),(44,176,180,"")] {
+        let l = floor()
+        l.ferries.push(Ferry { id: 9, bounds: block(9,42,0,20,46,4,24).bounds, way: at(9_000,90_000,0), wait: 60, ride: 90 })
+        l.boxes.push(block(2,x,y0,20,x+2,y1,24))
+        let why = match try bake(l,Walker {}) { .Ok(_) => "", .Err(e) => e.reason }
+        assert why == want
+    }
+}
+
+test "two ferries cannot come through the same place" {
+    let l = floor()
+    l.ferries.push(Ferry { id: 7, bounds: block(7,8,0,12,12,4,16).bounds, way: at(0,90_000,0), wait: 60, ride: 120 })
+    l.ferries.push(Ferry { id: 8, bounds: block(8,4,50,12,8,54,16).bounds, way: at(72_000,0,0), wait: 60, ride: 120 })
+    assert (try bake(l,Walker {})) is .Err(e) && e.reason.contains("7") && e.reason.contains("8")
+    // Side by side they can go.
+    l.ferries[1].way.x = -18_000
+    assert (try bake(l,Walker {})) is .Ok(_)
+}
+
+test "the figures of a way have the strides to a ferry and off it" {
+    // The platform is 10 cm above the ground below, and 15 cm under the upper floor.
+    let l = floor()
+    l.boxes.push(block(2,20,104,0,48,110,32))
+    l.ferries.push(Ferry { id: 9, bounds: block(9,16,0,12,20,4,16).bounds, way: at(0,90_000,0), wait: 60, ride: 120 })
+    let m = baked(l)
+    let p = Planner.new()
+    let (from, goal) = (m.spot(4,6,0).feet, m.column(6*24+14).1-1)
+    let .Some(r) = p.plan(m,from,goal,0,[]) else { assert false }
+    let .Some(g) = m.gauge(from,r.legs,180_000) else { assert false }
+    assert g.rides == 1 && g.step == 5_400 && g.up == 3_600+5_400 && g.down == 0 && g.slope == 0 && g.headroom == 180_000
+    // A beam over the way to it, a little higher than a walker.
+    let low = l.clone()
+    low.boxes.push(block(3,15,76,0,16,80,32))
+    let under = baked(low)
+    assert under.gauge(from,r.legs,180_000) is .Some(u) && u.headroom == 64_800
+    // Nothing for a ferry that is not there, a wrong stop or a place that is no dock.
+    for k in 0u32..5 {
+        let legs = r.legs.clone()
+        let n = legs.len()
+        for i in 0u64..n { if legs[i].ferry != 0 { match k { 0 => legs[i].ferry = 5, 1 => legs[i].stop = 1, 2 => legs[i].stop = 7, 3 => legs[i].to.x += 18_000, _ => {} } } }
+        if k == 4 { legs[n-1].to.y += 900 }
+        assert m.gauge(from,legs,180_000) is .None
+    }
+    assert m.gauge(at(std.i32.MAX,0,0),r.legs,9) is .None && m.gauge(at(from.x,std.i32.MIN,from.z),r.legs,9) is .None
+}
+
+test "a level can be as large as the world" {
+    let (end, cell) = (1_000_000_000i32, 360_000i32)
+    let l = Level {
+        area: Area { west: -end, north: -end, cell, columns: 5_555, rows: 1 }
+        boxes: [controller3d.Body { id: 1, bounds: controller3d.Bounds { lo: at(-end,-end,-end), hi: at(end,0,end) } }]
+        ferries: [Ferry { id: 2, bounds: controller3d.Bounds { lo: at(-end,90_000,900_000_000), hi: at(end,100_000,end) }, way: at(0,900_000_000,0), wait: 1, ride: 1 }]
+    }
+    let .Ok(m) = try bake(l,Walker { stride: 18_000 }) else { assert false }
+    assert m.cells.len() == 5_555 && m.cells[5_554].feet == at(999_620_000,0,-999_820_000)
+    assert m.ferries[0].deck(2) == at(0,900_100_000,950_000_000)
+    let p = Planner.new()
+    let .Some(r) = p.plan(m,m.cells[0].feet,5_554,0,[]) else { assert false }
+    assert m.gauge(m.cells[0].feet,r.legs,9) is .Some(g) && g.distance == 5_554*360_000
+    for bad in [at(end+1,0,0), at(0,end+1,0), at(0,0,end+1)] {
+        let more = l.clone()
+        more.boxes[0].bounds.hi = at(high(bad.x,1),high(bad.y,1),high(bad.z,1))
+        assert (try bake(more,Walker {})) is .Err(_)
+    }
+}
+
+test "on a step the head is higher than before and after it" {
+    // A step of 15 cm. The beam ends over the back of who goes up, so that they are
+    // not under it any more when they stand on the step.
+    let l = floor()
+    l.boxes.push(block(2,20,0,0,48,6,32))
+    l.boxes.push(controller3d.Body { id: 3, bounds: controller3d.Bounds { lo: at(100_000,70_200,0), hi: at(163_000,80_000,288_000) } })
+    let m = baked(l)
+    let (a, b) = (at(63_000,0,81_000), at(243_000,5_400,81_000))
+    assert m.gauge(a,[Leg { to: b }],90_000) is .Some(g) && g.headroom == 64_800 && g.step == 5_400
+    assert m.gauge(b,[Leg { to: a }],90_000) is .Some(g) && g.headroom == 64_800 && g.step == 5_400
+    // A little lower, and nobody gets through.
+    l.boxes[2].bounds.lo.y -= 1
+    let m = baked(l)
+    assert m.gauge(a,[Leg { to: b }],90_000) is .None && m.gauge(b,[Leg { to: a }],90_000) is .None
+}
+
+// A platform of 33 cm that goes up 2.5 metres.
+fn narrow(id: u32, x: i32) -> Ferry {
+    Ferry { id, bounds: controller3d.Bounds { lo: at(x-6_000,0,120_000), hi: at(x+6_000,3_600,132_000) }, way: at(0,90_000,0), wait: 60, ride: 90 }
+}
+
+test "a ferry has room for somebody who is wider than it" {
+    let l = floor()
+    l.ferries.push(narrow(8,198_000))
+    let m = baked(l)
+    // Beside the platform, and where the arm of a rider comes by.
+    let c = Crowd.new(m)
+    for (x, can) in [(188_900i32,true),(189_100,false),(206_900,false),(207_000,true)] {
+        let room = controller3d.Bounds { lo: at(if x < 198_000 { x-500 } else { x },40_000,120_000), hi: at(if x < 198_000 { x } else { x+500 },50_000,132_000) }
+        assert c.free(m,room) == can
+    }
+    // Two riders need more room than two platforms.
+    l.ferries.push(narrow(9,198_000+17_900))
+    assert (try bake(l,Walker {})) is .Err(e) && e.reason.contains("need the same room")
+    l.ferries[1] = narrow(9,198_000+18_000)
+    assert (try bake(l,Walker {})) is .Ok(_)
+}
+
+test "a part of a bake has all the room of a wide rider" {
+    let w = Walker { width: 32_400 }
+    let l = floor()
+    l.area = Area { west: 0, north: 0, cell: 9_000, columns: 48, rows: 32 }
+    let .Ok(old) = try bake(l,w) else { assert false }
+    // It comes, goes aside and goes away again.
+    for x in [Option<i32>.Some(198_000),.Some(170_000),.None] {
+        let after = Level { area: l.area, boxes: l.boxes.clone() }
+        if x is .Some(v) { after.ferries.push(narrow(8,v)) }
+        let .Ok(whole) = try bake(after,w) else { assert false }
+        let .Ok(r) = try old.rebake(l,after) else { assert false }
+        let (part, redone) = r
+        assert part.same(whole) && redone.links < redone.all
+        old = move part
+        l = move after
+    }
+}
+
+test "a stride from the side of a slope has its step and its slope" {
+    let l = Level { area: Area { west: 0, north: 0, cell: 18_000, columns: 2, rows: 2 }, boxes: [block(1,0,0,2,4,11,4)] }
+    l.ramps.push(slope_of(2,0,0,0,4,20,2,.PositiveX))
+    let m = baked(l)
+    let (a, b) = (at(9_000,9_000,9_000), at(9_000,9_900,27_000))
+    for (from, to, up, down) in [(a,b,900i64,0i64),(b,a,0i64,900i64)] {
+        let .Some(g) = m.gauge(from,[Leg { to }],90_000) else { assert false }
+        assert g.step == 900 && g.slope == 50 && g.up == up && g.down == down
+    }
+    // Who stays there stands on that slope too.
+    assert m.gauge(a,[],90_000) is .Some(g) && g.slope == 50 && g.step == 0 && m.gauge(b,[],90_000) is .Some(g) && g.slope == 0
+}
+
+test "no way begins on ground that is too steep, or on none" {
+    let l = Level { area: Area { west: 0, north: 0, cell: 18_000, columns: 2, rows: 2 }, boxes: [block(1,0,0,2,4,11,4)] }
+    l.ramps.push(slope_of(2,0,0,0,4,20,2,.PositiveX))
+    let (a, b) = (at(9_000,9_000,9_000), at(9_000,9_900,27_000))
+    for (slope, can) in [(50i32,true),(49,false)] {
+        let .Ok(m) = try bake(l,Walker { slope }) else { assert false }
+        let (p, .Some(goal)) = (Planner.new(), m.nearest(b)) else { assert false }
+        // The first stride ends on flat ground in both cases.
+        assert (try m.ground.walk(a,b,[],[])) is .Ok(_)
+        assert p.plan(m,a,goal,0,[]).is_some() == can && m.gauge(a,[Leg { to: b }],90_000).is_some() == can && m.gauge(a,[],90_000).is_some() == can
+        assert p.plan(m,at(9_000,9_001,9_000),goal,0,[]) is .None && m.gauge(at(9_000,9_001,9_000),[],90_000) is .None
+        assert p.plan(m,b,goal,0,[]) is .Some(_)
+    }
+}
+
+test "no way begins inside a solid, a wall or the room of a ferry" {
+    // A step of 10 cm from x = 18,000. Who goes up it lifts the whole body first.
+    let l = Level { area: Area { west: 0, north: 0, cell: 18_000, columns: 2, rows: 1 }, boxes: [block(1,0,-40,0,4,0,2), block(2,2,0,0,4,4,2)] }
+    let (m, p) = (baked(l), Planner.new())
+    let end = at(27_000,3_600,9_000)
+    let .Some(goal) = m.nearest(end) else { assert false }
+    for (x, can) in [(9_000i32,true),(9_001,false),(10_800,false),(8_999,false)] {
+        let a = at(x,0,9_000)
+        // The strides alone would allow all but the one that is over the edge now.
+        assert (try m.ground.walk(a,end,[],[])) is .Ok(_)
+        assert p.plan(m,a,goal,0,[]).is_some() == can && m.gauge(a,[Leg { to: end }],90_000).is_some() == can && m.gauge(a,[],90_000).is_some() == can
+    }
+    // A low cart is in the same place as the walker, or only touches it.
+    for (x, can) in [(18_000i32,true),(17_999,false)] {
+        let cart = controller3d.Body { id: 9, bounds: controller3d.Bounds { lo: at(x,0,0), hi: at(x+900,900,18_000) } }
+        assert p.plan(m,at(9_000,0,9_000),goal,0,[cart]).is_some() == can
+    }
+    let f = floor()
+    f.ferries.push(narrow(8,198_000))
+    let deep = baked(f)
+    assert deep.gauge(at(180_000,0,126_000),[],9) is .Some(_) && deep.gauge(at(180_001,0,126_000),[],9) is .None
+}
+
+test "the slope beside a narrow ferry counts for who gets on and who gets off" {
+    let l = floor()
+    l.ferries.push(narrow(8,198_000))
+    // The upper floor ends before the room of a rider.
+    l.boxes.push(controller3d.Body { id: 2, bounds: controller3d.Bounds { lo: at(0,88_000,0), hi: at(432_000,93_600,116_000) } })
+    l.ramps.push(controller3d.Ramp { id: 3, bounds: controller3d.Bounds { lo: at(206_500,0,120_000), hi: at(218_500,3_600,132_000) }, uphill: .NegativeX })
+    let m = baked(l)
+    let seen = 0u32
+    for a in m.docks { for b in m.docks {
+        let (low, top) = (m.cells[a.cell.to_u64()].feet, m.cells[b.cell.to_u64()].feet)
+        // To the west, so that the first stride off the deck leaves the slope at its side.
+        if a.stop != 0 || b.stop != 1 || low.x >= 189_000 { continue }
+        let .Some(up) = m.gauge(low,[Leg { to: top, ferry: 8, stop: 0 }],90_000) else { assert false }
+        let .Some(down) = m.gauge(top,[Leg { to: low, ferry: 8, stop: 1 }],90_000) else { assert false }
+        assert up.slope == 30 && down.slope == 30
+        seen += 1
+    } }
+    assert seen > 0
+}
+
+test "a door over a lip shuts the way between two cells" {
+    let l = Level { area: Area { west: 0, north: 0, cell: 36_000, columns: 2, rows: 1 }, boxes: [block(1,0,-40,0,8,0,8)] }
+    l.boxes.push(controller3d.Body { id: 2, bounds: controller3d.Bounds { lo: at(34_000,0,0), hi: at(38_000,3_600,36_000) } })
+    // Both heads stay below it. They only come up to it on the lip.
+    let door = controller3d.Body { id: 9, bounds: controller3d.Bounds { lo: at(34_000,66_000,0), hi: at(38_000,90_000,36_000) } }
+    let (one, p) = (baked(l), Planner.new())
+    l.area.rows = 2
+    let two = baked(l)
+    for (from, goal) in [(0u64,1u32),(1,0)] {
+        let feet = one.cells[from].feet
+        assert p.plan(one,feet,goal,0,[]) is .Some(_) && p.plan(one,feet,goal,0,[door]) is .None
+        // With another row there is a way around it.
+        let .Some(r) = p.plan(two,feet,goal,0,[door]) else { assert false }
+        assert r.legs.len() > 1
+        for leg in r.legs { let .Ok(end) = try two.ground.walk(feet,leg.to,[],[door]) else { assert false }; assert end == leg.to; feet = leg.to }
+    }
+}

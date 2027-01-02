@@ -221,7 +221,7 @@ fn Quay.load(q: Quay, bytes: [u8]) -> Option<State> {
         let v = w[1+MAN*who..1+MAN*(who+1)]
         let motion = rig3d.Motion { phase: v[5], idle: v[6], pace: v[7], lower: rig3d.Layer { action: v[8], age: v[9], left: v[10] }, upper: rig3d.Layer { action: v[11], age: v[12], left: v[13] } }
         let p = Porter { x: number(v[0]), speed: number(v[1]), heading: number(v[2]), act: v[3], age: v[4], motion }
-        if p.x != within(p.x,-END,END) || p.speed.abs() > q.kits[who].run || p.heading != within(p.heading,0,32_768) || p.act > HANG || p.age >= LONG || (p.act == 0 && p.age != 0) || !q.kits[who].moves.accepts(motion) { return .None }
+        if p.x != within(p.x,-END,END) || p.speed != within(p.speed,-q.kits[who].run,q.kits[who].run) || p.heading != within(p.heading,0,32_768) || p.act > HANG || p.age >= LONG || (p.act == 0 && p.age != 0) || !q.kits[who].moves.accepts(motion) { return .None }
         men[who] = p
     }
     if men[1].x-men[0].x < APART { return .None }

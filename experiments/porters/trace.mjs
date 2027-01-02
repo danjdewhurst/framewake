@@ -221,7 +221,7 @@ for (const [why,edit] of [
     ["a circle",set=>{ put(set,4,2,5,1,2); put(set,5,2,4,1,2) }],["on itself",set=>put(set,4,2,4,1,2)],["an empty slot",set=>put(set,0,2,7,1,1)],
     ["an unknown kind",set=>set(0,1,99)],["a place that is not on the quay",set=>put(set,0,0,1234,1,0)],["a place of no sort",set=>put(set,0,3,0,0,0)],
     ["more slots than the quay has",(_,w)=>{ w[30]++; w.splice(-1,0,0,0,0,0,0,0) }],["fewer slots",(_,w)=>{ w[30]--; w.splice(-7,6) }],
-    ["a porter off the quay",(_,w)=>{ w[1] = 200000 }],["an act that is not there",(_,w)=>{ w[4] = 6 }]
+    ["a porter off the quay",(_,w)=>{ w[1] = 200000 }],["the lowest speed of all",(_,w)=>{ w[2] = 0x80000000 }],["an act that is not there",(_,w)=>{ w[4] = 6 }]
 ]) refuse(forge(edit),why)
 
 // --- Files that come again ----------------------------------------------------

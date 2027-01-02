@@ -1,0 +1,188 @@
+namespace terrace
+
+// The garden is a grid of tiles, each one metre wide. A tile has a height, maybe
+// a slope or steps, and maybe something on it. Every solid comes from a tile, so
+// what you draw is what people and the player controller stand on.
+
+pub const UNIT: i32 = 36_000
+/// Heights are in steps of 2.5 cm.
+pub const STEP: i32 = 900
+pub const WIDE: u32 = 18
+pub const DEEP: u32 = 12
+pub const TILES: u64 = 216
+// The underside of the ground.
+const BOTTOM: i32 = -80
+/// Water stands this high in the pond.
+pub const WATER: i32 = -10
+
+pub const FLAT: u32 = 0
+pub const SLOPE: u32 = 1
+pub const STEPS: u32 = 5
+pub const NOTHING: u32 = 0
+pub const PLANTER: u32 = 1
+pub const HEDGE: u32 = 2
+/// How high they are.
+pub const TALL: [i32; 3] = [0, 20, 56]
+pub const THICK: i32 = 5
+
+/// `shape` is 0 for flat ground, and 1 to 4 for a slope that goes up to the east,
+/// west, south or north. 5 to 8 are steps. `rise` is how much. `deck` is the top
+/// of a floor of planks over the tile, or zero.
+@derive(Copy, Eq, std.Json)
+pub struct Tile { pub height: i32 = 0, pub shape: u32 = 0, pub rise: i32 = 0, pub thing: u32 = 0, pub deck: i32 = 0 }
+@derive(Copy, Eq, std.Json)
+pub struct Put { pub at: u32, pub tile: Tile }
+
+fn refuse(reason: str) -> walk3d.Invalid { walk3d.Invalid { reason: reason.clone() } }
+pub fn Tile.top(t: Tile) -> i32 { t.height+t.rise }
+pub fn Tile.valid(t: Tile) -> bool {
+    t.height >= -60 && t.height <= 160 && t.shape <= 8 && t.thing <= HEDGE && (t.shape == FLAT) == (t.rise == 0) && t.rise >= 0 && t.rise <= 120 &&
+        (t.deck == 0 || (t.deck >= -60 && t.deck <= 240 && t.deck-THICK >= t.top()+TALL[t.thing.to_u64()]))
+}
+
+/// What cannot change, as a lift or a gate needs its place.
+pub const LIFT: u32 = 21
+pub const PUNT: u32 = 22
+pub const GATE: u32 = 31
+pub const CART: u32 = 32
+pub fn owner(i: u32, j: u32) -> str {
+    if i == 11 && j == 4 { "The lift" } else if j == 8 && i >= 12 && i <= 14 { "The punt" } else if i == 5 && (j == 8 || j == 9) { "The gate" }
+    else if j == 10 && i >= 7 && i <= 10 { "The cart" } else { "" }
+}
+
+/// The garden as it comes: a yard, a terrace two metres up, a pond and an orchard.
+pub fn garden() -> Vec<Tile> {
+    let out: Vec<Tile> = []
+    for j in 0u32..DEEP { for i in 0u32..WIDE {
+        let t = Tile {}
+        if j < 4 { t.height = 80 } else if i >= 12 && i <= 14 { t.height = -30 }
+        let up = 7-j.to_i32()
+        // Two metres up over four tiles.
+        if j >= 4 && j <= 7 && (i == 1 || i == 2) { t = Tile { height: 20*up, shape: SLOPE+3, rise: 20 } }
+        if j >= 4 && j <= 7 && i == 8 { t = Tile { height: 20*up, shape: STEPS+3, rise: 20 } }
+        if (i == 9 || i == 10) && (j == 4 || j == 5) { t.deck = 80 }
+        if i == 5 && j >= 6 && j != 9 { t.thing = HEDGE }
+        if j == 0 && i != 0 && i != 17 && i%6 != 0 { t.thing = HEDGE }
+        for (x, z) in [(3u32,6u32), (3,11), (7,8), (10,7), (4,2), (13,2), (14,2), (16,8)] { if i == x && j == z { t.thing = PLANTER } }
+        if i == 11 && j == 4 { t.height = -6 }
+        out.push(t)
+    } }
+    out
+}
+
+fn place(x: i32, y: i32, z: i32) -> controller3d.V3 { controller3d.V3 { x, y, z } }
+fn solid(id: u32, lo: controller3d.V3, hi: controller3d.V3) -> controller3d.Body { controller3d.Body { id, bounds: controller3d.Bounds { lo, hi } } }
+
+/// The number of the first solid of a tile. Seven more follow: a slope or four
+/// steps, a thing and a deck.
+pub fn number(at: u32) -> u32 { 100+8*at }
+pub fn tile_of(id: u32) -> Option<u32> { if id >= 100 && id < 100+8*TILES.to_u32() { .Some((id-100)/8) } else { .None } }
+/// What the solid is: 0 the ground, 1 a slope, 2 a step, 3 a thing, 4 a deck.
+pub fn part_of(id: u32, tiles: [Tile]) -> u32 {
+    let .Some(at) = tile_of(id) else { return 0 }
+    match (id-100)%8 { 0 => 0, 5 => 3, 6 => 4, _ => if tiles[at.to_u64()].shape >= STEPS { 2 } else { 1 } }
+}
+
+priv fn slab(x: i32, z: i32, y0: i32, y1: i32) -> (controller3d.V3, controller3d.V3) { (place(x,y0*STEP,z), place(x+UNIT,y1*STEP,z+UNIT)) }
+// A quarter of a tile, counted from the low end of its steps.
+priv fn tread(x: i32, z: i32, way: u32, k: i32) -> (i32, i32, i32, i32) {
+    let (a, b) = (9_000*k, 9_000*(k+1))
+    match way { 0 => (x+a,x+b,z,z+UNIT), 1 => (x+UNIT-b,x+UNIT-a,z,z+UNIT), 2 => (x,x+UNIT,z+a,z+b), _ => (x,x+UNIT,z+UNIT-b,z+UNIT-a) }
+}
+const WAYS: [controller3d.Uphill; 4] = [.PositiveX, .NegativeX, .PositiveZ, .NegativeZ]
+
+/// All solids of these tiles and the two ferries.
+pub fn level(tiles: [Tile]) -> walk3d.Level {
+    let out = walk3d.Level { area: walk3d.Area { west: 0, north: 0, cell: UNIT/2, columns: 2*WIDE, rows: 2*DEEP }, boxes: [], ferries: [
+        walk3d.Ferry { id: LIFT, bounds: controller3d.Bounds { lo: place(11*UNIT,-6*STEP,4*UNIT), hi: place(12*UNIT,0,5*UNIT) }, way: place(0,80*STEP,0), wait: 100, ride: 110 }
+        walk3d.Ferry { id: PUNT, bounds: controller3d.Bounds { lo: place(12*UNIT,-10*STEP,8*UNIT), hi: place(13*UNIT,0,9*UNIT) }, way: place(2*UNIT,0,0), wait: 90, ride: 120, phase: 100 }
+    ] }
+    for at in 0u32..TILES.to_u32() {
+        let (t, x, z, n) = (tiles[at.to_u64()], (at%WIDE).to_i32()*UNIT, (at/WIDE).to_i32()*UNIT, number(at))
+        let (lo, hi) = slab(x,z,BOTTOM,t.height)
+        out.boxes.push(solid(n,lo,hi))
+        if t.shape >= STEPS {
+            for k in 0i32..4 {
+                let (x0, x1, z0, z1) = tread(x,z,t.shape-STEPS,k)
+                out.boxes.push(solid(n+1+k.to_u32(),place(x0,t.height*STEP,z0),place(x1,t.height*STEP+t.rise*(k+1)*(STEP/4),z1)))
+            }
+        } else if t.shape >= SLOPE {
+            let (lo, hi) = slab(x,z,t.height,t.top())
+            out.ramps.push(controller3d.Ramp { id: n+1, bounds: controller3d.Bounds { lo, hi }, uphill: WAYS[(t.shape-SLOPE).to_u64()] })
+        }
+        if t.thing != NOTHING { let (lo, hi) = slab(x,z,t.height,t.top()+TALL[t.thing.to_u64()]); out.boxes.push(solid(n+5,lo,hi)) }
+        if t.deck != 0 { let (lo, hi) = slab(x,z,t.deck-THICK,t.deck); out.boxes.push(solid(n+6,lo,hi)) }
+    }
+    out
+}
+
+// --- Tools ---------------------------------------------------------------------
+
+pub const RAISE: u32 = 1
+pub const LOWER: u32 = 2
+pub const LEVEL: u32 = 3
+pub const MAKE_SLOPE: u32 = 4
+pub const MAKE_STEPS: u32 = 5
+pub const PUT_PLANTER: u32 = 6
+pub const PUT_HEDGE: u32 = 7
+pub const PUT_DECK: u32 = 8
+pub const CLEAR: u32 = 9
+
+// How high a tile is on the side that faces this way.
+priv fn Tile.side(t: Tile, way: u32) -> Option<i32> {
+    if t.shape == FLAT { return .Some(t.height) }
+    let up = (t.shape-1)%4
+    if up == way { .Some(t.top()) } else if up/2 == way/2 { .Some(t.height) } else { .None }
+}
+
+/// Use a tool from tile `a` to tile `b`. All tiles of that rectangle change, or
+/// none. The result is the new tiles.
+pub fn use_tool(tiles: [Tile], tool: u32, a: u32, b: u32) -> Vec<Put> fails { walk3d.Invalid } {
+    if a.to_u64() >= TILES || b.to_u64() >= TILES || tool < RAISE || tool > CLEAR { fail refuse("There is no such tile or tool.") }
+    let (ai, aj, bi, bj) = (a%WIDE, a/WIDE, b%WIDE, b/WIDE)
+    let (i0, i1, j0, j1) = (std.num.min(ai,bi), std.num.max(ai,bi), std.num.min(aj,bj), std.num.max(aj,bj))
+    let first = tiles[a.to_u64()]
+    let out: Vec<Put> = []
+    let along = i1-i0 >= j1-j0
+    let length = if along { i1-i0 } else { j1-j0 }
+    if (tool == MAKE_SLOPE || tool == MAKE_STEPS) && length < 2 { fail refuse("Drag from a tile at one end to a tile at the other end, with at least one tile between them.") }
+    for j in j0..j1+1 { for i in i0..i1+1 {
+        let at = j*WIDE+i
+        let t = tiles[at.to_u64()]
+        let next = t
+        match tool {
+            // The high end of a slope goes up and down, and its low end stays.
+            1 => if t.shape == FLAT { next.height += 10 } else { next.rise += 10 }
+            2 => if t.shape == FLAT { next.height -= 10 } else if t.rise <= 10 { next.rise = 0; next.shape = FLAT } else { next.rise -= 10 }
+            3 => { next.height = if first.shape == FLAT { first.height } else { first.top() }; next.shape = FLAT; next.rise = 0 }
+            4 | 5 => {
+                let k = if along { i-i0 } else { j-j0 }
+                if k == 0 || k == length { continue }
+                // Each line goes from the side of its own first tile to its last one.
+                let (low, high) = if along { (tiles[(j*WIDE+i0).to_u64()],tiles[(j*WIDE+i1).to_u64()]) } else { (tiles[(j0*WIDE+i).to_u64()],tiles[(j1*WIDE+i).to_u64()]) }
+                let way = if along { 0u32 } else { 2u32 }
+                let (.Some(from), .Some(to)) = (low.side(way),high.side(way+1)) else { fail refuse("One end is a slope that goes across.") }
+                let (p, n) = (k.to_i32()-1, length.to_i32()-1)
+                let (y0, y1) = (from+(to-from)*p/n, from+(to-from)*(p+1)/n)
+                next.height = std.num.min(y0,y1)
+                next.rise = (y1-y0).abs()
+                next.shape = if next.rise == 0 { FLAT } else { (if tool == MAKE_SLOPE { SLOPE } else { STEPS })+way+(if y1 > y0 { 0 } else { 1 }) }
+            }
+            6 => next.thing = if length == 0 && t.thing == PLANTER { NOTHING } else { PLANTER }
+            7 => next.thing = if length == 0 && t.thing == HEDGE { NOTHING } else { HEDGE }
+            8 => {
+                let top = if first.deck != 0 { first.deck } else { first.top() }
+                if at == a && first.deck == 0 { continue }
+                next.deck = top
+            }
+            _ => { next.thing = NOTHING; next.deck = 0 }
+        }
+        if next == t { continue }
+        let who = owner(i,j)
+        if !who.is_empty() { fail refuse("$who needs this place.") }
+        if !next.valid() { fail refuse(if tool == PUT_DECK { "A deck needs room under it. Start at a tile that is higher than the others." } else { "Tile ${i+1}, ${j+1} cannot be so. It would be too high, too low, or in a deck." }) }
+        out.push(Put { at, tile: next })
+    } }
+    if out.is_empty() { fail refuse(if tool == PUT_DECK { "Drag from a high tile over the tiles that get the deck." } else { "This changes nothing." }) }
+    out
+}

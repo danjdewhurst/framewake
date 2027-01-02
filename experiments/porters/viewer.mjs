@@ -108,6 +108,8 @@ async function startPorters({wasm,vert,frag,first,second,sockets1,sockets2,items
         else el("message").hidden = true
         learn()
         draw()
+        // A clip that comes again can be shorter.
+        if (alone && age>Number(el("time").max)) { age = Number(el("time").max); draw() }
     }
     function changeSocket(edit) {
         const next = structuredClone(files.outfits[porter()])

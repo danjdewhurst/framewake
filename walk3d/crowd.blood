@@ -1,0 +1,448 @@
+namespace walk3d
+
+// Several walkers at once. They take their turns in the order of their list, so
+// the first one gets a place that two want in the same tick. Everything here is
+// in whole numbers, and the same ticks always give the same crowd.
+
+@derive(Copy, Eq)
+pub enum Doing {
+    Idle
+    Walk
+    /// Waits for a ferry.
+    Queue
+    Board
+    Ride
+    Leave
+    /// Has no way to its goal now, and looks again from time to time.
+    Lost
+}
+
+@derive(Eq)
+pub struct Agent {
+    pub id: u32
+    pub feet: controller3d.V3
+    pub goal: Option<controller3d.V3> = .None
+    pub doing: Doing = .Idle
+    pub legs: Vec<Leg> = []
+    /// The leg of now, where it began, and how many strides are done.
+    pub leg: u32 = 0
+    pub from: controller3d.V3 = controller3d.V3 {}
+    pub stride: u32 = 0
+    /// For how long it stands, and the ID of what is in its way.
+    pub waited: u32 = 0
+    pub by: u32 = 0
+    /// All the room that it needs to get on or off a ferry.
+    pub room: Option<controller3d.Bounds> = .None
+}
+
+@derive(Copy, Eq)
+pub enum What { Start, Turn, Wait, Board, Leave, Arrive, Lost }
+/// Something that a walker did or met. `by` is the ID of what made it do so.
+@derive(Copy, Eq)
+pub struct Event { pub tick: u64, pub agent: u32, pub what: What, pub by: u32 = 0 }
+
+/// `riders` has the ID of who has each ferry, or zero.
+@derive(Eq)
+pub struct Crowd { pub agents: Vec<Agent>, pub riders: Vec<u32> }
+
+// How long the first one stands before it looks for another way. Each later one
+// stands a little longer, so that two do not step aside at the same time.
+const PATIENCE: u32 = 20
+const MORE: u32 = 15
+// How often somebody without a way looks again.
+const AGAIN: u32 = 30
+// Who had to stop stands for this long, and does not go on stride by stride. After
+// that it looks for another way at once if waiting cannot help.
+const PAUSE: u32 = 8
+
+pub fn Crowd.new(m: Mesh) -> Crowd { Crowd { agents: [], riders: Vec.filled(m.ferries.len(),0u32) } }
+
+/// Put somebody in the cell nearest to a place. The IDs of walkers, solids and
+/// everything that moves must all differ, and none is zero.
+pub fn Crowd.add(mut c: Crowd, m: Mesh, id: u32, near: controller3d.V3) -> bool {
+    if id == 0 { return false }
+    let .Some(k) = m.nearest(near) else { return false }
+    let feet = m.cells[k.to_u64()].feet
+    for a in c.agents { if a.id == id || meets(c.claim(m,a),m.ground.walker.body(feet)) { return false } }
+    c.agents.push(Agent { id, feet })
+    true
+}
+/// Send somebody to the cell nearest to a place. It looks for a way at its next
+/// turn. Nothing happens if there is no cell, or if it is on a ferry.
+pub fn Crowd.send(mut c: Crowd, m: Mesh, id: u32, goal: controller3d.V3) -> bool {
+    let .Some(k) = m.nearest(goal) else { return false }
+    for i in 0u64..c.agents.len() {
+        let a = c.agents[i].clone()
+        if a.id != id { continue }
+        if a.doing == .Board || a.doing == .Ride || a.doing == .Leave { return false }
+        c.agents[i] = Agent { id, feet: a.feet, goal: .Some(m.cells[k.to_u64()].feet), doing: .Walk }
+        return true
+    }
+    false
+}
+
+/// The room that somebody has for now. On the way to or from a ferry it is all
+/// of that way, so that nobody can hold them up there.
+pub fn Crowd.claim(c: Crowd, m: Mesh, a: Agent) -> controller3d.Bounds {
+    a.room ?? m.ground.walker.body(a.feet)
+}
+
+// The room of the next strides of somebody who walks on a straight leg. It is long
+// enough that one who stops before it is out of the way, also if both come across.
+priv fn Crowd.next_room(c: Crowd, m: Mesh, a: Agent) -> controller3d.Bounds {
+    let w = m.ground.walker
+    let body = w.body(a.feet)
+    if a.doing != .Walk || a.waited != 0 || a.leg.to_u64() >= a.legs.len() || a.legs[a.leg.to_u64()].ferry != 0 { return body }
+    let (to, from) = (a.legs[a.leg.to_u64()].to, if a.stride == 0 { a.feet } else { a.from })
+    let n = w.strides(from,to)
+    let ahead = w.width.to_i64()*8/5/w.stride.to_i64()+1
+    let (x, z) = along(from,to,std.num.min(a.stride.to_i64()+ahead,n),n)
+    joined(body,w.body(at(x,a.feet.y,z)))
+}
+
+// Who or what has a part of this room. Things that move take all the room from
+// here to where they will be.
+priv fn Crowd.taken(c: Crowd, m: Mesh, i: u64, room: controller3d.Bounds, movers: [controller3d.Body]) -> Option<u32> {
+    for j in 0u64..c.agents.len() { if j != i && meets(room,c.claim(m,c.agents[j])) { return .Some(c.agents[j].id) } }
+    // Who is there already may still go away from it, or nobody would get out.
+    let (body, feet) = (m.ground.walker.body(c.agents[i].feet), c.agents[i].feet)
+    for j in 0u64..i {
+        let r = c.next_room(m,c.agents[j])
+        if !meets(room,r) { continue }
+        let o = c.agents[j].feet
+        // Twice the middle of the room is enough to see which way this goes.
+        let (x, z) = (room.lo.x.to_i64()+room.hi.x.to_i64()-2*feet.x.to_i64(), room.lo.z.to_i64()+room.hi.z.to_i64()-2*feet.z.to_i64())
+        if !meets(body,r) || x*(o.x.to_i64()-feet.x.to_i64())+z*(o.z.to_i64()-feet.z.to_i64()) > 0 { return .Some(c.agents[j].id) }
+    }
+    for b in movers { if meets(room,swept(b)) { return .Some(b.id) } }
+    .None
+}
+priv fn swept(b: controller3d.Body) -> controller3d.Bounds {
+    let (a, d) = (b.bounds, b.delta)
+    joined(a,controller3d.Bounds { lo: at(a.lo.x+d.x,a.lo.y+d.y,a.lo.z+d.z), hi: at(a.hi.x+d.x,a.hi.y+d.y,a.hi.z+d.z) })
+}
+
+/// One tick. `movers` are doors, carts and the like, with their way in this tick.
+/// A game must not move them into the room of a walker or into the way of a ferry:
+/// ask `free` before. Give each of them an ID above zero.
+pub fn Crowd.tick(mut c: Crowd, m: Mesh, mut p: Planner, tick: u64, movers: [controller3d.Body], mut log: Vec<Event>) {
+    let met = m.ground.walker.met(movers)
+    for i in 0u64..c.agents.len() {
+        let a = c.agents[i].clone()
+        c.turn(m,mut p,tick,met,i,mut a,mut log)
+        c.agents[i] = move a
+    }
+}
+/// May something take this room? It may not if a walker has a part of it, or if a
+/// ferry with somebody on it comes through there, now or later.
+pub fn Crowd.free(c: Crowd, m: Mesh, room: controller3d.Bounds) -> bool {
+    for a in c.agents { if meets(room,c.claim(m,a)) { return false } }
+    for r in m.rooms { if meets(room,r.bounds) { return false } }
+    true
+}
+
+// A way around all that stands, and if `others` is set also around the walkers.
+// If somebody earlier in the list waits for this one, all of its way is in `others`
+// too. Else both would only change places.
+priv fn Crowd.route(c: Crowd, m: Mesh, mut p: Planner, tick: u64, movers: [controller3d.Body], i: u64, mut a: Agent, others: bool) -> bool {
+    if others {
+        let way: Vec<controller3d.Body> = []
+        for j in 0u64..i { if c.agents[j].by == a.id { c.ahead(m,j,a,mut way) } }
+        if !way.is_empty() && c.routed(m,mut p,tick,movers,i,mut a,true,way) { return true }
+    }
+    c.routed(m,mut p,tick,movers,i,mut a,others,[])
+}
+// Where somebody will be on the next few metres, without what is here already.
+priv fn Crowd.ahead(c: Crowd, m: Mesh, j: u64, a: Agent, mut out: Vec<controller3d.Body>) {
+    let (w, o) = (m.ground.walker, c.agents[j].clone())
+    let (from, here) = (o.feet, w.body(a.feet))
+    let left = 64i64
+    for k in o.leg.to_u64()..o.legs.len() {
+        let leg = o.legs[k]
+        if leg.ferry != 0 { return }
+        let n = w.strides(from,leg.to)
+        let by = std.num.max(w.width.to_i64()/2/w.stride.to_i64(),1)
+        let s = by
+        while s < n+by {
+            let (x, z) = along(from,leg.to,std.num.min(s,n),n)
+            let b = w.body(at(x,low(from.y,leg.to.y),z))
+            b.hi.y = high(from.y,leg.to.y)+w.height
+            if !meets(here,b) { out.push(controller3d.Body { id: o.id, bounds: b }) }
+            s += by
+            left -= 1
+            if left == 0 { return }
+        }
+        from = leg.to
+    }
+}
+// For how long somebody stands before it looks for another way.
+priv fn Crowd.patience(c: Crowd, i: u64, by: u32) -> u32 {
+    for j in 0u64..c.agents.len() {
+        let o = c.agents[j].clone()
+        if o.id == by && (o.goal is .None || (j < i && o.by == c.agents[i].id)) { return PAUSE }
+    }
+    PATIENCE+MORE*i.to_u32()
+}
+priv fn Crowd.routed(c: Crowd, m: Mesh, mut p: Planner, tick: u64, movers: [controller3d.Body], i: u64, mut a: Agent, others: bool, way: [controller3d.Body]) -> bool {
+    let .Some(goal) = a.goal else { return false }
+    let walls = way.to_vec()
+    for b in movers { if others || b.delta == (controller3d.V3 {}) { walls.push(controller3d.Body { bounds: swept(b), delta: controller3d.V3 {}, ..b }) } }
+    if others { for j in 0u64..c.agents.len() { if j != i { walls.push(controller3d.Body { id: c.agents[j].id, bounds: c.claim(m,c.agents[j]) }) } } }
+    let .Some(k) = m.nearest(goal) else { return false }
+    let .Some(r) = p.planned(m,a.feet,k,tick,walls) else { return false }
+    a.legs = r.legs.clone()
+    a.leg = 0
+    a.stride = 0
+    a.waited = 0
+    a.by = 0
+    a.doing = .Walk
+    true
+}
+
+priv fn Crowd.turn(mut c: Crowd, m: Mesh, mut p: Planner, tick: u64, movers: [controller3d.Body], i: u64, mut a: Agent, mut log: Vec<Event>) {
+    if a.goal is .None { a.doing = .Idle; return }
+    if a.doing == .Lost {
+        a.waited += 1
+        if a.waited%AGAIN != 0 || !c.route(m,mut p,tick,movers,i,mut a,false) { return }
+        log.push(Event { tick, agent: a.id, what: .Start })
+    } else if a.legs.is_empty() {
+        if !c.route(m,mut p,tick,movers,i,mut a,false) { a.doing = .Lost; a.waited = 0; log.push(Event { tick, agent: a.id, what: .Lost }); return }
+        log.push(Event { tick, agent: a.id, what: .Start })
+    }
+    if a.leg.to_u64() == a.legs.len() { c.arrive(tick,mut a,mut log); return }
+    let leg = a.legs[a.leg.to_u64()]
+    if leg.ferry != 0 { c.ferried(m,mut p,tick,movers,i,mut a,leg,mut log); return }
+    if a.stride == 0 {
+        a.from = a.feet
+        // Something may have shut since this way was made.
+        if c.barrier(m,a.feet,leg.to,movers) is .Some(by) {
+            if !c.route(m,mut p,tick,movers,i,mut a,false) { a.legs = []; a.doing = .Lost; a.by = by; a.waited = 0; log.push(Event { tick, agent: a.id, what: .Lost, by }); return }
+            log.push(Event { tick, agent: a.id, what: .Turn, by })
+            c.turn_on(m,mut p,tick,movers,i,mut a,mut log)
+            return
+        }
+    }
+    c.turn_on(m,mut p,tick,movers,i,mut a,mut log)
+}
+priv fn Crowd.barrier(c: Crowd, m: Mesh, from: controller3d.V3, to: controller3d.V3, movers: [controller3d.Body]) -> Option<u32> {
+    let still: Vec<controller3d.Body> = []
+    for b in movers { if b.delta == (controller3d.V3 {}) { still.push(b) } }
+    if still.is_empty() { return .None }
+    match try m.ground.walk(from,to,[],still) { .Ok(_) => .None, .Err(e) => match e.why { .Wall { id } => .Some(id), _ => .None } }
+}
+
+// One stride of a straight leg.
+priv fn Crowd.turn_on(mut c: Crowd, m: Mesh, mut p: Planner, tick: u64, movers: [controller3d.Body], i: u64, mut a: Agent, mut log: Vec<Event>) {
+    if a.leg.to_u64() == a.legs.len() { c.arrive(tick,mut a,mut log); return }
+    let (leg, w) = (a.legs[a.leg.to_u64()], m.ground.walker)
+    if leg.ferry != 0 { return }
+    if a.stride == 0 { a.from = a.feet }
+    if a.waited != 0 && a.waited < PAUSE { a.waited += 1; return }
+    let n = w.strides(a.from,leg.to)
+    let (x, z) = along(a.from,leg.to,a.stride.to_i64()+1,n)
+    let next = match try m.ground.stride(a.feet,x,z,[],m.rooms) {
+        .Ok(v) => v
+        // Only another level does this. Look for a new way at the next turn.
+        .Err(_) => { a.legs = []; return }
+    }
+    let y = high(a.feet.y,next.y)
+    let inside = c.taken(m,i,joined(w.body(at(a.feet.x,y,a.feet.z)),w.body(at(next.x,y,next.z))),movers)
+    // On the way down something low can be right at the end.
+    if inside is .None && next.y < y { inside = c.taken(m,i,w.body(next),movers) }
+    if inside is .Some(by) {
+        if a.waited == 0 || a.by != by { log.push(Event { tick, agent: a.id, what: .Wait, by }) }
+        a.by = by
+        a.waited += 1
+        if a.waited%c.patience(i,by) != 0 { return }
+        if c.route(m,mut p,tick,movers,i,mut a,true) { log.push(Event { tick, agent: a.id, what: .Turn, by }); return }
+        // Walkers go away again. Something that stands can be in every way.
+        for b in movers {
+            if b.id != by || b.delta != (controller3d.V3 {}) || c.route(m,mut p,tick,movers,i,mut a,false) { continue }
+            a.legs = []
+            a.stride = 0
+            a.waited = 0
+            a.doing = .Lost
+            log.push(Event { tick, agent: a.id, what: .Lost, by })
+        }
+        return
+    }
+    a.feet = next
+    a.waited = 0
+    a.by = 0
+    a.stride += 1
+    if a.stride.to_i64() < n { return }
+    a.stride = 0
+    a.leg += 1
+    if a.leg.to_u64() == a.legs.len() { c.arrive(tick,mut a,mut log) }
+}
+priv fn Crowd.arrive(c: Crowd, tick: u64, mut a: Agent, mut log: Vec<Event>) {
+    a = Agent { id: a.id, feet: a.feet }
+    log.push(Event { tick, agent: a.id, what: .Arrive })
+}
+
+priv fn Crowd.ferried(mut c: Crowd, m: Mesh, mut p: Planner, tick: u64, movers: [controller3d.Body], i: u64, mut a: Agent, leg: Leg, mut log: Vec<Event>) {
+    let .Some(n) = m.ferry(leg.ferry) else { a.legs = []; return }
+    let (f, w) = (m.ferries[n], m.ground.walker)
+    let docked = f.docked(tick)
+    if a.doing == .Walk || a.doing == .Queue {
+        let strides = w.strides(a.feet,top_of(f.at_stop(leg.stop).bounds)).to_u64()
+        let here = docked is .Some((s, rest)) && s == leg.stop && rest >= strides
+        // Only needed when it could get on now.
+        let room = if here && c.riders[n] == 0 { c.passage(m,Agent { doing: .Board, from: a.feet, stride: 0, ..a.clone() },n) } else { Option<controller3d.Bounds>.None }
+        let inside = if c.riders[n] != 0 { Option<u32>.Some(c.riders[n]) } else if room is .Some(r) { c.taken(m,i,r,movers) } else { Option<u32>.Some(f.id) }
+        // Nobody gets on while something is in the way of the ferry.
+        for b in movers { if inside is .None && meets(m.rooms[n].bounds,swept(b)) { inside = .Some(b.id) } }
+        if inside is .Some(by) {
+            if a.doing == .Walk { log.push(Event { tick, agent: a.id, what: .Wait, by }) }
+            a.doing = .Queue
+            a.by = by
+            a.waited += 1
+            // Somebody stands where it gets on. There can be another place.
+            if here && c.riders[n] == 0 && a.waited > PATIENCE && c.route(m,mut p,tick,movers,i,mut a,true) { log.push(Event { tick, agent: a.id, what: .Turn, by }) }
+            return
+        }
+        c.riders[n] = a.id
+        a.doing = .Board
+        a.room = room
+        a.from = a.feet
+        a.stride = 0
+        a.waited = 0
+        a.by = 0
+        log.push(Event { tick, agent: a.id, what: .Board, by: f.id })
+    }
+    if a.doing == .Ride && docked is .Some((s, rest)) && s != leg.stop {
+        // The cell of the route first, and then all others in order.
+        let to = Option<(controller3d.V3, controller3d.Bounds)>.None
+        for round in 0u32..2 { for d in m.docks {
+            let feet = m.cells[d.cell.to_u64()].feet
+            if to is .Some(_) || d.ferry.to_u64() != n || d.stop != s || d.strides.to_u64() > rest || (round == 0) != (feet == leg.to) { continue }
+            let .Some(room) = c.passage(m,Agent { doing: .Leave, from: a.feet, stride: 0, legs: [Leg { to: feet, ..leg }], leg: 0, ..a.clone() },n) else { continue }
+            if c.taken(m,i,room,movers) is .None { to = .Some((feet,room)) }
+        } }
+        if to is .Some((v, room)) {
+            a.room = .Some(room)
+            if v != leg.to { a.legs = [Leg { to: v, ..leg }]; a.leg = 0 }
+            a.doing = .Leave
+            a.from = a.feet
+            a.stride = 0
+            log.push(Event { tick, agent: a.id, what: .Leave, by: f.id })
+        }
+    }
+    if a.doing == .Ride { a.feet = f.deck(tick+1); return }
+    let .Some((next, count)) = c.step_over(m,a,n) else { return }
+    a.feet = next
+    a.stride += 1
+    if a.stride.to_i64() < count { return }
+    a.stride = 0
+    a.room = .None
+    if a.doing == .Board { a.doing = .Ride; return }
+    c.riders[n] = 0
+    a.doing = .Walk
+    a.leg += 1
+    // Off at another place than the route said. The next turn finds a way.
+    if a.leg.to_u64() == a.legs.len() && a.goal != .Some(a.feet) { a.legs = []; a.leg = 0; return }
+    if a.leg.to_u64() == a.legs.len() { c.arrive(tick,mut a,mut log) }
+}
+
+// The next stride between ferry `n` and the shore, and how many there are in all.
+priv fn Crowd.step_over(c: Crowd, m: Mesh, a: Agent, n: u64) -> Option<(controller3d.V3, i64)> {
+    let (f, leg) = (m.ferries[n], a.legs[a.leg.to_u64()])
+    let (end, stop) = if a.doing == .Board { (top_of(f.at_stop(leg.stop).bounds),leg.stop) } else { (leg.to,1-leg.stop) }
+    let count = m.ground.walker.strides(a.from,end)
+    let (x, z) = along(a.from,end,a.stride.to_i64()+1,count)
+    match try m.ground.stride(a.feet,x,z,[f.at_stop(stop)],m.others(n)) { .Ok(v) => .Some((v,count)), .Err(_) => .None }
+}
+// The room of all strides from here onto a ferry or off it. Nothing if one of them
+// is not possible.
+priv fn Crowd.passage(c: Crowd, m: Mesh, a: Agent, n: u64) -> Option<controller3d.Bounds> {
+    let (f, leg) = (m.ferries[n], a.legs[a.leg.to_u64()])
+    let (end, stop) = if a.doing == .Board { (top_of(f.at_stop(leg.stop).bounds),leg.stop) } else { (leg.to,1-leg.stop) }
+    match try m.ground.passed(a.from,end,a.stride.to_i64(),m.ground.walker.strides(a.from,end),a.feet,[f.at_stop(stop)],m.others(n)) { .Ok(v) => if v.0 == end { .Some(v.1) } else { .None }, .Err(_) => .None }
+}
+// Can somebody who gets on or off a ferry finish that? Who gets on or is on it
+// must also have a place to get off. It returns the room that they need.
+priv fn Crowd.crosses(c: Crowd, m: Mesh, a: Agent) -> Option<controller3d.Bounds> {
+    let (leg, w) = (a.legs[a.leg.to_u64()], m.ground.walker)
+    let n = m.ferry(leg.ferry)?
+    let off = m.docks.any { d => d.ferry.to_u64() == n && d.stop != leg.stop }
+    if a.doing != .Leave && !off { return .None }
+    if a.doing == .Ride { return .Some(w.body(a.feet)) }
+    let deck = m.ferries[n].at_stop(if a.doing == .Board { leg.stop } else { 1-leg.stop })
+    let floor = m.ground.stand(w.body(a.feet),a.feet.y,a.feet.y,[deck])?
+    if floor.slope > w.slope || m.ground.hit(w.body(a.feet),[deck],m.others(n)) is .Some(_) { return .None }
+    c.passage(m,a,n)
+}
+
+/// Go on with the mesh of another level. Nobody may stand in something solid, over
+/// a hole or on ground that is too steep for them. A ferry with somebody on it must
+/// be as it was, and they must be able to get on and off. Then a way that still
+/// works stays, and the others are made again. It returns who needs one. Ask `free`
+/// again for all that is yours and moves, as somebody may need more room now.
+pub fn Crowd.adopt(mut c: Crowd, was: Mesh, m: Mesh) -> Vec<u32> fails { Invalid } {
+    let w = m.ground.walker
+    if w != was.ground.walker { fail invalid("The walkers of both levels are not the same.") }
+    let riders = Vec.filled(m.ferries.len(),0u32)
+    for k in 0u64..c.riders.len() {
+        if c.riders[k] == 0 { continue }
+        let n = m.ferry(was.ferries[k].id) ?? fail invalid("Somebody is on ferry ${was.ferries[k].id}.")
+        if m.ferries[n] != was.ferries[k] { fail invalid("Somebody is on ferry ${was.ferries[k].id}.") }
+        riders[n] = c.riders[k]
+    }
+    let redo: Vec<u32> = []
+    let rooms: Vec<Option<controller3d.Bounds>> = []
+    for a in c.agents {
+        let room = Option<controller3d.Bounds>.None
+        if a.doing == .Board || a.doing == .Ride || a.doing == .Leave {
+            let .Some(way) = c.crosses(m,a) else { fail invalid("Walker ${a.id} could not get on or off a ferry there.") }
+            if a.doing != .Ride { room = .Some(way) }
+            rooms.push(room)
+            if !c.keeps(m,a) { redo.push(a.id) }
+            continue
+        }
+        let floor = m.ground.stand(w.body(a.feet),a.feet.y,a.feet.y,[])
+        if floor is .Some(f) && f.slope > w.slope { fail invalid("Walker ${a.id} would stand on ground that is too steep.") }
+        rooms.push(room)
+        if floor is .None || m.ground.hit(w.body(a.feet),[],m.rooms) is .Some(_) { fail invalid("Walker ${a.id} would stand in something or over a hole.") }
+        if !a.legs.is_empty() && !c.keeps(m,a) { redo.push(a.id) }
+        if a.doing == .Lost { redo.push(a.id) }
+    }
+    // Somebody can need more room than before to get on or off.
+    for i in 0u64..rooms.len() { for j in 0u64..i {
+        if meets(rooms[i] ?? w.body(c.agents[i].feet),rooms[j] ?? w.body(c.agents[j].feet)) { fail invalid("Walker ${c.agents[i].id} could not get on or off a ferry there.") }
+    } }
+    c.riders = move riders
+    for i in 0u64..c.agents.len() { c.agents[i].room = rooms[i] }
+    for i in 0u64..c.agents.len() {
+        let a = c.agents[i].clone()
+        if !redo.contains(a.id) { continue }
+        // Who is on a ferry still gets off. Then it has to look.
+        if a.doing == .Board || a.doing == .Ride || a.doing == .Leave { a.legs = [a.legs[a.leg.to_u64()]]; a.leg = 0 } else { a.legs = []; a.leg = 0; a.stride = 0; a.doing = .Walk; a.waited = 0; a.by = 0 }
+        c.agents[i] = move a
+    }
+    redo
+}
+// Does the rest of its way still work, stride by stride?
+priv fn Crowd.keeps(c: Crowd, m: Mesh, a: Agent) -> bool {
+    let (here, from, stride) = (a.feet, if a.stride == 0 { a.feet } else { a.from }, a.stride.to_i64())
+    for k in a.leg.to_u64()..a.legs.len() {
+        let leg = a.legs[k]
+        if leg.ferry != 0 {
+            let .Some(n) = m.ferry(leg.ferry) else { return false }
+            let (on, off) = (k == a.leg.to_u64() && a.doing != .Walk && a.doing != .Queue, false)
+            for d in m.docks { if d.ferry.to_u64() != n { continue }; let f = m.cells[d.cell.to_u64()].feet; if d.stop == leg.stop && f == here { on = true }; if d.stop != leg.stop && f == leg.to { off = true } }
+            if !on || !off { return false }
+        } else {
+            let n = m.ground.walker.strides(from,leg.to)
+            for s in stride+1..n+1 {
+                let (x, z) = along(from,leg.to,s,n)
+                let .Ok(v) = try m.ground.stride(here,x,z,[],m.rooms) else { return false }
+                here = v
+            }
+        }
+        if here != leg.to && leg.ferry == 0 { return false }
+        here = leg.to
+        from = here
+        stride = 0
+    }
+    true
+}
