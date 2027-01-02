@@ -5,14 +5,17 @@ namespace netplay
 
 pub const LARGEST: u64 = 1_200
 const VERSION: u8 = 1
+/// No session is longer, and no packet has a later tick: 207 days at 60 ticks in a second.
+pub const LAST: u32 = 1<<30
 /// How many of its last keys a client sends again, so that a lost packet costs none.
 pub const AGAIN: u64 = 16
 
 pub enum Packet {
     /// A client wants to play. The token is its own secret and brings it back to its
-    /// place after the line was cut.
-    Hello { rules: u32, token: u64 }
-    Welcome { session: u32, seat: u8, tick: u32 }
+    /// place after the line was cut. Each attempt has another number.
+    Hello { rules: u32, token: u64, attempt: u32 }
+    /// An answer to that attempt. It counts once keys come back with its session.
+    Welcome { attempt: u32, session: u32, tick: u32 }
     Refused { why: Why }
     /// The keys for some ticks from `first` on, and the last snapshot that arrived.
     Keys { session: u32, ack: u32, first: u32, keys: Vec<u8> }
@@ -25,7 +28,7 @@ pub enum Why { Full, Rules }
 /// The game at a boundary, as what changed since the boundary `base`. Zero is an empty
 /// base, so that one has every row.
 pub struct Snapshot {
-    pub session: u32, pub tick: u32, pub base: u32
+    pub session: u32, pub seat: u8, pub tick: u32, pub base: u32
     /// How many ticks early the last keys came. Less than one is too late.
     pub margin: i32
     /// Keys that came too late so far.
@@ -41,12 +44,13 @@ pub fn Packet.bytes(p: Packet) -> Vec<u8> {
     out.push_bytes(b"FN")
     out.push(VERSION)
     match p {
-        .Hello { rules, token } => { out.push(1); out.push_u32_le(rules); out.push_u64_le(token) }
-        .Welcome { session, seat, tick } => { out.push(2); out.push_u32_le(session); out.push(seat); out.push_u32_le(tick) }
+        .Hello { rules, token, attempt } => { out.push(1); out.push_u32_le(rules); out.push_u64_le(token); out.push_u32_le(attempt) }
+        .Welcome { attempt, session, tick } => { out.push(2); for v in [attempt,session,tick] { out.push_u32_le(v) } }
         .Refused { why } => { out.push(3); out.push(if why == .Full { 1 } else { 2 }) }
         .Keys { session, ack, first, keys } => { out.push(4); for v in [session,ack,first] { out.push_u32_le(v) }; out.push(keys.len().to_u8()); out.push_bytes(keys) }
         .Snapshot(s) => {
             out.push(5)
+            out.push(s.seat)
             for v in [s.session,s.tick,s.base] { out.push_u32_le(v) }
             out.push((std.num.clamp(s.margin,-100,100)+100).to_u8())
             out.push_u32_le(s.late)
@@ -66,20 +70,24 @@ pub fn packet_of(bytes: [u8]) -> Option<Packet> {
     if bytes[..2] != b"FN" || bytes[2] != VERSION || std.hash.crc32(bytes[..end]) != std.bytes.load_u32_le(bytes,end) { return .None }
     let r = Reader { bytes: bytes[4..end].to_vec() }
     let p = match bytes[3] {
-        1 => Packet.Hello { rules: r.word(), token: r.long() }
-        2 => Packet.Welcome { session: r.word(), seat: r.byte(), tick: r.word() }
+        1 => Packet.Hello { rules: r.word(), token: r.long(), attempt: r.word() }
+        2 => {
+            let (attempt, session, tick) = (r.word(), r.word(), r.word())
+            if tick > LAST { return .None }
+            Packet.Welcome { attempt, session, tick }
+        }
         3 => Packet.Refused { why: match r.byte() { 1 => .Full, 2 => .Rules, _ => return .None } }
         4 => {
             let (session, ack, first, n) = (r.word(), r.word(), r.word(), r.byte())
-            if n.to_u64() > AGAIN { return .None }
+            if n.to_u64() > AGAIN || ack > LAST || first > LAST { return .None }
             let keys: Vec<u8> = []
             for _ in 0u8..n { keys.push(r.byte()) }
             Packet.Keys { session, ack, first, keys: move keys }
         }
         5 => {
-            let (session, tick, base, margin, late, seal) = (r.word(), r.word(), r.word(), r.byte().to_i32()-100, r.word(), r.long())
-            if !r.ok || margin > 100 || base >= tick && base != 0 { return .None }
-            return .Some(.Snapshot(Snapshot { session, tick, base, margin, late, seal, changes: r.bytes[r.at..].to_vec() }))
+            let (seat, session, tick, base, margin, late, seal) = (r.byte(), r.word(), r.word(), r.word(), r.byte().to_i32()-100, r.word(), r.long())
+            if !r.ok || seat.to_u64() >= SEATS || tick == 0 || tick > LAST || margin > 100 || base >= tick { return .None }
+            return .Some(.Snapshot(Snapshot { session, seat, tick, base, margin, late, seal, changes: r.bytes[r.at..].to_vec() }))
         }
         6 => Packet.Bye { session: r.word() }
         _ => return .None

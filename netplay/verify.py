@@ -7,7 +7,7 @@ The tests in Blood have the same cases on a line that is the same each time. Her
 clock, the sockets and the processes are real, so the numbers of packets differ from run
 to run. What must hold does not.
 """
-import json, os, pathlib, random, signal, socket, subprocess, sys, tempfile, time
+import json, os, pathlib, random, signal, socket, subprocess, sys, tempfile, time, zlib
 
 ORCHARD = str(pathlib.Path(sys.argv[1]).resolve())
 ENV = {"PATH": os.environ["PATH"]}
@@ -17,6 +17,11 @@ def run(*args, ok=0):
     done = subprocess.run([ORCHARD, *map(str, args)], capture_output=True, text=True, timeout=120, env=ENV)
     assert done.returncode == ok, (args, done.returncode, done.stdout, done.stderr)
     return json.loads(done.stdout) if ok == 0 and done.stdout.startswith("{") else done.stdout
+
+
+def packed(body):
+    """A file with a good sum."""
+    return body + zlib.crc32(body).to_bytes(4, "little")
 
 
 class Program:
@@ -39,11 +44,15 @@ def client(s, where, token, ticks, *more):
     return Program("client", "--port", s.port, "--token", token, "--ticks", ticks, "--views", where / f"views{token}", *more)
 
 
-def agree(where, *tokens):
-    """The journal replays, and each client showed what the server had."""
+def agree(where, least, *tokens):
+    """The journal replays, and each client showed what the server had in every snapshot.
+
+    Each client must have at least so many of them.
+    """
     for t in tokens:
         got = run("replay", where / "journal", where / f"views{t}")
-        assert got["replay"] == "the same" and got["client"] == "the same" and got["views"] > 20, got
+        assert got["replay"] == "the same" and got["client"].startswith(f"the same in all {got['views']} of"), got
+        assert got["compared"] == got["views"] >= least, got
     return got["ticks"]
 
 
@@ -58,24 +67,40 @@ def main():
 
         # A server and two clients at the speed of a game, and no other machine.
         w = place("two")
-        s = server(w, 900)
-        a, b = client(s, w, 11, 840), client(s, w, 12, 840)
+        s = server(w, 960)
+        a, b = client(s, w, 11, 900), client(s, w, 12, 900)
         ends = [a.end(), b.end()]
         own = s.end()
         assert {e["seat"] for e in ends} == {0, 1} and all(e["line"] == "playing" and e["apart"] == 0 for e in ends), ends
-        assert agree(w, 11, 12) == 900
+        # 20 in each second. A busy machine can lose a few.
+        assert agree(w, 280, 11, 12) == 960
         report["two clients"] = {"server": own, "clients": ends}
         # The same files without a network at all.
-        alone = subprocess.run(["unshare", "-rn", ORCHARD, "replay", str(w / "journal"), str(w / "views11")], capture_output=True, text=True, env=ENV)
-        if alone.returncode == 0:
-            assert json.loads(alone.stdout)["client"] == "the same"
+        if subprocess.run(["unshare", "-rn", "true"], capture_output=True, env=ENV).returncode == 0:
+            alone = subprocess.run(["unshare", "-rn", ORCHARD, "replay", str(w / "journal"), str(w / "views11")], capture_output=True, text=True, env=ENV)
+            assert alone.returncode == 0 and json.loads(alone.stdout)["client"].startswith("the same in all"), (alone.stdout, alone.stderr)
             report["without a network"] = True
         else:
-            report["without a network"] = "not tried: " + alone.stderr.strip()[:80]
+            report["without a network"] = "not tried: this machine does not let a program give up its network"
+        # A journal says nothing about what it does not have.
+        (w / "nothing").write_bytes(packed(b"FNV1" + bytes(4)))
+        assert run("replay", w / "journal", w / "nothing")["client"].startswith("unknown")
+        whole = (w / "journal").read_bytes()
+        (w / "short").write_bytes(packed(whole[:16] + (300).to_bytes(4, "little") + whole[20:20 + 300 * 14]))
+        got = run("replay", w / "short", w / "views11")
+        assert got["replay"] == "the same" and got["client"].startswith("unknown") and got["compared"] <= 100 < got["views"], got
+        # A tick that comes out otherwise ends the comparison. No client is blamed for it.
+        at = 20 + 400 * 14 + 6
+        (w / "other").write_bytes(packed(whole[:at] + bytes([whole[at] ^ 1]) + whole[at + 1:-4]))
+        got = run("replay", w / "other", w / "views11")
+        assert got["replay"] == "differs at 401" and got["client"].startswith("unknown"), got
+        run("show", w / "other", 401, ok=2), run("show", w / "other", 400), run("show", w / "journal", 961, ok=2)
+        (w / "rules").write_bytes(packed(whole[:4] + b"\x09" + whole[5:-4]))
+        run("replay", w / "rules", ok=2), run("show", w / "rules", 5, ok=2)
 
         # A bad line in both directions. One comes later and leaves before the end.
         w = place("bad")
-        bad = ("--delay", 5, "--jitter", 6, "--loss", 100, "--twice", 50)
+        bad = ("--delay", 5, "--jitter", 6, "--loss", 100, "--twice", 50, "--old", 50)
         s = server(w, 1500, *bad)
         a = client(s, w, 11, 1400, *bad)
         time.sleep(6)
@@ -83,7 +108,7 @@ def main():
         ends = [a.end(), b.end()]
         own = s.end()
         assert ends[1]["line"] == "left" and ends[0]["line"] == "playing" and all(e["apart"] == 0 for e in ends), ends
-        agree(w, 11, 12)
+        agree(w, 300, 11), agree(w, 100, 12)
         assert "person 1" not in run("show", w / "journal", 1450)
         report["bad line"] = {"server": own, "clients": ends}
 
@@ -99,7 +124,7 @@ def main():
         again = client(s, w, 11, 600, "--rate", 120)
         ends = [again.end(), b.end()]
         s.end()
-        agree(w, 11, 12)
+        agree(w, 150, 11, 12)
         people = [line.split(":")[0] for line in run("show", w / "journal", 1000).splitlines() if line.startswith("person")]
         assert people == ["person 0/1", "person 1/1"] and ends[0]["line"] == "playing", (people, ends)
         w = place("gone")
@@ -112,7 +137,7 @@ def main():
         c = client(s, w, 13, 400, "--rate", 120)
         ends = [a.end(), c.end()]
         s.end()
-        agree(w, 11, 13)
+        agree(w, 350, 11), agree(w, 100, 13)
         assert {ends[0]["seat"], ends[1]["seat"]} == {0, 1}
         names = [line.split(":")[0] for line in run("show", w / "journal", 1200).splitlines() if line.startswith("person")]
         assert sorted(names) == sorted([f"person {ends[0]['seat']}/1", f"person {ends[1]['seat']}/2"]), names
@@ -132,7 +157,7 @@ def main():
                     sent += 1
                 time.sleep(0.005)
         end, own = a.end(), s.end()
-        agree(w, 11)
+        agree(w, 150, 11)
         assert own["strays"] > 0.9 * sent and end["line"] == "playing" and end["apart"] == 0, (own, end)
         report["rubbish"] = {"sent": sent, "strays": own["strays"], "tick us": own["tick us"]}
 
@@ -141,7 +166,7 @@ def main():
         s = server(w, 600, "--rate", 240)
         a, b = client(s, w, 11, 560, "--rate", 240), client(s, w, 12, 560, "--rate", 240, "--spoil", 300)
         a.end(), b.end(), s.end()
-        agree(w, 11)
+        agree(w, 150, 11)
         got = run("replay", w / "journal", w / "views12")
         assert got["replay"] == "the same" and 300 <= int(got["client"].split()[1].rstrip(":")) < 360 and "score of person" in got["client"], got
         report["mistake"] = got["client"]

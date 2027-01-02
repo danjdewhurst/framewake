@@ -21,9 +21,17 @@ pub const AHEAD: u32 = 32
 
 @derive(Copy, Eq)
 pub enum State { Empty, Joining, Live, Away, Leaving }
+/// Questions that wait for their first keys. The oldest one makes room for a new one.
+const ASKS: u64 = 16
+/// A seat is given this often at most, so that the count fits into a word of a row.
+pub const USES: u32 = 30_000
+@derive(Copy)
+priv struct Ask { from: u64 = 0, token: u64 = 0, attempt: u32 = 0, session: u32 = 0 }
 priv struct Seat {
-    state: State = .Empty, token: u64 = 0, session: u32 = 0, from: u64 = 0
+    state: State = .Empty, ask: Ask = Ask {}, used: u32 = 0
     heard: u32 = 0, ack: u32 = 0, margin: i32 = 0, late: u32 = 0
+    // The tick after the newest keys. Older packets say nothing about the line now.
+    newest: u32 = 0
     // Keys for the ticks from now on, and which of them came. One bit for each tick
     // before now says the same.
     keys: [u8; 32] = [0u8; 32], came: u32 = 0, past: u32 = 0xffffffff
@@ -49,7 +57,7 @@ fn place_of(tick: u32) -> u64 { (tick/EVERY).to_u64()%KEPT }
 fn kept_at(all: [Kept], tick: u32) -> Option<u64> { if tick != 0 && all[place_of(tick)].tick == tick { .Some(place_of(tick)) } else { .None } }
 
 pub struct Server {
-    rules: u32, seats: Vec<Seat>, kept: Vec<Kept>, next_session: u32 = 1
+    rules: u32, seats: Vec<Seat>, asks: Vec<Ask> = [], kept: Vec<Kept>, next_session: u32 = 1
     /// The tick that comes next.
     pub tick: u32 = 0
     /// Datagrams that were no packet of a client with a seat.
@@ -69,8 +77,9 @@ pub fn Server.late(s: Server, seat: u64) -> u32 { s.seats[seat].late }
 /// A datagram came in. `from` is a number for the address that it came from.
 pub fn Server.receive(mut s: Server, from: u64, bytes: [u8], mut out: Vec<Mail>) {
     match packet_of(bytes) {
-        .Some(.Hello { rules, token }) => s.hello(from,rules,token,mut out)
+        .Some(.Hello { rules, token, attempt }) => s.hello(Ask { from, token, attempt },rules,mut out)
         .Some(.Keys { session, ack, first, keys }) => {
+            s.sit(from,session,mut out)
             let .Some(i) = s.owner(from,session) else { s.strays += 1; return }
             s.seats[i].heard = s.tick
             if s.seats[i].state == .Away { s.seats[i].state = .Live }
@@ -80,39 +89,62 @@ pub fn Server.receive(mut s: Server, from: u64, bytes: [u8], mut out: Vec<Mail>)
         }
         .Some(.Bye { session }) => {
             let .Some(i) = s.owner(from,session) else { s.strays += 1; return }
-            s.seats[i].state = if s.seats[i].state == .Joining { .Empty } else { .Leaving }
+            if s.seats[i].state == .Joining { s.seats[i] = Seat { used: s.seats[i].used } } else { s.seats[i].state = .Leaving }
         }
         _ => s.strays += 1
     }
 }
 priv fn Server.owner(s: Server, from: u64, session: u32) -> Option<u64> {
-    for i in 0u64..SEATS { let o = s.seats[i]; if o.session == session && o.from == from && (o.state == .Live || o.state == .Away || o.state == .Joining) { return .Some(i) } }
+    for i in 0u64..SEATS { let o = s.seats[i]; if o.ask.session == session && o.ask.from == from && (o.state == .Live || o.state == .Away || o.state == .Joining) { return .Some(i) } }
     .None
 }
-priv fn Server.hello(mut s: Server, from: u64, rules: u32, token: u64, mut out: Vec<Mail>) {
-    if rules != s.rules || token == 0 { out.push(Mail { to: from, bytes: Packet.Refused { why: .Rules }.bytes() }); return }
-    let found = Option<u64>.None
-    for i in 0u64..SEATS { let o = s.seats[i]; if o.token == token && o.state != .Empty && o.state != .Leaving { found = .Some(i) } }
-    if found is .None {
-        for i in 0u64..SEATS { if found is .None && s.seats[i].state == .Empty { found = .Some(i); s.seats[i] = Seat { state: .Joining, token } } }
-    }
-    let .Some(i) = found else { out.push(Mail { to: from, bytes: Packet.Refused { why: .Full }.bytes() }); return }
-    // The same client asks again if the answer was lost. From a new address it is a
-    // new session, and nothing that the old one still sends counts.
-    if s.seats[i].session == 0 || s.seats[i].from != from {
-        s.seats[i].session = s.next_session
+// Anybody can ask, and a question can come late, twice or from a program that is gone.
+// So a question alone changes nothing. It gets a session of its own, and only the first
+// keys with that session from that address give it a seat.
+priv fn Server.hello(mut s: Server, a: Ask, rules: u32, mut out: Vec<Mail>) {
+    if rules != s.rules || a.token == 0 { out.push(Mail { to: a.from, bytes: Packet.Refused { why: .Rules }.bytes() }); return }
+    let same = Option<u32>.None
+    for o in s.seats { if o.ask.from == a.from && o.ask.token == a.token && o.ask.attempt == a.attempt && o.state != .Empty && o.state != .Leaving { same = .Some(o.ask.session) } }
+    for o in s.asks { if o.from == a.from && o.token == a.token && o.attempt == a.attempt { same = .Some(o.session) } }
+    if same is .None {
+        if s.seat_for(a.token) is .None || s.next_session == std.u32.MAX { out.push(Mail { to: a.from, bytes: Packet.Refused { why: .Full }.bytes() }); return }
+        let new = a
+        new.session = s.next_session
         s.next_session += 1
-        s.seats[i].from = from
+        if s.asks.len() == ASKS { s.asks = s.asks[1..].to_vec() }
+        s.asks.push(new)
+        same = .Some(new.session)
     }
+    if same is .Some(session) { out.push(Mail { to: a.from, bytes: Packet.Welcome { attempt: a.attempt, session, tick: s.tick }.bytes() }) }
+}
+// The seat of this token, or the first one that is free.
+priv fn Server.seat_for(s: Server, token: u64) -> Option<u64> {
+    for i in 0u64..SEATS { let o = s.seats[i]; if o.ask.token == token && o.state != .Empty && o.state != .Leaving { return .Some(i) } }
+    for i in 0u64..SEATS { if s.seats[i].state == .Empty && s.seats[i].used < USES { return .Some(i) } }
+    .None
+}
+// The first keys of a session. From now on nothing of the one before it counts.
+priv fn Server.sit(mut s: Server, from: u64, session: u32, mut out: Vec<Mail>) {
+    let rest: Vec<Ask> = []
+    let found = Option<Ask>.None
+    for a in s.asks { if a.from == from && a.session == session { found = .Some(a) } else { rest.push(a) } }
+    let .Some(a) = found else { return }
+    s.asks = move rest
+    let .Some(i) = s.seat_for(a.token) else { out.push(Mail { to: from, bytes: Packet.Refused { why: .Full }.bytes() }); return }
+    if s.seats[i].state == .Empty { s.seats[i] = Seat { state: .Joining, used: s.seats[i].used+1 } }
+    s.seats[i].ask = a
     s.seats[i].ack = 0
-    s.seats[i].heard = s.tick
-    if s.seats[i].state == .Away { s.seats[i].state = .Live }
-    out.push(Mail { to: from, bytes: Packet.Welcome { session: s.seats[i].session, seat: i.to_u8(), tick: s.tick }.bytes() })
+    s.seats[i].newest = 0
+    s.seats[i].margin = 0
+    s.seats[i].came = 0
 }
 priv fn Server.take_keys(mut s: Server, i: u64, first: u32, keys: [u8]) {
     let n = keys.len().to_u32()
-    if n == 0 || first > s.tick+AHEAD || first+n > s.tick+AHEAD { return }
-    s.seats[i].margin = (first+n).to_i32()-s.tick.to_i32()
+    if n == 0 { return }
+    // A late copy of an old packet does not say how early the keys come now. One that is
+    // too far ahead does, so that the client can wait.
+    if first+n > s.seats[i].newest { s.seats[i].newest = first+n; s.seats[i].margin = (first+n).to_i32()-s.tick.to_i32() }
+    if first+n > s.tick+AHEAD { return }
     for k in 0u32..n {
         let t = first+k
         if t < s.tick {
@@ -136,9 +168,9 @@ pub fn Server.decide(mut s: Server) -> Decision {
         match o.state {
             .Empty => continue
             .Joining => { d.joins |= bit; o.state = .Live }
-            .Leaving => { d.leaves |= bit; s.seats[i] = Seat {}; continue }
+            .Leaving => { d.leaves |= bit; s.seats[i] = Seat { used: o.used }; continue }
             .Live => if s.tick-o.heard > QUIET { o.state = .Away }
-            .Away => if s.tick-o.heard > HOLD { d.leaves |= bit; s.seats[i] = Seat {}; continue }
+            .Away => if s.tick-o.heard > HOLD { d.leaves |= bit; s.seats[i] = Seat { used: o.used }; continue }
         }
         if o.came&1 == 1 { o.last = o.keys[0]; o.missing = 0 }
         else {
@@ -165,8 +197,8 @@ pub fn Server.publish(mut s: Server, rows: [Row], mut out: Vec<Mail>) {
         let base = kept_at(s.kept,o.ack)
         let changes: Vec<u8> = Vec.with_capacity(LARGEST)
         if base is .Some(k) { write_rows(mut changes,s.kept[k].rows,rows) } else { write_rows(mut changes,[],rows) }
-        let p = Packet.Snapshot(Snapshot { session: o.session, tick: s.tick, base: if base is .Some(_) { o.ack } else { 0 }, margin: o.margin, late: o.late, seal, changes: move changes })
-        out.push(Mail { to: o.from, bytes: p.bytes() })
+        let p = Packet.Snapshot(Snapshot { session: o.ask.session, seat: i.to_u8(), tick: s.tick, base: if base is .Some(_) { o.ack } else { 0 }, margin: o.margin, late: o.late, seal, changes: move changes })
+        out.push(Mail { to: o.ask.from, bytes: p.bytes() })
     }
     s.kept[place_of(s.tick)] = Kept { tick: s.tick, rows: rows.to_vec() }
 }

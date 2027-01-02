@@ -9,7 +9,7 @@ orchard client --port P --token T --ticks N [--views FILE] [--leave] [--spoil TI
 orchard lab --ticks N [--seed S] [--clients 1..4] [--journal FILE] [--views FILE]
 orchard replay JOURNAL [VIEWS]
 orchard show JOURNAL TICK
-A server, a client and a lab take a bad line: --delay TICKS --jitter TICKS --loss N --twice N (of 1000).
+A server, a client and a lab take a bad line: --delay TICKS --jitter TICKS --loss N --twice N --old N (of 1000).
 A server and a client take --rate HZ, 60 if you do not say.\n"
 
 @derive(Copy)
@@ -43,6 +43,7 @@ priv fn asked(args: [str]) -> Option<Asked> {
             "--jitter" => { if n > 600 { return .None }; a.o.weather.jitter = n }
             "--loss" => { if n > 1_000 { return .None }; a.o.weather.loss = n }
             "--twice" => { if n > 1_000 { return .None }; a.o.weather.twice = n }
+            "--old" => { if n > 1_000 { return .None }; a.o.weather.old = n }
             _ => return .None
         }
     }
@@ -127,7 +128,8 @@ priv fn play_on(a: Asked) -> Option<str> needs { std.sys.Net, std.sys.Clock, std
     let o = a.o
     if o.token == 0 || o.port == 0 { return .None }
     let .Some(fd) = open_line(0) else { return .None }
-    let (c, views, up) = (netplay.client(RULES,o.token), netplay.Views {}, netplay.link(o.weather,o.seed+o.token))
+    let attempt = (std.sys.Clock.now()/1_000%4_000_000_000).to_u32()
+    let (c, views, up) = (netplay.client(RULES,o.token,attempt), netplay.Views {}, netplay.link(o.weather,o.seed+o.token))
     let (bytes, received, spoiled, unsent) = (Vec<u8>.new(), 0u64, false, 0u64)
     let start = std.sys.Clock.now()
     for tick in 0u32..o.ticks {
@@ -137,7 +139,7 @@ priv fn play_on(a: Asked) -> Option<str> needs { std.sys.Net, std.sys.Clock, std
         if o.spoil != 0 && c.tick >= o.spoil && !spoiled && views.last() != c.tick { spoiled = c.spoil(netplay.name_of(c.seat.to_u64(),1),SCORE,7) }
         views.note(c)
         let out: Vec<Vec<u8>> = []
-        if o.leave && tick+1 == o.ticks { if c.leave() is .Some(bye) { for _ in 0u32..5 { out.push(bye.clone()) } } }
+        if o.leave && tick+1 == o.ticks { if c.leave() is .Some(bye) { for _ in 0u32..BYES { out.push(bye.clone()) } } }
         c.step(pilot(c.rows(),c.seat.to_u64(),c.tick),mut out)
         for b in out { up.send(tick,o.port.to_u64(),b) }
         // What is still on its way goes out with the last tick.
@@ -164,9 +166,11 @@ priv fn lab_on(a: Asked) -> Option<str> needs { std.sys.Clock, std.sys.Fs } {
     let seconds = o.ticks.to_f64()/60.0
     for i in 0u64..l.players.len() {
         let c = l.players[i].client
-        let told = if first_apart(l.journal,l.players[i].views) is .Some(x) { told(x) } else { "" }
-        let score = l.game.slots[i].words[SCORE]
-        players.push("{\"score\":${score},\"snapshots\":${c.tally.snapshots},\"full\":${c.tally.full},\"late keys\":${c.tally.late},\"apart\":${c.tally.apart},\"first\":\"${told}\",\"up B/s\":${l.players[i].up.bytes.to_f64()/seconds},\"down B/s\":${l.players[i].down.bytes.to_f64()/seconds}}")
+        let p = l.players[i]
+        let told = if p.views.shown.is_empty() { "unknown" } else { found(check(l.journal,p.views),l.journal,p.views) }
+        // Who came first got the first seat, and that can be another one than in this list.
+        let score = if c.line == .Playing && c.tick != 0 { "${l.game.slots[c.seat.to_u64()].words[SCORE]}" } else { "null" }
+        players.push("{\"seat\":${c.seat},\"score\":${score},\"snapshots\":${c.tally.snapshots},\"full\":${c.tally.full},\"late keys\":${c.tally.late},\"apart\":${c.tally.apart},\"client\":\"${told}\",\"up B/s\":{\"sent\":${p.up.bytes.to_f64()/seconds},\"came\":${p.up.came_bytes.to_f64()/seconds}},\"down B/s\":{\"sent\":${p.down.bytes.to_f64()/seconds},\"came\":${p.down.came_bytes.to_f64()/seconds}}}")
     }
     let (made, apples, thrown) = (l.journal.ticks.len(), 0u32, 0u32)
     for i in GROUND..AIR { apples += l.game.uses[i] }
@@ -174,22 +178,30 @@ priv fn lab_on(a: Asked) -> Option<str> needs { std.sys.Clock, std.sys.Fs } {
     .Some("{\"ticks\":${made},\"apples\":${apples},\"thrown\":${thrown},\"largest\":${l.largest},\"all us a tick\":${all.to_f64()/1000.0/made.to_f64()},\"game us\":${spread(mut costs)},\"clients\":[${std.text.join(players,",")}]}")
 }
 priv fn read_journal(path: str) -> Option<netplay.Journal> needs { std.sys.Fs } { netplay.journal_of((std.sys.Fs.read_regular_bounded_nofollow(path,20_000_000) ?? return .None).view_of()) }
-priv fn replay_on(args: [str]) -> Option<str> needs { std.sys.Fs } {
-    let j = read_journal(args[0])?
-    let same = replay(j)
-    let apart = ""
-    if args.len() == 2 {
-        let v = netplay.views_of((std.sys.Fs.read_regular_bounded_nofollow(args[1],200_000_000) ?? return .None).view_of())?
-        apart = ",\"views\":${v.shown.len()},\"client\":\"${if first_apart(j,v) is .Some(x) { told(x) } else { "the same" }}\""
-    }
-    .Some("{\"ticks\":${j.ticks.len()},\"rules\":${j.rules == RULES},\"replay\":\"${if same is .Some(t) { "differs at ${t}" } else { "the same" }}\"${apart}}")
+// What is known about a client, and no more than that.
+priv fn found(c: Checked, j: netplay.Journal, v: netplay.Views) -> str {
+    if c.apart is .Some(x) { return told(x) }
+    if c.views == 0 { return "unknown: no snapshot to compare" }
+    let part = "${c.views} of ${v.shown.len()} snapshots, ticks ${c.first} to ${c.last}"
+    if c.all(j,v) { "the same in all ${part}" } else { "unknown: the same in ${part}, and nothing is known after that" }
 }
-priv fn show_on(args: [str]) -> Option<str> needs { std.sys.Fs } {
+const OTHER: str = "This journal was made with other rules. Replay it with the build that made it."
+priv fn replay_on(args: [str]) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    let j = read_journal(args[0])?
+    if j.rules != RULES { std.sys.Stdio.eprintln(OTHER); return .None }
+    let v = netplay.Views {}
+    if args.len() == 2 { v = netplay.views_of((std.sys.Fs.read_regular_bounded_nofollow(args[1],200_000_000) ?? return .None).view_of())? }
+    let c = check(j,v)
+    let apart = if args.len() == 2 { ",\"views\":${v.shown.len()},\"compared\":${c.views},\"client\":\"${found(c,j,v)}\"" } else { "" }
+    .Some("{\"ticks\":${j.ticks.len()},\"replay\":\"${if c.broken is .Some(t) { "differs at ${t}" } else { "the same" }}\"${apart}}")
+}
+priv fn show_on(args: [str]) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
     let j = read_journal(args[0])?
     let tick = std.num.parse_u32(args[1]) ?? return .None
-    if tick.to_u64() > j.ticks.len() { return .None }
+    if j.rules != RULES { std.sys.Stdio.eprintln(OTHER); return .None }
+    let .Some(g) = game_at(j,tick) else { std.sys.Stdio.eprintln("Nobody knows this tick: the journal is shorter, or a tick before it does not come out as it was."); return .None }
     let out: Vec<str> = []
-    for r in game_at(j,tick).rows() {
+    for r in g.rows() {
         let names = if netplay.slot_of(r.id) < GROUND { PLAYER_WORDS } else if netplay.slot_of(r.id) < AIR { APPLE_WORDS } else { AIR_WORDS }
         let line: Vec<str> = []
         for k in 0u64..netplay.WORDS { if names[k] != "-" { line.push("${names[k]} ${r.words[k]}") } }

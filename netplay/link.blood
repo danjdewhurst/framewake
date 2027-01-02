@@ -9,11 +9,14 @@ pub struct Weather {
     pub delay: u32 = 0, pub jitter: u32 = 0
     /// Of a thousand datagrams, so many are lost, and so many come twice.
     pub loss: u32 = 0, pub twice: u32 = 0
+    /// And so often one of the last 64 comes once more, long after it was sent.
+    pub old: u32 = 0
 }
 priv struct Parcel { due: u32, order: u32, mail: Mail }
 pub struct Link {
-    pub weather: Weather, chance: framewake.Random, held: Vec<Parcel> = [], order: u32 = 0
-    pub sent: u64 = 0, pub bytes: u64 = 0, pub lost: u64 = 0
+    pub weather: Weather, chance: framewake.Random, held: Vec<Parcel> = [], before: Vec<Mail> = [], order: u32 = 0
+    /// What was given to it, and what came out of it, with what came twice.
+    pub sent: u64 = 0, pub bytes: u64 = 0, pub lost: u64 = 0, pub came: u64 = 0, pub came_bytes: u64 = 0
 }
 pub fn link(weather: Weather, seed: u64) -> Link { Link { weather, chance: framewake.Random.new(seed) } }
 
@@ -23,6 +26,14 @@ pub fn Link.send(mut l: Link, now: u32, to: u64, bytes: [u8]) {
     // Each datagram takes the same numbers from the seed, whatever happens to it.
     let (lost, twice) = ((l.chance.below(1_000) ?? 0) < l.weather.loss, (l.chance.below(1_000) ?? 0) < l.weather.twice)
     let (a, b) = (l.chance.below(l.weather.jitter+1) ?? 0, l.chance.below(l.weather.jitter+1) ?? 0)
+    if l.weather.old != 0 {
+        if (l.chance.below(1_000) ?? 0) < l.weather.old && !l.before.is_empty() {
+            let m = l.before[(l.chance.below(l.before.len().to_u32()) ?? 0).to_u64()].clone()
+            l.hold(now+l.weather.delay,m.to,m.bytes)
+        }
+        if l.before.len() == 64 { l.before = l.before[1..].to_vec() }
+        l.before.push(Mail { to, bytes: bytes.to_vec() })
+    }
     if lost { l.lost += 1; return }
     l.hold(now+l.weather.delay+a,to,bytes)
     if twice { l.hold(now+l.weather.delay+b,to,bytes) }
@@ -38,7 +49,7 @@ pub fn Link.arrive(mut l: Link, now: u32) -> Vec<Mail> {
     l.held = move rest
     out.sort_by(|a, b| if a.due != b.due { a.due.cmp(b.due) } else { a.order.cmp(b.order) })
     let mail: Vec<Mail> = []
-    for p in out { mail.push(Mail { to: p.mail.to, bytes: p.mail.bytes.clone() }) }
+    for p in out { l.came += 1; l.came_bytes += p.mail.bytes.len(); mail.push(Mail { to: p.mail.to, bytes: p.mail.bytes.clone() }) }
     mail
 }
 /// Cut the line. What is on its way is gone.
