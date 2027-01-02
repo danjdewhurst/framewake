@@ -107,6 +107,8 @@ Keep the scene runnable without either host.
   at the same tick on Linux and offline WebGL 2.
 - [Lamplighter](lamplighter/README.md) walks a Blender character along a
   street, lights lamps from clip marks and retries a leap from any tick.
+- [Towpath](towpath/README.md) gives those clips to a second rig. Turn the
+  correction of feet and hands off and on at any tick of a walk over two hills.
 - [Cinders](cinders/README.md) puts one particle effect over Gantry and
   Skyhook. Seek around a landing, try the other take and fill the pool.
 - [Setpiece](setpiece/README.md) edits the 3D scenes of two games in one

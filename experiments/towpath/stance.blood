@@ -1,0 +1,119 @@
+namespace towpath
+
+// From a state to a pose, and then to feet on the slope and a hand on a handle.
+// Only the picture needs this.
+
+/// Each hill as where it begins, where it ends and how high it goes, in metres.
+const HILLS: [(f64, f64, f64); 2] = [(-7.6, -2.4, 1.25), (1.6, 6.4, -1.05)]
+
+/// The height of the ground and its slope.
+pub fn ground(x: f64) -> (f64, f64) {
+    let (height, slope) = (0.0f64, 0.0f64)
+    for (from, to, high) in HILLS {
+        let t = ((x-from)/(to-from)).clamp(0.0,1.0)
+        height += high*t*t*(3.0-2.0*t)
+        slope += high*6.0*t*(1.0-t)/(to-from)
+    }
+    (height, slope)
+}
+fn metres(v: i32) -> f64 { v.to_f64()/UNITS.to_f64() }
+
+/// The character looks along the path. Its +Z is the path's +X.
+fn stand(w: Walker, lane: u64, p: camera3d.Vec3) -> camera3d.Vec3 {
+    let x = metres(w.x)
+    camera3d.vec(x+p.z,ground(x).0+p.y,LANES[lane].across-p.x)
+}
+priv fn back(w: Walker, lane: u64, p: camera3d.Vec3) -> camera3d.Vec3 {
+    let x = metres(w.x)
+    camera3d.vec(LANES[lane].across-p.z,p.y-ground(x).0,p.x-x)
+}
+
+/// Where a handle hangs at a tick.
+pub fn Session.hangs(s: Session, lane: u64, n: u32, tick: u64) -> camera3d.Vec3 {
+    let l = LANES[lane]
+    let at = handle(s.kits[lane].walk,tick,n)
+    camera3d.vec(metres(at),ground(metres(at)).0+metres(lift(l,at,tick,n)),l.across-metres(l.beside))
+}
+
+priv fn smooth(u: f64) -> f64 { u*u*(3.0-2.0*u) }
+
+/// A foot goes at most this many heights of its ankle from where its clip has it.
+priv const STRAY: f64 = 2.6
+
+/// The feet of the next tick.
+fn Session.planted(mut s: Session, old: Feet, next: State) -> Option<Feet> {
+    let out = old.clone()
+    for lane in 0u64..2 {
+        let w = next.of(lane)
+        let k = s.kits[lane]
+        if !s.figures[lane].show(k.character,k.moves,w.motion) { return .None }
+        for i in 0u64..2 {
+            let ankle = s.figures[lane].joint(k.soles[i])?.at
+            out.of[lane][i] = old.of[lane][i].next(stand(w,lane,ankle),ankle.y-k.ankle,STRAY*k.ankle)
+        }
+    }
+    .Some(out)
+}
+
+/// Put a figure in the pose for a tick of its walker. None is a motion that
+/// these characters do not have.
+pub fn Session.put(mut s: Session, lane: u64) -> Option<Put> {
+    let w = s.now().of(lane)
+    let tick = s.tick
+    let hold = if w.handle == 0 { camera3d.vec(0.0,0.0,0.0) } else { s.hangs(lane,w.handle-1,tick) }
+    let k = s.kits[lane]
+    if !s.figures[lane].show(k.character,k.moves,w.motion) { return .None }
+    let out = Put {}
+    if s.correct {
+        // A foot keeps its height over the ground below it. The hips go down
+        // or up with the lower foot, so that both legs are long enough.
+        let goals = [(camera3d.vec(0.0,0.0,0.0), camera3d.vec(0.0,1.0,0.0)), (camera3d.vec(0.0,0.0,0.0), camera3d.vec(0.0,1.0,0.0))]
+        let (x, move_by) = (metres(w.x), std.f64.MAX)
+        for i in 0u64..2 {
+            let ankle = s.figures[lane].joint(k.soles[i])?.at
+            // The path's +X is ahead and its +Z is to the right.
+            let plant = s.feet[s.take][tick].of[lane][i]
+            ankle.z += plant.x
+            ankle.x -= plant.z
+            let (height, slope) = ground(x+ankle.z)
+            let up = camera3d.vec(0.0,1.0,-slope).unit()
+            let to = camera3d.vec(ankle.x,height-ground(x).0+std.num.max(ankle.y-k.ankle,0.0)+k.ankle*up.y,ankle.z+k.ankle*up.z)
+            goals[i] = (to, up)
+            move_by = std.num.min(move_by,to.y-ankle.y)
+        }
+        if !s.figures[lane].shift(k.character,k.hips,camera3d.vec(0.0,move_by.clamp(-0.4,0.4),0.0)) { return .None }
+        for i in 0u64..2 { let _ = s.figures[lane].reach(k.character,k.feet[i],goals[i].0,1.0,.Stand { up: goals[i].1 })? }
+        if w.grasp > 0 {
+            let weight = smooth(w.grasp.to_f64()/GRASP.to_f64())
+            out.short = s.figures[lane].reach(k.character,k.arm,back(w,lane,hold),weight,.Follow { palm: k.palm })?
+        }
+    }
+    for i in 0u64..2 {
+        // The skin of a sole turns with its joint from where it was bound.
+        let (j, turned) = (s.figures[lane].joint(k.soles[i])?, s.figures[lane].change(k.soles[i])?)
+        let sole = stand(w,lane,j.at.sub(turned.y.unit().mul(k.ankle)))
+        out.soles[i] = sole.y-ground(sole.x).0
+        out.along[i] = sole.x
+    }
+    if w.holds {
+        let j = s.figures[lane].joint(k.hand)?
+        let gap = stand(w,lane,j.at.add(j.x.mul(k.palm.x)).add(j.y.mul(k.palm.y)).add(j.z.mul(k.palm.z))).sub(hold)
+        out.hand = gap.dot(gap).sqrt()
+    }
+    .Some(out)
+}
+
+/// Put both figures in the pose for what is on the screen.
+pub fn Session.pose(mut s: Session) -> Option<[Put; 2]> {
+    if s.alone == 0 { return .Some([s.put(0)?, s.put(1)?]) }
+    for lane in 0u64..2 {
+        let c = s.kits[lane].character
+        // The rest of the second one is its own. Its clips come from the map.
+        let fine = if s.alone == 1 { s.figures[lane].rest(c) } else {
+            let name = s.map.clips[s.alone.to_u64()-2]
+            s.figures[lane].clip(c,c.clip(name) ?? c.clips().len().to_u32(),s.age)
+        }
+        if !fine { let _ = s.figures[lane].rest(c) }
+    }
+    .Some([Put {}, Put {}])
+}

@@ -1,27 +1,15 @@
 """Write a synthetic Blender character and its reference poses into a new directory."""
 
-import json
 from math import acos, atan2, cos, pi, sin, sqrt, tau
 from pathlib import Path
 import sys
 
-import bpy
-from mathutils import Euler, Matrix, Quaternion, Vector
+from mathutils import Vector
 
-if (__name__ != "__main__" or not bpy.app.background or bpy.data.filepath or
-        "--factory-startup" not in sys.argv or sys.argv[-2] != "--"):
-    raise SystemExit("Use blender --background --factory-startup --python author.py -- NEW_DIRECTORY")
-out = Path(sys.argv[-1]).resolve()
-out.mkdir()
-bpy.ops.wm.read_factory_settings(use_empty=True)
-scene = bpy.context.scene
-scene.name = "Lamplighter"
-scene.render.fps = 60
-scene["fw_project"] = 720
-scene["fw_id"] = 9100
-scene["fw_source"] = "Lamplighter · original mesh, rig and clips"
-scene["fw_licence"] = "MIT"
-scene["fw_credit"] = "Framewake contributors"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from workshop import ball, begin, chain, dress, points, publish, skeleton, smooth, tube, turn  # noqa: E402
+
+scene, out = begin("Lamplighter", 9100, "Lamplighter · original mesh, rig and clips")
 
 # Blender is Z-up. The character looks along -Y, so its left is +X. The export
 # turns that into Y up and a look along +Z.
@@ -46,71 +34,8 @@ for tag, s in (("L", 1), ("R", -1)):
         (f"foot.{tag}", f"shin.{tag}", (s * SIDE, 0, ANKLE), (s * SIDE, -.14, .03)),
     ]
 
-frame = bpy.data.armatures.new("Frame")
-figure = bpy.data.objects.new("Lamplighter", frame)
-scene.collection.objects.link(figure)
-bpy.context.view_layer.objects.active = figure
-bpy.ops.object.mode_set(mode="EDIT")
-for name, parent, head, tail in BONES:
-    bone = frame.edit_bones.new(name)
-    bone.head, bone.tail = head, tail
-    if parent:
-        bone.parent = frame.edit_bones[parent]
-bpy.ops.object.mode_set(mode="OBJECT")
-
-# One mesh. Each part adds rings of points, faces, a material and the joints
-# that move each point.
-points, faces, paint, pull, blink, grin = [], [], [], [], {}, {}
-
-
-def smooth(x):
-    x = min(max(x, 0), 1)
-    return x * x * (3 - 2 * x)
-
-
-def chain(t, stops):
-    """Two neighbours of a chain share the points around their joint."""
-    for (name, at, width), (after, _, _) in zip(stops, stops[1:] + [(None, 9, 0)]):
-        edge = stops[[s[0] for s in stops].index(name) + 1][1] if after else 9
-        reach = stops[[s[0] for s in stops].index(name) + 1][2] if after else 0
-        if not after or t < edge - reach:
-            return {name: 1}
-        if t <= edge + reach:
-            w = smooth((t - edge + reach) / (2 * reach))
-            return {name: 1 - w, after: w}
-
-
-def tube(rings, sides, colour, joints):
-    """Rings of (centre, across, along, t). Both ends are closed."""
-    first = len(points)
-    for centre, u, v, t in rings:
-        for k in range(sides):
-            a = tau * (k + .5) / sides
-            points.append(Vector(centre) + cos(a) * Vector(u) + sin(a) * Vector(v))
-            pull.append(joints(t))
-    for r in range(len(rings) - 1):
-        for k in range(sides):
-            a, b = first + r * sides + k, first + r * sides + (k + 1) % sides
-            faces.append((a, b, b + sides, a + sides))
-            paint.append(colour)
-    for r, turn in ((0, -1), (len(rings) - 1, 1)):
-        ring = [first + r * sides + k for k in range(sides)][::turn]
-        middle = len(points)
-        points.append(sum((points[i] for i in ring), Vector()) / sides)
-        pull.append(pull[ring[0]])
-        for k in range(sides):
-            faces.append((ring[k], ring[(k + 1) % sides], middle))
-            paint.append(colour)
-    return range(first, len(points))
-
-
-def ball(centre, size, colour, joint, rings=8, sides=14):
-    x, y, z = size
-    return tube([((centre[0], centre[1], centre[2] - z * cos(pi * (r + .35) / (rings - .3))),
-                  (x * sin(pi * (r + .35) / (rings - .3)), 0, 0), (0, y * sin(pi * (r + .35) / (rings - .3)), 0), 0)
-                 for r in range(rings)], sides, colour, lambda t: {joint: 1})
-
-
+figure = skeleton(scene, "Lamplighter", BONES)
+blink, grin = {}, {}
 COAT, SKIN, TROUSERS, BOOT, INK, LAMP, SCARF = range(7)
 body = [("hips", 0, 0), ("spine", .72, .05), ("chest", .84, .05), ("neck", .985, .025)]
 tube([((0, 0, z), (w, 0, 0), (0, d, 0), z) for z, w, d in (
@@ -146,45 +71,10 @@ tube([((-.60, 0, z), (w, 0, 0), (0, w, 0), 0) for z, w in ((.895, .006), (.84, .
 tube([((-.60, 0, z), (w, 0, 0), (0, w, 0), 0) for z, w in ((.825, .034), (.78, .04), (.735, .034))], 8, LAMP, lambda t: {"hand.R": 1})
 tube([((-.60, 0, z), (w, 0, 0), (0, w, 0), 0) for z, w in ((.735, .042), (.722, .042))], 8, INK, lambda t: {"hand.R": 1})
 
-mesh = bpy.data.meshes.new("Body")
-mesh.from_pydata([tuple(p) for p in points], [], faces)
-skin = bpy.data.objects.new("Body", mesh)
-scene.collection.objects.link(skin)
-skin.parent = figure
-for key, (name, colour, glow) in enumerate([
-        ("Coat", (.030, .125, .165), 0), ("Skin", (.72, .36, .22), 0), ("Trousers", (.085, .075, .115), 0),
-        ("Boots", (.042, .026, .022), 0), ("Ink", (.012, .014, .02), 0), ("Lamp", (1, .62, .17), 1), ("Scarf", (.78, .16, .06), 0)]):
-    material = bpy.data.materials.new(name)
-    material["fw_id"] = 101 + key
-    shader = material.node_tree.nodes["Principled BSDF"]
-    shader.inputs["Base Color"].default_value = (*colour, 1)
-    shader.inputs["Metallic"].default_value = 0
-    shader.inputs["Roughness"].default_value = .8
-    if glow:
-        shader.inputs["Emission Color"].default_value = (*colour, 1)
-        shader.inputs["Emission Strength"].default_value = 1
-    mesh.materials.append(material)
-for polygon, colour in zip(mesh.polygons, paint):
-    polygon.material_index = colour
-    polygon.use_smooth = True
-groups = {name: skin.vertex_groups.new(name=name) for name, *_ in BONES}
-for i, weights in enumerate(pull):
-    for name, w in weights.items():
-        if w > 0:
-            groups[name].add([i], w, "REPLACE")
-skin.shape_key_add(name="Basis")
-for name, offsets in (("blink", blink), ("grin", grin)):
-    shape = skin.shape_key_add(name=name)
-    for i, d in offsets.items():
-        shape.data[i].co = points[i] + d
-skin.modifiers.new("Frame", "ARMATURE").object = figure
-mesh.update()
-
-rest = {b.name: b.matrix_local.to_quaternion() for b in frame.bones}
-
-
-def turn(x=0, y=0, z=0):
-    return Euler((x, y, z)).to_quaternion()
+skin = dress(scene, figure, [
+    ("Coat", (.030, .125, .165), 0), ("Skin", (.72, .36, .22), 0), ("Trousers", (.085, .075, .115), 0),
+    ("Boots", (.042, .026, .022), 0), ("Ink", (.012, .014, .02), 0), ("Lamp", (1, .62, .17), 1), ("Scarf", (.78, .16, .06), 0),
+], [("blink", blink), ("grin", grin)])
 
 
 def leg(y, z, dip):
@@ -286,88 +176,4 @@ CLIPS = [
     ("greet", 72, False, False, [25, 3], greet),
     ("hop", 50, False, True, [12, 4, 36, 5], hop),
 ]
-figure.rotation_mode = "XYZ"
-for bone in figure.pose.bones:
-    bone.rotation_mode = "QUATERNION"
-keys = skin.data.shape_keys
-reference = {}
-basis = Matrix(((1, 0, 0, 0), (0, 0, 1, 0), (0, -1, 0, 0), (0, 0, 0, 1)))
-
-
-def evaluated(points):
-    """What Blender itself makes of the pose, in the export's axes."""
-    bpy.context.view_layer.update()
-    graph = bpy.context.evaluated_depsgraph_get()
-    joints = {}
-    for bone in figure.evaluated_get(graph).pose.bones:
-        # A bone's own axes turn with the export, so only what it does to the
-        # rest pose can be compared.
-        m = basis @ bone.matrix @ bone.bone.matrix_local.inverted() @ basis.transposed()
-        joints[bone.name] = [round(m[row][col], 7) for col in range(4) for row in range(3)]
-    shape = skin.evaluated_get(graph).to_mesh()
-    moved = [[round(c, 6) for c in (v.co.x, v.co.z, -v.co.y)] for v in shape.vertices]
-    found = {"joints": joints, "bounds": [[f(c) for c in zip(*moved)] for f in (min, max)]}
-    # A third of the points, to a hundredth of a millimetre, shows each part.
-    return {**found, "vertices": [[round(c, 5) for c in p] for p in moved[::3]]} if points else found
-
-
-for name, last, loop, travel, marks, pose in CLIPS:
-    action = bpy.data.actions.new(name)
-    action.use_fake_user = True
-    action["fw_loop"] = loop
-    action["fw_travel"] = travel
-    if marks:
-        action["fw_marks"] = marks
-    for target in (figure, keys):
-        target.animation_data_create().action = action
-    before = {}
-    for tick in range(last + 1):
-        turns, shapes = pose(tick)
-        for bone in figure.pose.bones:
-            q, t = turns.get(bone.name, (turn(), None))
-            r = rest[bone.name]
-            local = r.inverted() @ q @ r
-            if bone.name in before and before[bone.name].dot(local) < 0:
-                local.negate()
-            before[bone.name] = local
-            bone.rotation_quaternion = local
-            bone.keyframe_insert("rotation_quaternion", frame=tick)
-            if t is not None:
-                bone.location = r.inverted() @ t
-                bone.keyframe_insert("location", frame=tick)
-        for shape in keys.key_blocks[1:]:
-            shape.value = shapes.get(shape.name, 0)
-            shape.keyframe_insert("value", frame=tick)
-    for curve in [c for layer in action.layers for strip in layer.strips for bag in strip.channelbags for c in bag.fcurves]:
-        for key in curve.keyframe_points:
-            key.interpolation = "LINEAR"
-    reference[name] = {}
-    for tick in sorted({0, last // 4, last // 2, last * 7 // 10, last}):
-        scene.frame_set(tick)
-        reference[name][tick] = evaluated(tick == last * 7 // 10)
-for target in (figure, keys):
-    data = target.animation_data
-    data.action = None
-    # Blender exports a clip of a mesh's shapes only from a track, as Push Down
-    # in the Action Editor makes it.
-    for name, *_ in CLIPS:
-        track = data.nla_tracks.new()
-        track.name = name
-        strip = track.strips.new(name, 0, bpy.data.actions[name])
-        strip.action_slot = next(x for x in strip.action.slots if x.target_id_type == target.id_type)
-        track.mute = True
-for bone in figure.pose.bones:
-    bone.matrix_basis = Matrix()
-for shape in keys.key_blocks[1:]:
-    shape.value = 0
-scene.frame_set(0)
-still = evaluated(True)
-(out / "blender.json").write_text(json.dumps({"rest": still, "clips": reference}, separators=(",", ":")) + "\n")
-status = bpy.ops.export_scene.gltf(
-    filepath=str(out / "lamplighter.glb"), export_format="GLB", export_yup=True, export_extras=True, export_normals=True,
-    export_texcoords=False, export_tangents=False, export_materials="EXPORT", export_cameras=False, export_lights=False,
-    export_skins=True, export_influence_nb=4, export_morph=True, export_morph_normal=True, export_morph_tangent=False,
-    export_try_sparse_sk=False, export_animations=True, export_animation_mode="ACTIONS", export_force_sampling=True,
-    export_optimize_animation_size=True, export_anim_single_armature=True, export_reset_pose_bones=True)
-assert status == {"FINISHED"}
-print("Lamplighter export:", len(points), "points", len(faces), "faces", len(BONES), "joints")
+publish(scene, figure, skin, CLIPS, out / "lamplighter.glb", out / "blender.json")

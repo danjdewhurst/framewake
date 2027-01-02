@@ -107,7 +107,7 @@ pub fn Figure.new(c: Character) -> Figure {
 }
 
 fn Figure.place(mut f: Figure, c: Character) {
-    let (own, bind) = ([0.0f64; 12], [0.0f64; 12])
+    let own = [0.0f64; 12]
     for j in 0u64..c.joints.len() {
         matrix(f.pose.places,j*PLACE,mut own)
         let up = c.joints[j].parent.to_u64()
@@ -121,6 +121,14 @@ fn Figure.place(mut f: Figure, c: Character) {
                 }
             }
         }
+    }
+    f.dress(c,0)
+}
+
+// How the joints from `first` on move the skin, from where they are now.
+fn Figure.dress(mut f: Figure, c: Character, first: u64) {
+    let bind = [0.0f64; 12]
+    for j in first..c.joints.len() {
         for n in 0u64..12 { bind[n] = c.joints[j].unbind[n].to_f64() }
         then(f.world,j*12,bind,mut f.skin,j*12)
     }
