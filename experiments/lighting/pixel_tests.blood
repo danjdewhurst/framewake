@@ -212,11 +212,39 @@ test "a texel, a distance and a blocker agree with a plane that is known" {
     assert crossing(at,camera3d.vec(-1.9,0.0,0.0),a[0],a[1],a[2]) is .None
     assert crossing(at,camera3d.vec(-4.0,9.0,9.0),a[0],a[1],a[2]) is .None
     let n = camera3d.vec(-1.0,0.0,0.0)
-    // t points to +Z and b down here. Half a metre is 16 texels.
-    let p = texel(words,n,camera3d.vec(4.0,0.51,0.26),2)
-    let q = texel(words,n,camera3d.vec(4.0,0.51,2.26),2)
+    // t points to +Z and b up here. Half a metre is 16 texels.
+    let (p, bent) = mapped(words,n,camera3d.vec(4.0,0.51,0.26),2,100)
+    let (q, _) = mapped(words,n,camera3d.vec(4.0,0.51,2.26),2,100)
     assert p == q && p.image == 2
-    let moved = texel(words,n,camera3d.vec(4.0,0.51,0.76),2)
+    let (moved, _) = mapped(words,n,camera3d.vec(4.0,0.51,0.76),2,100)
     assert (moved.x+64-p.x)%64 == 16 || (p.x+64-moved.x)%64 == 16
     assert moved.y == p.y
+    // The texel turns the surface to its red and green, and more with more strength.
+    let (r, g, b) = ((p.value>>16).to_f64()/127.5-1.0, ((p.value>>8)&255).to_f64()/127.5-1.0, (p.value&255).to_f64()/127.5-1.0)
+    for strength in [1u32,100,200] {
+        let (_, v) = mapped(words,n,camera3d.vec(4.0,0.51,0.26),2,strength)
+        let k = strength.to_f64()/100.0
+        let size = (b*b+(r*r+g*g)*k*k).sqrt()
+        assert (v.x+b/size).abs() < 1.0e-9 && (v.z-r*k/size).abs() < 1.0e-9 && (v.y-g*k/size).abs() < 1.0e-9
+    }
+    assert (bent.dot(bent)-1.0).abs() < 1.0e-9
+}
+
+test "a normal map decides which surface faces a low lamp" {
+    let s = studio(0)
+    for side in 0u64..2 { let c = shot(mut s,40); s.inspector.capture.shots.push(move c) }
+    // A deck from above, where a low lamp from far away comes in flat.
+    let c = s.inspector.capture.shots[1]
+    let found = Option<u64>.None
+    for k in 0u64..c.count/3 { if surface(c.words,3*k) == 3 && triple(c.words,32+30*k+3).y > 0.9 { found = .Some(k); break } }
+    let .Some(k) = found else { assert false; return }
+    let up = triple(c.words,32+30*k+3).unit()
+    let low = camera3d.vec(1.0,0.05,0.3).unit()
+    let (toward, away) = (0u32, 0u32)
+    for i in 0u32..64 { for j in 0u32..64 {
+        let at = camera3d.vec(i.to_f64()/32.0,0.0,j.to_f64()/32.0)
+        let (_, n) = mapped(c.words,up,at,1,200)
+        if n.dot(low) > 0.0 { toward += 1 } else { away += 1 }
+    } }
+    assert up.dot(low) > 0.0 && toward > 100 && away > 100
 }

@@ -99,18 +99,19 @@ export function pixelPanel({canvas, overlay, host}) {
     const edge = (ids, span, x, y) => inside(ids, span, x, y) && !(inside(ids, span, x - 1, y) && inside(ids, span, x + 1, y) &&
         inside(ids, span, x, y - 1) && inside(ids, span, x, y + 1))
 
+    // Around the pixel of the answer. The cursor can be somewhere else by now.
     function magnify(picture, label) {
         const figure = make("figure"), view = make("canvas")
         view.width = view.height = 2 * AROUND + 1
         const c = view.getContext("2d"), image = c.createImageData(view.width, view.height)
         for (let y = 0; y < view.height; y++) for (let x = 0; x < view.width; x++) {
-            const [a, b] = [at.x + x - AROUND, at.y + y - AROUND]
+            const [a, b] = [result.x + x - AROUND, result.y + y - AROUND]
             if (a < 0 || b < 0 || a >= WIDE || b >= TALL) continue
             image.data.set(picture.subarray(index(a, b), index(a, b) + 4), (y * view.width + x) * 4)
         }
         c.putImageData(image, 0, 0)
         view.setAttribute("role", "img")
-        view.setAttribute("aria-label", label + ": 17 by 17 pixels around the chosen one")
+        view.setAttribute("aria-label", label + ": 17 by 17 pixels around " + result.x + ", " + result.y)
         figure.append(view, make("figcaption", label))
         return figure
     }
@@ -169,10 +170,11 @@ export function pixelPanel({canvas, overlay, host}) {
         return list
     }
 
-    // `shaded` says that the pixel has another colour without the key's shadow.
-    function sight(name, s, shadows, shaded) {
-        const way = s.facing <= 0 ? "The surface faces away from it" :
-            Math.round(Math.acos(Math.min(1, s.facing / 1000)) * 180 / Math.PI) + "° from straight on"
+    // `shaded` says that the pixel has another colour without the key's shadow, and
+    // `bent` that a normal map turns the surface there.
+    function sight(name, s, shadows, shaded, bent) {
+        const way = (s.facing <= 0 ? "The surface faces away from it" :
+            Math.round(Math.acos(Math.min(1, s.facing / 1000)) * 180 / Math.PI) + "° from straight on") + (bent ? ", with its normal map" : "")
         const rows = [[name, [swatch(s.colour), make("span", s.power ? " " + metres(s.distance) + " away. " + way + "." : " Off.")]]]
         if (name !== "Key" || !s.power || s.facing <= 0) return rows
         if (s.beam < 1000) rows.push(["Beam", s.beam ? s.beam / 10 + "% of its strength here" : "Outside the cone"])
@@ -285,7 +287,7 @@ export function pixelPanel({canvas, overlay, host}) {
         const coat = [["Material", [make("span", m.name + " "), swatch(m.colour)]]]
         if (front.material !== "Sky") {
             coat.push(["Finish", "Metallic " + m.metal + "%, roughness " + m.rough + "%, emission " + m.emission + "%"])
-            coat.push(["Normal map", t.texel ? [m.normal + " at " + m.strength + "%. Texel " + t.texel.x + ", " + t.texel.y + " ", swatch(t.texel.value)] : "None"])
+            coat.push(["Normal map", t.texel ? [m.normal + " at " + m.strength + "%. Texel " + t.texel.x + ", " + t.texel.y + " ", swatch(t.texel.value)] : m.normal === "None" || m.normal === "Smooth" ? "None" : m.normal + " at 0%, so it is not read"])
         }
         if (old && JSON.stringify(old) !== JSON.stringify(m))
             coat.push(["Original", [make("span", old.name + " "), swatch(old.colour), make("span", " metallic " + old.metal + "%, roughness " + old.rough + "%, emission " + old.emission + "%, " + old.normal)]])
@@ -293,7 +295,7 @@ export function pixelPanel({canvas, overlay, host}) {
 
         const rig = JSON.parse(result.file).rig
         if (t.key) out.push(section("Lamps", facts([...sight("Key", t.key, rig.shadows && t.tier !== "Direct",
-            t.without.some(w => w.input === "Key shadow" && w.colour !== t.colour)), ...sight("Fill", t.fill, true)])))
+            t.without.some(w => w.input === "Key shadow" && w.colour !== t.colour), !!t.texel), ...sight("Fill", t.fill, true, false, !!t.texel)])))
 
         const table = make("table")
         const head = make("tr")

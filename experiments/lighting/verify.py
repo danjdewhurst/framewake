@@ -569,6 +569,46 @@ def repairs(page):
         print("repair", game, "pixel", (x, y), "changed", owners, flush=True)
 
 
+def grazing(game):
+    """A low lamp and a strong normal map. What the answer says about the lamp has to agree with a draw without it."""
+    data = json.loads(recipe(game))
+    data["rig"].update(smooth=False, bloom=0, shadows=False)
+    data["rig"]["key"].update(elevation=8, power=max(data["rig"]["key"]["power"], 400))
+    files = {}
+    for strength in (200, 0):
+        for surface in ("deck", "paint"):
+            data["rig"][surface].update(normal=2, strength=strength)
+        files[strength] = encode(data)
+
+    def facing(strength, x, y):
+        side = explained(game, files[strength], 9, x, y)[0]["trial"]
+        if side["coat"]["section"] not in ("rig.deck", "rig.paint") or side["key"]["beam"] < 200:
+            return None
+        assert (side["texel"] is None) == (strength == 0)
+        cosine = side["key"]["facing"]
+        # Close to edge on, the lamp can change less than one step of a colour.
+        if cosine <= 0 or cosine > 60:
+            lit = next(w["colour"] for w in side["without"] if w["input"] == "Key light") != side["colour"]
+            assert lit == (cosine > 0), (game, x, y, strength, cosine)
+        # The ribs are where the texel leans. All other texels look straight up.
+        return cosine, side["texel"] and side["texel"]["value"] >> 8 != 0x8080
+
+    flat = leans = turned = 0
+    for x, y in ((x, y) for x in range(150, 700, 37) for y in range(200, 440, 31)):
+        bent = facing(200, x, y)
+        if bent is None:
+            continue
+        if not bent[1]:
+            flat += 1
+            continue
+        leans += 1
+        turned += (bent[0] > 0) != (facing(0, x, y)[0] > 0)
+        if leans > 5 and turned > 1:
+            break
+    assert flat > 5 and leans > 1 and turned > 0, (flat, leans, turned)
+    print("grazing", game, flat+leans, "pixels agree with a draw without the lamp. The normal map turns", turned, "of", leans, "to or from it", flush=True)
+
+
 def sides(page):
     """Each side has its own quality, glow, triangles and place in the recording."""
     for game in (0, 1):
@@ -768,6 +808,38 @@ def optional(page):
     expect(page.locator("#inspect")).to_have_text("Inspect again")
     page.get_by_role("button", name="Finish", exact=True).click()
     assert count(lambda: seek(23)) == plain
+    # The cursor leaves the pixel of the answer. Its pictures stay around that pixel.
+    page.get_by_role("button", name="Pixel", exact=True).click()
+    page.locator("#inspect").click()
+    squares = lambda: page.evaluate("() => [...document.querySelectorAll('.pair canvas')].map(c => c.toDataURL()+c.getAttribute('aria-label'))")
+    first = squares()
+    page.locator("#view").focus()
+    for _ in range(3):
+        page.keyboard.press("Shift+ArrowUp")
+    page.locator("[data-view=original]").click()
+    assert page.locator("#pixel-y").input_value() == "195" and squares() == first and "around 400, 225" in first[0]
+    expect(page.locator("#controls")).to_contain_text("Pixel 400, 225")
+    page.locator("#inspect").click()
+    assert squares() != first and "around 400, 195" in squares()[0]
+    # The original asks for High and the device refuses it once. All draws of this
+    # question then use Standard, and nothing is installed again for them.
+    page.locator("#undo").click() if page.locator("#undo").is_enabled() else None
+    page.select_option("#quality", "Direct")
+    page.evaluate("""() => {
+        const gl = document.getElementById("view").getContext("webgl2"), create = gl.createFramebuffer.bind(gl)
+        window.refuse = 1
+        window.targets = 0
+        gl.createFramebuffer = () => { window.targets++; return window.refuse-- > 0 ? null : create() }
+    }""")
+    programs = count(lambda: page.locator("#inspect").click())["createProgram"]
+    expect(page.locator(".tiers")).to_contain_text("Original in Standard, trial in Direct")
+    expect(page.locator(".tiers")).to_contain_text("The original asks for High")
+    assert programs <= 7 and page.evaluate("window.targets") <= 4, (programs, page.evaluate("window.targets"))
+    # The next question tries High again.
+    page.locator("#inspect").click()
+    expect(page.locator(".tiers")).to_contain_text("Original in High, trial in Direct")
+    page.locator("#undo").click()
+    page.get_by_role("button", name="Finish", exact=True).click()
     # A device that refuses the second program loses only the answer.
     before = web(page, 24)
     page.get_by_role("button", name="Pixel", exact=True).click()
@@ -898,6 +970,7 @@ if __name__ == "__main__":
             path(page,game)
             variations(page,game)
             pixels(page,game)
+            grazing(game)
             page.close()
         interactions(browser)
         browser.close()

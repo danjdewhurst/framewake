@@ -77,7 +77,9 @@ each pixel that changed. **Outline** shows the object in the whole picture.
 **Save this answer** writes all of it as JSON.
 
 Each side is drawn in the quality that its own settings ask for. If the two
-are not the same, or this device cannot install one, the answer says so.
+are not the same, or this device cannot install one, the answer says so. You
+can move the cursor while an answer is open. Its pictures stay around its own
+pixel until you inspect again.
 
 **Select** takes you from the pixel to an object of the recording, such as the
 courier, the pilot or a platform. A yellow box stays on it while you move
@@ -89,7 +91,7 @@ How each part is known:
 | | What |
 | --- | --- |
 | Captured | The colours, the objects and their triangles. Each colour without an input is one more draw of the same tick. |
-| Reconstructed | Distances, the texel, the beam and the line to the key. Blood works these out from the triangles that it sent. A pixel can have nothing on that line and still change without the key's shadow. The stored shadow is coarser than the line, and bloom and edge smoothing bring colour from other pixels. |
+| Reconstructed | Distances, the texel, how the normal map turns the surface to the lamps, the beam and the line to the key. Blood works these out from the triangles that it sent. A pixel can have nothing on that line and still change without the key's shadow. The stored shadow is coarser than the line, and bloom and edge smoothing bring colour from other pixels. |
 | Not recorded | The light before the display pass and the stored shadow depth. |
 
 The list has one surface for each object, the nearest one, and ends after

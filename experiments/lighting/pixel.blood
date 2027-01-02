@@ -41,7 +41,8 @@ struct Coat { name: str, section: str, colour: u32, metal: u32, rough: u32, emis
 struct Texel { image: u32, x: u32, y: u32, value: u32 }
 
 /// Lengths are in millimetres. `facing` is the cosine between the surface and
-/// the lamp in thousandths, and `beam` is the strength of the cone there.
+/// the lamp in thousandths. The normal map counts, as it does in the shader.
+/// `beam` is the strength of the cone there.
 @derive(Eq, std.Json)
 struct Sight { colour: u32, power: u32, distance: i64, facing: i32, beam: u32, between: Vec<Between> }
 
@@ -194,6 +195,14 @@ priv fn Studio.renderer(mut s: Studio, side: u64) -> (effects3d.Renderer, lighti
     }
 }
 
+// The renderer that drew a picture of this capture. A quality that the device could
+// not install then is not tried again before the next capture.
+priv fn Studio.again(s: Studio, tier: lighting3d.Quality) -> (effects3d.Renderer, lighting3d.Quality) fails { effects3d.Error } {
+    if tier == s.quality { return (s.device ?? fail bad("Open a lighting file first"),tier) }
+    if s.inspector.other_tier != tier { fail bad("The device changed its quality. Inspect again.") }
+    (s.inspector.other ?? fail bad("The device changed its quality. Inspect again."),tier)
+}
+
 // Both sides can draw with the same renderer again. Free the other one.
 priv fn Studio.spare(mut s: Studio) needs { effects3d.GL } {
     let q = s.reference.rig.quality
@@ -335,9 +344,8 @@ fn Studio.next(mut s: Studio) -> bool needs { effects3d.GL } fails { effects3d.E
         .Numbers => { let _ = lighting3d.draw_numbers(n,s.inspector.capture.ask.scratch)?; true },
         .Light(rig, dark) => {
             let side = s.inspector.capture.ask.side
-            let (r, tier) = s.renderer(side)?
             let shot = s.inspector.capture.shots[side]
-            if tier != shot.tier { fail bad("The device changed its quality. Inspect again.") }
+            let (r, tier) = s.again(shot.tier)?
             let words = if dark { unlit(shot.words) } else { shot.words.clone() }
             let _ = lighting3d.draw(r,tier,rig,words,shot.anchor,s.inspector.capture.tick)?
             true
@@ -478,15 +486,20 @@ priv fn Shot.sight(s: Shot, game: u32, l: lighting3d.Lamp, lamp: camera3d.Camera
             beam: (beam*1000.0).round().to_u32(), between: move between }
 }
 
-// The texel that the surface shader reads there. See `mapped` in lighting3d.
-priv fn texel(words: [f32], n: camera3d.Vec3, at: camera3d.Vec3, normal: u32) -> Texel {
+// The texel that the surface shader reads there, and how the surface is turned with
+// it. See `mapped` in lighting3d.
+priv fn mapped(words: [f32], n: camera3d.Vec3, at: camera3d.Vec3, normal: u32, strength: u32) -> (Texel, camera3d.Vec3) {
     let t = (if n.y.abs() < 0.95 { camera3d.vec(0.0,1.0,0.0) } else { camera3d.vec(0.0,0.0,1.0) }).cross(n).unit()
     let world = at.add(triple(words,16))
-    let (u, v) = (t.dot(world)*0.5, n.cross(t).dot(world)*0.5)
+    let b = n.cross(t)
+    let (u, v) = (t.dot(world)*0.5, b.dot(world)*0.5)
     let (x, y) = (((u-u.floor())*64.0).to_u32()%64, ((v-v.floor())*64.0).to_u32()%64)
     let pixels = normals(normal == 2).pixels
     let i = (4*(64*y+x)).to_u64()
-    Texel { image: normal, x, y, value: packed([pixels[i],pixels[i+1],pixels[i+2]]) }
+    let d = [0.0f64; 3]
+    for k in 0u64..3 { d[k] = pixels[i+k].to_f64()/255.0*2.0-1.0 }
+    let bent = n.mul(d[2].max(0.01)).add(t.mul(d[0]).add(b.mul(d[1])).mul(strength.to_f64()/100.0))
+    (Texel { image: normal, x, y, value: packed([pixels[i],pixels[i+1],pixels[i+2]]) },bent.unit())
 }
 
 priv fn rgb(words: [f32], i: u64) -> u32 {
@@ -536,10 +549,15 @@ priv fn Capture.look(c: Capture, a: Ask, side: u64, p: Project) -> Look {
     if tag != 1 {
         let n = triple(shot.words,32+30*triangle+3).unit()
         let at = point(shot.words,triangle,a.x,a.y)
+        let (map, strength) = match tag { 3 => (p.rig.deck.normal,p.rig.deck.strength), 4 => (p.rig.paint.normal,p.rig.paint.strength), _ => (0u32,0u32) }
+        // The shader reads no texel at zero strength.
+        if map != 0 && strength != 0 {
+            let (read, bent) = mapped(shot.words,n,at,map,strength)
+            look.texel = .Some(read)
+            n = bent
+        }
         if p.rig.key.place(shot.anchor,c.tick,p.rig.swing) is .Some(k) { look.key = .Some(shot.sight(p.game,p.rig.key,k,true,at,n)) }
         if p.rig.fill.place(shot.anchor,c.tick,0) is .Some(f) { look.fill = .Some(shot.sight(p.game,p.rig.fill,f,false,at,n)) }
-        let map = match tag { 3 => p.rig.deck.normal, 4 => p.rig.paint.normal, _ => 0u32 }
-        if map != 0 { look.texel = .Some(texel(shot.words,n,at,map)) }
     }
     look.coat = .Some(move coat)
     look
@@ -635,7 +653,7 @@ fn Studio.evidence(mut s: Studio) -> Option<Evidence> {
     let sources: Vec<Known> = [
         Known { what: "Colours, objects and triangles", source: .Captured }
         Known { what: "The same pixel without one input", source: .Captured }
-        Known { what: "Distances, texel, beam and what is between the surface and the key", source: .Reconstructed }
+        Known { what: "Distances, texel, the turn of its normal map, beam and what is between the surface and the key", source: .Reconstructed }
         Known { what: "Light before the display pass and the stored shadow depth", source: .Unavailable }
     ]
     .Some(Evidence {
