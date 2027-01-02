@@ -39,14 +39,17 @@ pub fn fit(id: u64, map: [u8], mut out: [u8]) -> i32 { change(id,.None,.Some(map
 @export("tow_swap")
 pub fn swap(id: u64, target: [u8], mut out: [u8]) -> i32 { change(id,.Some(target),.None,mut out) }
 
-/// What the page needs to show the map.
 @derive(std.Json)
 struct Shown { map: rig3d.Map, source: rig3d.Summary, target: rig3d.Summary, fitted: rig3d.Fitted }
+/// What the page needs to show the map. The result is its length, and less than
+/// zero for no session. If `out` has no room for it, nothing is written.
 @export("tow_map")
 pub fn shown(id: u64, mut out: [u8]) -> i32 {
     let s = std.hot.try_box_take<Session>(id) ?? return -1
     defer std.hot.box_put(id,move s)
-    text(std.json.encode(Shown { map: s.map.clone(), source: s.source.summary(), target: s.target.summary(), fitted: s.fitted.clone() }),mut out)
+    let value = std.json.encode(Shown { map: s.map.clone(), source: s.source.summary(), target: s.target.summary(), fitted: s.fitted.clone() })
+    let _ = text(value,mut out)
+    value.len().to_i32()
 }
 
 @export("tow_end")

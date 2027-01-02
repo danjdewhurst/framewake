@@ -109,7 +109,12 @@ test "a map that does not fit is refused with the joint that is wrong" {
         ("\"to\":\"lower\"", "\"to\":\"knee\"", "no joint knee"), ("\"from\":\"shin\"", "\"from\":\"calf\"", "no joint calf")
         ("\"leave\":[\"neck\"]", "\"leave\":[]", "Joint neck"), ("\"leave\":[\"neck\"]", "\"leave\":[\"neck\",\"arm\"]", "arm is in a pair")
         ("\"leave\":[\"neck\"]", "\"leave\":[\"neck\",\"ear\"]", "no joint ear"), ("{\"from\":\"hand\",\"to\":\"fist\"}", "{\"from\":\"hand\",\"to\":\"sole\"}", "in two pairs")
-        ("\"from\":\"thigh\",\"to\":\"upper\"},{\"from\":\"shin\",\"to\":\"lower\"", "\"from\":\"thigh\",\"to\":\"lower\"},{\"from\":\"shin\",\"to\":\"upper\"", "does not hang on")
+        ("\"from\":\"thigh\",\"to\":\"upper\"},{\"from\":\"shin\",\"to\":\"lower\"", "\"from\":\"thigh\",\"to\":\"lower\"},{\"from\":\"shin\",\"to\":\"upper\"", "hangs on the pair")
+        ("{\"from\":\"hand\",\"to\":\"fist\"}", "{\"from\":\"hand\",\"to\":\"toe\"}", "hand hangs on the pair arm and sleeve, but toe hangs on the pair foot and sole")
+        ("{\"from\":\"root\",\"to\":\"base\",\"moves\":true},", "{\"from\":\"root\",\"to\":\"toe\",\"moves\":true},", "root hangs on no pair, but toe hangs on the pair foot and sole")
+        ("\"leave\":[\"neck\"]", "\"leave\":[\"neck\",\"neck\"]", "neck is in leave twice")
+        ("\"end\":\"sole\"}]", "\"end\":\"sole\"},{\"upper\":\"upper\",\"lower\":\"lower\",\"end\":\"sole\"}]", "shares joints")
+        ("\"id\":3", "\"id\":1", "ID of its own"), ("\"id\":3", "\"id\":2", "ID of its own"), ("\"id\":3", "\"id\":4294967298", "at most 4294967295"), ("\"project\":1,", "\"project\":4294967297,", "at most 4294967295")
         ("\"to\":\"fist\"}", "\"to\":\"fist\",\"aim\":true}", "no pair hangs on it"), ("\"to\":\"pelvis\",\"moves\":true", "\"to\":\"pelvis\",\"aim\":true,\"moves\":true", "more than one pair")
         ("\"to\":\"pelvis\",\"moves\":true", "\"to\":\"pelvis\"", "Joint hips changes its place in step"), ("\"scale\":2", "\"scale\":0", "scale"), ("\"scale\":2", "\"scale\":1e999", "map")
         ("\"raise\"]", "\"jump\"]", "no clip jump"), ("\"raise\"]", "\"step\"]", "the name of another"), ("[\"step\",\"raise\"]", "[]", "names the clips")
@@ -162,10 +167,44 @@ test "a limb reaches a place, or as far as it can" {
         let row = (c.joint("sole") ?? 99).to_u64()*12
         assert (f.world[row+3]).abs() < 1e-6 && (f.world[row+4]-0.8).abs() < 1e-6 && (f.world[row+5]+0.6).abs() < 1e-6
         for v in f.skin { assert v.is_finite() }
-        // A part of the weight goes a part of the way.
-        assert f.rest(c) && f.reach(c,leg,goal,0.0,.Stand { up: camera3d.vec(0.0,1.0,0.0) }) is .Some(_) && far(spot_of(c,f,"sole"),camera3d.vec(0.3,0.2,0.0)) < 2e-3
+        // A part of the weight goes a part of the way, and says what is left.
+        for weight in [0.5f64, 0.03, 1e-4] {
+            assert f.rest(c)
+            let from = spot_of(c,f,"sole")
+            let .Some(rest) = f.reach(c,leg,goal,weight,.Stand { up: camera3d.vec(0.0,0.8,-0.6) }) else { assert false }
+            assert (far(spot_of(c,f,"sole"),from.add(goal.sub(from).mul(weight)))-rest).abs() < 1e-6
+        }
     }
     assert hits > 100
+}
+
+test "without weight a pose stays, and with a little it moves a little" {
+    let c = tall()
+    let leg = Limb.new(c,"upper","lower","sole",camera3d.vec(0.0,0.0,1.0))?
+    let other_way = Limb.new(c,"upper","lower","sole",camera3d.vec(0.0,0.0,-1.0))?
+    let f = Figure.new(c)
+    for knee in [0.0f64, 0.0004, -0.0004, 0.02, -0.02, 0.4] {
+        assert f.rest(c)
+        // The same leg with a knee of its own, also to the wrong side.
+        if knee != 0.0 { assert f.reach(c,if knee > 0.0 { leg } else { other_way },camera3d.vec(0.3,0.2+knee.abs(),0.0),1.0,.Follow { palm: camera3d.vec(0.0,0.0,0.0) }) is .Some(_) }
+        let (world, skin) = (f.world.clone(), f.skin.clone())
+        for to in [camera3d.vec(0.3,1.0,0.5), camera3d.vec(0.3,-3.0,0.0), camera3d.vec(-1.0,0.4,-0.7)] {
+            for tip in [Tip.Follow { palm: camera3d.vec(0.1,0.0,0.1) }, Tip.Stand { up: camera3d.vec(0.6,0.8,0.0) }] {
+                assert f.reach(c,leg,to,0.0,tip) == .Some(0.0) && f.world == world && f.skin == skin
+                let last = 1.0f64
+                for weight in [1e-3f64, 1e-5, 1e-7, 1e-9] {
+                    assert f.reach(c,leg,to,weight,tip) is .Some(_)
+                    let most = 0.0f64
+                    for i in 0u64..world.len() { most = std.num.max(most,(f.world[i]-world[i]).abs()) }
+                    // A knee goes out with the root of what a straight leg gives.
+                    assert most < 4.0*weight.sqrt() && most <= last
+                    last = most
+                    for i in 0u64..world.len() { f.world[i] = world[i] }
+                    f.dress(c,3)
+                }
+            }
+        }
+    }
 }
 
 test "a straight limb bends to its side, and a place in its root does no harm" {

@@ -179,8 +179,9 @@ map. This is a part of it:
 The report names the joints of the target that stay at rest, and how much a limb
 was too short. A map that does not fit is refused as a whole. The reason names the
 joint or the clip, and the pack of a game stays. It refuses an unknown joint, a
-joint in two pairs, pairs that hang on each other in another order, a joint that
-moves without `moves`, and a size that changes.
+joint in two pairs, a joint that moves without `moves`, and a size that changes.
+The next pair above a joint must be the same in both rigs, so a head cannot turn
+a bag at the hip. Two limbs cannot share joints. The ID must be a new one.
 
 `rig3d.fit(source,target,map)` does the same in your program.
 [ferryman.py](ferryman.py) makes the second character.

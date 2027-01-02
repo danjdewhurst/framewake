@@ -47,7 +47,8 @@ fn between(a: camera3d.Vec3, b: camera3d.Vec3) -> Turn {
 /// How to turn the two parts of a limb, each from where it is now.
 struct Bend { upper: Turn, lower: Turn, left: f64 }
 
-// A limb that is fully stretched has no knee any more. Stop a little before.
+// A limb that is fully stretched has no knee any more. Stop a little before, or
+// where the clip has it if that is further.
 const STRETCH: f64 = 0.9995
 
 /// Bring the end of a limb to a place without a change of length. `top`,
@@ -64,13 +65,16 @@ fn bend(top: camera3d.Vec3, middle: camera3d.Vec3, end: camera3d.Vec3, to: camer
     let now = end.sub(top)
     // A place in the top joint itself gives no direction, so keep the old one.
     let ahead = if far > 1e-9 { way.mul(1.0/far) } else if now.dot(now) > 1e-18 { now.unit() } else { upper.mul(1.0/a) }
-    let most = (a+b)*STRETCH
-    let least = (a-b).abs()+(a+b)*(1.0-STRETCH)
+    let length = now.dot(now).sqrt()
+    let most = std.num.max((a+b)*STRETCH,std.num.min(length,a+b))
+    let least = std.num.min((a-b).abs()+(a+b)*(1.0-STRETCH),std.num.max(length,(a-b).abs()))
     let reach = std.num.max(least,std.num.min(far,most))
     let along = (a*a-b*b+reach*reach)/(2.0*reach)
     let out = std.num.max(a*a-along*along,0.0).sqrt()
     let side = upper.sub(ahead.mul(upper.dot(ahead)))
-    let pull = std.num.max(0.05*a-side.dot(side).sqrt(),0.0)
+    // A short way needs little of it, so a pose does not jump at its start.
+    let gone = to.sub(end)
+    let pull = std.num.max(std.num.min(0.05*a,gone.dot(gone).sqrt())-side.dot(side).sqrt(),0.0)
     let help = pole.sub(ahead.mul(pole.dot(ahead)))
     side = side.add(help.mul(pull))
     let size = side.dot(side).sqrt()

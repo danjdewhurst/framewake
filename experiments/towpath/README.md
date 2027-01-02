@@ -84,7 +84,8 @@ toe can still touch a hill that bends. A foot counts as down below half a
 millimetre.
 
 With the correction on or off, every tick has the same positions, speeds, handles
-and weights. Linux and WebAssembly have the same bits.
+and weights. Two games that play the same inputs, one with it and one without,
+stay the same too. Linux and WebAssembly have the same bits.
 
 ## Check it
 

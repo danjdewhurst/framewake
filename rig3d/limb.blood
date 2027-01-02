@@ -75,15 +75,17 @@ pub fn Figure.shift(mut f: Figure, c: Character, joint: u32, by: camera3d.Vec3) 
 }
 
 /// Bring the end of a limb to a place, relative to the character. Do it after
-/// `show`, `clip` or `rest`. `weight` is the share of the way, from 0 to 1.
-/// No part gets longer. The result is the distance that is left to the place.
-/// It is above zero when the place is too far or too near, and the limb then
-/// points at it. None is a place that is no place, and the pose stays.
+/// `show`, `clip` or `rest`. `weight` is the share of the way, from 0 to 1. Zero
+/// leaves the pose as it is, and a small one changes it a little. No part gets
+/// longer. The result is the distance that is left to the end of that share. It
+/// is above zero when this is too far or too near, and the limb then points at
+/// it. None is a place that is no place, and the pose stays.
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 pub fn Figure.reach(mut f: Figure, c: Character, l: Limb, to: camera3d.Vec3, weight: f64, tip: Tip) -> Option<f64> {
     if f.key != c.key || l.key != c.key || !to.finite() || to.dot(to) > FAR*FAR || !(weight >= 0.0 && weight <= 1.0) { return .None }
     if tip is .Stand { up } && (!up.finite() || (up.dot(up)-1.0).abs() > 1e-3 || up.y <= 0.0) { return .None }
     if tip is .Follow { palm } && (!palm.finite() || palm.dot(palm) > REACH*REACH) { return .None }
+    if weight == 0.0 { return .Some(0.0) }
     let (upper, lower, end) = (l.upper.to_u64(), l.lower.to_u64(), l.end.to_u64())
     let (top, middle, old) = (f.spot(upper), f.spot(lower), match tip { .Follow { palm } => f.point(end,palm), .Stand { up: _ } => f.spot(end) })
     let goal = old.add(to.sub(old).mul(weight))

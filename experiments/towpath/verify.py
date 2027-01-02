@@ -213,6 +213,10 @@ def mapping(page, root, where):
     pair(page, "shin.L").select_option("")
     refused(page, "needs a pair", before)
     assert pair(page, "shin.L").input_value() == "calf_l"
+    # The bag is a joint too, but no head hangs there.
+    pair(page, "head").select_option("satchel")
+    refused(page, "satchel hangs on", before)
+    assert pair(page, "head").input_value() == "skull"
     page.fill("#scale", "9")
     page.press("#scale", "Tab")
     refused(page, "speed", before)

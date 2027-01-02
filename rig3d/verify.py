@@ -143,7 +143,9 @@ def fitted(rig, probe, where):
     bad = where / "bad.json"
     text = plan.read_bytes()
     for old, new, why in [(b'"calf_l"', b'"knee_l"', "no joint knee_l"), (b'"neck"', b'"tail"', "no joint tail"), (b'"scale": 1.463', b'"scale": 99', "scale"),
-                          (b'"greet"', b'"wave"', "no clip wave"), (b'"project"', b'"projects"', "nothing else")]:
+                          (b'"greet"', b'"wave"', "no clip wave"), (b'"project"', b'"projects"', "nothing else"),
+                          (b'"to": "skull"', b'"to": "satchel"', "satchel hangs on"), (b'"id": 9201', b'"id": 9202, "id": 4294976497', "nothing else"),
+                          (b'"id": 9201', b'"id": 4294976497', "at most 4294967295"), (b'"id": 9201', b'"id": 9100', "ID of its own")]:
         assert old in text
         bad.write_bytes(text.replace(old, new))
         assert why in run(rig, "fit", SOURCE, OTHER, bad, pack, code=1)
@@ -154,9 +156,12 @@ def fitted(rig, probe, where):
     lamp = where / "lamplighter.fwc"
     before = lamp.read_bytes()
     assert "different project or character" in run(rig, "fit", SOURCE, OTHER, plan, lamp, code=1)
+    # The low half of this ID is the lamplighter's.
+    bad.write_bytes(text.replace(b'"id": 9201', b'"id": %d' % (2**32 + 9100)))
+    assert "at most 4294967295" in run(rig, "fit", SOURCE, OTHER, bad, lamp, code=1)
     assert lamp.read_bytes() == before and pack.read_bytes() == first and not list(where.glob("ferryman*.previous.*"))
     assert json.loads(run(rig, "fit", SOURCE, OTHER, plan, pack))["publication"]["state"] == "unchanged"
-    print("Five maps and a model without a bone left the fitted pack as it was. The same files give the same pack.")
+    print("Ten maps and a model without a bone left the fitted pack as it was. The same files give the same pack.")
 
 
 def main():

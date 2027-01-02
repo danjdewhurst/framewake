@@ -108,6 +108,16 @@ priv fn above(target: Character, links: [Link], i: u64) -> Option<u64> {
     }
     .None
 }
+// The same in the source.
+priv fn above_from(source: Character, links: [Link], i: u64) -> Option<u64> {
+    let at = links[i].from
+    while source.joints[at].parent != 0 {
+        at = source.joints[at].parent.to_u64()-1
+        for n in 0u64..links.len() { if links[n].from == at { return .Some(n) } }
+    }
+    .None
+}
+priv fn pair_name(m: Map, at: Option<u64>) -> str { if at is .Some(n) { "the pair ${m.joints[n].from} and ${m.joints[n].to}" } else { "no pair" } }
 
 priv fn joined_up(source: Character, target: Character, m: Map) -> Vec<Link> fails { Invalid } {
     if m.joints.is_empty() || m.joints.len() > MAX_JOINTS { fail invalid("A map has 1 to $MAX_JOINTS pairs.") }
@@ -122,6 +132,7 @@ priv fn joined_up(source: Character, target: Character, m: Map) -> Vec<Link> fai
         let row = source.row(name)?
         for l in links { if l.from == row { fail invalid("$name is in a pair and in leave.") } }
     }
+    for i in 0u64..m.leave.len() { if listed(m.leave[..i],m.leave[i]) { fail invalid("${m.leave[i]} is in leave twice.") } }
     for j in 0u64..source.joints.len() {
         let name = source.joints[j].name
         let found = listed(m.leave,name)
@@ -129,9 +140,9 @@ priv fn joined_up(source: Character, target: Character, m: Map) -> Vec<Link> fai
         if !found { fail invalid("Joint $name of the source has no pair. Give it one, or name it in leave.") }
     }
     for i in 0u64..links.len() {
-        if above(target,links,i) is .Some(n) && !source.under(links[i].from,links[n].from) {
-            fail invalid("${m.joints[i].to} hangs on ${m.joints[n].to}, and ${m.joints[i].from} does not hang on ${m.joints[n].from}.")
-        }
+        // Else a part would turn with one that it has nothing to do with.
+        let (one, two) = (above_from(source,links,i), above(target,links,i))
+        if one != two { fail invalid("${m.joints[i].from} hangs on ${pair_name(m,one)}, but ${m.joints[i].to} hangs on ${pair_name(m,two)}.") }
     }
     move links
 }
@@ -175,6 +186,7 @@ fn Character.track(mut c: Character, mut k: Clip, rows: [f64], width: u64) {
 pub fn fit(source: Character, target: Character, m: Map) -> (Vec<u8>, Fitted) fails { Invalid } {
     if !(m.scale >= 0.05 && m.scale <= 20.0) { fail invalid("The scale of a map is 0.05 to 20.") }
     if m.project == 0 || m.id == 0 { fail invalid("A map needs a project and an ID for its character.") }
+    for c in [source.key, target.key] { if m.project == c.project && m.id == c.id { fail invalid("The character of a map is a new one. It needs an ID of its own.") } }
     source.rigid()?
     target.rigid()?
     let links = joined_up(source,target,m)?
@@ -190,6 +202,10 @@ pub fn fit(source: Character, target: Character, m: Map) -> (Vec<u8>, Fitted) fa
     let report = Fitted { limbs: [], still: [] }
     for l in m.limbs {
         let limb = Limb.new(target,l.upper,l.lower,l.end,camera3d.vec(0.0,0.0,if l.back { -1.0 } else { 1.0 }))?
+        // Each bend starts where the clip has the limb, so none may move another.
+        for p in job.limbs {
+            if target.under(limb.upper.to_u64(),p.limb.upper.to_u64()) || target.under(p.limb.upper.to_u64(),limb.upper.to_u64()) { fail invalid("The limb to ${l.end} shares joints with another limb, or hangs on it.") }
+        }
         let partner = [0u64; 3]
         let rows = [limb.upper, limb.lower, limb.end]
         for i in 0u64..3 {

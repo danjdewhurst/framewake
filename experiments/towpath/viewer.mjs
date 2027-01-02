@@ -48,9 +48,13 @@ async function startTowpath({wasm,vert,frag,source,target,map}) {
     }
     const said = n => new TextDecoder().decode(new Uint8Array(a.memory.buffer,text,n))
     function learn() {
-        const n = a.tow_map(id,text,room)
-        if (n<0) throw Error("The map is too long to show.")
-        fit = JSON.parse(said(n))
+        // Names can be long, so ask for the length first.
+        const n = a.tow_map(id,text,0), at = a.blood_alloc(Math.max(n,1),16) >>> 0
+        if (n<0 || !at) throw Error("Cannot show the map.")
+        try {
+            a.tow_map(id,at,n)
+            fit = JSON.parse(new TextDecoder().decode(new Uint8Array(a.memory.buffer,at,n)))
+        } finally { a.blood_free(at,n) }
         const list = el("show"), old = alone
         list.replaceChildren(new Option("The path",0),new Option("Rest poses",1),...fit.map.clips.map((name,i)=>new Option("Clip: "+name,i+2)))
         alone = old<list.length ? old : 0

@@ -27,10 +27,10 @@ const id = lend(files,(...f)=>a.tow_open(...f))
 assert(id)
 // Everything that a game has, without what the picture measured.
 const rules = row => Buffer.concat([0,1].map(lane=>Buffer.concat([row.subarray(64+128*lane,64+128*lane+28),row.subarray(64+128*lane+44,64+128*lane+128)])))
-function look() {
-    assert(a.tow_read(id,info,80))
+function look(run=id) {
+    assert(a.tow_read(run,info,80))
     const ints = Buffer.from(new Uint8Array(a.memory.buffer,info,320))
-    assert.equal(a.tow_pose(id,pose,NUMBERS),NUMBERS)
+    assert.equal(a.tow_pose(run,pose,NUMBERS),NUMBERS)
     const row = Buffer.concat([ints,Buffer.from(new Uint8Array(a.memory.buffer,pose,8*NUMBERS))])
     for (let i=0;i<NUMBERS;i++) assert(Number.isFinite(row.readDoubleLE(320+8*i)))
     return row
@@ -49,6 +49,12 @@ for (let way=0;inputs.length<3300;) {
 }
 for (const input of inputs) assert(a.tow_drive(id,input))
 assert(!a.tow_drive(id,0))
+
+// Another game that plays the same inputs without the correction, from its
+// start. Nothing of the first one is in it.
+const other = lend(files,(...f)=>a.tow_open(...f))
+assert(other && a.tow_correct(other,0) && a.tow_seek(other,0,300))
+for (const input of inputs) { look(other); assert(a.tow_drive(other,input)) }
 
 const takes = []
 const names = ["Lamplighter","Ferryman"]
@@ -69,7 +75,10 @@ for (const take of [0,1]) {
         both.push(rows)
     }
     // The correction changes the picture of a tick and nothing of the game.
-    for (let t=0;t<=end;t++) assert(rules(both[0][t]).equals(rules(both[1][t])),"another game at "+t)
+    for (let t=0;t<=end;t++) {
+        assert(rules(both[0][t]).equals(rules(both[1][t])),"another game at "+t)
+        assert(a.tow_seek(other,take,t) && look(other).equals(both[1][t]),"another run at "+t)
+    }
     takes.push(both)
 }
 
@@ -123,7 +132,10 @@ const edit = change => { const m = structuredClone(map); change(m); return m }
 const pair = (m,from) => m.joints.find(p=>p.from === from)
 for (const [bad,why] of [
     ["not a map","not JSON"],[edit(m=>{ pair(m,"shin.L").to = "knee_l" }),"no joint knee_l"],[edit(m=>{ m.joints.pop() }),"foot.R"],
-    [edit(m=>{ pair(m,"hand.L").to = "sole_l" }),"two pairs"],[edit(m=>{ [pair(m,"thigh.L").to,pair(m,"shin.L").to] = ["calf_l","thigh_l"] }),"does not hang on"],
+    [edit(m=>{ pair(m,"hand.L").to = "sole_l" }),"two pairs"],[edit(m=>{ [pair(m,"thigh.L").to,pair(m,"shin.L").to] = ["calf_l","thigh_l"] }),"hangs on the pair"],
+    [edit(m=>{ pair(m,"head").to = "satchel" }),"head hangs on the pair chest and ribs, but satchel hangs on the pair hips and pelvis"],
+    [edit(m=>{ m.limbs.push(m.limbs[0]) }),"shares joints"],
+    [edit(m=>{ m.id = 2**32+9100 }),"at most"],[edit(m=>{ m.id = 9100 }),"ID of its own"],
     [edit(m=>{ m.clips = ["idle","walk"] }),"no clip run"],[edit(m=>{ m.scale = 9 }),"speed"],[edit(m=>{ pair(m,"hips").moves = false }),"hips changes its place"],
 ]) {
     const reason = fit(bad)
@@ -131,9 +143,10 @@ for (const [bad,why] of [
     assert(look().equals(before))
 }
 // Another map is another ferryman. The lamplighter and the first map stay.
+a.tow_drop(other)
 assert.equal(fit(edit(m=>{ for (const p of m.joints) p.aim = false })),"")
-const other = look()
-assert(!other.equals(before) && other.subarray(64,192).equals(before.subarray(64,192)))
+const fitted = look()
+assert(!fitted.equals(before) && fitted.subarray(64,192).equals(before.subarray(64,192)))
 assert.equal(fit(map),"")
 assert(look().equals(before))
 // A ferryman without a bone of the map is refused, and the old one stays.
