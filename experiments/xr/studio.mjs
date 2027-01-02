@@ -125,8 +125,9 @@ async function start() {
     function rest() { last = undefined; fresh = true; times.rest() }
     // One picture is due. `hands` moves the game with what the player holds now.
     function step(time, hands) {
-        const elapsed = last === undefined ? 0 : Math.max(0,time-last)
-        last = time
+        // In whole microseconds since the page opened, so nothing is lost between two pictures.
+        const now = Math.round(1000*time), elapsed = last === undefined ? 0 : Math.max(0,now-last)
+        last = now
         if (hands(elapsed,fresh) < 0) throw Error("The game did not take the hands.")
         fresh = false
     }
@@ -145,7 +146,7 @@ async function start() {
         const aspect = width/height, sideways = keys.has("ArrowRight")-keys.has("ArrowLeft"), up = keys.has("ArrowUp")-keys.has("ArrowDown")
         if (running) {
             step(time,(elapsed,after) => {
-                const way = .0009*Math.min(elapsed,100)
+                const way = .0009*Math.min(elapsed/1000,100)
                 pointer.x = Math.max(-1,Math.min(1,pointer.x+way*sideways))
                 pointer.y = Math.max(-1,Math.min(1,pointer.y+way*up*aspect))
                 return api.xr_touch(id,elapsed,pointer.x,pointer.y,aspect,(pointer.down || keys.has(" ") ? 1 : 0)|(after ? 2 : 0))

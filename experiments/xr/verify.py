@@ -263,11 +263,26 @@ def on_screen(browser, work):
     print("Screen: a mouse, the keys and a finger play. Consent, recordings, pauses and a lost picture do as the guide says.")
 
 
-def glow(image):
-    """The middle of everything that is lamp light, in pixels from the left."""
+def in_parts(browser):
+    """The same five seconds in pictures at these times, in milliseconds. The ticks and the state are the same."""
+    ends = []
+    for times in ([1000 + 50 * i for i in range(101)], [round(1000 + i * 50 / 3, 1) for i in range(301)], [1000 + i * 1000 / 90 for i in range(451)], [1000 + i * 1000 / 144 for i in range(721)]):
+        page = browser.new_page(offline=True)
+        page.add_init_script("""const times = %s, screen = requestAnimationFrame
+globalThis.requestAnimationFrame = f => f.name === "onScreen" ? times.length ? setTimeout(() => f(times.shift())) : globalThis.over = true : screen(f)""" % json.dumps(times))
+        page.goto(PAGE)
+        while not page.evaluate("!!globalThis.over"):
+            page.wait_for_timeout(50)
+        ends.append((times[-1], page.evaluate("[moorings.facts().tick,moorings.facts().digest,moorings.facts().skipped]")))
+        page.close()
+    assert all(abs(t - 6000) < .001 and e == [300, ends[0][1][1], 0] for t, e in ends), ends
+
+
+def fronts(image):
+    """The middle of everything with the colour of the front of a hook, in pixels from the left."""
     wide, data = image.width, image.tobytes()
-    found = [i // 3 % wide for i in range(0, len(data), 3) if data[i] > 245 and 135 < data[i + 1] < 170 and data[i + 2] < 90]
-    assert len(found) > 100, len(found)
+    found = [i // 3 % wide for i in range(0, len(data), 3) if data[i:i + 3] == b"\x93\x9e\xa4"]
+    assert len(found) > 1000, len(found)
     return sum(found) / len(found)
 
 
@@ -285,14 +300,14 @@ def in_headset(browser, work):
     room.ticks(10)
     assert page.locator("#notice").inner_text() == ""
 
-    # Each eye has its own picture. The light in the lamps is about 0.78 m away, so they are about as far apart in
-    # the two as the eyes are from each other at that distance.
+    # Each eye has its own picture. The hooks do not move, and their fronts are 0.79 m before the eyes. So they are as
+    # far apart in the two as the eyes are from each other at that distance.
     picture = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
     wide = picture.width // 2
-    gap = glow(picture.crop((0, 0, wide, picture.height))) - glow(picture.crop((wide, 0, 2 * wide, picture.height)))
+    gap = fronts(picture.crop((0, 0, wide, picture.height))) - fronts(picture.crop((wide, 0, 2 * wide, picture.height)))
     ipd, fovy = page.evaluate("[device.ipd, device.fovy]")
-    want = ipd / .7775 / (2 * (wide / picture.height) * (sin(fovy / 2) / cos(fovy / 2))) * wide
-    assert abs(gap - want) < .1 * want, (gap, want)
+    want = ipd / .791 / (2 * (wide / picture.height) * (sin(fovy / 2) / cos(fovy / 2))) * wide
+    assert abs(gap - want) < .02 * want, (gap, want)
 
     # Where the end of the rod is, seen from the controller. The recording says it.
     page.evaluate("device.controllers.right.connected = true")
@@ -382,11 +397,12 @@ def in_headset(browser, work):
     x, z = before[0] - .5, before[2] - .3
     assert hypot(after[0] - (x * cos(yaw) - z * sin(yaw)), after[1] - before[1], after[2] - (x * sin(yaw) + z * cos(yaw))) < .004, (before, after)
     # The headset can do that too. What the page moved before does not count any more.
+    was = room.facts()["tick"]
     page.evaluate("device.recenter()")
     room.ticks(10)
     rows = tape(room.save(work / "headset.fwxr"))
     assert all(abs(v) <= 4000 for r in rows for h in r[:2] for v in h[2])
-    assert sum(r[2] for r in rows) >= 4
+    assert sum(r[2] for r in rows[was:]) == 1 and hypot(*(a - b for a, b in zip(tip(rows[-1][1]), after))) < .004, (after, rows[-1])
 
     # Without the headset the game goes on at the screen, and the recording too.
     page.evaluate("device.activeSession.end()")
@@ -448,6 +464,7 @@ def main():
         browser = pw.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
         try:
             on_screen(browser, work)
+            in_parts(browser)
             if IWER:
                 assert hashlib.sha256(Path(IWER).read_bytes()).hexdigest() == DIGEST, "This is not IWER 2.10.0."
                 times = in_headset(browser, work)

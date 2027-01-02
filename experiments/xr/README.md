@@ -19,7 +19,7 @@ in time or if somebody feels sick.
 |---|---|
 | Does the game stay the same at each rate? | Yes, if the device saw the same. Each tick gets the hands and buttons of its own time, so the same movement at 60, 72, 90 and 120 pictures in a second is the same run. See [what a device does not see](#what-a-device-does-not-see). |
 | Does a recording play again elsewhere? | Yes. The page and native Blood come to the same state after each tick. |
-| Is there time for it? | Probably. A tick takes 0.3 µs and a picture 13 µs in native Blood, and the page works less than 1 ms for one. That is on a desktop processor, without the time to draw. |
+| Is there time for it? | Probably. See [the times](#times). No headset was measured. |
 | Does it need the network? | Not for the game. A headset needs a secure address to open it, see [below](#without-a-network). |
 | Is it comfortable? | Unknown. |
 
@@ -62,7 +62,7 @@ maker has an emulator that runs in our checks. Nobody has tried Moorings on it y
 | WebXR with `immersive-vr` | Two views and the place of the head |
 | WebGL 2 and WebAssembly | The pictures and the game |
 | One controller or two, with a grip and a trigger, and a place that the device tracks | The rods |
-| A yes to `local-floor` | The true height of the floor. Without it, the eyes start 1.6 m above the floor. |
+| A yes to `local-floor` | The floor as the headset measured or guessed it. If it says no, the game puts the floor 1.6 m below the eyes at the start. |
 
 Bare hands do not work. They need a further yes that gives a page each joint of each finger, and
 this game has no use for that.
@@ -99,7 +99,7 @@ device and the time of day stay outside. So these things cannot change a run:
 | A picture comes late | All ticks that are due, each with the hands from its own time. A press that came with the picture counts only from there on. |
 | The menu of the headset opens, or the page stands still for more than half a second | No ticks. The first one after that is marked, so a hand that is somewhere else by then does not throw. |
 | The middle of the floor moves | The same mark. |
-| A controller gets lost, or the device only guesses where it is | No hand. It holds its lamp for half a second more, and then the lamp falls. |
+| A controller gets lost, or the device only guesses where it is, even for less than a tick | No hand. It holds its lamp for half a second more, and then the lamp falls. |
 
 ### What a device does not see
 
@@ -137,6 +137,20 @@ IWER="$PWD/package/build/iwer.min.js" bash experiments/xr/build.sh --check "$HOM
 
 Chrome draws in software here, and the emulator draws 60 pictures in a second and calls it 90. So its times say
 nothing of a headset. It also calls each place a guess, so the check corrects that before it plays.
+
+### Times
+
+On a Ryzen 7 3800X that did other work too, with Linux x86-64. The Blood code is a release build.
+
+| What | Time |
+|---|---|
+| One tick in native Blood, on one thread: the mean of 64,400, with the number of the state after each one | 0.3 µs |
+| The corners of one picture in native Blood, on one thread: the mean of 660, and nothing is drawn | 13 µs |
+| The work of the page for one picture of two eyes in headless Chrome 159: the middle one of 300 | 0.1 ms |
+| The same, and 95 of 100 took less | 0.2 ms |
+
+The work of the page is from the start of its callback to its end: the hands, the ticks, the corners and the calls to WebGL.
+Chrome draws after that, so the time to draw is not in it. A headset has another processor, so measure there.
 
 ## What to try on a headset
 

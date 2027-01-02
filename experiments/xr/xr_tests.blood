@@ -234,6 +234,21 @@ test "a press in a late picture takes nothing before it, and a hand that gets lo
     let t = r.tape.take() ?? Tape.new()
     for i in 0u64..6 { assert t.inputs[i].hands[1].grip == (i == 5) }
 }
+test "a hand that is lost and back between two ticks does not throw" {
+    let r = Room.new()
+    let .Some(there) = player(0).0 else { assert false; return }
+    let moved = Pose { at: there.at.add(camera3d.vec(0.3,0.0,0.0)), aim: there.aim }
+    let _ = r.frame(0,[.None, .Some(there)],[false, false],true)
+    for i in 0u64..16 { let _ = r.frame(8_333_334,[.None, .Some(there)],[false, i > 4],false) }
+    assert r.game.held(1) == .Some(0) && r.game.tick == 8
+    r.tape = .Some(Tape.new())
+    // Both of these are before the next tick.
+    assert r.frame(4_000_000,[.None, .None],[false, false],false) == 0 && r.frame(4_000_000,[.None, .Some(moved)],[false, true],false) == 0
+    for grip in [true, false, false] { assert r.frame(16_666_667,[.None, .Some(moved)],[false, grip],false) == 1 }
+    let t = r.tape.take() ?? Tape.new()
+    assert t.inputs[0].hands[1] == Hand {} && t.inputs[1].hands[1] == moved.hand(true) && t.inputs[2].hands[1] == moved.hand(false)
+    assert r.game.lamps[0].state == .Fall && r.game.lamps[0].speed == [0, 0, 0]
+}
 test "a new middle in a late picture is no throw" {
     let r = Room.new()
     let .Some(there) = player(0).0 else { assert false; return }
@@ -314,9 +329,9 @@ test "calls that are wrong change nothing" {
     let id = open()
     let facts = [0i32; 12]
     let (good, log) = ([0.0f64; 18], [0u8; 80])
-    assert frame(id,-1.0,good,false) == -1 && frame(id,std.f64.NAN,good,false) == -1 && frame(id,1.0,good[..17],false) == -1 && frame(9_999,1.0,good,false) == -1
+    assert frame(id,-1.0,good,false) == -1 && frame(id,16.7,good,false) == -1 && frame(id,std.f64.NAN,good,false) == -1 && frame(id,1.0,good[..17],false) == -1 && frame(9_999,1.0,good,false) == -1
     assert !show(id,b"nothing",mut log) && log[0] == 'T' && !seek(id,0) && tape(id,mut log) == -1
-    assert restart(id,true) && frame(id,100.0,good,false) == 6 && state(id,mut facts) && facts[0] == 6 && facts[6] == 1 && facts[7] == 6 && tape(id,mut log[..3]) == 190
+    assert restart(id,true) && frame(id,100000.0,good,false) == 6 && state(id,mut facts) && facts[0] == 6 && facts[6] == 1 && facts[7] == 6 && tape(id,mut log[..3]) == 190
     // No, after a yes: what was there is gone.
     assert restart(id,false) && tape(id,mut log) == -1 && state(id,mut facts) && facts[0] == 0 && facts[6] == 0
     close(id)

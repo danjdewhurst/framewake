@@ -12,7 +12,7 @@ struct Room {
     game: Game, before: Game, clock: framewake.Clock = framewake.Clock {}
     // The hands of the newest picture and of the one before. `rest` is the part of a tick that is
     // over, in billionths.
-    hands: [Option<Pose>; 2] = [.None, .None], last: [Option<Pose>; 2] = [.None, .None], down: [bool; 2] = [false, false], rest: u64 = 0, fresh: bool = true
+    hands: [Option<Pose>; 2] = [.None, .None], last: [Option<Pose>; 2] = [.None, .None], down: [bool; 2] = [false, false], gone: [bool; 2] = [false, false], rest: u64 = 0, fresh: bool = true
     skipped: u64 = 0
     // Only one of these is there. `at` and `differs` belong to the one that plays again.
     tape: Option<Tape> = .None, show: Option<Tape> = .None, at: u64 = 0, differs: u64 = 0
@@ -67,6 +67,9 @@ fn Room.frame(mut r: Room, elapsed: u64, hands: [Option<Pose>; 2], grips: [bool;
         let part = std.num.clamp(1.0-ago.to_f64()/(std.num.max(time,1)*60).to_f64(),0.0,1.0)
         let input = Input { fresh: r.fresh }
         for h in 0u64..2 {
+            // A hand that was lost between two ticks can be back at another place. One tick without
+            // it says so to the game and to the recording, and then that is no throw.
+            if r.gone[h] { r.gone[h] = false; continue }
             let .Some(old) = (if ago == 0 { hands[h] } else { r.last[h] }) else { continue }
             let there = if hands[h] is .Some(now) { old.toward(now,part) } else { old }
             input.hands[h] = there.hand(if ago == 0 { grips[h] } else { r.down[h] })
@@ -76,6 +79,7 @@ fn Room.frame(mut r: Room, elapsed: u64, hands: [Option<Pose>; 2], grips: [bool;
         done += 1
         if r.tape.take() is .Some(t) { if !t.add(input,r.game.digest()) { r.full = true }; r.tape = .Some(move t) }
     }
+    for h in 0u64..2 { if hands[h] is .None { r.gone[h] = true } }
     r.last = hands
     r.down = grips
     done
@@ -103,24 +107,26 @@ priv fn read(row: [f64]) -> (Option<Pose>, bool) {
 }
 /// From a headset: two hands with nine numbers each. -1 if the call is wrong.
 @export("xr_frame")
-pub fn frame(id: u64, milliseconds: f64, hands: [f64], fresh: bool) -> i32 {
+pub fn frame(id: u64, microseconds: f64, hands: [f64], fresh: bool) -> i32 {
     let r = std.hot.try_box_take<Room>(id) ?? return -1
     defer std.hot.box_put(id,move r)
-    let time = nanoseconds(milliseconds) ?? return -1
+    let time = nanoseconds(microseconds) ?? return -1
     if hands.len() != 18 { return -1 }
     let ((a, left), (b, right)) = (read(hands[..9]), read(hands[9..]))
     r.frame(time,[a, b],[left, right],fresh).to_i32()
 }
 /// From a screen: one hand, where the pointer is. `flags` has 1 if it holds and 2 after a pause.
 @export("xr_touch")
-pub fn touch(id: u64, milliseconds: f64, x: f64, y: f64, aspect: f64, flags: u32) -> i32 {
+pub fn touch(id: u64, microseconds: f64, x: f64, y: f64, aspect: f64, flags: u32) -> i32 {
     let r = std.hot.try_box_take<Room>(id) ?? return -1
     defer std.hot.box_put(id,move r)
-    let time = nanoseconds(milliseconds) ?? return -1
+    let time = nanoseconds(microseconds) ?? return -1
     let hand = pointer(x,y,aspect)
     r.frame(time,[.None, hand],[false, flags & 1 != 0 && hand is .Some(_)],flags & 2 != 0).to_i32()
 }
-priv fn nanoseconds(ms: f64) -> Option<u64> { if ms >= 0.0 && ms < 1000000000000.0 { .Some((ms*1000000.0).to_u64()) } else { .None } }
+// Only whole microseconds. The page rounds the times of its pictures, and not the time between two,
+// so the sum is the same however many pictures there were.
+priv fn nanoseconds(us: f64) -> Option<u64> { if us >= 0.0 && us < 1000000000000.0 && us.floor() == us { .Some(us.to_u64()*1000) } else { .None } }
 
 /// Start again. With `record` the hands are kept from the first tick on. Without it, what was
 /// kept before is gone.
