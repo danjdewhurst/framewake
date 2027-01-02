@@ -14,7 +14,7 @@ if sys.argv[-1] != "--numbers":
     from playwright.sync_api import expect, sync_playwright
 
 WIDE, DEEP, END = 18, 12, 1800
-HEAD, NOTES = 48 + 12 * 5, 20
+HEAD, NOTES = 48 + 13 * 5, 20
 LOOK = (.25, .82, .16)
 TICKS = (0, 360, 700, 1100, 300, 900)
 
@@ -56,6 +56,16 @@ def numbers(root, trace):
                 mesh = (c.c_uint32 * 8)()
                 assert lib.ter_mesh(run, mesh, 8) and mesh[:4] == mesh[4:]
     assert at == len(blob)
+    # Numbers at the ends of their range are refused here as in Wasm.
+    for value in (-2**31, 2**31 - 1):
+        for change in (lambda p: p["acts"][0].update(x=value), lambda p: p["acts"][0].update(z=value), lambda p: p["tiles"][3].update(deck=value),
+                       lambda p: p["tiles"][3].update(height=value), lambda p: p["limits"].update(width=value)):
+            bad = json.loads(plan)
+            change(bad)
+            bad = json.dumps(bad).encode()
+            assert lib.ter_load(run, bad, len(bad), why, len(why)) > 0
+    ints = (c.c_int32 * HEAD)()
+    assert lib.ter_seek(run, 1, END) and lib.ter_read(run, ints, HEAD) and bytes(ints)[4 * 48:] == blob[len(blob) - size + 4 * 48:len(blob) - 4 * NOTES]
     lib.ter_drop(run)
     print(f"Linux and Wasm have the same {takes * (END + 1)} ticks of {takes} plans: gardeners, ways, notes, squares and checks.")
 

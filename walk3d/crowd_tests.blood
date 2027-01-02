@@ -289,3 +289,134 @@ test "nobody is shut out between a ferry and the shore" {
         assert c.agents[0].goal is .None && c.riders[0] == 0
     }
 }
+
+// Somebody in the yard whose only way up is the lift, at the moment when it does
+// this for the second tick.
+fn lifted(l: Level, m: Mesh, doing: Doing) -> (Crowd, u64) {
+    let (c, p) = (Crowd.new(m), Planner.new())
+    let log: Vec<Event> = []
+    assert c.add(m,1,spot(18,11,0)) && c.send(m,1,spot(21,3,120))
+    let tick = 0u64
+    while (c.agents[0].doing != doing || (c.agents[0].stride < 2 && doing != .Ride)) && tick < 2_000 { c.tick(m,mut p,tick,[],mut log); tick += 1 }
+    assert c.agents[0].doing == doing
+    (move c, tick)
+}
+
+test "nobody gets on or stays on a ferry without a place to get off" {
+    let l = yard()
+    l.ramps = []
+    let m = baked(l)
+    for doing in [Doing.Board,.Ride] {
+        let (c, _) = lifted(l,m,doing)
+        // A low wall around the upper stop. The deck below stays free.
+        let shut = l.clone()
+        shut.boxes.push(block(80,40,120,16,48,130,20))
+        let next = baked(shut)
+        for d in next.docks { assert d.stop == 0 }
+        let old = c.clone()
+        assert (try c.adopt(m,next)) is .Err(e) && e.reason.contains("could not get on or off") && c == old
+        // Another place to get off is enough.
+        let part = l.clone()
+        part.boxes.push(block(80,40,120,16,43,130,20))
+        let some = baked(part)
+        assert some.docks.any { d => d.stop == 1 }
+        assert (try c.adopt(m,some)) is .Ok(_)
+    }
+}
+
+test "nobody can be put on ground that is too steep for them" {
+    let l = floor()
+    let m = baked(l)
+    let c = Crowd.new(m)
+    assert c.add(m,1,spot(6,4,0))
+    for (rise, can) in [(40i32,true),(52,false)] {
+        // Their feet are at zero, as the ground under this slope is lower.
+        let next = l.clone()
+        next.boxes[0].bounds.lo.y = -72_000
+        next.boxes[0].bounds.hi.y = -45_000
+        let r = slope_of(2,8,0,4,16,rise,12,.PositiveX)
+        let drop = r.height(m.ground.walker.body(c.agents[0].feet)) ?? 0
+        r.bounds.lo.y -= drop
+        r.bounds.hi.y -= drop
+        next.ramps.push(r)
+        let old = c.clone()
+        match try c.adopt(m,baked(next)) {
+            .Ok(_) => { assert can; c = old.clone() }
+            .Err(e) => assert !can && e.reason.contains("too steep") && c == old
+        }
+    }
+}
+
+test "a low cart stops somebody who steps down in front of it" {
+    // A step of 15 cm down. The cart is 10 cm high and stays below the feet.
+    let l = floor()
+    l.boxes.push(block(2,0,0,0,20,6,32))
+    let (m, t) = (baked(l), judge(l))
+    let q = t.query()
+    let (c, p, log) = (Crowd.new(m), Planner.new(), Vec.new<Event>())
+    assert c.add(m,1,spot(2,7,6)) && c.send(m,1,spot(20,7,0))
+    let cart = block(60,21,0,-6,24,4,38)
+    let tick = 0u64
+    // It comes when they are on their way already.
+    while tick < 40 { c.tick(m,mut p,tick,[],mut log); tick += 1 }
+    while tick < 500 { c.tick(m,mut p,tick,[cart],mut log); tick += 1; fair(l,m,c,t,mut q,tick,[cart]) }
+    assert c.agents[0].goal is .Some(_) && c.agents[0].feet.y == 5_400 && log.any { e => e.by == 60 }
+    // The same for another walker who stands lower, and for a stride on its own.
+    assert (try m.ground.stride(at(188_000,5_400,135_000),189_800,135_000,[],[cart])) is .Err(e) && e.why == (Stop.Wall { id: 60 })
+    cart = block(60,30,0,-6,33,4,38)
+    while tick < 2_000 { c.tick(m,mut p,tick,[],mut log); tick += 1 }
+    assert c.agents[0].goal is .None
+}
+
+test "nothing that moves comes into the way of a ferry" {
+    let l = yard()
+    l.ramps = []
+    let m = baked(l)
+    // The shaft of the lift, high over the ground and with nobody near it.
+    let cart = block(60,43,80,21,45,90,23)
+    let empty = Crowd.new(m)
+    assert !empty.free(m,cart.bounds) && empty.free(m,block(60,36,80,21,38,90,23).bounds)
+    // Nobody gets on while something is there, and they do as soon as it is gone.
+    let (c, p, log) = (Crowd.new(m), Planner.new(), Vec.new<Event>())
+    assert c.add(m,1,spot(18,11,0)) && c.send(m,1,spot(21,3,120))
+    let met = 0u32
+    for tick in 0u64..900 { c.tick(m,mut p,tick,[cart],mut log); if c.agents[0].by == 60 { met += 1 } }
+    assert c.riders[0] == 0 && met > 20 && c.agents[0].feet.y == 0
+    for tick in 900u64..1_800 { c.tick(m,mut p,tick,[],mut log) }
+    assert c.agents[0].goal is .None && c.agents[0].feet == spot(21,3,120)
+}
+
+test "any ID above zero can be in the way" {
+    let m = baked(floor())
+    let most = std.u32.MAX
+    let c = Crowd.new(m)
+    assert !c.add(m,0,spot(2,7,0)) && c.add(m,1,spot(2,7,0)) && c.send(m,1,spot(20,7,0))
+    let wall = block(most,20,0,0,24,40,32)
+    let (p, log) = (Planner.new(), Vec.new<Event>())
+    for tick in 0u64..400 {
+        let movers: Vec<controller3d.Body> = if tick < 40 { [] } else { [wall] }
+        c.tick(m,mut p,tick,movers,mut log)
+        assert !meets(m.ground.walker.body(c.agents[0].feet),wall.bounds)
+    }
+    assert c.agents[0].goal is .Some(_) && log.any { e => e.by == most }
+    let l = floor()
+    l.boxes.push(block(most,20,0,0,24,40,32))
+    assert baked(l).ground.hit(m.ground.walker.body(spot(10,7,0)),[],[]) == .Some(most)
+}
+
+test "a walker meets only what its filter accepts" {
+    let l = floor()
+    let ghost = controller3d.Filter { layer: 2 }
+    l.boxes.push(controller3d.Body { filter: ghost, ..block(2,20,0,0,24,40,32) })
+    l.ramps.push(controller3d.Ramp { filter: ghost, ..slope_of(3,4,0,4,12,90,12,.PositiveX) })
+    let plain = Walker { filter: controller3d.Filter { mask: 1 } }
+    let .Ok(m) = try bake(l,plain) else { assert false }
+    assert m.cells.len() == 24*16
+    for c in m.cells { assert c.verdict == .Open && c.floor == 1 }
+    assert !m.same(baked(l))
+    // And so for what moves.
+    let (c, p, log) = (Crowd.new(m), Planner.new(), Vec.new<Event>())
+    assert c.add(m,1,spot(2,7,0)) && c.send(m,1,spot(20,7,0))
+    for tick in 0u64..400 { c.tick(m,mut p,tick,[controller3d.Body { filter: ghost, ..block(60,20,0,0,24,40,32) }],mut log) }
+    assert c.agents[0].goal is .None && !(log.any { e => e.what == .Wait })
+}

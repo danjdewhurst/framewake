@@ -7,7 +7,7 @@ import {readFileSync, writeFileSync} from "node:fs"
 const [,,wasm,target] = process.argv
 const {instance:{exports:a}} = await WebAssembly.instantiate(readFileSync(wasm))
 a.__wasm_call_ctors()
-const NUMBERS = 108, NOTES = 400, room = 1<<20, END = 1800, WIDE = 18, DEEP = 12
+const NUMBERS = 113, NOTES = 400, room = 1<<20, END = 1800, WIDE = 18, DEEP = 12
 const [info,notes,text,digest] = [4*NUMBERS,16*NOTES,room,32].map(n=>a.blood_alloc(n,16)>>>0)
 const copy = (at,n) => Buffer.from(new Uint8Array(a.memory.buffer,at,n))
 const why = n => { assert(n>=0 && n<room); return copy(text,n).toString() }
@@ -35,7 +35,7 @@ function look(id) {
 }
 function run(id,take=1) { return Array.from({length:END+1},(_,t)=>{ assert(a.ter_seek(id,take,t)); return look(id) }) }
 const same = (p,q,from=0,to=END) => { for (let t=from;t<=to;t++) if (!p[t].equals(q[t])) { const d=[]; for (let i=0;i<p[t].length/4;i++) if (p[t].readInt32LE(4*i)!==q[t].readInt32LE(4*i)) d.push([i,p[t].readInt32LE(4*i),q[t].readInt32LE(4*i)].join(":")); assert(false,"tick "+t+" "+d.join(" ")) } }
-const person = (row,i) => Array.from({length:12},(_,k)=>row.readInt32LE(4*(48+12*i+k)))
+const person = (row,i) => Array.from({length:13},(_,k)=>row.readInt32LE(4*(48+13*i+k)))
 
 // --- The ground, apart from the engine -------------------------------------------
 const M = 36000, Q = 900, TALL = [0,20,56]
@@ -153,7 +153,9 @@ let arrived = 0
 for (let n=0;n<40;n++) {
     const fresh = JSON.parse(JSON.stringify(plan0))
     fresh.acts = []
-    assert(load(id,JSON.stringify(fresh)) === "" || n)
+    // From the second one on it is the same plan, if the last one went nowhere.
+    const said = load(id,JSON.stringify(fresh))
+    assert(said === "" || n && said === "This changes nothing.",said)
     const who = 1+n%5, tick = (n*53)%400, x = (n*7)%WIDE, z = (n*5)%DEEP
     assert(a.ter_seek(id,1,tick))
     if (aim(id,who,x*M+9000,(n%3)*M,z*M+9000)) continue
@@ -207,7 +209,7 @@ for (let n=0;n<160;n++) {
         reasons.add(say.replace(/\d+/g,"N").replace(/Ash|Birch|Cedar|Elm|Fir/g,"X"))
         refused++
         assert.equal(save(id),old)
-        if (refused%5 === 0) same(run(id),rows)
+        same(run(id),rows)
         continue
     }
     done++
@@ -215,13 +217,12 @@ for (let n=0;n<160;n++) {
     if (kind !== 10) same(next,rows,0,tick-1)
     judge(plan,next)
     for (const t of new Set([0,tick,END])) { assert(a.ter_seek(id,1,t)); const m = mesh(id); assert.deepEqual(m.slice(0,4),m.slice(4),"baked again at "+t) }
-    if (done%4 === 0) {
-        assert(a.ter_undo(id,1))
-        assert.equal(save(id),old)
-        same(run(id),rows)
-        assert(a.ter_undo(id,0))
-        same(run(id),next)
-    }
+    assert(a.ter_undo(id,1))
+    assert.equal(save(id),old)
+    same(run(id),rows)
+    assert(a.ter_undo(id,0))
+    assert.deepEqual(JSON.parse(save(id)),plan)
+    same(run(id),next)
     if (done%3 === 0) { a.ter_undo(id,1) } else rows = next
 }
 assert(done>60 && refused>20 && reasons.size>6,`${done} ${refused} ${[...reasons].join("\n")}`)
@@ -250,6 +251,7 @@ const edit = work => { const p = JSON.parse(JSON.stringify(good)); work(p); retu
 for (const bad of ["","{}","[]","null",Buffer.from([255,254]),edit(p=>p.tiles.pop()),edit(p=>{ p.tiles[3].height = 999 }),edit(p=>{ p.tiles[3].shape = 9 }),edit(p=>{ p.tiles[3].rise = -4 }),
     edit(p=>{ p.tiles[3].deck = 1 }),edit(p=>{ p.tiles[4*WIDE+11].height = 40 }),edit(p=>{ p.limits.width = 0 }),edit(p=>{ p.limits.height = 1e6 }),edit(p=>{ p.acts[0].tick = 1801 }),
     edit(p=>{ p.acts[0].tick = 1799 }),edit(p=>{ p.acts[0].what = 9 }),edit(p=>{ p.acts[0].who = 6 }),edit(p=>{ p.acts[0].x = 2e9 }),edit(p=>{ p.acts[0].tiles = [{at:999,tile:p.tiles[0]}] }),edit(p=>{ p.more = 1 }),
+    ...[-2147483648,2147483647].flatMap(v=>[edit(p=>{ p.acts[0].x = v }),edit(p=>{ p.acts[0].y = v }),edit(p=>{ p.acts[0].z = v }),edit(p=>{ p.tiles[3].height = v }),edit(p=>{ p.tiles[3].deck = v }),edit(p=>{ p.limits.width = v }),edit(p=>{ p.limits.step = v })]),
     edit(p=>{ p.acts = Array(401).fill(p.acts[0]) }),JSON.stringify(good).slice(0,-9)]) {
     const say = load(id,bad)
     assert(say,String(bad).slice(0,200))

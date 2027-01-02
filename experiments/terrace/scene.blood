@@ -87,6 +87,11 @@ pub fn Session.pick(s: Session, l: Look, x: f64, y: f64) -> Option<Found> {
 // --- Picture --------------------------------------------------------------------
 
 priv struct Pen { w: geometry3d.Writer, eye: camera3d.Vec3 }
+// Is there still room for this many corners? People and the ground always have
+// it. What only explains them, such as a long way, can end early.
+priv fn Pen.room(p: Pen, n: u64) -> bool { p.w.count() is .Some(k) && k+n <= CORNERS }
+// Flowers for all planters together.
+const FLOWERS: u32 = 150
 priv fn Pen.box(mut p: Pen, mut out: [f32], lo: camera3d.Vec3, hi: camera3d.Vec3, tint: u32, surface: i32) {
     p.w.mat = surface
     let d = hi.sub(lo)
@@ -115,6 +120,9 @@ priv fn Pen.side(mut p: Pen, mut out: [f32], a: camera3d.Vec3, b: camera3d.Vec3,
 }
 
 priv fn Pen.ground(mut p: Pen, mut out: [f32], g: Stage) {
+    let planters = 0u32
+    for t in g.tiles { if t.thing == PLANTER { planters += 1 } }
+    let flowers = std.num.min(FLOWERS/std.num.max(planters,1),6)
     for b in g.level.boxes {
         let (at, c) = ((b.id-100)/8, b.bounds)
         let t = g.tiles[at.to_u64()]
@@ -130,7 +138,7 @@ priv fn Pen.ground(mut p: Pen, mut out: [f32], g: Stage) {
             3 => if t.thing == HEDGE { p.box(mut out,lo.add(camera3d.vec(0.04,0.0,0.04)),hi.sub(camera3d.vec(0.04,0.0,0.04)),0x4c7a3a,LEAVES) } else {
                 p.box(mut out,lo,hi.sub(camera3d.vec(0.0,0.08,0.0)),0x9a6b43,PLANKS)
                 p.box(mut out,camera3d.vec(lo.x+0.07,hi.y-0.09,lo.z+0.07),camera3d.vec(hi.x-0.07,hi.y-0.03,hi.z-0.07),0x4f3a28,PLAIN)
-                for k in 0u32..6 {
+                for k in 0u32..flowers {
                     let (x, z) = (lo.x+0.22+0.28*(k%3).to_f64(), lo.z+0.3+0.4*(k/3).to_f64())
                     let tall = 0.18+0.05*((at*7+k*5)%4).to_f64()
                     p.box(mut out,camera3d.vec(x-0.07,hi.y-0.05,z-0.07),camera3d.vec(x+0.07,hi.y-0.05+tall,z+0.07),0x5f8f45,LEAVES)
@@ -149,11 +157,19 @@ priv fn Pen.ground(mut p: Pen, mut out: [f32], g: Stage) {
                 let side = if v < 0 || v >= DEEP.to_i32() { false } else { let o = g.tiles[(v.to_u32()*WIDE+i).to_u64()]; o.deck == t.deck || o.top() >= t.deck-THICK }
                 if near || side { continue }
                 let (px, pz) = (metre(i.to_i32()*UNIT)+0.06+0.88*x.to_f64(), metre(j.to_i32()*UNIT)+0.06+0.88*z.to_f64())
-                p.box(mut out,camera3d.vec(px-0.05,metre(t.height*STEP),pz-0.05),camera3d.vec(px+0.05,metre((t.deck-THICK)*STEP),pz+0.05),0x8a6540,PLAIN)
+                p.post(mut out,px,pz,metre(t.height*STEP),metre((t.deck-THICK)*STEP))
             }
         }
     }
     for r in g.level.ramps { p.ramp(mut out,r) }
+}
+// Nobody sees the ends of a post.
+priv fn Pen.post(mut p: Pen, mut out: [f32], x: f64, z: f64, from: f64, to: f64) {
+    let r = 0.05f64
+    let corners: [(f64, f64, f64, f64); 4] = [(r,r,r,-r), (-r,-r,-r,r), (-r,r,r,r), (r,-r,-r,-r)]
+    for (a, b, c, d) in corners {
+        p.face(mut out,camera3d.vec(x+a,from,z+b),camera3d.vec(x+c,from,z+d),camera3d.vec(x+c,to,z+d),camera3d.vec(x+a,to,z+b),0x8a6540,PLAIN)
+    }
 }
 // Only the part of a side that is above the next tile.
 priv fn Pen.sides(mut p: Pen, mut out: [f32], g: Stage, at: u32, lo: camera3d.Vec3, hi: camera3d.Vec3) {
@@ -181,13 +197,14 @@ priv fn Pen.pad(mut p: Pen, mut out: [f32], at: controller3d.V3, half: f64, lift
 // A line on the ground between two places.
 priv fn Pen.line(mut p: Pen, mut out: [f32], a: controller3d.V3, b: controller3d.V3, lift: f64, wide: f64, tint: u32) {
     let (from, to) = (point(a).add(camera3d.vec(0.0,lift,0.0)), point(b).add(camera3d.vec(0.0,lift,0.0)))
+    if !p.room(36) { return }
     let d = to.sub(from)
     let n = camera3d.vec(-d.z,0.0,d.x).unit().mul(wide*0.5)
     if n.dot(n) < 1.0e-12 { p.w.mat = LINE; p.w.beam(mut out,from,to,wide,tint); return }
     p.face(mut out,from.sub(n),from.add(n),to.add(n),to.sub(n),tint,LINE)
 }
 
-priv fn Pen.mesh(mut p: Pen, mut out: [f32], g: Stage) {
+priv fn Pen.spots(mut p: Pen, mut out: [f32], g: Stage) {
     let m = g.mesh
     for k in 0u32..m.cells.len().to_u32() {
         let c = m.cells[k.to_u64()]
@@ -203,8 +220,20 @@ priv fn Pen.mesh(mut p: Pen, mut out: [f32], g: Stage) {
             at.y -= (k*0.25*36_000.0).round().to_i32()
         }
         let v = match c.verdict { .Open => 0u64, .Steep => 1, .Low => 2, .Tight => 3, .Swept => 4 }
+        if !p.room(6) { return }
         if v != 0 { p.pad(mut out,at,0.23,0.03,lean,VERDICTS[v],STRIPES); continue }
         p.pad(mut out,at,0.075,0.03,lean,VERDICTS[0],SPOT)
+    }
+}
+// All lines from spot to spot, or none if they have no room.
+priv fn Pen.links(mut p: Pen, mut out: [f32], g: Stage) {
+    let m = g.mesh
+    let n = 0u64
+    for k in 0u32..m.cells.len().to_u32() { for way in 0u64..2 { if m.link(k,way) is .Some(_) { n += 6 } } }
+    if !p.room(n+36) { return }
+    for k in 0u32..m.cells.len().to_u32() {
+        let c = m.cells[k.to_u64()]
+        if c.feet.y < WATER*STEP || c.verdict != .Open { continue }
         for way in 0u64..2 {
             let .Some(t) = m.link(k,way) else { continue }
             p.line(mut out,c.feet,m.cells[t.to_u64()].feet,0.025,0.022,VERDICTS[0])
@@ -224,6 +253,7 @@ priv fn Pen.way(mut p: Pen, mut out: [f32], m: walk3d.Mesh, from: controller3d.V
             for f in m.ferries { if f.id == leg.ferry {
                 let (a, b) = (f.at_stop(leg.stop).bounds, f.at_stop(1-leg.stop).bounds)
                 p.line(mut out,here,middle(a),lift,wide*0.5,tint)
+                if !p.room(36) { return }
                 p.w.mat = LINE
                 p.w.beam(mut out,point(middle(a)).add(camera3d.vec(0.0,lift+0.01,0.0)),point(middle(b)).add(camera3d.vec(0.0,lift+0.01,0.0)),wide*0.5,tint)
                 p.line(mut out,middle(b),leg.to,lift,wide*0.5,tint)
@@ -311,13 +341,6 @@ pub fn Session.frame(s: Session, l: Look, mut out: [f32]) -> i32 {
     for x in [lo.x+0.2, hi.x-0.2] { for z in [lo.z+0.01, hi.z-0.07] { p.box(mut out,camera3d.vec(x-0.13,0.0,z),camera3d.vec(x+0.13,0.26,z+0.06),0x2f2c2a,PLAIN) } }
     let limits = take.plan.limits
     for i in 0u64..5 { p.person(mut out,now.crowd.agents[i].clone(),was.crowd.agents[i].feet,limits.height.to_f64()/1000.0,limits.width.to_f64()/1000.0,s.tick) }
-    if l.mesh { p.mesh(mut out,g) }
-    if l.ways { for a in now.crowd.agents { if a.doing != .Lost { p.way(mut out,g.mesh,a.feet,a.legs,a.leg.to_u64(),0.05,0.07,COLOURS[(a.id-1).to_u64()]) } } }
-    if s.trial is .Some(t) {
-        p.way(mut out,g.mesh,t.from,t.legs,0,0.05,0.18,0xffffff)
-        p.way(mut out,g.mesh,t.from,t.legs,0,0.07,0.1,COLOURS[(t.who-1).to_u64()])
-        for (x, z) in [(-0.3f64,-0.3f64), (0.3,-0.3), (0.3,0.3), (-0.3,0.3)] { let c = point(t.goal); p.box(mut out,c.add(camera3d.vec(x-0.04,0.0,z-0.04)),c.add(camera3d.vec(x+0.04,0.5,z+0.04)),COLOURS[(t.who-1).to_u64()],LINE) }
-    }
     if l.who > 0 && l.who <= PEOPLE {
         // An arrow over the one that you chose.
         let c = point(now.crowd.agents[(l.who-1).to_u64()].feet).add(camera3d.vec(0.0,limits.height.to_f64()/1000.0+0.25,0.0))
@@ -328,12 +351,25 @@ pub fn Session.frame(s: Session, l: Look, mut out: [f32]) -> i32 {
         for j in std.num.min(a/WIDE,b/WIDE)..std.num.max(a/WIDE,b/WIDE)+1 { for i in std.num.min(a%WIDE,b%WIDE)..std.num.max(a%WIDE,b%WIDE)+1 {
             let t = g.tiles[(j*WIDE+i).to_u64()]
             let y = if t.deck != 0 { t.deck } else { t.top()+TALL[t.thing.to_u64()] }
-            p.frame_of(mut out,i.to_f64(),metre(y*STEP)+0.04,j.to_f64())
+            p.frame_of(mut out,i.to_f64(),metre(y*STEP)+0.06,j.to_f64())
         } }
     }
+    if s.trial is .Some(t) {
+        for (x, z) in [(-0.3f64,-0.3f64), (0.3,-0.3), (0.3,0.3), (-0.3,0.3)] { let c = point(t.goal); p.box(mut out,c.add(camera3d.vec(x-0.04,0.0,z-0.04)),c.add(camera3d.vec(x+0.04,0.5,z+0.04)),COLOURS[(t.who-1).to_u64()],LINE) }
+    }
+    // The rest only explains. In a very full garden some of it can be missing.
+    if l.mesh { p.spots(mut out,g) }
+    if s.trial is .Some(t) {
+        p.way(mut out,g.mesh,t.from,t.legs,0,0.05,0.18,0xffffff)
+        p.way(mut out,g.mesh,t.from,t.legs,0,0.07,0.1,COLOURS[(t.who-1).to_u64()])
+    }
+    if l.ways { for a in now.crowd.agents { if a.doing != .Lost { p.way(mut out,g.mesh,a.feet,a.legs,a.leg.to_u64(),0.05,0.07,COLOURS[(a.id-1).to_u64()]) } } }
+    if l.mesh { p.links(mut out,g) }
     let n = p.w.count() ?? return -1
     n.to_i32()
 }
 priv fn Pen.frame_of(mut p: Pen, mut out: [f32], x: f64, y: f64, z: f64) {
-    for (a, b, c, d) in [(0.02f64,0.02f64,0.98f64,0.08f64), (0.02,0.92,0.98,0.98), (0.02,0.08,0.08,0.92), (0.92,0.08,0.98,0.92)] { p.box(mut out,camera3d.vec(x+a,y,z+b),camera3d.vec(x+c,y+0.02,z+d),0xffffff,LINE) }
+    for (a, b, c, d) in [(0.02f64,0.02f64,0.98f64,0.08f64), (0.02,0.92,0.98,0.98), (0.02,0.08,0.08,0.92), (0.92,0.08,0.98,0.92)] {
+        p.face(mut out,camera3d.vec(x+a,y,z+b),camera3d.vec(x+a,y,z+d),camera3d.vec(x+c,y,z+d),camera3d.vec(x+c,y,z+b),0xffffff,LINE)
+    }
 }

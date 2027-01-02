@@ -9,7 +9,7 @@
 
 void SDL_SetWindowTitle(void *,const char *);
 U SDL_GetModState(void);
-enum { WORDS = 32+10*65535, CATCH_UP = 12, KEY_0 = 39, KEY_Z = 29, KEY_COMMA = 54, KEY_PERIOD = 55, CTRL = 0xc0, SHIFT = 3, NUMBERS = 48+12*5 };
+enum { WORDS = 32+10*65535, CATCH_UP = 12, KEY_0 = 39, KEY_Z = 29, KEY_COMMA = 54, KEY_PERIOD = 55, CTRL = 0xc0, SHIFT = 3, NUMBERS = 48+13*5 };
 static float frame[WORDS];
 static void *window, *context;
 static SceneGL view;

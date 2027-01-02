@@ -15,7 +15,7 @@ function showFailure(error) {
 async function startTerrace({wasm,vert,frag}) {
     const {instance:{exports:a}} = await WebAssembly.instantiate(Uint8Array.from(atob(wasm),x=>x.charCodeAt(0)))
     a.__wasm_call_ctors()
-    const words = 32+10*65535, NUMBERS = 48+12*5, NOTES = 5, room = 262144
+    const words = 32+10*65535, NUMBERS = 48+13*5, NOTES = 5, room = 262144
     const ptr = a.blood_alloc(4*(words+NUMBERS+4*NOTES+5)+room,16) >>> 0
     if (!ptr) throw Error("Cannot reserve the frame")
     const info = ptr+4*words, notes = info+4*NUMBERS, found = notes+16*NOTES, text = found+20
@@ -75,7 +75,7 @@ async function startTerrace({wasm,vert,frag}) {
         el("checked").className = bad<0 ? "" : "bad"
         put(el("checked"),bad<0 ? "Player collision agrees in all "+state[6].toLocaleString("en")+" checks." : "Player collision does not agree at tick "+bad+".")
         for (const [i,b] of [...el("people").children].entries()) {
-            const row = state.subarray(48+12*i,60+12*i)
+            const row = state.subarray(48+13*i,61+13*i)
             put(b.lastChild,doing(row))
             b.setAttribute("aria-pressed",String(who === i+1))
         }

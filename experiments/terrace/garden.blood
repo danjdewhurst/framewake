@@ -37,7 +37,7 @@ fn refuse(reason: str) -> walk3d.Invalid { walk3d.Invalid { reason: reason.clone
 pub fn Tile.top(t: Tile) -> i32 { t.height+t.rise }
 pub fn Tile.valid(t: Tile) -> bool {
     t.height >= -60 && t.height <= 160 && t.shape <= 8 && t.thing <= HEDGE && (t.shape == FLAT) == (t.rise == 0) && t.rise >= 0 && t.rise <= 120 &&
-        (t.deck == 0 || (t.deck <= 240 && t.deck-THICK >= t.top()+TALL[t.thing.to_u64()]))
+        (t.deck == 0 || (t.deck >= -60 && t.deck <= 240 && t.deck-THICK >= t.top()+TALL[t.thing.to_u64()]))
 }
 
 /// What cannot change, as a lift or a gate needs its place.

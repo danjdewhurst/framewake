@@ -115,7 +115,7 @@ fn Plan.valid(p: Plan) -> bool {
     for a in p.acts {
         if a.tick < last || a.tick >= LENGTH || a.what < SEND || a.what > EDIT || (a.what == EDIT) != !a.tiles.is_empty() || a.tiles.len() > TILES { return false }
         if a.what == SEND && (a.who == 0 || a.who > PEOPLE) { return false }
-        if a.x.abs() > 1_000_000 || a.y.abs() > 1_000_000 || a.z.abs() > 1_000_000 { return false }
+        for v in [a.x,a.y,a.z] { if v < -1_000_000 || v > 1_000_000 { return false } }
         for b in a.tiles { if b.at.to_u64() >= TILES || !b.tile.valid() || !owner(b.at%WIDE,b.at/WIDE).is_empty() { return false } }
         last = a.tick
     }

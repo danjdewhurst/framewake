@@ -78,7 +78,10 @@ priv fn blank(l: Level, w: Walker) -> Mesh fails { Invalid } {
             if g.hit(b,[],[]) is .Some(id) { fail invalid("Ferry ${f.id} cannot go its way. Solid $id is in it.") }
             if g.hit(w.body(top_of(b)),[],[]) is .Some(id) { fail invalid("Somebody on ferry ${f.id} would hit solid $id.") }
         }
-        rooms.push(f.room(w))
+        // Two that come through the same place would need signals, and have none.
+        let room = f.room(w)
+        for o in rooms { if meets(room.bounds,o.bounds) { fail invalid("Ferry ${f.id} and ferry ${o.id} need the same room.") } }
+        rooms.push(room)
     }
     Mesh { ground: move g, ferries: l.ferries.clone(), cells: [], first: [0], links: [], docks: [], rooms: move rooms }
 }
@@ -202,12 +205,19 @@ priv fn Mesh.ways(mut m: Mesh, square: u32, cell: u32) {
     }
 }
 
+fn Mesh.ferry(m: Mesh, id: u32) -> Option<u64> { for i in 0u64..m.ferries.len() { if m.ferries[i].id == id { return .Some(i) } }; .None }
+// The ways of all ferries but this one.
+fn Mesh.others(m: Mesh, n: u64) -> Vec<controller3d.Body> {
+    let out: Vec<controller3d.Body> = []
+    for k in 0u64..m.rooms.len() { if k != n { out.push(m.rooms[k]) } }
+    out
+}
+
 // The cells from which somebody gets on a ferry. They must get off there too.
 priv fn Mesh.land(mut m: Mesh) {
     for n in 0u64..m.ferries.len() {
         let f = m.ferries[n]
-        let walls: Vec<controller3d.Body> = []
-        for k in 0u64..m.rooms.len() { if k != n { walls.push(m.rooms[k]) } }
+        let walls = m.others(n)
         for stop in [0u32,1] {
             let deck = f.at_stop(stop)
             let middle = top_of(deck.bounds)

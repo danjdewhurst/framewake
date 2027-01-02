@@ -34,14 +34,16 @@ for tick in 0u64..600 { crowd.tick(mesh,mut planner,tick,[],mut log) }
 ```
 
 `Walker` has the limits: width, height, highest step, steepest slope in percent, and
-how far it goes in a tick. Set the step and the slope for your player's rules.
+how far it goes in a tick. Set the step and the slope for your player's rules. Give it
+the `filter` of your player too. Then it goes through what your player goes through.
 
 - `mesh.cells` has one cell for each floor of each square. `verdict` tells why nobody
   can stand there: too steep, too low, too tight, or a ferry comes through. Draw it
   over your level.
 - `planner.plan(…)` gives the quickest way and its ticks, and waits for ferries are
   in them. `mesh.gauge(…)` tells how long that way is, how far it goes up and down,
-  its steepest slope, its highest step and its lowest ceiling.
+  its steepest slope, its highest step and its lowest ceiling. The strides to a ferry
+  and off it are in these figures.
 - Each way that the mesh offers was walked stride by stride against the solids. Each
   stride needs room for the whole body.
 
@@ -49,11 +51,13 @@ how far it goes in a tick. Set the step and the slope for your player's rules.
 
 A `Ferry` goes between two places and waits at each. It carries one walker at a time.
 The bake finds the cells from where somebody can get on and off. The time table is
-part of the ferry. So a plan knows where it will be.
+part of the ferry. So a plan knows where it will be. Two ferries cannot come through
+the same place, also at other times. The bake refuses that.
 
 Doors and carts are yours. Pass them to `crowd.tick` as `movers`, with the way that
-they go in this tick. Ask `crowd.free(mesh, room)` before you move one, and wait if
-somebody is there. A walker that meets one waits for a moment. Then it looks for
+they go in this tick. Give each of them an ID above zero. Ask `crowd.free(mesh, room)`
+before you move one, and wait if the answer is no. Then somebody is there, or a ferry
+comes through there. A walker that meets one waits for a moment. Then it looks for
 another way, or waits on.
 
 ## Who goes first
@@ -73,9 +77,10 @@ let again = crowd.adopt(mesh,next)?
 
 `rebake` works out only the squares near a change. The result is that of a whole bake.
 `renewed` counts what it did again. `adopt` keeps each way that still works and looks
-again for the others. `again` has the IDs of those. If somebody would stand in
-something or over a hole, `adopt` refuses and tells who. It also refuses to shut out
-somebody between a ferry and the shore. Then the crowd is as it was.
+again for the others. `again` has the IDs of those. It refuses, and tells who, if
+somebody would stand in something, over a hole or on ground that is too steep for them.
+It also refuses if somebody who gets on or off a ferry, or rides on it, would have no
+place to go. Then the crowd is as it was.
 
 Keep the level, the goals and their ticks to replay. A `Crowd` is plain data. Clone it
 to keep a tick.
@@ -89,7 +94,8 @@ blood test walk3d --engine native --release
 
 ## Limits
 
-- At most 65,536 squares and 16,384 solids.
+- At most 65,536 squares and 16,384 solids. Nothing can be farther than 1,000,000,000
+  units, or 27 kilometres, from the middle of the world.
 - The search goes from the middle of a square to its eight neighbours. Then it cuts the
   corners where a straight line is free. So a way can be a little longer than the
   shortest one. A gap between the middles of two squares can be missed. Use smaller

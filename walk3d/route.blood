@@ -20,40 +20,52 @@ pub struct Route {
 @derive(Copy, Eq)
 pub struct Gauge { pub distance: i64 = 0, pub up: i64 = 0, pub down: i64 = 0, pub slope: i32 = 0, pub step: i32 = 0, pub headroom: i32, pub rides: u32 = 0 }
 
+// How far these two are from each other on the ground.
 priv fn apart(a: controller3d.V3, b: controller3d.V3) -> i64 { let (x, z) = (b.x.to_i64()-a.x.to_i64(), b.z.to_i64()-a.z.to_i64()); root(x*x+z*z) }
 /// Go along a way stride by stride and keep the steepest slope, the highest step
-/// and the lowest ceiling. Headroom above `most` counts as `most`. Nothing if
-/// this mesh does not have that way.
+/// and the lowest ceiling. The strides to a ferry and off it count too. Headroom
+/// above `most` counts as `most`. Nothing if this mesh does not have that way.
 pub fn Mesh.gauge(m: Mesh, feet: controller3d.V3, legs: [Leg], most: i32) -> Option<Gauge> {
-    let (w, here) = (m.ground.walker, feet)
+    let _ = m.ground.area.square(feet.x,feet.z)?
+    if feet.y.to_i64() < -FAR || feet.y.to_i64() > FAR { return .None }
+    let here = feet
     let g = Gauge { headroom: m.ground.headroom(feet,most) }
     for leg in legs {
-        if leg.ferry != 0 {
-            g.rides += 1
-            // The ride itself is no way on foot.
-            for f in m.ferries { if f.id == leg.ferry { g.distance += apart(here,top_of(f.at_stop(leg.stop).bounds))+apart(top_of(f.at_stop(1-leg.stop).bounds),leg.to) } }
-            here = leg.to
-            g.headroom = low(g.headroom,m.ground.headroom(here,most))
-            continue
-        }
-        let (from, n) = (here, w.strides(here,leg.to))
-        let before = m.ground.stand(w.body(here),here.y,here.y,[])?.slope
-        for k in 1i64..n+1 {
-            let (x, z) = along(from,leg.to,k,n)
-            let .Ok(next) = try m.ground.stride(here,x,z,[],m.rooms) else { return .None }
-            let floor = m.ground.stand(w.body(next),next.y,next.y,[])?
-            let rise = next.y-here.y
-            if rise > 0 { g.up += rise.to_i64() } else { g.down -= rise.to_i64() }
-            // A slope rises in each stride. Only what is more than that is a step.
-            if rise.abs().to_i64() > (high(before,floor.slope).to_i64()*w.stride.to_i64()+99)/100+2 { g.step = high(g.step,rise.abs()) }
-            before = floor.slope
-            g.slope = high(g.slope,floor.slope)
-            g.headroom = low(g.headroom,m.ground.headroom(next,most))
-            here = next
-        }
-        g.distance += apart(from,leg.to)
+        if leg.ferry == 0 { m.paced(mut g,here,leg.to,[],m.rooms,most)?; here = leg.to; continue }
+        let n = m.ferry(leg.ferry)?
+        if leg.stop > 1 { return .None }
+        let (f, on, off) = (m.ferries[n], false, false)
+        for d in m.docks { if d.ferry.to_u64() == n { let p = m.cells[d.cell.to_u64()].feet; if d.stop == leg.stop { on = on || p == here } else { off = off || p == leg.to } } }
+        if !on || !off { return .None }
+        let (a, b, walls) = (f.at_stop(leg.stop), f.at_stop(1-leg.stop), m.others(n))
+        m.paced(mut g,here,top_of(a.bounds),[a],walls,most)?
+        for t in 0u64..f.ride.to_u64()+1 { g.headroom = low(g.headroom,m.ground.headroom(top_of(f.part(t)),most)) }
+        m.paced(mut g,top_of(b.bounds),leg.to,[b],walls,most)?
+        g.rides += 1
+        here = leg.to
     }
     .Some(g)
+}
+// The same for one straight way.
+priv fn Mesh.paced(m: Mesh, mut g: Gauge, from: controller3d.V3, to: controller3d.V3, decks: [controller3d.Body], walls: [controller3d.Body], most: i32) -> Option<()> {
+    let (w, here) = (m.ground.walker, from)
+    let n = w.strides(from,to)
+    let before = m.ground.stand(w.body(here),here.y,here.y,decks)?.slope
+    for k in 1i64..n+1 {
+        let (x, z) = along(from,to,k,n)
+        let .Ok(next) = try m.ground.stride(here,x,z,decks,walls) else { return .None }
+        let floor = m.ground.stand(w.body(next),next.y,next.y,decks)?
+        let rise = next.y-here.y
+        if rise > 0 { g.up += rise.to_i64() } else { g.down -= rise.to_i64() }
+        // A slope rises in each stride. Only what is more than that is a step.
+        if rise.abs().to_i64() > (high(before,floor.slope).to_i64()*w.stride.to_i64()+99)/100+2 { g.step = high(g.step,rise.abs()) }
+        before = floor.slope
+        g.slope = high(g.slope,floor.slope)
+        g.headroom = low(g.headroom,m.ground.headroom(next,most))
+        here = next
+    }
+    g.distance += apart(from,to)
+    if here == to { .Some(()) } else { .None }
 }
 
 const NEVER: u32 = 0xffffffff
@@ -153,10 +165,11 @@ priv fn Planner.start(p: Planner, m: Mesh, feet: controller3d.V3, walls: [contro
 /// The quickest way from a place to a cell, if one starts at this tick. `walls`
 /// are what is in the way now, such as a door that is shut.
 pub fn Planner.plan(mut p: Planner, m: Mesh, feet: controller3d.V3, goal: u32, tick: u64, walls: [controller3d.Body]) -> Option<Route> {
+    let met = m.ground.walker.met(walls)
     if goal.to_u64() >= m.cells.len() || m.cells[goal.to_u64()].verdict != .Open { return .None }
-    p.ready(m,walls)
+    p.ready(m,met)
     if p.shut[goal.to_u64()] { return .None }
-    let solid = all(m.rooms,walls)
+    let solid = all(m.rooms,met)
     let (first, lead) = p.start(m,feet,solid)?
     let w = m.ground.walker
     let end = m.cells[goal.to_u64()].feet
@@ -177,18 +190,18 @@ pub fn Planner.plan(mut p: Planner, m: Mesh, feet: controller3d.V3, goal: u32, t
             let n = g+if way < 4 { straight } else { across }
             if p.shut[t.to_u64()] || n >= p.cost[t.to_u64()] { continue }
             let d = m.cells[t.to_u64()].feet
-            if p.close[k.to_u64()] && barred(w,c,d,walls) { continue }
+            if p.close[k.to_u64()] && barred(w,c,d,met) { continue }
             p.reach(t,n,k,0,guess(w,d,end,n,fast))
         }
         for d in m.docks {
             if d.cell != k { continue }
             let f = m.ferries[d.ferry.to_u64()]
-            if p.close[k.to_u64()] && barred(w,c,top_of(f.at_stop(d.stop).bounds),walls) { continue }
+            if p.close[k.to_u64()] && barred(w,c,top_of(f.at_stop(d.stop).bounds),met) { continue }
             let .Some(go) = f.ready(tick+g.to_u64(),d.stop,d.strides.to_u64()) else { continue }
             let .Some((_, rest)) = f.docked(go) else { continue }
             for e in m.docks {
                 if e.ferry != d.ferry || e.stop == d.stop || p.shut[e.cell.to_u64()] { continue }
-                if p.close[e.cell.to_u64()] && barred(w,top_of(f.at_stop(e.stop).bounds),m.cells[e.cell.to_u64()].feet,walls) { continue }
+                if p.close[e.cell.to_u64()] && barred(w,top_of(f.at_stop(e.stop).bounds),m.cells[e.cell.to_u64()].feet,met) { continue }
                 let n = (go+rest-tick).to_u32()+f.ride+e.strides
                 if n < p.cost[e.cell.to_u64()] { p.reach(e.cell,n,k,1+2*d.ferry+d.stop,guess(w,m.cells[e.cell.to_u64()].feet,end,n,fast)) }
             }

@@ -4,7 +4,7 @@ namespace terrace
 // returns the length of its reason, and zero if it worked. Nothing changed then.
 
 pub const HEAD: u64 = 48
-pub const PERSON: u64 = 12
+pub const PERSON: u64 = 13
 pub const NOTE: u64 = 4
 
 @export("ter_open")
@@ -121,9 +121,9 @@ priv fn floor_of(g: Stage, a: walk3d.Agent, ferries: [controller3d.Body]) -> i32
 ///  look for another way then, 22 whether the gate is shut, 23 changes of your plan.
 ///  Then a way that was tried: 24 who or 0, 25 ticks, 26 millimetres, 27 up, 28
 ///  down, 29 slope, 30 step, 31 headroom, 32 rides, 33 to 35 the goal.
-/// From 48 on each gardener has 12: 0 to 2 place, 3 what it does, 4 what it stands
+/// From 48 on each gardener has 13: 0 to 2 place, 3 what it does, 4 what it stands
 /// on, 5 what is in the way, 6 legs to go, 7 ticks it waited, 8 to 10 its goal,
-/// 11 whether it has one.
+/// 11 whether it has one, 12 a checksum of its whole way from here on.
 @export("ter_read")
 pub fn read(id: u64, mut out: [i32]) -> bool {
     let s = std.hot.try_box_take<Session>(id) ?? return false
@@ -151,10 +151,18 @@ pub fn read(id: u64, mut out: [i32]) -> bool {
     for k in 0u64..PEOPLE.to_u64() {
         let a = now.crowd.agents[k].clone()
         let (goal, has) = if a.goal is .Some(v) { (v,1i32) } else { (a.feet,0i32) }
-        let row = [a.feet.x, a.feet.y, a.feet.z, doing(a.doing), floor_of(g,a,ferries), a.by.to_i32(), (a.legs.len()-std.num.min(a.leg.to_u64(),a.legs.len())).to_i32(), a.waited.to_i32(), goal.x, goal.y, goal.z, has]
-        for i in 0u64..12 { out[HEAD+PERSON*k+i] = row[i] }
+        let row = [a.feet.x, a.feet.y, a.feet.z, doing(a.doing), floor_of(g,a,ferries), a.by.to_i32(), (a.legs.len()-std.num.min(a.leg.to_u64(),a.legs.len())).to_i32(), a.waited.to_i32(), goal.x, goal.y, goal.z, has, way_sum(a)]
+        for i in 0u64..PERSON { out[HEAD+PERSON*k+i] = row[i] }
     }
     true
+}
+
+// Two gardeners with the same number go the same way, stride by stride.
+priv fn way_sum(a: walk3d.Agent) -> i32 {
+    let h = 0xcbf29ce484222325u64
+    for v in [a.from.x, a.from.y, a.from.z, a.leg.to_i32(), a.stride.to_i32()] { h = (h^(v.to_i64()+4_294_967_296).to_u64()).wrapping_mul(0x100000001b3) }
+    for l in a.legs { for v in [l.to.x, l.to.y, l.to.z, l.ferry.to_i32(), l.stop.to_i32()] { h = (h^(v.to_i64()+4_294_967_296).to_u64()).wrapping_mul(0x100000001b3) } }
+    (h>>33).to_i32()
 }
 
 /// What happened up to this tick, the newest first: tick, who, what and by whom.

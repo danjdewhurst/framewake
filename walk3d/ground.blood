@@ -14,6 +14,8 @@ pub struct Walker {
     pub slope: i32 = 60
     /// How far it goes in a tick.
     pub stride: i32 = 1_800
+    /// What it collides with. Use the filter of your player.
+    pub filter: controller3d.Filter = controller3d.Filter {}
 }
 
 /// Equal squares from the corner (west, north) along X and Z.
@@ -22,7 +24,9 @@ pub struct Area { pub west: i32, pub north: i32, pub cell: i32, pub columns: u32
 
 pub const MAX_SQUARES: u64 = 65_536
 pub const MAX_SOLIDS: u64 = 16_384
-const FAR: i64 = 1_800_000_000
+// Nothing is farther from the middle of the world than this. Then the distance
+// of any two places fits into 32 bits, and the square of it into 64.
+const FAR: i64 = 1_000_000_000
 
 /// A level. The boxes and ramps are those of the controller, so that a player
 /// stands on what the others stand on. No ID can come twice.
@@ -50,6 +54,13 @@ pub struct Stopped { pub why: Stop }
 
 @derive(Copy)
 priv struct Solid { ramp: controller3d.Ramp, flat: bool, slope: i32 }
+
+// Of these, all that this walker meets.
+fn Walker.met(w: Walker, all: [controller3d.Body]) -> Vec<controller3d.Body> {
+    let out: Vec<controller3d.Body> = []
+    for b in all { if !b.trigger && w.filter.accepts(b.filter) { out.push(b) } }
+    out
+}
 
 /// The solids of a level, in an index by squares.
 pub struct Ground {
@@ -130,11 +141,13 @@ fn ground(l: Level, w: Walker) -> Ground fails { Invalid } {
     for b in l.boxes {
         if b.id == 0 || !sound(b.bounds) || b.delta != (controller3d.V3 {}) || b.trigger { fail invalid("Box ${b.id} needs an ID above zero and a size, and must be solid and still.") }
         if !ids.insert(b.id) { fail invalid("The ID ${b.id} comes twice.") }
+        if !w.filter.accepts(b.filter) { continue }
         solids.push(Solid { ramp: controller3d.Ramp { id: b.id, bounds: b.bounds, uphill: .PositiveX }, flat: true, slope: 0 })
     }
     for r in l.ramps {
         if r.id == 0 || !sound(r.bounds) { fail invalid("Ramp ${r.id} needs an ID above zero and a size.") }
         if !ids.insert(r.id) { fail invalid("The ID ${r.id} comes twice.") }
+        if !w.filter.accepts(r.filter) { continue }
         solids.push(Solid { ramp: r, flat: false, slope: percent(r) })
     }
     for f in l.ferries {
@@ -189,19 +202,20 @@ fn Ground.stand(g: Ground, b: controller3d.Bounds, from: i32, to: i32, decks: [c
 }
 // What is in this room: the solid with the lowest ID, or nothing.
 fn Ground.hit(g: Ground, b: controller3d.Bounds, decks: [controller3d.Body], walls: [controller3d.Body]) -> Option<u32> {
-    let best = std.u32.MAX
+    let best = Option<u32>.None
     let p = g.area.patch(b)
     for j in p.j0..p.j1+1 { for i in p.i0..p.i1+1 {
         let k = (j*g.area.columns.to_i64()+i).to_u64()
         for n in g.starts[k]..g.starts[k+1] {
             let s = g.solids[g.near[n.to_u64()].to_u64()]
-            if s.ramp.id < best && s.under(b) && b.hi.y > s.ramp.bounds.lo.y && b.lo.y < s.top(b) { best = s.ramp.id }
+            if s.under(b) && b.hi.y > s.ramp.bounds.lo.y && b.lo.y < s.top(b) { best = .Some(least(best,s.ramp.id)) }
         }
     } }
-    for d in decks { if d.id < best && meets(b,d.bounds) { best = d.id } }
-    for d in walls { if d.id < best && meets(b,d.bounds) { best = d.id } }
-    if best == std.u32.MAX { .None } else { .Some(best) }
+    for d in decks { if meets(b,d.bounds) { best = .Some(least(best,d.id)) } }
+    for d in walls { if meets(b,d.bounds) { best = .Some(least(best,d.id)) } }
+    best
 }
+priv fn least(a: Option<u32>, b: u32) -> u32 { if a is .Some(v) && v < b { v } else { b } }
 
 /// The room from the feet of somebody up to what is over them, or `most`.
 pub fn Ground.headroom(g: Ground, feet: controller3d.V3, most: i32) -> i32 {
@@ -230,6 +244,8 @@ pub fn Ground.stride(g: Ground, feet: controller3d.V3, x: i32, z: i32, decks: [c
     let y = high(feet.y,floor.y)
     let room = joined(w.body(at(feet.x,y,feet.z)),w.body(at(x,y,z)))
     if g.hit(room,decks,walls) is .Some(id) { fail Stopped { why: .Wall { id } } }
+    // On the way down something low can be right at the end.
+    if floor.y < y && g.hit(w.body(at(x,floor.y,z)),decks,walls) is .Some(id) { fail Stopped { why: .Wall { id } } }
     at(x,floor.y,z)
 }
 

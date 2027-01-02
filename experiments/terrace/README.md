@@ -100,4 +100,8 @@ that are no good, takes the graphics device away, and tries five window sizes.
 - Limits are for everybody and for the whole run.
 - Two people who meet head on in a gap as wide as one of them can stay there, if neither
   has another way.
+- A picture has at most 65,535 corners. People, ground and marks always have their
+  place. With more than 25 planters each one gets fewer flowers. In a garden with steps,
+  a planter and a deck on nearly every tile, some lines of the mesh and of long ways can
+  be missing.
 - The window takes no saved plan and no other limits.
