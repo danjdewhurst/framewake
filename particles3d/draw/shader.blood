@@ -1,0 +1,72 @@
+namespace particledraw
+
+/// How far a particle fades before it cuts into a surface, in metres.
+pub const SOFTNESS: f32 = 0.12
+
+const VERTEX: str = r#"in vec3 position;
+in vec3 sprite;
+in vec3 paint;
+in float kind;
+uniform mat4 uVP;
+out vec3 at;
+out vec3 colour;
+flat out vec2 look;
+void main() {
+    gl_Position = uVP * vec4(position, 1.0);
+    at = sprite;
+    colour = paint;
+    float cell = floor(kind / 1001.0);
+    look = vec2(cell, (kind - cell * 1001.0) / 1000.0);
+}
+"#
+
+// The depth of the scene hides particles and softens where they meet it, so
+// they need no depth of their own. Layers counts how often a pixel was drawn.
+const FRAGMENT: str = r#"in vec3 at;
+in vec3 colour;
+flat in vec2 look;
+uniform sampler2D sheet;
+uniform sampler2D distances;
+uniform vec4 lens;
+uniform int layers;
+out vec4 pixel;
+float cover(vec2 uv) {
+    // Smooth between the pixels of one picture, and never into the next.
+    vec2 p = clamp(uv * 64.0 - 0.5, 0.0, 63.0);
+    ivec2 a = ivec2(p), b = min(a + 1, ivec2(63));
+    vec2 f = p - vec2(a);
+    int x = int(look.x) * 64;
+    return mix(mix(texelFetch(sheet, ivec2(x + a.x, a.y), 0).r, texelFetch(sheet, ivec2(x + b.x, a.y), 0).r, f.x),
+               mix(texelFetch(sheet, ivec2(x + a.x, b.y), 0).r, texelFetch(sheet, ivec2(x + b.x, b.y), 0).r, f.x), f.y);
+}
+void main() {
+    if (layers != 0) { pixel = vec4(1.0, 8.0, 0.0, 0.0) / 255.0; return; }
+    float z = texelFetch(distances, ivec2(gl_FragCoord.xy), 0).r;
+    float wall = lens.x * lens.y / (lens.y - z * (lens.y - lens.x));
+    float own = 1.0 / gl_FragCoord.w;
+    float a = cover(at.xy) * at.z * clamp((wall - own) / lens.z, 0.0, 1.0);
+    pixel = vec4(colour * a, a * (1.0 - look.y));
+}
+"#
+
+/// The draw for a `Painter` stream. `depth` is the pass whose depth hides
+/// particles. It must have the size of the pass that this draw is in.
+pub fn draw(depth: u32, sheet: u32) -> effects3d.Draw {
+    effects3d.Draw {
+        name: "Particles", layout: .Stream, depth: false, vertex: VERTEX.clone(), fragment: FRAGMENT.clone()
+        attributes: [
+            effects3d.Attribute { name: "position", field: .Position }, effects3d.Attribute { name: "sprite", field: .Normal }
+            effects3d.Attribute { name: "paint", field: .Colour }, effects3d.Attribute { name: "kind", field: .Custom }
+        ]
+        uniforms: [
+            effects3d.Uniform { name: "uVP", binding: .Projection }, effects3d.Uniform { name: "lens", binding: .Vector }, effects3d.Uniform { name: "layers", binding: .Int }
+            effects3d.Uniform { name: "sheet", binding: .Sample(.Image(sheet)) }, effects3d.Uniform { name: "distances", binding: .Sample(.Depth(depth)) }
+        ]
+    }
+}
+
+/// The two planes of the camera, and whether to count layers in place of colour:
+/// one step of red for each, and eight of green to see them.
+pub fn arguments(near: f32, far: f32, layers: bool) -> [effects3d.Argument; 2] {
+    [effects3d.Argument { name: "lens", value: .Vector([near,far,SOFTNESS,0.0]) }, effects3d.Argument { name: "layers", value: .Int(if layers { 1 } else { 0 }) }]
+}

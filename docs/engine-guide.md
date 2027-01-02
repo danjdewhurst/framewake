@@ -46,6 +46,7 @@ failed jump offline and lists the checks for new development tools.
 | [3D scene import](../scenery3d/README.md) | Build a static Blender scene with shared meshes, mipmaps and stable IDs. Compare the [Glasshouse route](../experiments/glasshouse/README.md) offline. |
 | [3D characters](../rig3d/README.md) | Import a rigged Blender character. Blend idle, walk and run with an upper-body action, and step back through its marks [in Lamplighter](../experiments/lamplighter/README.md). |
 | [3D effects](../effects3d/README.md) | Bind a game shader and sample a second camera’s colour and depth [in Signal](../experiments/signal/README.md). |
+| [3D particles](../particles3d/README.md) | Give two games the same smoke, sparks and trail. Seek, branch and change the pool limits [in Cinders](../experiments/cinders/README.md). |
 | [Studio lighting](../lighting3d/README.md) | Edit materials, lamps and shadow casters in Gantry and Skyhook. Replay the same camera path on Linux and in the browser. |
 | [Environment lighting](../lighting3d/README.md#add-an-environment) | Follow a [Tideglass recording](../experiments/tideglass/README.md) from a foggy pier into a reflective hall. Blend two local captures with a skybox. |
 | [Skyhook session](../experiments/skyhook/README.md#record-and-inspect-a-session) | Record live controls, inspect a 3D scene, retry a jump and return to the paused original. |

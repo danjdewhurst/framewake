@@ -1,0 +1,178 @@
+namespace particles3d
+
+priv fn must<T>(move x: Option<T>) -> T { let .Some(v) = move x else { assert false }; v }
+priv fn place(x: i32, y: i32, z: i32) -> scene3d.Point { scene3d.Point { x, y, z } }
+priv fn smoke() -> Emitter {
+    Emitter {
+        seed: 7, count: 3, every: 4, life: Span { lo: 20, hi: 50 }, reach: place(900,0,900), y: Span { lo: 20_000, hi: 90_000 }
+        outward: Span { lo: 5000, hi: 40_000 }, lift: -300, drag: 15, capacity: 60
+    }
+}
+priv fn bang() -> Emitter { Emitter { seed: 9, count: 20, life: Span { lo: 10, hi: 30 }, outward: Span { lo: 100_000, hi: 300_000 }, lift: -900, capacity: 60 } }
+priv fn trail() -> Emitter { Emitter { seed: 11, count: 4, every: 1, life: Span { lo: 25, hi: 25 }, capacity: 100 } }
+
+// A walk with a jump in it. Nobody stands still, and no step is the same.
+priv fn walk(t: u64, other: bool) -> scene3d.Point {
+    let n = t.to_i32()
+    place(n*700,if t%90 < 40 { (t%90).to_i32()*(40-(t%90).to_i32())*60 } else { 0 },if other && t > 100 { (n-100)*500 } else { 0 })
+}
+priv struct Scene { list: [Emitter; 3], ways: Vec<Way>, bursts: Bursts }
+priv fn scene(end: u64, other: bool) -> Scene {
+    let s = Scene { list: [smoke(), bang(), trail()], ways: [must(Way.still(place(0,0,0))), must(Way.still(place(0,0,0))), must(Way.moving(0,1000))], bursts: must(Bursts.new(64)) }
+    for t in 0u64..end+1 { s.go(t,other) }
+    s
+}
+priv fn Scene.go(mut s: Scene, t: u64, other: bool) {
+    assert s.ways[2].push(walk(t,other))
+    if t%90 == 40 || (other && t == 130) { assert s.bursts.push(s.list,Burst { emitter: 1, boundary: t, at: walk(t,other) }) }
+}
+priv fn shown(s: Scene, mut p: Pool, t: u64) -> Vec<Particle> {
+    let .Some(f) = p.fill(s.list,s.ways,s.bursts,t) else { assert false; return [] }
+    assert f.live == p.live().len()
+    p.live().to_vec()
+}
+
+test "a tick shows the same particles in every order" {
+    let s = scene(400,false)
+    let (p, q) = (must(Pool.new(220)), must(Pool.new(MAX_PARTICLES)))
+    let all: Vec<Vec<Particle>> = []
+    for t in 0u64..401 { all.push(shown(s,mut p,t)) }
+    assert all[0].len() == 7 && all[300].len() > 110
+    for t in 0u64..401 { assert shown(s,mut p,400-t) == all[400-t] }
+    for t in [300u64, 2, 131, 131, 0, 399] { assert shown(s,mut q,t) == all[t] }
+    // A particle is born at its age zero, grows older by one, and dies once.
+    for t in 1u64..401 { for a in all[t] {
+        if a.age == 0 { continue }
+        let .Some(b) = (for b in all[t-1] { if b.emitter == a.emitter && b.tint == a.tint && b.life == a.life { break Option<Particle>.Some(b) } } else { .None }) else { assert false; return }
+        assert b.age+1 == a.age
+    } }
+}
+
+test "a branch has its own future and the same past" {
+    let (first, second) = (scene(400,false), scene(400,true))
+    let p = must(Pool.new(220))
+    // Go back to tick 100 and play on another way.
+    let s = scene(400,false)
+    s.ways[2].keep(100)
+    s.bursts.keep(100)
+    let .Some(cut) = p.fill(s.list,s.ways,s.bursts,101) else { assert false; return }
+    assert cut.unknown == 4
+    for t in 101u64..401 { s.go(t,true) }
+    for t in 0u64..401 {
+        let now = shown(s,mut p,t)
+        assert now == shown(second,mut p,t)
+        assert (now == shown(first,mut p,t)) == (t <= 100)
+    }
+    // The burst at 130 is there once: it and nothing more differs from a run
+    // without it at the place where it happened.
+    let n = 0u64
+    for a in shown(s,mut p,130) { if a.emitter == 1 { assert a.age == 0; n += 1 } }
+    assert n == 20
+}
+
+// The slow way: keep a list of births and the rooms that they hold.
+priv fn kept(e: Emitter, births: [(u64, u64)], boundary: u64) -> Vec<u64> {
+    let held: Vec<(u64, u64)> = []
+    for (k, at) in births {
+        if at > boundary { break }
+        let next: Vec<(u64, u64)> = []
+        for h in held { if h.1+e.life.hi.to_u64() > at { next.push(h) } }
+        held = move next
+        if held.len() == (e.capacity/e.count).to_u64() { if e.overflow == .KeepOld { continue }; let _ = held.remove(0) ?? (0, 0) }
+        held.push((k,at))
+    }
+    let out: Vec<u64> = []
+    for h in held { if h.1+e.life.hi.to_u64() > boundary { out.push(h.0) } }
+    out
+}
+
+test "overflow keeps the new or the old births and says what is missing" {
+    let p = must(Pool.new(64))
+    let r = framewake.Random.new(5)
+    for turn in 0u32..60 { for overflow in [Overflow.KeepNew,Overflow.KeepOld] {
+        let life = births.between(mut r,1,40)
+        let e = Emitter { seed: turn.to_u64(), life: Span { lo: life, hi: life }, every: births.between(mut r,1,6).to_u32(), first: births.between(mut r,0,9).to_u64(), last: 150, capacity: births.between(mut r,1,12).to_u32(), overflow }
+        let list: Vec<(u64, u64)> = []
+        for k in 0u64..200 { let at = e.first+k*e.every.to_u64(); if at < 150 { list.push((k,at)) } }
+        let bursts = must(Bursts.new(200))
+        let once = Emitter { every: 0, ..e }
+        for b in list { assert bursts.push([once.clone()],Burst { emitter: 0, boundary: b.1, at: place(0,0,0) }) }
+        let still = [must(Way.still(place(0,0,0)))]
+        for t in 0u64..200 {
+            let want = kept(e,list,t)
+            let alive = 0u64
+            for b in list { if b.1 <= t && t-b.1 < life.to_u64() { alive += 1 } }
+            let .Some(f) = p.fill([e.clone()],still,bursts,t) else { assert false; return }
+            assert f.live == want.len() && f.crowded == alive-want.len() && f.unknown == 0
+            for a in p.live() { let ok = for k in want { if e.first+k*e.every.to_u64()+a.age.to_u64() == t { break true } } else { false }; assert ok }
+            let .Some(g) = p.fill([once.clone()],still,bursts,t) else { assert false; return }
+            assert g.live == want.len() && g.crowded == alive-want.len()
+        }
+    } }
+}
+
+test "local particles go with the source and a trail has no gaps" {
+    let p = must(Pool.new(100))
+    let none = must(Bursts.new(1))
+    let way = must(Way.moving(0,100))
+    for t in 0i32..60 { assert way.push(place(t*3600,0,0)) }
+    let ways = [move way]
+    assert p.fill([trail()],ways,none,40) is .Some(_)
+    // Four births in each tick, 900 units apart.
+    let at: Vec<i64> = []
+    for a in p.live() { at.push(a.x) }
+    at.sort()
+    assert at.len() == 100 && at[99] == 40*3_600_000
+    for i in 1u64..100 { assert at[i]-at[i-1] == 900_000 }
+    let near = Emitter { space: .Local, ..trail() }
+    assert p.fill([near.clone()],ways,none,40) is .Some(_)
+    for a in p.live() { assert a.x == 40*3_600_000 }
+    assert p.fill([near.clone()],ways,none,60) is .Some(f) && f.live == 0 && f.unknown == 100
+    // A way that begins later only leaves out what it cannot know.
+    let late = must(Way.moving(30,100))
+    for t in 30i32..60 { assert late.push(place(t*3600,0,0)) }
+    assert p.fill([trail()],[late],none,40) is .Some(g) && g.live == 44 && g.unknown == 56
+}
+
+test "a request that is not valid leaves the pool as it was" {
+    let p = must(Pool.new(50))
+    let still = [must(Way.still(place(5,5,5)))]
+    let bursts = must(Bursts.new(3))
+    let good = Emitter { seed: 1, every: 1, life: Span { lo: 10, hi: 10 }, capacity: 50 }
+    assert p.fill([good.clone()],still,bursts,20) is .Some(_) && p.live().len() == 10
+    let before = p.live().to_vec()
+    for bad in [
+        Emitter { capacity: 51, ..good }, Emitter { capacity: 0, ..good }, Emitter { count: 0, ..good }, Emitter { count: 51, ..good }, Emitter { life: Span { lo: 0, hi: 10 }, ..good }
+        Emitter { life: Span { lo: 11, hi: 10 }, ..good }, Emitter { life: Span { lo: 1, hi: 601 }, ..good }, Emitter { drag: 1000, ..good }, Emitter { reach: place(-1,0,0), ..good }, Emitter { x: Span { lo: 0, hi: 60_000_001 }, ..good }
+        Emitter { first: 5, last: 4, ..good }, Emitter { lift: 60_000_001, ..good }, Emitter { every: 3601, ..good }
+    ] { assert p.fill([bad],still,bursts,20) is .None && p.live().to_vec() == before }
+    assert p.fill([good.clone()],[],bursts,20) is .None && p.fill([good.clone()],still,bursts,FOREVER) is .None && p.live().to_vec() == before
+    assert Pool.new(0) is .None && Pool.new(MAX_PARTICLES+1) is .None && Way.still(place(1_000_000_001,0,0)) is .None && Way.moving(0,0) is .None && Bursts.new(0) is .None
+    // Bursts come in order, for an emitter that waits for them.
+    let once = Emitter { every: 0, ..good }
+    assert bursts.push([once.clone()],Burst { emitter: 0, boundary: 9, at: place(0,0,0) })
+    for (b, e) in [(Burst { emitter: 0, boundary: 8, at: place(0,0,0) }, once.clone()), (Burst { emitter: 1, boundary: 9, at: place(0,0,0) }, once.clone()), (Burst { emitter: 0, boundary: 9, at: place(0,0,0) }, good.clone()), (Burst { emitter: 0, boundary: FOREVER, at: place(0,0,0) }, once.clone())] { assert !bursts.push([move e],b) }
+    assert bursts.push([once.clone()],Burst { emitter: 0, boundary: 9, at: place(0,0,0) }) && bursts.push([once.clone()],Burst { emitter: 0, boundary: 9, at: place(0,0,0) })
+    assert !bursts.push([once.clone()],Burst { emitter: 0, boundary: 9, at: place(0,0,0) }) && bursts.list().len() == 3
+    // The largest of everything stays inside the numbers.
+    let wild = Emitter { seed: 3, every: 1, count: 1, life: Span { lo: 600, hi: 600 }, reach: place(3_600_000,3_600_000,3_600_000), x: Span { lo: 60_000_000, hi: 60_000_000 }, outward: Span { lo: -60_000_000, hi: 60_000_000 }, lift: -60_000_000, capacity: 50 }
+    assert p.fill([wild.clone()],[must(Way.still(place(1_000_000_000,-1_000_000_000,1_000_000_000)))],bursts,5000) is .Some(_)
+    assert p.fill([Emitter { drag: 999, overflow: .KeepOld, ..wild }],still,bursts,FOREVER-1) is .Some(_)
+}
+
+test "speed, drag and lift move a particle as the numbers say" {
+    let p = must(Pool.new(1))
+    let none = must(Bursts.new(1))
+    let still = [must(Way.still(place(100,200,300)))]
+    let e = Emitter { seed: 1, every: 1000, life: Span { lo: 600, hi: 600 }, x: Span { lo: 50_000, hi: 50_000 }, lift: -200, capacity: 1 }
+    for t in 0u64..600 {
+        assert p.fill([e.clone()],still,none,t) is .Some(_)
+        let (a, n) = (p.live()[0], t.to_i64())
+        assert a.x == 100_000+50_000*n && a.y == 200_000-100*n*(n+1) && a.z == 300_000 && a.dx == 50_000 && a.dy.to_i64() == -200*n && a.age.to_i64() == n
+    }
+    // A tenth goes in each tick, so it never gets further than ten.
+    let slow = Emitter { drag: 100, lift: 0, ..e }
+    let last = 0i64
+    for t in 1u64..600 { assert p.fill([slow.clone()],still,none,t) is .Some(_); let a = p.live()[0]; assert a.x >= last && a.x <= 601_000; last = a.x }
+    assert last > 599_000 && p.live()[0].dx < 2
+}

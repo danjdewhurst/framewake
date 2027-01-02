@@ -1,0 +1,89 @@
+namespace particledraw
+
+priv const METRE: f64 = 36_000.0
+priv fn header() -> Vec<f32> {
+    let out = Vec.filled(geometry3d.HEADER,0.0f32)
+    let lens = camera3d.Perspective { aspect: 1.5, scale: 2.0, near: 0.1, far: 100.0 }
+    let .Some(camera) = camera3d.orbit(camera3d.vec(0.0,1.0,0.0),camera3d.Orbit { yaw: 0.4, pitch: 0.3, distance: 6.0 },lens) else { assert false }
+    assert geometry3d.write_view(mut out,camera,geometry3d.Uniforms {})
+    out
+}
+priv fn bit(x: f64, y: f64, z: f64, age: u32) -> particles3d.Particle {
+    particles3d.Particle { x: (x*METRE*1000.0).to_i64(), y: (y*METRE*1000.0).to_i64(), z: (z*METRE*1000.0).to_i64(), dx: 0, dy: 360_000, dz: 0, age, life: 10, emitter: 0, tint: 0 }
+}
+priv fn plain() -> Look { Look { size: particles3d.Span { lo: 200, hi: 400 }, from: 0xff0000, to: 0x0000ff, glow: 250 } }
+
+test "particles come from far to near and look at the camera" {
+    let h = header()
+    let p = Painter.new(400) ?? { assert false }
+    let list: Vec<particles3d.Particle> = []
+    let r = 17u64
+    for i in 0u32..300 {
+        r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        list.push(bit((r >> 40&1023).to_f64()/200.0-2.5,(r >> 50&1023).to_f64()/400.0,(r >> 30&1023).to_f64()/200.0-2.5,i%10))
+    }
+    let out = Vec.filled(words(300),0.0f32)
+    assert p.write(list,[plain()],METRE,h,mut out) == .Some(1800) && out[..32] == h[..]
+    let (ahead, right) = (vec_at(h,24), vec_at(h,28))
+    let last = 1e9f64
+    for k in 0u64..300 {
+        let (a, c) = (vec_at(out,32+60*k), vec_at(out,32+60*k+20))
+        let middle = a.add(c).mul(0.5)
+        // Nearer than the one before, but for the step of a depth.
+        assert middle.dot(ahead) <= last+1.0/4096.0
+        last = middle.dot(ahead)
+        // Flat to the camera, with the size that its age gives.
+        let side = vec_at(out,32+60*k+10).sub(a)
+        assert c.sub(a).dot(ahead).abs() < 1e-5 && side.cross(right).dot(side.cross(right)) < 1e-9 && side.dot(right) > 0.39 && side.dot(right) < 0.8
+    }
+    // The same particles in another order give the same picture.
+    let (back, again): (Vec<particles3d.Particle>, Vec<f32>) = ([], Vec.filled(words(300),0.0f32))
+    for i in 0u64..300 { back.push(list[299-i]) }
+    assert p.write(back,[plain()],METRE,h,mut again) == .Some(1800)
+    for k in 0u64..300 { assert (vec_at(out,32+60*k).sub(vec_at(again,32+60*k))).dot(ahead).abs() < 0.3 }
+}
+
+test "colour, cover and glow change with age" {
+    let h = header()
+    let p = Painter.new(2) ?? { assert false }
+    let out = Vec.filled(words(1),0.0f32)
+    assert p.write([bit(0.0,1.0,0.0,5)],[Look { strength: 800, rise: 9, sprite: 3, ..plain() }],METRE,h,mut out) == .Some(6)
+    let v = out[32..42]
+    assert v[3] == 0.0 && v[4] == 0.0 && (v[5]-0.8*0.6*0.75).abs() < 1e-6 && v[6] == 0.5 && v[7] == 0.0 && v[8] == 0.5 && v[9] == 3253.0
+    // A streak is as long as the way of its ticks, here a tenth of a metre up.
+    assert p.write([bit(0.0,1.0,0.0,0)],[Look { streak: 10, size: particles3d.Span { lo: 10, hi: 10 }, ..plain() }],METRE,h,mut out) == .Some(6)
+    let (a, b) = (vec_at(out,32), vec_at(out,42))
+    assert (b.sub(a).y.abs()-0.12).abs() < 1e-5
+}
+
+test "what does not fit gives nothing to draw" {
+    let h = header()
+    let p = Painter.new(2) ?? { assert false }
+    let out = Vec.filled(words(2),0.0f32)
+    let one = bit(0.0,1.0,0.0,0)
+    // Behind the camera there is nothing to see.
+    assert p.write([bit(0.0,1.0,0.0,0),bit(50.0,1.0,50.0,0),],[plain()],METRE,h,mut out) is .Some(n) && n <= 12
+    let eye = vec_at(h,16).add(vec_at(h,24).mul(-1.0))
+    assert p.write([bit(eye.x,eye.y,eye.z,0)],[plain()],METRE,h,mut out) == .Some(0) && p.write([],[],METRE,h,mut out) == .Some(0)
+    assert p.write([one,one,one],[plain()],METRE,h,mut out) is .None && p.write([one],[],METRE,h,mut out) is .None && p.write([one],[plain()],0.0,h,mut out) is .None
+    assert p.write([one],[plain()],METRE,h[..31],mut out) is .None && p.write([one,one],[plain()],METRE,h,mut out[..151]) is .None
+    for bad in [Look { sprite: 16, ..plain() }, Look { strength: 1001, ..plain() }, Look { glow: 1001, ..plain() }, Look { from: 0x1000000, ..plain() }, Look { size: particles3d.Span { lo: -1, hi: 1 }, ..plain() }, Look { streak: 61, ..plain() }] { assert !bad.valid() && p.write([one],[bad],METRE,h,mut out) is .None }
+    assert Painter.new(0) is .None && Painter.new(particles3d.MAX_PARTICLES+1) is .None
+}
+
+test "a picture that is missing becomes the soft disc and is named" {
+    let s = Sheet.new()
+    let star = Vec.filled(4096,9u8)
+    assert s.add("star",star) && !s.add("star",star) && !s.add("",star) && !s.add("small",star[..4095])
+    assert s.find("star") == 1 && s.find("puff") == 0 && s.find("puff") == 0 && s.find(SOFT) == 0
+    assert s.missing() == ["puff"]
+    let i = s.image()
+    assert i.size.width == 128 && i.size.height == 64 && i.pixels.len() == 4*128*64
+    assert i.pixels[0] == 0 && i.pixels[4*(32*128+32)] > 250 && i.pixels[4*64] == 9 && i.pixels[4*64+3] == 9
+    for k in 2u32..16 { assert s.add("more $k",star) }
+    assert !s.add("one too many",star)
+    // The whole effect passes the checks of the renderer before any device.
+    let scene = effects3d.scene("Scene","void main() {}","void main() {}")
+    let e = effects3d.Effect { images: [s.image()], passes: [effects3d.Pass { output: .Offscreen(1), draws: [move scene] }, effects3d.Pass { output: .Screen, draws: [draw(0,0)] }] }
+    e.validate()?
+}
