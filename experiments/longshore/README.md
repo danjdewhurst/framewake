@@ -103,8 +103,8 @@ along the whole run with each saving off.
 **A cold start** loads 16 regions and draws the first picture. It takes 20 ms
 on Linux, and 18 of them are the picture. In Chrome it takes 203 ms the first
 time and 146 ms in the median after that. The files were in the cache of the
-system, so this leaves out the disk. One more region costs 0.03 ms on Linux
-and 0.2 ms in Chrome at most.
+system, so this leaves out the disk. One more region costs about 0.02 ms on
+Linux and 0.15 ms in Chrome.
 
 **Memory** at tick 3000: the packs have 0.94 MB, the meshes on the device
 1.06 MB and the whole Wasm memory 6.6 MB. The whole level has 2.57 MB. The
