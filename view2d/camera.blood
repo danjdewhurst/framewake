@@ -108,20 +108,6 @@ pub fn Camera.step(mut c: Camera, shot: Shot, target: framewake.Vec2) -> bool {
     true
 }
 
-// Independent streams by index. A seek can ask for any index first. Mix the
-// seed before and after the index, so nested streams never cancel out when
-// two indices swap or agree.
-fn stream(seed: u64, index: u64) -> framewake.Random {
-    let outer = framewake.Random.new(seed)
-    let inner = framewake.Random.new(outer.next() ^ index)
-    framewake.Random.new(inner.next())
-}
-
-fn between(mut r: framewake.Random, lo: i32, hi: i32) -> i32 {
-    let n = r.below((hi.to_i64()-lo.to_i64()+1).to_u32()) ?? 0
-    (lo.to_i64()+n.to_i64()).to_i32()
-}
-
 /// A jolt that fades to nothing. Strength is the largest offset on each
 /// axis in thousandths of a pixel.
 @derive(Copy, Eq)
@@ -150,9 +136,9 @@ pub fn Pose.shaken(p: Pose, shakes: [Shake], boundary: u64, amount: i32) -> Pose
         let left = (s.ticks.to_u64()-(boundary-s.start)).to_i64()
         let span = s.ticks.to_i64()
         let reach = std.num.clamp(s.strength, 0, 64_000).to_i64()*left*left/(span*span)*scale/1000
-        let r = stream(s.seed, boundary)
-        out.x += reach*between(mut r, -1000, 1000).to_i64()/1000
-        out.y += reach*between(mut r, -1000, 1000).to_i64()/1000
+        let r = births.stream(s.seed, boundary)
+        out.x += reach*births.between(mut r, -1000, 1000).to_i64()/1000
+        out.y += reach*births.between(mut r, -1000, 1000).to_i64()/1000
     }
     let limit = 64*UNIT
     out.x = std.num.clamp(out.x, p.x-limit, p.x+limit)

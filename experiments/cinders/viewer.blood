@@ -1,0 +1,186 @@
+namespace cinders
+
+priv fn corner(x: f64, y: f64) -> geometry3d.Vertex { geometry3d.Vertex { position: camera3d.vec(x,y,0.0) } }
+/// Two triangles over the whole picture.
+fn cover() -> Option<(geometry3d.Mesh, geometry3d.MeshHandle)> {
+    let page = geometry3d.Mesh.new(std.sync.next_unique_id(),4,6)?
+    let key = page.publish([corner(-1.0,-1.0),corner(1.0,-1.0),corner(-1.0,1.0),corner(1.0,1.0)],[0u32,1,2,2,1,3])?
+    .Some((move page,key))
+}
+
+/// One recording with the effect over it. Only `draw` needs a device.
+struct Viewer {
+    which: u32
+    game: Takes
+    places: [Vec<Place>; 2]
+    track: Track
+    tuning: [Tuning; 3]
+    list: [particles3d.Emitter; 3]
+    looks: [particledraw.Look; 3]
+    missing: u32
+    pool: particles3d.Pool
+    filled: particles3d.Filled
+    painter: particledraw.Painter
+    scene: Vec<f32>
+    words: Vec<f32>
+    page: geometry3d.Mesh
+    key: geometry3d.MeshHandle
+    size: effects3d.Size
+    take: u64 = 0
+    tick: u64 = 0
+    /// The tick that was asked for. A shorter take can end before it.
+    wish: u64 = 0
+    stood: u64 = 0
+    drawn: u64 = 0
+    renderer: Option<effects3d.Renderer> = .None
+}
+
+fn Viewer.new(which: u32, size: effects3d.Size) -> Option<Viewer> {
+    if !fits(size) { return .None }
+    let game = Takes.open(which)?
+    let places = [game.places(0)?, game.places(1)?]
+    let track = Track.new(MOST)?
+    let list = emitters(OWN)?
+    if !track.follow(places[0],list) { return .None }
+    let sheet = sprites()
+    let (page, key) = cover()?
+    let v = Viewer {
+        which, game: move game, places: move places, track: move track, tuning: OWN, list: move list, looks: looks(mut sheet), missing: 0
+        pool: particles3d.Pool.new(particles3d.MAX_PARTICLES)?, filled: particles3d.Filled { live: 0, crowded: 0, unknown: 0 }, painter: particledraw.Painter.new(particles3d.MAX_PARTICLES)?
+        scene: Vec.filled(gantryart.WORDS,0.0f32), words: Vec.filled(particledraw.words(particles3d.MAX_PARTICLES),0.0f32), page: move page, key, size
+    }
+    if !v.seek(0,0) { return .None }
+    .Some(move v)
+}
+
+fn fits(s: effects3d.Size) -> bool { s.width >= 1 && s.height >= 1 && s.width <= 4096 && s.height <= 4096 && s.width*4 >= s.height && s.width <= s.height*6 }
+
+/// Show a tick of a take. The particles of any tick follow from it alone. A
+/// take or tick that is not there changes nothing.
+fn Viewer.seek(mut v: Viewer, take: u64, tick: u64) -> bool {
+    if take >= 2 || tick >= v.places[take].len() { return false }
+    v.wish = tick
+    v.other(take)
+}
+fn Viewer.fill(mut v: Viewer) -> bool {
+    let .Some(f) = v.pool.fill(v.list,v.track.ways,v.track.bursts,v.tick) else { return false }
+    v.filled = f
+    true
+}
+
+/// Go to a take, at the same tick or at its end if it is shorter. The way back
+/// then leads to the tick where you were. What both takes share stays, and the
+/// rest of the old one goes before the new one is added. So no burst is there twice.
+fn Viewer.other(mut v: Viewer, take: u64) -> bool {
+    if take >= 2 { return false }
+    if take != v.take {
+        v.track.keep(shared(v.places[0],v.places[1]))
+        v.take = take
+        if !v.track.follow(v.places[take],v.list) { return false }
+    }
+    let tick = std.num.min(v.wish,v.places[take].len()-1)
+    if !v.game.seek(take,tick) { return false }
+    v.tick = tick
+    v.fill()
+}
+
+/// Change the parts. Values that do not work leave the effect as it was.
+fn Viewer.tune(mut v: Viewer, next: [Tuning; 3]) -> bool {
+    let list = emitters(next) ?? return false
+    let track = Track.new(MOST) ?? return false
+    if !track.follow(v.places[v.take],list) { return false }
+    v.tuning = next
+    v.list = move list
+    v.track = move track
+    v.fill()
+}
+
+priv const COPY_VERTEX: str = r#"in vec3 corner;
+void main() { gl_Position = vec4(corner, 1.0); }
+"#
+priv const COPY_FRAGMENT: str = r#"uniform sampler2D scene;
+uniform float light;
+out vec4 pixel;
+void main() { pixel = vec4(texelFetch(scene, ivec2(gl_FragCoord.xy), 0).rgb * light, 1.0); }
+"#
+
+priv fn effect(which: u32, sheet: particledraw.Sheet) -> effects3d.Effect {
+    let scene = if which == 0 { effects3d.scene("Gantry",YARD_VERTEX.clone(),YARD_FRAGMENT.clone()) } else { effects3d.scene("Skyhook",SKY_VERTEX.clone(),SKY_FRAGMENT.clone()) }
+    over(move scene,sheet)
+}
+/// Any scene, and then particles that its depth can hide.
+fn over(move scene: effects3d.Draw, sheet: particledraw.Sheet) -> effects3d.Effect {
+    let copy = effects3d.Draw {
+        name: "Scene", layout: .Mesh, depth: false, vertex: COPY_VERTEX.clone(), fragment: COPY_FRAGMENT.clone()
+        attributes: [effects3d.Attribute { name: "corner", field: .Position }]
+        uniforms: [effects3d.Uniform { name: "scene", binding: .Sample(.Colour(0)) }, effects3d.Uniform { name: "light", binding: .Float }]
+    }
+    effects3d.Effect {
+        images: [sheet.image()]
+        passes: [effects3d.Pass { output: .Offscreen(1), draws: [move scene] }, effects3d.Pass { output: .Screen, draws: [move copy,particledraw.draw(0,0)] }]
+    }
+}
+
+/// Get the device ready. Without the pictures of the games the effect still
+/// plays, with soft discs.
+fn Viewer.install(mut v: Viewer, pictures: bool) needs { effects3d.GL } fails { effects3d.Error } {
+    let sheet = if pictures { sprites() } else { particledraw.Sheet.new() }
+    let looks = looks(mut sheet)
+    let next = effect(v.which,sheet)
+    if v.renderer is .Some(r) { r.replace(move next)? } else { v.renderer = .Some(effects3d.Renderer.open(move next,v.size)?) }
+    v.looks = looks
+    v.missing = sheet.missing().len().to_u32()
+}
+
+/// Scene leaves the particles out and nothing else. Layers counts how often
+/// particles drew each pixel, up to 255. Slice does it for one group of 128, so
+/// that the check can add up more.
+@derive(Copy, Eq)
+enum Picture { All, Scene, Layers, Slice(u32) }
+const SLICE: u64 = 128
+
+/// Draw the tick.
+fn Viewer.draw(mut v: Viewer, yaw: f64, what: Picture) -> u64 needs { effects3d.GL } fails { effects3d.Error } {
+    let .Some(r) = v.renderer else { fail effects3d.Error { message: "The device is not ready." } }
+    let count = what is .Layers || what is .Slice(_)
+    let n = v.write(yaw,what) ?? fail effects3d.Error { message: "This view has no picture." }
+    let .Some(page) = v.page.view(v.key) else { fail effects3d.Error { message: "The page is gone." } }
+    let (near, far) = planes(v.which)
+    let light = [effects3d.Argument { name: "light", value: .Float(if count { 0.0 } else { 1.0 }) }]
+    let lens = particledraw.arguments(.Perspective(near,far),count)
+    r.draw([
+        effects3d.Batch { geometry: .Stream(v.scene[..geometry3d.HEADER+n*geometry3d.STRIDE]) }
+        effects3d.Batch { geometry: .Mesh(page), arguments: light }
+        effects3d.Batch { geometry: .Stream(v.words[..geometry3d.HEADER+v.drawn*geometry3d.STRIDE]), arguments: lens }
+    ])?
+}
+
+/// Everything that the processor does for a frame. It gives the corners of the
+/// scene, and keeps those of the particles in `drawn`.
+fn Viewer.write(mut v: Viewer, yaw: f64, what: Picture) -> Option<u64> {
+    if !yaw.is_finite() || yaw.abs() > 3.2 { return .None }
+    let n = v.game.draw(v.take,v.size.width.to_f64()/v.size.height.to_f64(),yaw,mut v.scene)?
+    let (from, to) = match what {
+        .All | .Layers => (0u64,v.filled.live)
+        .Scene => (0u64,0u64)
+        .Slice(k) => (std.num.min(k.to_u64()*SLICE,v.filled.live),std.num.min((k.to_u64()+1)*SLICE,v.filled.live))
+    }
+    v.drawn = v.painter.write(v.pool.live()[from..to],v.looks,METRE,v.scene,mut v.words)?
+    v.stood = n
+    .Some(n)
+}
+
+priv fn mix(h: u64, n: u64) -> u64 { (h^n).wrapping_mul(0x100000001b3) }
+/// A checksum of what is here now: the state of the game, every particle and all
+/// words of the last frame, of the scene and of the particles. It writes nothing,
+/// so after a picture it covers what the device got.
+fn Viewer.sum(v: Viewer) -> Option<u64> {
+    let h = 0xcbf29ce484222325u64
+    for n in v.game.state(v.take)? { h = mix(h,n.to_i64().cast_unsigned()) }
+    for a in v.pool.live() {
+        for n in [a.x, a.y, a.z, a.dx.to_i64(), a.dy.to_i64(), a.dz.to_i64(), a.age.to_i64(), a.life.to_i64(), a.emitter.to_i64(), a.tint.to_i64()] { h = mix(h,n.cast_unsigned()) }
+    }
+    for x in v.scene[..geometry3d.HEADER+v.stood*geometry3d.STRIDE] { h = mix(h,x.to_bits().to_u64()) }
+    for x in v.words[..geometry3d.HEADER+v.drawn*geometry3d.STRIDE] { h = mix(h,x.to_bits().to_u64()) }
+    .Some(std.num.max(h,1))
+}

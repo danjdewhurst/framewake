@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Cinders · Framewake</title>
+<style>
+/* STYLE */
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Cinders <span>Framewake</span></h1>
+  <div role="group" aria-label="Game" class="choice">
+    <button data-game="0">Gantry</button>
+    <button data-game="1">Skyhook</button>
+  </div>
+  <div role="group" aria-label="Take" class="choice">
+    <button data-take="0" title="Four ticks of grace at the edge">It lands</button>
+    <button data-take="1" title="Three ticks of grace at the edge">It falls</button>
+  </div>
+</header>
+<div class="work">
+  <section class="player" aria-label="Player">
+    <div class="stage">
+      <canvas width="960" height="540" tabindex="0" aria-label="A recorded jump in 3D with particles. Drag to look around."></canvas>
+      <div id="notice" role="alert" hidden><span></span><button id="retry">Try again</button></div>
+    </div>
+    <div class="transport">
+      <button id="play" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="go" d="M7 4.4v15.2L20 12Z"/><path class="wait" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg></button>
+      <button id="prev" aria-label="Previous tick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M18 5l-10 7 10 7z"/></svg></button>
+      <button id="next" aria-label="Next tick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M6 5l10 7-10 7z"/></svg></button>
+      <input id="tape" type="range" aria-label="Tick" min="0" value="0" max="1">
+      <label for="tape">Tick <output id="tick">0</output> / <span id="end">0</span></label>
+    </div>
+    <div class="below">
+      <div role="group" aria-label="Picture" class="choice">
+        <button data-what="0">Particles</button>
+        <button data-what="1">Without</button>
+        <button data-what="2" title="How often particles draw each pixel">Layers</button>
+      </div>
+      <dl>
+        <div><dt>Alive</dt><dd id="live"></dd></div>
+        <div><dt>No room</dt><dd id="crowded"></dd></div>
+        <div><dt>Landings</dt><dd id="landings"></dd></div>
+      </dl>
+    </div>
+  </section>
+  <form class="panel" aria-label="Effect">
+    <div role="group" aria-label="Part" class="choice">
+      <button type="button" data-part="0">Smoke</button>
+      <button type="button" data-part="1">Landing</button>
+      <button type="button" data-part="2">Trail</button>
+    </div>
+    <p id="about"></p>
+    <label>Seed <input id="seed" type="number" min="0" max="4294967295" step="1" required></label>
+    <label><span id="each">Births in a tick</span> <input id="births" type="number" min="1" max="4096" step="1" required></label>
+    <label>Longest life, ticks <input id="life" type="number" min="1" max="600" step="1" required></label>
+    <label>Capacity <input id="capacity" type="number" min="1" max="16384" step="1" required></label>
+    <label>Space <select id="space"><option value="0">Stays in the world</option><option value="1">Goes with its source</option></select></label>
+    <label>Without room <select id="overflow"><option value="0">Drop the oldest</option><option value="1">Leave out the new</option></select></label>
+    <p id="said" role="status"></p>
+    <div class="row"><button type="button" id="own">Reset all</button><button type="button" id="limit">Fill to 16,384</button></div>
+    <label class="check"><input id="pictures" type="checkbox" checked> Pictures of the games</label>
+  </form>
+</div>
+<footer><span id="device"></span><span><kbd>Space</kbd> Play <kbd>←</kbd> <kbd>→</kbd> One tick <kbd>T</kbd> Other take</span></footer>
+</main>
+<script type="module">
+/* BUNDLE */
+</script>
+</body>
+</html>

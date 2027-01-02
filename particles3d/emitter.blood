@@ -1,0 +1,207 @@
+namespace particles3d
+
+// Effects are a picture of recorded ticks. They read where things were and
+// what happened, and nothing in the simulation reads them. Every number here is
+// whole, so Linux and a browser show the same particles.
+
+pub const MAX_PARTICLES: u64 = 16_384
+pub const MAX_LIFE: i32 = 600
+/// More ticks than any run can reach.
+pub const FOREVER: u64 = 1_099_511_627_776
+/// Lengths are units of the simulation, 36,000 in a metre. Speeds are
+/// thousandths of a unit per tick.
+const PARTS: i64 = 1000
+const FAR: i32 = 1_000_000_000
+const FAST: i32 = 60_000_000
+const LARGE: i32 = 3_600_000
+
+/// An inclusive range. Equal ends always give the same value.
+@derive(Copy, Eq)
+pub struct Span { pub lo: i32, pub hi: i32 }
+const NONE: Span = Span { lo: 0, hi: 0 }
+priv fn ordered(s: Span, lo: i32, hi: i32) -> bool { s.lo >= lo && s.lo <= s.hi && s.hi <= hi }
+
+/// World particles stay where they were born. Local ones go with the source.
+@derive(Copy, Eq)
+pub enum Space { World, Local }
+
+/// What happens to a birth that finds no room. KeepNew ends the oldest birth
+/// early. KeepOld leaves the new one out.
+@derive(Copy, Eq)
+pub enum Overflow { KeepNew, KeepOld }
+
+/// A birth makes `count` particles. It happens once in every `every` ticks, or
+/// with each recorded burst if `every` is zero.
+@derive(Eq)
+pub struct Emitter {
+    pub seed: u64
+    pub count: u32 = 1
+    pub every: u32 = 0
+    /// Steady births start at first and stop before last.
+    pub first: u64 = 0
+    pub last: u64 = FOREVER
+    pub life: Span
+    /// Half the size of the box where particles are born.
+    pub reach: scene3d.Point = scene3d.Point {}
+    /// The speed along each axis, and one straight away from the source.
+    pub x: Span = NONE
+    pub y: Span = NONE
+    pub z: Span = NONE
+    pub outward: Span = NONE
+    /// Added to the speed along Y in every tick. Less than zero falls.
+    pub lift: i32 = 0
+    /// Thousandths of the speed that each tick takes away.
+    pub drag: u32 = 0
+    pub space: Space = .World
+    /// Particles of this emitter. No other one can take them.
+    pub capacity: u32
+    pub overflow: Overflow = .KeepNew
+}
+
+pub fn Emitter.valid(e: Emitter) -> bool {
+    e.count >= 1 && e.count <= 4096 && e.every <= 3600 && e.first <= e.last && e.last <= FOREVER &&
+        ordered(e.life,1,MAX_LIFE) && ordered(e.x,-FAST,FAST) && ordered(e.y,-FAST,FAST) && ordered(e.z,-FAST,FAST) && ordered(e.outward,-FAST,FAST) &&
+        ordered(Span { lo: std.num.min(e.reach.x,std.num.min(e.reach.y,e.reach.z)), hi: std.num.max(e.reach.x,std.num.max(e.reach.y,e.reach.z)) },0,LARGE) &&
+        e.lift >= -FAST && e.lift <= FAST && e.drag < 1000 &&
+        e.capacity >= e.count && e.capacity.to_u64() <= MAX_PARTICLES
+}
+
+fn Emitter.rhythm(e: Emitter) -> births.Rhythm { births.Rhythm { first: e.first, last: e.last, every: e.every, life: e.life.hi.to_u32() } }
+/// How many births have room at the same time. Each keeps its room for the
+/// longest life, so a short one never lets a late birth appear halfway.
+fn Emitter.room(e: Emitter) -> u64 { (e.capacity/e.count).to_u64() }
+/// The most particles that steady births ask for at the same time, with the
+/// longest life. Overflow begins above `capacity`.
+pub fn Emitter.peak(e: Emitter) -> u64 { std.num.min(e.rhythm().peak(),e.rhythm().total())*e.count.to_u64() }
+
+/// Where a source was in each tick. The game adds a place when it finishes a
+/// tick. A trail is born along this way, so it can only be shown as far back as
+/// the way goes.
+pub struct Way { priv still: scene3d.Point, priv first: u64, priv places: Vec<scene3d.Point>, priv limit: u64 }
+
+pub fn near(p: scene3d.Point) -> bool { p.x >= -FAR && p.x <= FAR && p.y >= -FAR && p.y <= FAR && p.z >= -FAR && p.z <= FAR }
+
+/// A source that never moves.
+pub fn Way.still(at: scene3d.Point) -> Option<Way> {
+    if !near(at) { return .None }
+    .Some(Way { still: at, first: 0, places: [], limit: 0 })
+}
+/// A source that moves, from boundary `first` and for at most `limit` ticks.
+pub fn Way.moving(first: u64, limit: u64) -> Option<Way> {
+    if limit == 0 || limit > 1_048_576 || first >= FOREVER { return .None }
+    .Some(Way { still: scene3d.Point {}, first, places: Vec.with_capacity(limit), limit })
+}
+pub fn Way.push(mut w: Way, at: scene3d.Point) -> bool {
+    if w.places.len() >= w.limit || !near(at) { return false }
+    w.places.push(at)
+    true
+}
+/// Forget what came after a boundary, before a branch goes another way.
+pub fn Way.keep(mut w: Way, boundary: u64) {
+    if w.limit != 0 { w.places.truncate(if boundary < w.first { 0 } else { std.num.min(boundary-w.first+1,w.places.len()) }) }
+}
+pub fn Way.at(w: Way, boundary: u64) -> Option<scene3d.Point> {
+    if w.limit == 0 { return .Some(w.still) }
+    if boundary < w.first || boundary-w.first >= w.places.len() { .None } else { .Some(w.places[boundary-w.first]) }
+}
+
+/// Something happened at a boundary. Take it from a recorded event, so that a
+/// replay makes the same burst.
+@derive(Copy, Eq)
+pub struct Burst { pub emitter: u32, pub boundary: u64, pub at: scene3d.Point }
+
+// The settings that decided which bursts have room.
+@derive(Copy, Eq)
+priv struct Terms { emitter: u32, count: u32, every: u32, life: i32, capacity: u32, overflow: Overflow }
+priv fn Emitter.terms(e: Emitter, emitter: u32) -> Terms { Terms { emitter, count: e.count, every: e.every, life: e.life.hi, capacity: e.capacity, overflow: e.overflow } }
+
+/// The bursts of a run in order. A burst keeps its number for the whole run, and
+/// the number picks its random stream. Which bursts have room follows from the
+/// count, longest life, capacity and overflow of their emitters. Call `admit`
+/// after you change one of those.
+pub struct Bursts { priv list: Vec<Burst>, priv room: Vec<bool>, priv terms: Vec<Terms>, priv limit: u64 }
+
+/// Bursts in the longest life. This bounds the work for each frame.
+pub const MAX_BURSTS: u64 = 4096
+
+pub fn Bursts.new(limit: u64) -> Option<Bursts> {
+    if limit == 0 || limit > 1_048_576 { return .None }
+    .Some(Bursts { list: Vec.with_capacity(limit), room: Vec.with_capacity(limit), terms: [], limit })
+}
+pub fn Bursts.list(b: Bursts) -> [Burst] { b.list.view_of() }
+
+/// False leaves the list as it was: a burst that is older than the last one, an
+/// emitter that is not valid, has steady births or changed since its last burst, a
+/// place too far away, or too many bursts.
+pub fn Bursts.push(mut b: Bursts, emitters: [Emitter], next: Burst) -> bool {
+    let n = b.list.len()
+    if n >= b.limit || !near(next.at) || next.boundary >= FOREVER || next.emitter.to_u64() >= emitters.len() ||
+       (n > 0 && next.boundary < b.list[n-1].boundary) ||
+       (n >= MAX_BURSTS && next.boundary-b.list[n-MAX_BURSTS].boundary < MAX_LIFE.to_u64()) { return false }
+    let e = emitters[next.emitter.to_u64()]
+    if !e.valid() || e.every != 0 { return false }
+    let terms = e.terms(next.emitter)
+    let known = for t in b.terms { if t.emitter == next.emitter { if t != terms { return false }; break true } } else { false }
+    if !known { b.terms.push(terms) }
+    b.list.push(next)
+    b.room.push(b.fits(e,n))
+    true
+}
+
+// With KeepOld the older bursts decide if there is room for this one.
+priv fn Bursts.fits(b: Bursts, e: Emitter, n: u64) -> bool {
+    let next = b.list[n]
+    let held = 0u64
+    if e.overflow == .KeepOld {
+        let i = n
+        while i > 0 && next.boundary-b.list[i-1].boundary < e.life.hi.to_u64() {
+            i -= 1
+            if b.room[i] && b.list[i].emitter == next.emitter { held += 1 }
+        }
+    }
+    held < e.room()
+}
+
+/// Decide again which of all bursts have room, after a setting has changed. False
+/// leaves the list as it was: an emitter with bursts that is not there any more,
+/// is not valid or has steady births now.
+pub fn Bursts.admit(mut b: Bursts, emitters: [Emitter]) -> bool {
+    for t in b.terms {
+        if t.emitter.to_u64() >= emitters.len() { return false }
+        let e = emitters[t.emitter.to_u64()]
+        if !e.valid() || e.every != 0 { return false }
+    }
+    for i in 0u64..b.terms.len() { b.terms[i] = emitters[b.terms[i].emitter.to_u64()].terms(b.terms[i].emitter) }
+    for i in 0u64..b.list.len() { b.room[i] = b.fits(emitters[b.list[i].emitter.to_u64()],i) }
+    true
+}
+// Every emitter with bursts is there and as it was when they got their room.
+fn Bursts.agrees(b: Bursts, emitters: [Emitter]) -> bool {
+    for t in b.terms { if t.emitter.to_u64() >= emitters.len() || t != emitters[t.emitter.to_u64()].terms(t.emitter) { return false } }
+    true
+}
+
+/// Forget what came after a boundary. Do this before a branch plays on, or the
+/// old future would stay in the air.
+pub fn Bursts.keep(mut b: Bursts, boundary: u64) {
+    let n = b.through(boundary)
+    b.list.truncate(n)
+    b.room.truncate(n)
+    // An emitter without bursts is free to change.
+    let i = 0u64
+    while i < b.terms.len() {
+        if for a in b.list { if a.emitter == b.terms[i].emitter { break true } } else { false } { i += 1 } else {
+            b.terms[i] = b.terms[b.terms.len()-1]
+            b.terms.truncate(b.terms.len()-1)
+        }
+    }
+}
+
+fn Bursts.through(b: Bursts, boundary: u64) -> u64 {
+    let (low, high) = (0u64, b.list.len())
+    while low < high {
+        let mid = low+(high-low)/2
+        if b.list[mid].boundary <= boundary { low = mid+1 } else { high = mid }
+    }
+    low
+}

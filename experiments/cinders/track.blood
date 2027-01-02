@@ -1,0 +1,41 @@
+namespace cinders
+
+// What the effect needs to know of a recorded tick. No game state holds a
+// particle, and no particle goes back into a game.
+
+@derive(Copy, Eq)
+struct Place { smoke: scene3d.Point, feet: scene3d.Point, floor: bool }
+
+fn feet(b: controller3d.Bounds) -> scene3d.Point { scene3d.Point { x: (b.lo.x+b.hi.x)/2, y: b.lo.y, z: (b.lo.z+b.hi.z)/2 } }
+
+/// The sources of one take, tick by tick.
+struct Track { ways: Vec<particles3d.Way>, bursts: particles3d.Bursts, ticks: u64 = 0 }
+
+fn Track.new(length: u64) -> Option<Track> {
+    .Some(Track { ways: [particles3d.Way.moving(0,length)?, particles3d.Way.moving(0,length)?, particles3d.Way.moving(0,length)?], bursts: particles3d.Bursts.new(length)? })
+}
+
+/// Go on to the end of a take, from the tick where this track stops.
+fn Track.follow(mut t: Track, places: [Place], list: [particles3d.Emitter]) -> bool {
+    for k in t.ticks..places.len() {
+        let p = places[k]
+        if !t.ways[SMOKE].push(p.smoke) || !t.ways[LANDING].push(p.feet) || !t.ways[TRAIL].push(p.feet) { return false }
+        // A landing is the first tick with a floor. It makes one burst.
+        if k > 0 && p.floor && !places[k-1].floor && !t.bursts.push(list,particles3d.Burst { emitter: LANDING.to_u32(), boundary: k, at: p.feet }) { return false }
+        t.ticks = k+1
+    }
+    true
+}
+
+/// Keep what two takes share and forget the rest.
+fn Track.keep(mut t: Track, ticks: u64) {
+    if ticks == 0 || ticks >= t.ticks { return }
+    for i in 0u64..t.ways.len() { t.ways[i].keep(ticks-1) }
+    t.bursts.keep(ticks-1)
+    t.ticks = ticks
+}
+fn shared(a: [Place], b: [Place]) -> u64 {
+    let n = std.num.min(a.len(),b.len())
+    for i in 0u64..n { if a[i] != b[i] { return i } }
+    n
+}

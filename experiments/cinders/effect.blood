@@ -1,0 +1,91 @@
+namespace cinders
+
+// One effect for both games: smoke that never stops, sparks for each landing
+// and a trail behind the one who jumps. A game only says where things are.
+
+const SMOKE: u64 = 0
+const LANDING: u64 = 1
+const TRAIL: u64 = 2
+const PARTS: u64 = 3
+
+/// What the panel changes for one part. `births` is for each tick, or for each
+/// landing.
+@derive(Copy, Eq)
+struct Tuning { seed: u32, births: u32, life: u32, capacity: u32, local: bool = false, old: bool = false }
+
+/// As the effect was made.
+const OWN: [Tuning; 3] = [
+    Tuning { seed: 41, births: 1, life: 130, capacity: 130 }
+    Tuning { seed: 7, births: 120, life: 42, capacity: 360 }
+    Tuning { seed: 19, births: 3, life: 60, capacity: 180 }
+]
+/// As many as a pool can hold. The shortest life is two thirds of the longest,
+/// and here the room ends before it. So all 16,384 are alive after 320 ticks
+/// with a landing in the last 120.
+const LIMIT: [Tuning; 3] = [
+    Tuning { seed: 41, births: 35, life: 600, capacity: 11_200 }
+    Tuning { seed: 7, births: 1_184, life: 180, capacity: 1_184 }
+    Tuning { seed: 19, births: 16, life: 375, capacity: 4_000 }
+]
+
+priv fn between(lo: i32, hi: i32) -> particles3d.Span { particles3d.Span { lo, hi } }
+priv fn cube(half: i32) -> scene3d.Point { scene3d.Point { x: half, y: half, z: half } }
+
+/// Speeds are thousandths of a unit for each tick. 600,000 is a metre in a
+/// second. Nothing if a value is out of range, or if the pool is too small.
+fn emitters(t: [Tuning]) -> Option<[particles3d.Emitter; 3]> {
+    if t.len() != PARTS { return .None }
+    let total = 0u64
+    for p in t { if p.life == 0 || p.life > 600 { return .None }; total += p.capacity.to_u64() }
+    if total > particles3d.MAX_PARTICLES { return .None }
+    let list = [
+        particles3d.Emitter {
+            seed: 0, every: 1, count: t[0].births, life: between(1,1), capacity: t[0].capacity, reach: cube(2600)
+            y: between(500_000,900_000), outward: between(0,110_000), lift: 900, drag: 6
+        }
+        particles3d.Emitter {
+            seed: 0, count: t[1].births, life: between(1,1), capacity: t[1].capacity, reach: cube(1800)
+            y: between(300_000,1_900_000), outward: between(400_000,2_000_000), lift: -62_000, drag: 22
+        }
+        particles3d.Emitter {
+            seed: 0, every: 1, count: t[2].births, life: between(1,1), capacity: t[2].capacity, reach: cube(1500)
+            outward: between(0,70_000), lift: -900, drag: 10
+        }
+    ]
+    for i in 0u64..PARTS {
+        list[i].seed = t[i].seed.to_u64()
+        list[i].life = between(std.num.max(1,t[i].life.to_i32()*2/3),t[i].life.to_i32())
+        list[i].space = if t[i].local { .Local } else { .World }
+        list[i].overflow = if t[i].old { .KeepOld } else { .KeepNew }
+        if !list[i].valid() { return .None }
+    }
+    .Some(list)
+}
+
+fn looks(mut s: particledraw.Sheet) -> [particledraw.Look; 3] {
+    [
+        particledraw.Look { sprite: s.find("puff"), size: between(130,620), from: 0xd9dfe4, to: 0x55606c, strength: 420, rise: 10 }
+        particledraw.Look { sprite: s.find("spark"), size: between(38,14), from: 0xffa814, to: 0xf52a05, glow: 150, streak: 3 }
+        particledraw.Look { size: between(75,18), from: 0x12a8f5, to: 0x1f3fe6, strength: 800, glow: 200 }
+    ]
+}
+
+/// The pictures that the two games ship.
+fn sprites() -> particledraw.Sheet {
+    let s = particledraw.Sheet.new()
+    let (puff, spark): (Vec<u8>, Vec<u8>) = ([], [])
+    let side = particledraw.CELL.to_f64()
+    for row in 0u32..particledraw.CELL { for col in 0u32..particledraw.CELL {
+        let (x, y) = ((2*col+1).to_f64()/side-1.0, (2*row+1).to_f64()/side-1.0)
+        let clear = 1.0f64
+        for (a, b, r, k) in [(0.0f64, 0.0f64, 0.72f64, 0.7f64), (-0.38, 0.2, 0.5, 0.6), (0.34, 0.3, 0.48, 0.55), (0.3, -0.34, 0.52, 0.6), (-0.26, -0.4, 0.5, 0.5)] {
+            let d = ((x-a)*(x-a)+(y-b)*(y-b))/(r*r)
+            if d < 1.0 { clear *= 1.0-k*(1.0-d)*(1.0-d) }
+        }
+        puff.push(((1.0-clear)*255.0+0.5).to_u8())
+        let (along, across) = (1.0-x*x, 1.0-y.abs())
+        spark.push((along*across*across*across*255.0+0.5).to_u8())
+    } }
+    assert s.add("puff",puff) && s.add("spark",spark)
+    s
+}

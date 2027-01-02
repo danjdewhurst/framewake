@@ -1,0 +1,55 @@
+namespace particledraw
+
+// Small pictures for particles, side by side in one image. The first one is
+// always there, so an effect still shows when a game has no picture for it.
+
+/// The side of a picture in pixels.
+pub const CELL: u32 = 64
+pub const MAX_SPRITES: u64 = 16
+/// The name of the picture that is always there.
+pub const SOFT: str = "soft"
+
+pub struct Sheet { priv names: Vec<str>, priv cells: Vec<Vec<u8>>, priv missing: Vec<str> }
+
+pub fn Sheet.new() -> Sheet {
+    let s = Sheet { names: [], cells: [], missing: [] }
+    let soft: Vec<u8> = Vec.with_capacity((CELL*CELL).to_u64())
+    for y in 0u32..CELL { for x in 0u32..CELL {
+        let (a, b) = ((2*x+1).to_f64()/CELL.to_f64()-1.0, (2*y+1).to_f64()/CELL.to_f64()-1.0)
+        let left = std.num.max(0.0,1.0-a*a-b*b)
+        soft.push((left*left*255.0+0.5).to_u8())
+    } }
+    assert s.add(SOFT,soft)
+    s
+}
+
+/// Add a picture: one byte of cover for each pixel, from the bottom up. False
+/// for a name that is there already, a wrong size or a sheet that is full.
+pub fn Sheet.add(mut s: Sheet, name: str, cover: [u8]) -> bool {
+    if name.is_empty() || s.names.len() >= MAX_SPRITES || cover.len() != (CELL*CELL).to_u64() { return false }
+    for n in s.names { if n == name { return false } }
+    s.names.push(name.clone())
+    s.cells.push(cover.to_vec())
+    true
+}
+
+/// The number of a picture. A name that is not there gives the soft disc, and
+/// goes on the list of what is missing.
+pub fn Sheet.find(mut s: Sheet, name: str) -> u32 {
+    for i in 0u64..s.names.len() { if s.names[i] == name { return i.to_u32() } }
+    for n in s.missing { if n == name { return 0 } }
+    s.missing.push(name.clone())
+    0
+}
+pub fn Sheet.missing(s: Sheet) -> [str] { s.missing.view_of() }
+pub fn Sheet.count(s: Sheet) -> u32 { s.names.len().to_u32() }
+
+pub fn Sheet.image(s: Sheet) -> effects3d.Image {
+    let wide = CELL*s.count()
+    let pixels: Vec<u8> = Vec.with_capacity((4*wide*CELL).to_u64())
+    for y in 0u64..CELL.to_u64() { for cell in s.cells { for x in 0u64..CELL.to_u64() {
+        let c = cell[y*CELL.to_u64()+x]
+        for _ in 0u32..4 { pixels.push(c) }
+    } } }
+    effects3d.Image { size: effects3d.Size { width: wide, height: CELL }, pixels: move pixels }
+}
