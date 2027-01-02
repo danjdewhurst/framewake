@@ -85,11 +85,11 @@ pub fn Emitter.valid(e: Emitter) -> bool {
         e.gravity >= -8000 && e.gravity <= 8000
 }
 
+priv fn Emitter.rhythm(e: Emitter) -> births.Rhythm { births.Rhythm { first: e.first, last: e.last, every: e.every, life: e.life.hi.to_u32() } }
+
 /// The most particles that continuous births can keep alive together.
 pub fn Emitter.peak(e: Emitter) -> u64 {
-    if e.every == 0 { return 0 }
-    let births = (e.life.hi.to_u64()+e.every.to_u64()-1)/e.every.to_u64()
-    births*e.burst.to_u64()
+    e.rhythm().peak()*e.burst.to_u64()
 }
 
 /// Fixed storage. Filling it never allocates.
@@ -134,15 +134,10 @@ pub fn Pool.fill(mut p: Pool, emitters: [Emitter], cues: Cues, boundary: u64, se
     p.clear()
     for i in 0u64..emitters.len() {
         let e = emitters[i]
-        if e.every == 0 || boundary < e.first || e.first == e.last { continue }
         let at = framewake.Vec2 { x: e.area.x, y: e.area.y }
-        let every = e.every.to_u64()
-        let newest = (std.num.min(boundary, e.last-1)-e.first)/every
-        let old = e.life.hi.to_u64()
-        // Skip births that even the longest life cannot carry to this boundary.
-        let oldest = if boundary-e.first < old { 0u64 } else { (boundary-e.first-old)/every+1 }
+        let .Some((oldest, newest)) = e.rhythm().alive(boundary) else { continue }
         for k in oldest..newest+1 {
-            let born = e.first+k*every
+            let born = e.rhythm().born(k)
             if e.shows(born, seek) { p.birth(e, i.to_u32(), born, k, e.burst, at, boundary) }
         }
     }
@@ -169,15 +164,15 @@ priv fn Emitter.shows(e: Emitter, born: u64, seek: Option<u64>) -> bool {
 priv fn Pool.birth(mut p: Pool, e: Emitter, emitter: u32, born: u64, index: u64, count: u32,
                    at: framewake.Vec2, boundary: u64) {
     let age = (boundary-born).to_i64()
-    let batch = stream(e.seed, index).state
+    let batch = births.stream(e.seed, index).state
     for i in 0u64..count.to_u64() {
-        let r = stream(batch, i)
-        let life = between(mut r, e.life.lo, e.life.hi)
+        let r = births.stream(batch, i)
+        let life = births.between(mut r, e.life.lo, e.life.hi)
         if age >= life.to_i64() { continue }
-        let x = at.x.to_i64()*UNIT+between(mut r, 0, e.area.width*1000-1).to_i64()
-        let y = at.y.to_i64()*UNIT+between(mut r, 0, e.area.height*1000-1).to_i64()
-        let vx = between(mut r, e.speed_x.lo, e.speed_x.hi).to_i64()
-        let vy = between(mut r, e.speed_y.lo, e.speed_y.hi).to_i64()
+        let x = at.x.to_i64()*UNIT+births.between(mut r, 0, e.area.width*1000-1).to_i64()
+        let y = at.y.to_i64()*UNIT+births.between(mut r, 0, e.area.height*1000-1).to_i64()
+        let vx = births.between(mut r, e.speed_x.lo, e.speed_x.hi).to_i64()
+        let vy = births.between(mut r, e.speed_y.lo, e.speed_y.hi).to_i64()
         p.slots[p.count] = Particle {
             x: x+vx*age, y: y+vy*age+e.gravity.to_i64()*age*(age+1)/2
             age: age.to_u32(), life: life.to_u32(), emitter, tint: (r.next() >> 32).to_u32()

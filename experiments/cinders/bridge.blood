@@ -1,0 +1,171 @@
+namespace cinders
+
+fn text(words: str, mut out: [u8]) {
+    if out.is_empty() { return }
+    let n = std.num.min(words.len(),out.len()-1)
+    for i in 0u64..n { out[i] = words.byte(i) }
+    out[n] = 0
+}
+priv fn reject(why: str, mut log: [u8]) -> bool { text(why,mut log); false }
+
+@export("cinders_open")
+pub fn open(game: u32, width: u32, height: u32) -> u64 {
+    let v = Viewer.new(game,effects3d.Size { width, height }) ?? return 0
+    let .Ok(id) = std.hot.try_box_new(move v) else { return 0 }
+    id
+}
+@export("cinders_first")
+pub fn opening(game: u32) -> u32 { first(game) }
+
+@export("cinders_seek")
+pub fn seek(id: u64, take: u32, tick: u32) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.seek(take.to_u64(),tick.to_u64())
+}
+/// The same tick of a take, or its end if that comes before. To go back leads to
+/// the tick from before.
+@export("cinders_take")
+pub fn take(id: u64, take: u32) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.other(take.to_u64())
+}
+
+/// Six numbers for each part: seed, births, life, capacity, goes with its
+/// source, keeps the old ones.
+@export("cinders_tune")
+pub fn tune(id: u64, values: [u32]) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    if values.len() != 6*PARTS { return false }
+    let next = v.tuning
+    for i in 0u64..PARTS { let n = values[6*i..6*i+6]; next[i] = Tuning { seed: n[0], births: n[1], life: n[2], capacity: n[3], local: n[4] != 0, old: n[5] != 0 } }
+    v.tune(next)
+}
+/// The values as they are (0), as the effect was made (1) or at the limit (2).
+@export("cinders_values")
+pub fn values(id: u64, which: u32, mut out: [u32]) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    if out.len() != 6*PARTS || which > 2 { return false }
+    let from = if which == 0 { v.tuning } else if which == 1 { OWN } else { LIMIT }
+    for i in 0u64..PARTS {
+        let p = from[i]
+        let row = [p.seed, p.births, p.life, p.capacity, if p.local { 1 } else { 0 }, if p.old { 1 } else { 0 }]
+        for k in 0u64..6 { out[6*i+k] = row[k] }
+    }
+    true
+}
+
+/// 0 take, 1 tick, 2 end, 3 landings up to now, 4 live, 5 left out for want of
+/// room, 6 without a known source, 7 pictures that are missing, 8 corners of the
+/// last frame, 9 on the floor, 10.. feet, 13.. smoke, 16 the tick where the takes
+/// part, 17.. live particles of each part.
+@export("cinders_read")
+pub fn read(id: u64, mut out: [i32]) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    if out.len() != 20 { return false }
+    let p = v.places[v.take][v.tick]
+    let landings = 0i32
+    for b in v.track.bursts.list() { if b.boundary <= v.tick { landings += 1 } }
+    let parts = [0i32; 3]
+    for a in v.pool.live() { parts[a.emitter.to_u64()] += 1 }
+    let row = [
+        v.take.to_i32(), v.tick.to_i32(), (v.places[v.take].len()-1).to_i32(), landings, v.filled.live.to_i32(), v.filled.crowded.to_i32(), v.filled.unknown.to_i32()
+        v.missing.to_i32(), v.drawn.to_i32(), if p.floor { 1 } else { 0 }, p.feet.x, p.feet.y, p.feet.z, p.smoke.x, p.smoke.y, p.smoke.z
+        shared(v.places[0],v.places[1]).to_i32(), parts[0], parts[1], parts[2]
+    ]
+    for i in 0u64..20 { out[i] = row[i] }
+    true
+}
+
+/// Everything for a frame but the drawing of it. This needs no device.
+@export("cinders_write")
+pub fn write(id: u64, yaw: f64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.write(yaw,.All) is .Some(_)
+}
+/// A checksum of the tick and of the last frame, drawn or only written. Zero is a
+/// failure.
+@export("cinders_sum")
+pub fn sum(id: u64) -> u64 {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return 0
+    defer std.hot.box_put(id,move v)
+    v.sum() ?? 0
+}
+
+/// Fill the pool again for the same tick. Nothing changes. The check takes the
+/// time of it, and with the counters what this thread took from the heap.
+@export("cinders_fill")
+pub fn fill(id: u64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.fill()
+}
+@export("cinders_counters")
+pub fn counters(mut out: [u64]) -> bool {
+    if out.len() != 3 { return false }
+    out[0] = std.perf.heap_allocs()
+    out[1] = std.perf.heap_bytes()
+    out[2] = std.perf.buffer_copies()
+    true
+}
+
+@export("cinders_install")
+pub fn install(id: u64, pictures: bool, mut log: [u8]) -> bool needs { effects3d.GL } {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return reject("This viewer is closed.",mut log)
+    defer std.hot.box_put(id,move v)
+    if (try v.install(pictures)) is .Err(e) { return reject(e.message,mut log) }
+    true
+}
+
+/// The bytes that went to the device, or zero. `what` is 0 for all, 1 without
+/// particles, 2 for the layers and 3 or more for those of one slice.
+@export("cinders_draw")
+pub fn draw(id: u64, yaw: f64, what: u32, mut log: [u8]) -> u32 needs { effects3d.GL } {
+    let .Some(v) = std.hot.try_box_take<Viewer>(id) else { text("This viewer is closed.",mut log); return 0 }
+    defer std.hot.box_put(id,move v)
+    match try v.draw(yaw,if what == 0 { .All } else if what == 1 { .Scene } else if what == 2 { .Layers } else { .Slice(what-3) }) { .Ok(bytes) => bytes.to_u32(), .Err(e) => { text(e.message,mut log); 0 } }
+}
+
+@export("cinders_resize")
+pub fn resize(id: u64, width: u32, height: u32, again: bool, mut log: [u8]) -> bool needs { effects3d.GL } {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return reject("This viewer is closed.",mut log)
+    defer std.hot.box_put(id,move v)
+    let size = effects3d.Size { width, height }
+    if !fits(size) { return reject("The window has a shape that these cameras cannot use.",mut log) }
+    let r = v.renderer ?? return reject("The device is not ready.",mut log)
+    let done = if again { try r.restore(size) } else { try r.resize(size) }
+    if done is .Err(e) { return reject(e.message,mut log) }
+    v.size = size
+    true
+}
+
+@export("cinders_lost")
+pub fn lost(id: u64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    let r = v.renderer ?? return true
+    (try r.lost()) is .Ok(_)
+}
+
+/// Bytes of pictures and targets on the device, and of the words that the
+/// processor keeps for a frame.
+@export("cinders_bytes")
+pub fn bytes(id: u64, own: bool) -> u64 {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return 0
+    defer std.hot.box_put(id,move v)
+    if own { return 4*(v.scene.len()+v.words.len())+particles3d.MAX_PARTICLES*(std.mem.size_of<particles3d.Particle>()+16) }
+    let r = v.renderer ?? return 0
+    r.texture_bytes() ?? 0
+}
+
+@export("cinders_close")
+pub fn close(id: u64) -> bool needs { effects3d.GL } {
+    let v = std.hot.try_box_into_inner<Viewer>(id) ?? return false
+    let r = v.renderer ?? return true
+    r.close()
+}

@@ -1,0 +1,67 @@
+namespace cinders
+
+// What the check needs to see that a wall hides particles: one wall, one
+// particle, and a camera of each kind. No game has a parallel one.
+
+priv const WALL_VERTEX: str = r#"in vec3 position;
+in vec3 colour;
+uniform mat4 uVP;
+out vec3 paint;
+void main() { gl_Position = uVP * vec4(position, 1.0); paint = colour; }
+"#
+priv const WALL_FRAGMENT: str = r#"in vec3 paint;
+out vec4 pixel;
+void main() { pixel = vec4(paint, 1.0); }
+"#
+const PROBE: effects3d.Size = effects3d.Size { width: 64, height: 64 }
+
+priv fn wall() -> effects3d.Draw {
+    effects3d.Draw {
+        name: "Wall", layout: .Stream, vertex: WALL_VERTEX.clone(), fragment: WALL_FRAGMENT.clone()
+        attributes: [effects3d.Attribute { name: "position", field: .Position }, effects3d.Attribute { name: "colour", field: .Colour }]
+        uniforms: [effects3d.Uniform { name: "uVP", binding: .Projection }]
+    }
+}
+
+// The wall is blue and six metres away. The particle is red, and `ahead`
+// millimetres nearer.
+priv fn stage(parallel: bool, ahead: i32, mut scene: [f32], mut words: [f32]) -> Option<(u64, u64)> {
+    let middle = camera3d.vec(1.0,2.0,3.0)
+    let pose = camera3d.Orbit { yaw: 0.4, pitch: 0.3, distance: 6.0 }
+    let camera = if parallel { camera3d.orthographic(middle,pose,camera3d.Orthographic { aspect: 1.0, half_height: 3.0, near: 0.2, far: 90.0 })? }
+        else { camera3d.orbit(middle,pose,camera3d.Perspective { aspect: 1.0, scale: 2.0, near: 0.2, far: 90.0 })? }
+    if !geometry3d.write_view(mut scene,camera,geometry3d.Uniforms {}) { return .None }
+    let (way, right) = (camera.forward(), camera.right())
+    let up = right.cross(way)
+    let p = geometry3d.Writer.for_camera(scene,geometry3d.HEADER,camera)?
+    let at = middle.sub(camera.eye())
+    p.quad(mut scene,at.sub(right).sub(up),at.add(right).sub(up),at.add(right).add(up),at.sub(right).add(up),way.mul(-1.0),camera3d.vec(0.0,0.0,1.0))
+    let spot = middle.sub(way.mul(ahead.to_f64()*0.001)).mul(METRE*1000.0)
+    let red = particles3d.Particle { x: spot.x.to_i64(), y: spot.y.to_i64(), z: spot.z.to_i64(), dx: 0, dy: 0, dz: 0, age: 0, life: 10, emitter: 0, tint: 0 }
+    let painter = particledraw.Painter.new(1)?
+    .Some((p.count()?,painter.write([red],[particledraw.Look { size: particles3d.Span { lo: 1000, hi: 1000 }, from: 0xff0000 }],METRE,scene,mut words)?))
+}
+
+/// Draw it in the corner of the screen.
+fn probe(parallel: bool, ahead: i32) needs { effects3d.GL } fails { effects3d.Error } {
+    let (scene, words) = (Vec.filled(geometry3d.HEADER+6*geometry3d.STRIDE,0.0f32), Vec.filled(particledraw.words(1),0.0f32))
+    let .Some((n, m)) = stage(parallel,ahead,mut scene,mut words) else { fail effects3d.Error { message: "The wall is not in view." } }
+    let .Some((page, key)) = cover() else { fail effects3d.Error { message: "There is no page." } }
+    let .Some(view) = page.view(key) else { fail effects3d.Error { message: "The page is gone." } }
+    let r = effects3d.Renderer.open(over(wall(),particledraw.Sheet.new()),PROBE)?
+    let light = [effects3d.Argument { name: "light", value: .Float(1.0) }]
+    let lens = particledraw.arguments(if parallel { .Parallel(0.2,90.0) } else { .Perspective(0.2,90.0) },false)
+    let drawn = try r.draw([
+        effects3d.Batch { geometry: .Stream(scene[..geometry3d.HEADER+n*geometry3d.STRIDE]) }
+        effects3d.Batch { geometry: .Mesh(view), arguments: light }
+        effects3d.Batch { geometry: .Stream(words[..geometry3d.HEADER+m*geometry3d.STRIDE]), arguments: lens }
+    ])
+    let _ = r.close()
+    if drawn is .Err(e) { fail e }
+}
+
+@export("cinders_probe")
+pub fn probed(parallel: bool, ahead: i32, mut log: [u8]) -> bool needs { effects3d.GL } {
+    if (try probe(parallel,ahead)) is .Err(e) { text(e.message,mut log); return false }
+    true
+}

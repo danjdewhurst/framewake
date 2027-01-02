@@ -27,7 +27,8 @@ UNTESTED = {
 }
 # The build scripts of these packages add sources before compiling.
 MESH_ADAPTER = "experiments/mesh3d/adapters/gantryart.blood"
-SIGNAL_STAGE = "experiments/signal/stage.sh"
+# These write the shaders of both games into art.blood.
+STAGES = {"signal": "signal/art.blood", "cinders": "experiments/cinders/art.blood"}
 
 
 def blood(work, *args):
@@ -85,8 +86,9 @@ def main():
                     text = re.sub(r'^\s*toolchain: .*\n', '', text, flags=re.M)
                 (work / name / file.name).write_text(text, encoding="utf-8")
         shutil.copy(ROOT / MESH_ADAPTER, work / "gantryart" / "mesh_frame.blood")
-        subprocess.run(["bash", ROOT / SIGNAL_STAGE, f"{temp}/signal"], check=True, timeout=60)
-        shutil.copy(f"{temp}/signal/signal/art.blood", work / "signal")
+        for name, art in STAGES.items():
+            subprocess.run(["bash", ROOT / "experiments" / name / "stage.sh", f"{temp}/{name}"], check=True, timeout=60)
+            shutil.copy(f"{temp}/{name}/{art}", work / name)
         members = ", ".join(f'"{name}"' for name in named)
         (work / "workspace.blood").write_text(f'Workspace {{ toolchain: "0.0.25", members: [{members}] }}\n')
         (work / "blood-lint.json").write_text('{"affine":["gantry.SceneIds","replay3d.Runs","skyhook.Runs"]}\n')

@@ -1,5 +1,5 @@
 Package {
     name: "view2d"
-    deps: [Dep { name: "framewake" }, Dep { name: "draw" }]
+    deps: [Dep { name: "framewake" }, Dep { name: "draw" }, Dep { name: "births" }]
     caps: []
 }

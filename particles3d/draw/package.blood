@@ -1,0 +1,9 @@
+Package {
+    name: "particledraw"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "particles3d" }, Dep { name: "camera3d" }, Dep { name: "geometry3d" }
+        Dep { name: "effects3d", allow_ffi: true }
+    ]
+    caps: []
+}

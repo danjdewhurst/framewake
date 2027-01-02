@@ -107,6 +107,8 @@ Keep the scene runnable without either host.
   at the same tick on Linux and offline WebGL 2.
 - [Lamplighter](lamplighter/README.md) walks a Blender character along a
   street, lights lamps from clip marks and retries a leap from any tick.
+- [Cinders](cinders/README.md) puts one particle effect over Gantry and
+  Skyhook. Seek around a landing, try the other take and fill the pool.
 - [Glasshouse](glasshouse/README.md), [Signal](signal/README.md),
   [shared meshes](mesh3d/README.md) and [materials](material3d/README.md)
   exercise the shared 3D packages in small scenes.

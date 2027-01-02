@@ -1,0 +1,52 @@
+namespace births
+
+test "the living births are the ones that a slow count finds" {
+    for every in [1u32, 2, 3, 7, 40] {
+        for life in [1u32, 2, 5, 39, 40, 41] {
+            for (first, last) in [(0u64, 1000u64), (5, 30), (9, 9), (3, 4)] {
+                let r = Rhythm { first, last, every, life }
+                let most = 0u64
+                for now in 0u64..130 {
+                    let (low, high, count) = (0u64, 0u64, 0u64)
+                    let (k, at) = (0u64, first)
+                    while at < last && at <= now {
+                        if now-at < life.to_u64() { if count == 0 { low = k }; high = k; count += 1 }
+                        k += 1
+                        at += every.to_u64()
+                    }
+                    assert r.alive(now) == (if count == 0 { .None } else { .Some((low,high)) })
+                    if count > 0 { assert r.born(low) <= now && now-r.born(low) < life.to_u64() && high-low+1 == count }
+                    most = std.num.max(most,count)
+                }
+                assert most <= r.peak()
+                assert most == std.num.min(r.peak(),r.total())
+            }
+        }
+    }
+    assert (Rhythm { first: 0, last: 9, every: 0, life: 4 }).alive(3) is .None
+}
+
+test "streams stay apart and a range reaches both ends" {
+    let (a, b, c) = (stream(7,1), stream(7,2), stream(1,7))
+    let (x, y, z) = (a.next(), b.next(), c.next())
+    assert x != y && y != z && x != z
+    let again = stream(7,1)
+    assert again.next() == x
+    let (low, high) = (false, false)
+    for _ in 0u64..200 {
+        let v = between(mut again,-2,2)
+        assert v >= -2 && v <= 2
+        low = low || v == -2
+        high = high || v == 2
+    }
+    assert low && high && between(mut again,9,9) == 9
+}
+
+test "a range as wide as all of i32 has both halves, and narrow ones their ends" {
+    let r = framewake.Random.new(11)
+    let (low, high) = (0u32, 0u32)
+    for _ in 0u32..200 { if births.between(mut r,std.i32.MIN,std.i32.MAX) < 0 { low += 1 } else { high += 1 } }
+    assert low > 50 && high > 50
+    for _ in 0u32..200 { assert births.between(mut r,std.i32.MIN,std.i32.MAX-1) < std.i32.MAX && births.between(mut r,std.i32.MIN+1,std.i32.MAX) > std.i32.MIN }
+    for n in [std.i32.MIN,-1i32,0,std.i32.MAX] { assert births.between(mut r,n,n) == n }
+}

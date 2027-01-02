@@ -1,0 +1,136 @@
+namespace particles3d
+
+/// A place and a speed in thousandths: of a unit, and of a unit per tick. Age
+/// zero is the boundary of the birth. `tint` is a random word for the look.
+@derive(Copy, Eq)
+pub struct Particle {
+    pub x: i64, pub y: i64, pub z: i64
+    pub dx: i32, pub dy: i32, pub dz: i32
+    pub age: u32, pub life: u32
+    pub emitter: u32, pub tint: u32
+}
+
+/// What a fill left out. `crowded` are the particles of births that found no
+/// room. `unknown` are those whose source has no known place at their birth.
+@derive(Copy, Eq)
+pub struct Filled { pub live: u64, pub crowded: u64, pub unknown: u64 }
+
+/// Fixed storage that every fill uses again.
+pub struct Pool { priv slots: Vec<Particle>, priv count: u64 }
+
+pub fn Pool.new(capacity: u64) -> Option<Pool> {
+    if capacity == 0 || capacity > MAX_PARTICLES { return .None }
+    .Some(Pool { slots: Vec.filled(capacity,Particle { x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0, age: 0, life: 0, emitter: 0, tint: 0 }), count: 0 })
+}
+pub fn Pool.capacity(p: Pool) -> u64 { p.slots.len() }
+/// The particles of the last fill, one emitter after the other.
+pub fn Pool.live(p: Pool) -> [Particle] from { p } { p.slots[..p.count] }
+pub fn Pool.clear(mut p: Pool) { p.count = 0 }
+
+/// Show a boundary. The result depends only on the arguments and never on the
+/// fill before it, so playing, pausing, going back and a branch all agree. There
+/// is one way for each emitter. Nothing for a request that is not valid, or if an
+/// emitter with bursts is gone or changed without `Bursts.admit`. The pool then
+/// keeps what it had.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Pool.fill(mut p: Pool, emitters: [Emitter], ways: [Way], bursts: Bursts, boundary: u64) -> Option<Filled> {
+    if boundary >= FOREVER || ways.len() != emitters.len() || !bursts.agrees(emitters) { return .None }
+    let need = 0u64
+    for e in emitters {
+        if !e.valid() { return .None }
+        need += e.capacity.to_u64()
+        if need > p.slots.len() { return .None }
+    }
+    p.count = 0
+    let out = Filled { live: 0, crowded: 0, unknown: 0 }
+    let end = bursts.through(boundary)
+    for i in 0u64..emitters.len() {
+        let e = emitters[i]
+        let room = e.room()
+        if e.every == 0 {
+            let (n, held) = (end, 0u64)
+            while n > 0 && boundary-bursts.list[n-1].boundary < e.life.hi.to_u64() {
+                n -= 1
+                let b = bursts.list[n]
+                if b.emitter.to_u64() != i { continue }
+                let fits = if e.overflow == .KeepNew { held < room } else { bursts.room[n] }
+                if !fits { out.crowded += e.count.to_u64(); continue }
+                held += 1
+                // A local burst goes as far as its source went since then.
+                let shift = (0i64,0i64,0i64)
+                if e.space == .Local {
+                    let (.Some(was), .Some(now)) = (ways[i].at(b.boundary), ways[i].at(boundary)) else { out.unknown += e.count.to_u64(); continue }
+                    shift = (now.x.to_i64()-was.x.to_i64(),now.y.to_i64()-was.y.to_i64(),now.z.to_i64()-was.z.to_i64())
+                }
+                p.birth(e,i.to_u32(),b.boundary,(1u64 << 63)|n,(b.at,b.at),shift,boundary)
+            }
+            continue
+        }
+        let .Some((oldest, newest)) = e.rhythm().alive(boundary) else { continue }
+        // All births have the same longest life. The first ones to come keep
+        // their room, so what KeepOld leaves out repeats with each full round.
+        let round = e.rhythm().peak()
+        for k in oldest..newest+1 {
+            if !(if e.overflow == .KeepNew { newest-k < room } else { k%round < room }) { out.crowded += e.count.to_u64(); continue }
+            let born = e.rhythm().born(k)
+            let now = ways[i].at(boundary)
+            let .Some(to) = (if e.space == .Local { now } else { ways[i].at(born) }) else { out.unknown += e.count.to_u64(); continue }
+            // Spread a birth over its tick, so that a fast source leaves no gaps.
+            // At the start of the way there is no tick before, so it stays in one place.
+            let from = if e.space == .Local || born == 0 { to } else { ways[i].at(born-1) ?? to }
+            p.birth(e,i.to_u32(),born,k,(from,to),(0i64,0i64,0i64),boundary)
+        }
+    }
+    out.live = p.count
+    .Some(out)
+}
+
+// The distance after `age` ticks for a speed of 2^20 with drag, and the speed
+// that is left then.
+priv fn coast(drag: u32, age: u32) -> (i64, i64) {
+    if drag == 0 { return (age.to_i64() << 20,1i64 << 20) }
+    let (left, way) = (1i64 << 20, 0i64)
+    for _ in 0u32..age { way += left; left -= left*drag.to_i64()/1000 }
+    (way, left)
+}
+
+priv fn root(n: i64) -> i64 {
+    // Exact for whole numbers of this size.
+    let r = n.to_f64().sqrt().to_i64()
+    if r*r > n { r-1 } else { r }
+}
+
+priv fn part(r: i64, whole: i64, way: i64) -> i64 { r*way/whole }
+
+priv fn Pool.birth(mut p: Pool, e: Emitter, emitter: u32, born: u64, index: u64,
+                   way: (scene3d.Point, scene3d.Point), shift: (i64, i64, i64), boundary: u64) {
+    let (from, to) = way
+    let age = (boundary-born).to_i64()
+    let batch = births.stream(e.seed,index).state
+    let (gone, left) = coast(e.drag,age.to_u32())
+    let pull = e.lift.to_i64()*age*(age+1)/2
+    for i in 0u64..e.count.to_u64() {
+        let r = births.stream(batch,i)
+        let life = births.between(mut r,e.life.lo,e.life.hi)
+        if age >= life.to_i64() { continue }
+        let (rx, ry, rz) = (births.between(mut r,-1000,1000).to_i64(), births.between(mut r,-1000,1000).to_i64(), births.between(mut r,-1000,1000).to_i64())
+        // A direction of its own. The corners of the cube get a little more.
+        let (ax, ay, az) = (births.between(mut r,-1000,1000).to_i64(), births.between(mut r,-1000,1000).to_i64(), births.between(mut r,-1000,1000).to_i64())
+        let length = root(ax*ax+ay*ay+az*az)
+        let speed = births.between(mut r,e.outward.lo,e.outward.hi).to_i64()
+        let vx = births.between(mut r,e.x.lo,e.x.hi).to_i64()+if length == 0 { 0 } else { part(ax,length,speed) }
+        let vy = births.between(mut r,e.y.lo,e.y.hi).to_i64()+if length == 0 { speed } else { part(ay,length,speed) }
+        let vz = births.between(mut r,e.z.lo,e.z.hi).to_i64()+if length == 0 { 0 } else { part(az,length,speed) }
+        // Later particles of a birth are nearer to the end of its tick.
+        let (k, n) = (i.to_i64()+1, e.count.to_i64())
+        let x = (to.x.to_i64()+shift.0)*PARTS-(to.x.to_i64()-from.x.to_i64())*(n-k)*PARTS/n+e.reach.x.to_i64()*rx
+        let y = (to.y.to_i64()+shift.1)*PARTS-(to.y.to_i64()-from.y.to_i64())*(n-k)*PARTS/n+e.reach.y.to_i64()*ry
+        let z = (to.z.to_i64()+shift.2)*PARTS-(to.z.to_i64()-from.z.to_i64())*(n-k)*PARTS/n+e.reach.z.to_i64()*rz
+        p.slots[p.count] = Particle {
+            x: x+((vx*(gone >> 10)) >> 10), y: y+((vy*(gone >> 10)) >> 10)+pull, z: z+((vz*(gone >> 10)) >> 10)
+            dx: ((vx*left) >> 20).to_i32(), dy: std.num.clamp(((vy*left) >> 20)+e.lift.to_i64()*age,-2_000_000_000,2_000_000_000).to_i32(), dz: ((vz*left) >> 20).to_i32()
+            age: age.to_u32(), life: life.to_u32(), emitter, tint: (r.next() >> 32).to_u32()
+        }
+        p.count += 1
+    }
+}

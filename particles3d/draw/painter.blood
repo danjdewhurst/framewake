@@ -1,0 +1,121 @@
+namespace particledraw
+
+// Turn particles into squares that look at the camera, the far ones first.
+// Nothing here changes a particle.
+
+/// Corners of one particle.
+pub const CORNERS: u64 = 6
+
+/// How the particles of one emitter look. Sizes are thousandths of a metre.
+@derive(Copy, Eq)
+pub struct Look {
+    /// A number from `Sheet.find`.
+    pub sprite: u32 = 0
+    /// Half the side at birth and at the end.
+    pub size: particles3d.Span
+    /// 0xRRGGBB at birth and at the end.
+    pub from: u32 = 0xffffff
+    pub to: u32 = 0xffffff
+    /// Thousandths of cover at the most. It goes to zero with age.
+    pub strength: u32 = 1000
+    /// Ticks until it is at the most.
+    pub rise: u32 = 0
+    /// Thousandths of light that it adds and does not cover.
+    pub glow: u32 = 0
+    /// Ticks of its own way that a particle covers, as a streak.
+    pub streak: u32 = 0
+}
+pub fn Look.valid(l: Look) -> bool {
+    l.sprite.to_u64() < MAX_SPRITES && l.size.lo >= 0 && l.size.lo <= 100_000 && l.size.hi >= 0 && l.size.hi <= 100_000 &&
+        l.from <= 0xffffff && l.to <= 0xffffff && l.strength <= 1000 && l.rise <= 600 && l.glow <= 1000 && l.streak <= 60
+}
+
+// A depth and the row of its particle.
+@derive(Copy)
+priv struct Key { far: u32, row: u32 }
+
+/// The room to sort particles. It is used again for every frame.
+pub struct Painter { priv keys: Vec<Key>, priv spare: Vec<Key> }
+
+pub fn Painter.new(capacity: u64) -> Option<Painter> {
+    if capacity == 0 || capacity > particles3d.MAX_PARTICLES { return .None }
+    .Some(Painter { keys: Vec.filled(capacity,Key { far: 0, row: 0 }), spare: Vec.filled(capacity,Key { far: 0, row: 0 }) })
+}
+/// The words that a frame of this many particles needs.
+pub fn words(particles: u64) -> u64 { geometry3d.HEADER+particles*CORNERS*geometry3d.STRIDE }
+
+priv fn vec_at(w: [f32], i: u64) -> camera3d.Vec3 { camera3d.vec(w[i].to_f64(),w[i+1].to_f64(),w[i+2].to_f64()) }
+
+/// Write particles for the camera of a scene that `geometry3d.write_view` began,
+/// and return their corners. `units` is the length of a metre. Nothing for a
+/// view, look or space that does not fit. Do not draw `out` then.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Painter.write(mut p: Painter, list: [particles3d.Particle], looks: [Look], units: f64, header: [f32], mut out: [f32]) -> Option<u64> {
+    if header.len() < geometry3d.HEADER || list.len() > p.keys.len() || out.len() < words(list.len()) || !(units >= 1.0 && units <= 1e9) { return .None }
+    for l in looks { if !l.valid() { return .None } }
+    for i in 0u64..geometry3d.HEADER { if !header[i].is_finite() { return .None }; out[i] = header[i] }
+    let (eye, ahead, right) = (vec_at(header,16), vec_at(header,24).unit(), vec_at(header,28).unit())
+    let up = right.cross(ahead)
+    // The last word of the matrix is one only if all rays are parallel.
+    let parallel = header[15] == 1.0
+    let scale = 1.0/(units*1000.0)
+    let n = 0u64
+    for i in 0u64..list.len() {
+        let a = list[i]
+        if a.emitter.to_u64() >= looks.len() { return .None }
+        let depth = camera3d.vec(a.x.to_f64()*scale,a.y.to_f64()*scale,a.z.to_f64()*scale).sub(eye).dot(ahead)
+        // Leave out only what is behind the eye with all its corners. The device
+        // clips the rest at the near plane.
+        let l = looks[a.emitter.to_u64()]
+        let speed = camera3d.vec(a.dx.to_f64(),a.dy.to_f64(),a.dz.to_f64())
+        let reach = std.num.max(l.size.lo,l.size.hi).to_f64()*0.002+speed.dot(speed).sqrt()*scale*l.streak.to_f64()
+        if !(depth+reach > 0.0) { continue }
+        p.keys[n] = Key { far: std.num.clamp(depth*4096.0,0.0,4294967295.0).to_u32(), row: i.to_u32() }
+        n += 1
+    }
+    p.sort(n)
+    let at = geometry3d.HEADER
+    for k in 0u64..n {
+        let a = list[p.keys[k].row.to_u64()]
+        let l = looks[a.emitter.to_u64()]
+        let t = a.age.to_f64()/a.life.to_f64()
+        let half = (l.size.lo.to_f64()*(1.0-t)+l.size.hi.to_f64()*t)*0.001
+        let centre = camera3d.vec(a.x.to_f64()*scale,a.y.to_f64()*scale,a.z.to_f64()*scale).sub(eye)
+        let (x, y) = (right.mul(half), up.mul(half))
+        if l.streak != 0 {
+            // Along the way it goes, and as wide as it is.
+            let way = camera3d.vec(a.dx.to_f64(),a.dy.to_f64(),a.dz.to_f64()).mul(scale*l.streak.to_f64()*0.5)
+            let side = way.cross(if parallel { ahead } else { centre })
+            if side.dot(side) > 1e-20 { x = way.add(way.unit().mul(half)); y = side.unit().mul(half) }
+        }
+        let risen = if a.age >= l.rise { 1.0 } else { (a.age+1).to_f64()/(l.rise+1).to_f64() }
+        let cover = l.strength.to_f64()*0.001*risen*(1.0-t*t)
+        let (from, to) = (geometry3d.rgb(l.from), geometry3d.rgb(l.to))
+        let paint = from.mul(1.0-t).add(to.mul(t))
+        let kind = (l.sprite*1001+l.glow).to_f32()
+        for (u, v) in [(0.0f64, 0.0f64), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+            let q = centre.add(x.mul(2.0*u-1.0)).add(y.mul(2.0*v-1.0))
+            for (word, value) in [(0u64, q.x), (1, q.y), (2, q.z), (3, u), (4, v), (5, cover), (6, paint.x), (7, paint.y), (8, paint.z)] { out[at+word] = value.to_f32() }
+            out[at+9] = kind
+            at += geometry3d.STRIDE
+        }
+    }
+    .Some(n*CORNERS)
+}
+
+// The far ones first. Equal ones keep the order of the pool.
+priv fn Painter.sort(mut p: Painter, n: u64) {
+    for shift in [0u32, 8, 16, 24] {
+        let starts = [0u32; 257]
+        for i in 0u64..n { starts[256-((p.keys[i].far >> shift)&255).to_u64()] += 1 }
+        // Nothing to do when all have the same digit, as the top one often has.
+        if for c in starts { if c.to_u64() == n { break true } } else { false } { continue }
+        for d in 1u64..257 { starts[d] += starts[d-1] }
+        for i in 0u64..n {
+            let d = 255-((p.keys[i].far >> shift)&255).to_u64()
+            p.spare[starts[d].to_u64()] = p.keys[i]
+            starts[d] += 1
+        }
+        std.mem.swap(mut p.keys,mut p.spare)
+    }
+}
