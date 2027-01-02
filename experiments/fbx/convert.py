@@ -31,10 +31,13 @@ if source.suffix.lower() != ".fbx" or out.suffix != ".glb" or not out.parent.is_
     stop("The source has to be an .fbx file, and the output a .glb file in a folder that is there.")
 try:
     facts = json.loads(told.read_text(encoding="utf-8"))
-    was = book.read_text(encoding="utf-8") if book.exists() else None
-    ids = json.loads(was) if was else {"numbers": {}, "given": {}}
+    was = book.read_bytes() if book.exists() else None
+    ids = {} if was is None else json.loads(was)
 except (OSError, ValueError) as error:
     stop(error)
+before = json.dumps(ids, sort_keys=True)
+if type(ids) is not dict or was is not None and not ids:
+    stop(f"{book.name} has no numbers in it. Get the one back that was there.")
 odd = facts.keys() - {"project", "id", "source", "licence", "credit", "scale", "clips", "materials"}
 if odd or not {"project", "id", "source", "licence", "credit"} <= facts.keys():
     stop(f"The facts need project, id, source, licence and credit. Not known: {sorted(odd)}")
@@ -56,68 +59,109 @@ for thing in [o for o in bpy.data.objects if o.type in {"CAMERA", "LIGHT"}]:
     bpy.data.objects.remove(thing)
 
 
-def number(kind, things, other=None):
-    """Give each thing its number: its own `fw_id`, the one of its name in the book, or a new one.
+def users(mesh):
+    return sorted(o.name for o in bpy.data.objects if o.data == mesh)
 
-    The book keeps all of them, and says which ones the source gave. So no number goes to another
-    thing later, and a thing that loses its `fw_id` in an export keeps its number by its name.
+
+def number(kind, things, users=None):
+    """Give each thing its number: its own `fw_id`, the one that the book has for it, or a new one.
+
+    The book keeps each number for good: by the name of the thing, in `given` if the source gave
+    it, and in `gone` if no name has it any more. So no number goes to another thing later, and a
+    thing that loses its `fw_id` in an export keeps its number by its name.
+
+    Some programs give all meshes one name, and Blender adds an end to all but one of them. Which
+    one is which can change with each file. Such a name is in `shared` from then on, and the
+    objects that have the mesh say which one it is. The book has these in `of`.
     """
-    known, given = ids["numbers"].setdefault(kind, {}), ids["given"].setdefault(kind, [])
-    names = {t.name for t in things}
+    page = ids.setdefault(kind, {})
+    known, of = page.setdefault("names", {}), page.setdefault("of", {})
+    given, gone, shared = (page.setdefault(k, []) for k in ("given", "gone", "shared"))
+    names, base = {t.name for t in things}, lambda name: re.sub(r"\.\d{3}$", "", name)
+    for name in sorted({base(t.name) for t in things if base(t.name) != t.name and base(t.name) in names and (users or "fw_id" not in t)}):
+        if not users:
+            stop(f"Two {kind} have the name {name}. Give each its own name in the source.")
+        if name not in shared:
+            shared.append(name)
+            for old in [n for n in known if base(n) == name]:
+                gone.append(known.pop(old))
     for thing in sorted((t for t in things if "fw_id" in t), key=lambda t: t.name):
         mine, name = thing["fw_id"], thing.name
         if type(mine) is not int or not 1 <= mine <= MOST:
             stop(f"{name} has the fw_id {mine}. It has to be a whole number from 1 to {MOST}.")
-        if known.get(name, mine) != mine:
+        if base(name) in shared:
+            had = {of[o] for o in users(thing) if o in of}
+            if mine not in given and (had and had != {mine} or not had and mine in of.values()):
+                stop(f"{name} of {' and '.join(users(thing))} has the fw_id {mine}, and {book.name} says something else. Change one of them.")
+        elif known.get(name, mine) != mine:
             stop(f"{name} of the {kind} has the fw_id {mine}, and {book.name} has {known[name]} for it. Change one of them.")
+        if mine in gone and mine not in given:
+            stop(f"{name} of the {kind} has the fw_id {mine}, and {book.name} had that for another one. Give it another one.")
         for old in [n for n, value in known.items() if value == mine and n != name]:
             # A thing with its own number can get another name. A number of the book has only the name.
             if mine not in given or old in names:
                 stop(f"{name} of the {kind} has the fw_id {mine}, and {book.name} has that for {old}. Give it another one.")
             del known[old]
-        known[name] = mine
+        if base(name) not in shared:
+            known[name] = mine
         if mine not in given:
             given.append(mine)
-    given.sort()
-    top = max([0, *known.values()])
-    # Blender adds an end to the second thing with one name, and which one is second can change.
-    twice = {t.name[:-4] for t in things if re.search(r"\.\d{3}$", t.name) and t.name[:-4] in names and "fw_id" not in t}
-    for thing in sorted((t for t in things if "fw_id" not in t), key=lambda t: t.name):
+    top = max([0, *known.values(), *of.values(), *given, *gone])
+    for thing in sorted((t for t in things if "fw_id" not in t), key=lambda t: (users(t) if users else [], t.name)):
         name = thing.name
-        if re.sub(r"\.\d{3}$", "", name) in twice:
-            if not other:
-                stop(f"Two {kind} have the name {re.sub(r'[.][0-9]{3}$', '', name)}. Give each its own name in the source.")
-            name = other(thing)
-        if name not in known:
-            top += 1
+        if base(name) in shared:
+            found = {of[o] for o in users(thing) if o in of}
+            if len(found) > 1:
+                stop(f"{' and '.join(users(thing))} have one mesh now, and had others before. Give each of the {kind} its own name in the source.")
+            mine = found.pop() if found else None
+        else:
+            mine = known.get(name)
+        if mine is None:
+            mine = top = top + 1
             if top > MOST:
                 stop(f"There is no number after {MOST} for {name}. Give it an fw_id in the source.")
-            known[name] = top
-        thing["fw_id"] = known[name]
+        if base(name) not in shared:
+            known[name] = mine
+        thing["fw_id"] = mine
     seen = {}
     for thing in things:
         if seen.setdefault(thing["fw_id"], thing.name) != thing.name:
-            stop(f"{seen[thing['fw_id']]} and {thing.name} of the {kind} have the same fw_id.")
+            stop(f"{seen[thing['fw_id']]} and {thing.name} of the {kind} have the same number. Give each its own fw_id in the source.")
+        for o in users(thing) if users else []:
+            if of.get(o, thing["fw_id"]) != thing["fw_id"]:
+                gone.append(of[o])
+            of[o] = thing["fw_id"]
+    gone[:] = set(gone) - {*known.values(), *of.values()}
+    for numbers in (given, gone, shared):
+        numbers[:] = sorted(set(numbers))
 
 
 number("materials", [m for m in bpy.data.materials if m.users])
 if not skeletons:
     number("objects", list(bpy.data.objects))
-    # Some programs give all meshes one name. Then the first object with a mesh stands for it.
-    number("meshes", [m for m in bpy.data.meshes if m.users], lambda mesh: "of " + min(o.name for o in bpy.data.objects if o.data == mesh))
+    number("meshes", [m for m in bpy.data.meshes if m.users], users)
 
 pictures = {}
 
 
+def plain(image):
+    """Is this a PNG with red, green and blue in 8 bits each, and no lines out of order?
+
+    The scenery importer reads nothing else. An FBX file often has JPEG.
+    """
+    data = image.packed_file.data if image.packed_file else Path(bpy.path.abspath(image.filepath)).read_bytes()
+    return data[:8] == b"\x89PNG\r\n\x1a\n" and data[24] == 8 and data[25] in (2, 6) and data[28] == 0 and b"tRNS" not in data
+
+
 def png(image):
-    """The same picture as a PNG with 8 bits, in this process only."""
+    """The same picture as such a PNG, in this process only."""
     if image.name not in pictures:
-        plain = bpy.data.images.new(image.name, *image.size, alpha=image.channels == 4)
-        plain.colorspace_settings.name = image.colorspace_settings.name
-        plain.pixels[:] = image.pixels[:]
-        plain.file_format = "PNG"
-        plain.pack()
-        pictures[image.name] = plain
+        new = bpy.data.images.new(image.name, *image.size, alpha=image.channels == 4)
+        new.colorspace_settings.name = image.colorspace_settings.name
+        new.pixels[:] = image.pixels[:]
+        new.file_format = "PNG"
+        new.pack()
+        pictures[image.name] = new
     return pictures[image.name]
 
 
@@ -166,8 +210,7 @@ for paint in bpy.data.materials:
     for node in [n for n in tree.nodes if n.type == "TEX_IMAGE" and any(o.is_linked for o in n.outputs)]:
         if skeletons:
             stop(f"{paint.name} has the picture {node.image.name}, and the rig importer takes plain colours only. Take it out of the source.")
-        # The scenery importer reads PNG with 8 bits and nothing else. An FBX file often has JPEG.
-        if node.image.file_format != "PNG" or node.image.is_float or node.image.depth > 32:
+        if not plain(node.image):
             node.image = png(node.image)
 
 actions = list(bpy.data.actions)
@@ -266,17 +309,21 @@ with tempfile.TemporaryDirectory(prefix=".convert-", dir=out.parent) as new, tem
         export_animation_mode="ACTIONS", export_force_sampling=True, export_anim_single_armature=True, export_reset_pose_bones=True)
     if not made.is_file():
         stop("Blender wrote no GLB.")
-    (Path(page) / "new").write_text(words, encoding="utf-8")
-    # The book goes first. If this stops between the two, it has numbers that nothing uses yet.
-    if was != words:
-        os.replace(Path(page) / "new", book)
+    new_book, old_book = Path(page) / "new", Path(page) / "old"
+    new_book.write_text(words, encoding="utf-8")
+    if was is not None:
+        old_book.write_bytes(was)
+    # The book goes first. If this stops between the two, it has numbers that nothing uses yet. To
+    # go back needs no room on the disk, because both versions are there.
+    changed = before != json.dumps(ids, sort_keys=True)
+    if changed:
+        os.replace(new_book, book)
     try:
         os.replace(made, out)
     except OSError as error:
-        if was is None:
+        if changed and was is None:
             book.unlink()
-        elif was != words:
-            (Path(page) / "old").write_text(was, encoding="utf-8")
-            os.replace(Path(page) / "old", book)
+        elif changed:
+            os.replace(old_book, book)
         stop(f"{out.name} cannot be written, so the numbers are as they were. {error}")
 print("convert:", json.dumps(report))

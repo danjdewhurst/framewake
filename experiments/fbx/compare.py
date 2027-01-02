@@ -24,11 +24,6 @@ class Corner:
     def __init__(self, place, side, texture, paint, holds=None, shapes=None):
         self.place, self.side, self.texture, self.paint, self.holds, self.shapes = place, side, texture, paint, holds or {}, shapes or {}
 
-    def key(self):
-        near = lambda v: tuple(round(x, 6) for x in v)
-        return (near(self.place), near(self.side), near(self.texture), self.paint, tuple(sorted((j, round(w, 6)) for j, w in self.holds.items())),
-                tuple((n, near(v)) for n, v in sorted(self.shapes.items())))
-
 
 class Clip:
     """`joints` has the place of each joint for each tick. `poses` has the corners of each object for
@@ -39,7 +34,7 @@ class Clip:
 
 
 class Model:
-    """World places in metres, with Y up. `shapes` has the names of the face shapes of each object."""
+    """World places in metres, with Y up. Three corners after each other are a triangle. `shapes` has the names of the face shapes of each object."""
 
     def __init__(self):
         self.corners, self.materials, self.clips, self.parents, self.shapes, self.faces = {}, {}, {}, {}, {}, False
@@ -244,12 +239,22 @@ def apart(a, b):
     return max((abs(a.get(k, 0) - b.get(k, 0)) for k in a.keys() | b.keys()), default=0)
 
 
+def gap(c, o, faces):
+    """How far two corners are apart in each way."""
+    gaps = {"place": 1000 * far(c.place, o.place), "side": far(c.side, o.side), "texture": far(c.texture, o.texture)}
+    if c.holds or o.holds:
+        gaps["hold"] = apart(c.holds, o.holds)
+    if faces and c.shapes:
+        gaps["shape"] = max(1000 * far(c.shapes[n], o.shapes[n]) for n in c.shapes)
+    return gaps
+
+
 def differences(a, b, ticks=1):
     """Millimetres for places, joints, skin and face shapes. A share of one for sides, texture
     places, holds and the strength of a shape. `ticks` is the step of the clips.
 
-    Each corner has to have a partner with the same material, and then that partner has to go
-    the same way in each pose. What only one side can say, such as the corners of a face shape, is
+    Each triangle has to have a partner of its own with the same material and the same way around.
+    Then the corners of that partner have to go the same way in each pose. What only one side can say, such as the corners of a face shape, is
     not in the result.
     """
     same("objects", sorted(a.corners), sorted(b.corners))
@@ -262,32 +267,27 @@ def differences(a, b, ticks=1):
         mine, yours = a.corners[name], b.corners[name]
         same(f"corners of {name}", len(mine), len(yours))
         same(f"face shapes of {name}", sorted(a.shapes[name]), sorted(b.shapes[name]))
-        pairs[name] = []
-        for these, those in ((mine, yours), (yours, mine)):
-            near, seen = Near([c.place for c in those]), set()
-            for i, c in enumerate(these):
-                key = c.key()
-                if key in seen:
-                    continue
-                seen.add(key)
-                best = None
-                for k in near(c.place):
-                    o = those[k]
-                    if o.paint != c.paint:
-                        continue
-                    gaps = {"place": 1000 * far(c.place, o.place), "side": far(c.side, o.side), "texture": far(c.texture, o.texture)}
-                    if c.holds or o.holds:
-                        gaps["hold"] = apart(c.holds, o.holds)
-                    if faces and a.shapes[name]:
-                        gaps["shape"] = max(1000 * far(c.shapes[n], o.shapes[n]) for n in a.shapes[name])
-                    score = sum(gaps.values())
-                    if best is None or score < best[0]:
-                        best = score, k, gaps
-                assert best, f"a corner of {name} at {c.place} with {c.paint} has no partner"
-                for what, much in best[2].items():
-                    more(what, much)
-                if these is mine:
-                    pairs[name].append((i, best[1]))
+        pairs[name], middle = [], lambda t: [sum(c.place[k] for c in t) / 3 for k in range(3)]
+        these, those = ([c[k:k + 3] for k in range(0, len(c), 3)] for c in (mine, yours))
+        near, taken = Near([middle(t) for t in those]), set()
+        for i, t in enumerate(these):
+            best = None
+            for k in near(middle(t)):
+                for turn in range(3) if k not in taken else ():
+                    score = None
+                    for c, o in zip(t, those[k][turn:] + those[k][:turn]):
+                        gaps = gap(c, o, faces) if c.paint == o.paint else None
+                        if gaps is None:
+                            break
+                        score = gaps if score is None else {what: max(much, score[what]) for what, much in gaps.items()}
+                    else:
+                        if best is None or sum(score.values()) < sum(best[2].values()):
+                            best = k, turn, score
+            assert best, f"a triangle of {name} at {middle(t)} with {t[0].paint} has no partner"
+            taken.add(best[0])
+            for what, much in best[2].items():
+                more(what, much)
+            pairs[name] += [(3 * i + n, 3 * best[0] + (n + best[1]) % 3) for n in range(3)]
     same("joints", a.parents, b.parents)
     same("clips", sorted(a.clips), sorted(b.clips))
     for name, one in a.clips.items():

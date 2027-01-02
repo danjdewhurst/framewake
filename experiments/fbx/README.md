@@ -42,10 +42,15 @@ again. If a name changes, change it in that file too. A thing with its own `fw_i
 change. Two things that want one number stop the conversion. A file that does not convert leaves
 the old `.glb` and the old numbers as they were.
 
+Some programs give many meshes one name. Then the objects that have the mesh say which one it is.
+So keep the names of those objects, or give each mesh its own name. If two objects had a mesh each
+and now have one together, the conversion stops.
+
 What the importers ask of a GLB, they ask of your FBX file too:
 
 - **Scenery** has triangles with a texture place, and solid materials. JPEG and other pictures
-  become PNG on the way.
+  become plain PNG with 8 bits on the way, and so does a PNG with a list of colours or with
+  lines out of order.
 - **A rig** has plain colours. A picture on its materials stops the conversion.
 
 | In the facts | What it does |
@@ -72,12 +77,12 @@ What the importers ask of a GLB, they ask of your FBX file too:
 | Clips at 30 frames in a second that start at frame 1. They have each second tick, and that is what was compared. | 60 ticks in a second from tick 0 | The same |
 | Face shapes | The same corners, and the same strength in each tick | Names only |
 | Names and numbers after a later version | Kept | The numbers in an FBX file change with each export |
-| Code to keep | 280 lines of Python for a tool | 610 lines of Blood for a part of the format, and more for each program that writes it |
+| Code to keep | 330 lines of Python for a tool | 610 lines of Blood for a part of the format, and more for each program that writes it |
 
 The original GLB files are the measure. [`compare.py`](compare.py) reads them and the results by
-itself and uses no importer. It looks for a partner for each corner, with the same material, and
-follows both through the clips. [`verify.py`](verify.py) first puts mistakes into a good model, such
-as one wrong weight or two materials that changed places, and each has to be found. Run all of it
+itself and uses no importer. It gives each triangle a partner of its own with the same material and
+the same way around, and follows the corners of both through the clips. [`verify.py`](verify.py) first puts mistakes into a good model, such
+as one wrong weight or one triangle that is there two times, and each has to be found. Run all of it
 with Blood 0.0.25 and Blender 5.0. It takes about two minutes:
 
 ```sh
@@ -120,7 +125,7 @@ A refusal has a reason, and the result names what was left out:
 | NURBS and other surfaces, layered textures | Blender decides | Left out and named |
 | Left-handed axes | Blender decides | Refused |
 | A picture on a character | Refused, because the rig importer takes none | Read |
-| A small file that describes a very large model, such as one mesh in many places | Blender decides | Refused before the work |
+| A small file that describes a very large model, such as one mesh or one skin in many places | Blender decides | Refused before the work |
 | Constraints, control rigs, physics, hair, cloth | Not in an FBX file as something that a game could use. Bake them into joints. | The same |
 | More than four joints for one point | The export keeps the four that weigh most | Read |
 

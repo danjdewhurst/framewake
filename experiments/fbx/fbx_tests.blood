@@ -288,6 +288,22 @@ test "a small file that describes too much is refused before the work" {
     // To look at it needs less room, so that is fine.
     let r = read(t.save(true),60,false)?
     assert r.meshes.len() == 301 && r.meshes[300].triangles == 3000 && r.meshes[300].corners.is_empty() && r.meshes[300].paint.is_empty()
+    // Joints that hold nothing cost too, in each place that the mesh is in.
+    let t = empty()
+    let _ = t.triangle()
+    let _ = t.object("Deformer",6,"","Skin")
+    t.link(6,2)
+    for i in 0i64..1000 {
+        let _ = t.object("Model",2000+i,"Joint $i","LimbNode")
+        t.link(2000+i,0)
+        let c = t.object("Deformer",4000+i,"","Cluster")
+        let _ = t.put(c,"Transform",[.Reals([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0])])
+        t.link(4000+i,6)
+        t.link(2000+i,4000+i)
+    }
+    assert said(t.save()) == ""
+    for i in 0i64..500 { let _ = t.object("Model",100+i,"Sail $i","Mesh"); t.link(100+i,0); t.link(2,100+i) }
+    assert said(t.save()).contains("too large for this reader")
     let t = empty()
     for i in 0i64..150 { let _ = t.object("Model",100+i,"Joint $i","LimbNode"); t.link(100+i,0) }
     let s = t.object("AnimationStack",20,"wait","")

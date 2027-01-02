@@ -4,8 +4,10 @@ blender --background --factory-startup --python-exit-code 1 --python fixtures.py
 """
 
 from pathlib import Path
+import struct
 import sys
 import types
+import zlib
 
 import bpy
 from bpy_extras.io_utils import axis_conversion
@@ -120,6 +122,37 @@ def jpeg():
     return bpy.data.images.load(image.filepath_raw)
 
 
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
+def drawn(name, header, lines, *more):
+    """A PNG that Blender reads and the scenery importer does not."""
+    path = out / f"{name}.png"
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">II5B", 8, 8, *header)) + b"".join(more) + chunk(b"IDAT", zlib.compress(lines)) + chunk(b"IEND", b""))
+    return lambda: bpy.data.images.load(str(path))
+
+
+def cubes(name, objects, number=None):
+    """Objects by name, each with the name of its mesh. The same name is the same mesh."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    meshes = {}
+    for i, (thing, mesh) in enumerate(objects.items()):
+        bpy.ops.mesh.primitive_cube_add(location=(3 * i, 0, 0))
+        cube = bpy.context.object
+        cube.name = thing
+        if mesh in meshes:
+            spare, cube.data = cube.data, meshes[mesh]
+            bpy.data.meshes.remove(spare)
+        else:
+            meshes[mesh] = cube.data
+            cube.data.name = mesh
+            cube.data.materials.append(bpy.data.materials.get("Paint") or bpy.data.materials.new("Paint"))
+            if number:
+                cube.data["fw_id"] = number.pop(0)
+    write(name, "y-up-objects")
+
+
 small("ids-given.fbx", {"One": 1, "Other": None})
 small("ids-gone.fbx", {"Other": None, "Two": None})
 small("ids-renamed.fbx", {"Uno": 1, "Other": None})
@@ -127,6 +160,18 @@ small("ids-silent.fbx", {"Uno": None, "Other": None})
 small("ids-taken.fbx", {"Late": 2})
 small("ids-changed.fbx", {"Other": 9})
 small("jpeg.fbx", {"Sign": None}, jpeg)
+small("listed.fbx", {"Sign": None}, drawn("listed", (8, 3, 0, 0, 0), b"".join(bytes([0, *range(8)]) for _ in range(8)), chunk(b"PLTE", bytes(range(24)))))
+# The seven passes of eight by eight points: how many there are in each line, and how many lines.
+small("woven.fbx", {"Sign": None}, drawn("woven", (8, 2, 0, 0, 1), b"".join(bytes(1 + 3 * wide) * high for wide, high in ((1, 1), (1, 1), (2, 1), (2, 2), (4, 2), (4, 4), (8, 4)))))
+cubes("ids-cube.fbx", {"Left": "Cube"})
+cubes("ids-cube-two.fbx", {"Left": "Cube.001", "Right": "Cube"})
+cubes("ids-cube-turned.fbx", {"Left": "Cube", "Right": "Cube.001"})
+cubes("ids-cube-more.fbx", {"Another": "Cube", "Left": "Cube", "Right": "Cube.001"})
+cubes("ids-cube-less.fbx", {"Another": "Cube.001", "Right": "Cube"})
+cubes("ids-cube-right.fbx", {"Right": "Cube"})
+cubes("ids-cube-late.fbx", {"Late": "Cube", "Left": "Cube.001"})
+cubes("ids-cube-joined.fbx", {"Left": "Cube", "Right": "Cube"})
+cubes("ids-cube-given.fbx", {"Left": "Cube", "Right": "Cube.001"}, [2, 1])
 start("lamplighter")
 coat = bpy.data.materials["Coat"]
 node = coat.node_tree.nodes.new("ShaderNodeTexImage")

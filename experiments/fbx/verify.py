@@ -109,10 +109,21 @@ def notices(model):
     def turned(m):
         for c in m.corners[thing]:
             c.place = (c.place[0], c.place[2], -c.place[1])
+
+    def doubled(m):
+        # The number of triangles stays, and each corner that is left has one like it.
+        corners = m.corners[thing]
+        corners[-3:] = corners[:3]
+
+    def over(m):
+        corners = m.corners[thing]
+        corners[1], corners[2] = corners[2], corners[1]
     first, second = sorted({c.paint for corners in model.corners.values() for c in corners})[:2]
     wrong("two materials that changed places", repaint)
     wrong("two materials with the numbers of each other", lambda m: swap(m.materials, first, second))
     wrong("another axis", turned)
+    wrong("one triangle two times and another one not at all", doubled)
+    wrong("one triangle with the other side out", over, "place")
     if not model.clips:
         maps = lambda m: m.materials["Enamel"]["maps"]
         wrong("two pictures that changed places", lambda m: swap(maps(m), "baseColorTexture", "normalTexture"))
@@ -201,7 +212,7 @@ def main(out):
     assert new["nodes"]["Annex"] == max(old["nodes"].values()) + 1 and "Piece 1" not in new["nodes"] and old["meshes"] == new["meshes"]
     run(tools / "scenery", "build", later, pack)
     # The number of a thing that is gone is not given to another one.
-    assert json.loads(told.with_suffix(".ids.json").read_text())["numbers"]["objects"]["Piece 1"] == old["nodes"]["Piece 1"]
+    assert json.loads(told.with_suffix(".ids.json").read_text())["objects"]["names"]["Piece 1"] == old["nodes"]["Piece 1"]
     print("A later version kept the number of each thing that is still there.")
 
     # A source that is no good changes nothing.
@@ -229,7 +240,16 @@ def main(out):
         # What fails leaves all files as they were, and no others beside them.
         assert not refused or before == ([p.read_bytes() if p.exists() else None for p in (book, glb)], sorted(made.iterdir()), sorted(plain.parent.iterdir())), name
     # The disk can also fail at the last moment, when the numbers are written and the GLB is not.
-    full = "import os; real = os.replace\ndef replace(a, b):\n    if str(b).endswith('.glb'): raise OSError('No space')\n    real(a, b)\nos.replace = replace"
+    # From then on nothing can be written, so the way back may not need that.
+    full = """import builtins, io, os; real, look = os.replace, os.open
+def no(*_, **__): raise OSError("No space for more")
+def replace(a, b):
+    if str(b).endswith(".glb"):
+        io.open = builtins.open = no
+        os.open = lambda path, flags, *a, **k: no() if flags & (os.O_WRONLY | os.O_RDWR) else look(path, flags, *a, **k)
+        raise OSError("No space")
+    real(a, b)
+os.replace = replace"""
     late = "ids.glb cannot be written, so the numbers are as they were. No space"
     step("given", late, first=full)
     (made / "folder.glb").mkdir()
@@ -239,18 +259,47 @@ def main(out):
     assert numbers(made / "ids.glb")["nodes"] == {"One": 1, "Other": 2}
     step("taken", "Late of the objects has the fw_id 2, and facts-ids.ids.json has that for Other")
     step("changed", "Other of the objects has the fw_id 9, and facts-ids.ids.json has 2 for it")
+    # Another editor can end its lines in another way. The way back keeps each byte.
+    book.write_bytes(book.read_bytes().replace(b"\n", b"\r\n"))
     step("gone", late, first=full)
     step("gone")
     assert numbers(made / "ids.glb")["nodes"] == {"Other": 2, "Two": 3}
     step("renamed")
     step("silent")
     assert numbers(made / "ids.glb")["nodes"] == {"Uno": 1, "Other": 2}
+    whole = book.read_bytes()
+    for bad in (b"", b"{}", b"["):
+        book.write_bytes(bad)
+        step("silent", "convert: ")
+    book.write_bytes(whole)
     print("No number went to another thing, and a disk that is full changed no file.")
 
-    # An FBX file often has JPEG in it, and the scenery importer takes PNG.
-    blender("convert.py", files / "jpeg.fbx", plain, made / "jpeg.glb")
-    assert [i["mimeType"] for i in document(made / "jpeg.glb")["images"]] == ["image/png"]
-    run(tools / "scenery", "check", made / "jpeg.glb")
+    # Blender gives one of two meshes with the same name an end. It can be either of them.
+    plain = out / "facts-cube.json"
+    plain.write_text(json.dumps(dict(project=720, id=9300, source="Boxes", licence="MIT", credit="Framewake contributors")))
+    book, glb = plain.with_suffix(".ids.json"), made / "cube.glb"
+
+    def cubes(name, **want):
+        step(name, out=glb)
+        doc = document(glb)
+        got = {n["name"]: doc["meshes"][n["mesh"]]["extras"]["fw_id"] for n in doc["nodes"]}
+        assert got == want, (name, got)
+    cubes("cube", Left=1)
+    cubes("cube-two", Left=1, Right=2)
+    cubes("cube-turned", Left=1, Right=2)
+    cubes("cube-more", Another=1, Left=1, Right=2)
+    cubes("cube-less", Another=1, Right=2)
+    cubes("cube-right", Right=2)
+    cubes("cube-late", Late=3, Left=1)
+    step("cube-joined", "Left and Right have one mesh now, and had others before")
+    step("cube-given", "has the fw_id 2, and facts-cube.ids.json says something else")
+    print("Meshes with one name kept their numbers when others came and went.")
+
+    # An FBX file often has JPEG in it, or a PNG with a list of colours or with lines out of order.
+    for kind in ("jpeg", "listed", "woven"):
+        blender("convert.py", files / f"{kind}.fbx", plain, made / f"{kind}.glb")
+        assert [i["mimeType"] for i in document(made / f"{kind}.glb")["images"]] == ["image/png"]
+        run(tools / "scenery", "check", made / f"{kind}.glb")
     blender("convert.py", files / "lamplighter-picture.fbx", facts(out / "facts-picture", "lamplighter"), made / "picture.glb", refused="the rig importer takes plain colours only")
 
     # What the importers do not take is refused, or named if it is left out.

@@ -41,7 +41,8 @@ fn Reading.mesh(mut r: Reading, object: i64, number: u32, keep: bool, worlds: Ma
             "Skin" => for (c, _) in r.below(d,"Deformer") {
                 let at = r.at.lookup(c) ?? 0
                 let joints = r.ids(c,"Model")
-                r.need(2*(r.t.length(at,"Indexes")+r.t.length(at,"Weights")),0)?
+                // Each joint has a matrix too, also if it holds nothing.
+                r.need(40+2*(r.t.length(at,"Indexes")+r.t.length(at,"Weights")),100)?
                 let (list, weights, from) = (r.t.ints(at,"Indexes"), r.t.reals(at,"Weights"), r.t.reals(at,"Transform"))
                 if joints.len() != 1 || list.len() != weights.len() || from.len() != 16 { fail no("A joint of the skin of $name is not whole.") }
                 for i in list { if i < 0 || i >= count.to_i64() { fail no("The skin of $name has a point that is not there.") } }
@@ -50,7 +51,7 @@ fn Reading.mesh(mut r: Reading, object: i64, number: u32, keep: bool, worlds: Ma
                 if keep { out.holds.push(Hold { joint: r.name(joints[0]), points: list.clone(), weights: weights.clone() }) }
                 body.binds.push(Bind { joint: joints[0], points: move list, weights: move weights, from: m })
             }
-            "BlendShape" => for (c, _) in r.below(d,"Deformer") { r.need(0,out.shapes.len())?; let shape = r.name(c); if !out.shapes.contains(shape) { out.shapes.push(move shape) } }
+            "BlendShape" => for (c, _) in r.below(d,"Deformer") { r.need(10,out.shapes.len())?; let shape = r.name(c); if !out.shapes.contains(shape) { out.shapes.push(move shape) } }
             _ => r.skip("${r.sub(d)} deformers")
         }
     }
@@ -189,7 +190,7 @@ pub fn read(bytes: [u8], rate: u64, keep: bool = true) -> Report fails { Refused
         let ticks = (per+0.5).to_u64()
         if per-ticks.to_f64() > 0.001 || ticks.to_f64()-per > 0.001 { r.skip("the part of the last tick of ${r.name(id)}") }
         let (held, moved) = (0u64, 0u64)
-        for b in bodies { moved += b.points.len(); for one in b.binds { held += one.points.len() } }
+        for b in bodies { moved += b.points.len(); for one in b.binds { held += 100+one.points.len() } }
         let (all, some) = (ticks+1, ticks/10+2)
         r.need(if keep { all*3*joints.len()+some*moved } else { 0 },all*100*models.len()+some*(held+moved))?
         let clip = Clip { name: r.name(id), start: begin.to_f64()/SECOND.to_f64(), ticks, joints: [], poses: [] }
