@@ -219,11 +219,11 @@ def main(out):
 
         # A newer version with another step, made in a copy that has only what a tool needs.
         newer = place / "newer"
-        needed = ["draw", "engine", "extensions/desk", "extensions/places", "inspection", "sound"]
+        needed = ["draw", "engine", "extensions/desk", "extensions/fit", "extensions/places", "inspection", "sound"]
         for folder in needed:
             shutil.copytree(ROOT / folder, newer / folder, ignore=lambda d, names: [n for n in names if (Path(d) / n).is_dir()])
         (newer / "workspace.blood").write_text(f'Workspace {{ toolchain: "0.0.25", members: {json.dumps(needed)} }}\n')
-        (newer / "extensions.json").write_text('{"format":1,"extensions":[],"editor":["extensions/desk","extensions/places"]}')
+        (newer / "extensions.json").write_text('{"format":1,"extensions":[],"editor":["extensions/desk","extensions/fit","extensions/places"]}')
         source = newer / "extensions/places/places.blood"
         edit(source, 'name: "places", version: "1.0.0"', 'name: "places", version: "1.1.0"')
         source.write_text(source.read_text().replace("to 8\"", "to 16\"").replace("(n+4)/8*8", "(n+8)/16*16").replace("(n-3)/8*8", "(n-7)/16*16"))
@@ -232,6 +232,14 @@ def main(out):
         two = out / "places-1.1.0.fwtool"
         two.unlink(missing_ok=True)
         run(extend, "pack", newer, "extensions/places", newer / "places.wasm", two)
+        # An importer with a fault: what it makes is half a sound.
+        edit(newer / "extensions/fit/fit.blood", "bytes: move file", "bytes: file[..40].to_vec()")
+        edit(newer / "extensions/fit/fit.blood", 'name: "fit", version: "1.0.0"', 'name: "fit", version: "1.1.0"')
+        edit(newer / "extensions/fit/extension.json", '"version": "1.0.0"', '"version": "1.1.0"')
+        run("blood", "build", "fit", *WEB, "-o", newer / "fit.wasm", cwd=newer)
+        half = out / "fit-1.1.0.fwtool"
+        half.unlink(missing_ok=True)
+        run(extend, "pack", newer, "extensions/fit", newer / "fit.wasm", half)
         # Without a package that it needs, the tool is not packed, and the reason has the way.
         (newer / "inspection").rename(newer / "elsewhere")
         edit(newer / "workspace.blood", '"inspection", ', "")

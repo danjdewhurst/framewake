@@ -19,7 +19,7 @@ priv fn wav(rate: u32, channels: u16, bits: u16, data: [u8], kind: u16 = 1) -> V
     out.into_vec()
 }
 priv fn words(all: [i16]) -> Vec<u8> { let out = std.bytes.Bytes.new(); for s in all { out.push_u16_le(s.to_u16()) }; out.into_vec() }
-priv fn why(name: str, data: [u8]) -> str { try { let m = desk.convert<Fit>(name,data)?; "made ${m.name}" } catch { desk.Refused { message } => message } }
+priv fn why(name: str, data: [u8]) -> str { try { let m = desk.convert<Fit>(name,data)?; "made ${m.name}" } catch { desk.Broken {} => desk.BROKEN.clone(), desk.Refused { message } => message } }
 
 test "a sound that fits already stays as it is" {
     let samples: Vec<i16> = []

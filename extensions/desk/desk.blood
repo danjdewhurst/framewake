@@ -60,6 +60,10 @@ pub trait Editor {
 pub struct Made { pub name: str, pub bytes: Vec<u8>, pub text: str }
 /// Why there is no file. It is for a person.
 pub struct Refused { pub message: str }
+/// What the importer made is no sound and no picture. That is a fault of the tool.
+@derive(Copy)
+pub struct Broken {}
+pub const BROKEN: str = "It made a file that no game can read."
 pub trait Importer {
     fn about() -> About
     /// The ends of the names that it can read, such as ".wav".
@@ -103,26 +107,25 @@ pub fn file_name_ok(name: str) -> bool {
 }
 /// Convert a file, and look at the result as the asset tool will. An importer that makes
 /// something else is broken, and nobody gets its file.
-pub fn convert<I: Importer>(name: str, bytes: [u8]) -> Made fails { Refused } {
+pub fn convert<I: Importer>(name: str, bytes: [u8]) -> Made fails { Refused, Broken } {
     if bytes.is_empty() || bytes.len() > MOST_BYTES { fail Refused { message: "The file must have 1 to $MOST_BYTES bytes." } }
     let known = false
     for end in I.reads() { if std.text.ascii_lower_str(name).ends_with(end) { known = true } }
     if !known { fail Refused { message: "This tool reads ${std.text.join(I.reads(),", ")}." } }
     let made = I.make(name,bytes)?
-    let broken = Refused { message: "The tool made a file that no game can read." }
-    if made.bytes.len() > MOST_BYTES || made.text.len() > 400 || !file_name_ok(made.name) { fail broken }
+    if made.bytes.len() > MOST_BYTES || made.text.len() > 400 || !file_name_ok(made.name) { fail Broken {} }
     let ok = if made.name.ends_with(".wav") { sound.decode_wav(made.bytes,MOST_BYTES / 2) is .Some(_) }
              else if made.name.ends_with(".png") { draw.decode_png(made.bytes,4_194_304) is .Some(_) } else { false }
-    if !ok { fail broken }
+    if !ok { fail Broken {} }
     made
 }
 
 @derive(std.Json)
-pub struct Reply { pub ok: bool, pub name: str, pub text: str, pub size: u64 }
+pub struct Reply { pub ok: bool, pub name: str, pub text: str, pub size: u64, pub broken: bool = false }
 /// The answer for Studio: the length of a reply in four bytes, the reply, and then the file.
 pub fn reply<I: Importer>(name: str, bytes: [u8]) -> Vec<u8> {
     let (say, file): (Reply, Vec<u8>) = try { let m = convert<I>(name,bytes)?; (Reply { ok: true, name: m.name.clone(), text: m.text.clone(), size: m.bytes.len() }, m.bytes.clone()) }
-        catch { Refused { message } => (Reply { ok: false, name: "", text: if message.trim().is_empty() || message.len() > 400 { "The tool gave no short reason." } else { message }, size: 0 }, []) }
+        catch { Broken {} => (Reply { ok: false, name: "", text: BROKEN.clone(), size: 0, broken: true }, []), Refused { message } => (Reply { ok: false, name: "", text: if message.trim().is_empty() || message.len() > 400 { "The tool gave no short reason." } else { message }, size: 0 }, []) }
     let head = std.bytes.of_str(std.json.encode(say))
     let out = std.bytes.Bytes.with_capacity(head.len()+file.len()+4)
     out.push_u32_le(head.len().to_u32())

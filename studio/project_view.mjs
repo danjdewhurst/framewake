@@ -17,7 +17,7 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
         await device.resume()
         if (speaker.voice === voice) voice.start()
     }
-    const tools = setupTools({pause, tell, sound})
+    const tools = setupTools({pause, tell, sound, playing: () => playing})
     const inspector = projectInspector(send, pause, tools)
     const loop = createFrameLoop(animate, pause)
     let engine, project, context, image, playing = false, opening, timer, fileCount = 0
@@ -63,6 +63,7 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
         showExplanation(false)
         playing = true
         playButton()
+        tools.changed()
         loop.start()
     }
     function send(action) {
@@ -470,10 +471,11 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
         try {
             const limit = isModule(item.name) ? GAME_MODULE_LIMIT : isTool(item.name) ? TOOL_FILE_LIMIT : PROJECT_FILE_LIMIT
             if (item.size > limit) throw new Error("Choose a file up to " + limit / 1048576 + " MiB.")
-            const data = new Uint8Array(await item.arrayBuffer())
-            if (!desk.open || !current()) return
-            if (isTool(item.name)) await tools.add(data)
-            else if (isModule(item.name)) await importGame(data, () => desk.open && current())
+            const read = async () => { const data = new Uint8Array(await item.arrayBuffer()); return desk.open && current() ? data : null }
+            if (isTool(item.name)) return await tools.add(read)
+            const data = await read()
+            if (!data) return
+            if (isModule(item.name)) await importGame(data, () => desk.open && current())
             else importFile(data, item.name)
         } catch (error) {
             if (desk.open && current()) failed(error)

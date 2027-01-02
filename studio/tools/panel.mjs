@@ -1,7 +1,7 @@
 // The list of tools in Game projects, the part of the inspector that an editor tool fills,
 // and the result of an importer. A tool only puts values into the form. To apply them is
 // up to a person, and the game checks them as it checks what somebody types.
-function setupTools({pause, tell, sound}) {
+function setupTools({pause, tell, sound, playing}) {
     const shelf = [], list = el("deskToolList"), slot = el("deskTool"), SVG = "http://www.w3.org/2000/svg"
     // Everything off is the way back into a page whose tools do harm.
     const safe = () => location.hash === "#safe"
@@ -12,6 +12,10 @@ function setupTools({pause, tell, sound}) {
     // A tool is on for as long as nobody ends its control. `adding` has those that are on
     // their way in, so that the newest one counts, and none comes in after all were turned off.
     const adding = new Map()
+    // Files come in at different speeds. Each choice of a person has a turn, and what comes from
+    // an older turn than the last choice about its tool, or about all of them, is too late.
+    const chosen = new Map()
+    let turn = 0, cleared = 0
     function put(tool) {
         const entry = {tool, state: "off", reason: "", host: null, control: null, file: null, result: null}
         shelf.push(entry)
@@ -38,18 +42,26 @@ function setupTools({pause, tell, sound}) {
         refreshPanel(true)
     }
     function turnOff(entry) {
+        chosen.set(entry.tool.about.name, ++turn)
         adding.get(entry.tool.about.name)?.abort()
         entry.control?.abort()
         Object.assign(entry, {state: "off", host: null, file: null, result: null})
         draw()
         refreshPanel(true)
     }
-    // A newer version takes the place of the old one only after it has started.
-    async function add(data) {
+    // A newer version takes the place of the old one only after it has started. "read" gives
+    // the bytes of the file, or nothing if nobody waits for them any more.
+    async function add(read) {
+        const mine = ++turn, data = await read()
+        if (!data) return
         const tool = readTool(data), {name, version} = tool.about, control = new AbortController()
         const here = () => shelf.findIndex(entry => entry.tool.about.name === name)
         const room = () => { if (here() < 0 && shelf.length >= 16) { control.abort(); throw new Error("Sixteen tools are here. Remove one first.") } }
+        const kept = why => { const old = shelf[here()]?.tool.about.version; return new Error(name + " " + version + why + (old ? " " + old + " stays." : "")) }
+        const late = " did not come in, because the tools changed before it was ready."
+        if (mine < cleared || mine < (chosen.get(name) ?? 0)) throw kept(late)
         room()
+        chosen.set(name, mine)
         adding.get(name)?.abort()
         adding.set(name, control)
         const fresh = {tool, state: "starting", reason: "", host: null, control, file: null, result: null}
@@ -57,9 +69,7 @@ function setupTools({pause, tell, sound}) {
             fresh.host = await startTool(tool, reason => { if (shelf.includes(fresh)) halted(fresh, control, reason); else fresh.reason = reason }, control.signal)
             if (fresh.reason) throw new Error(fresh.reason)
         } catch (error) {
-            const old = shelf[here()]?.tool.about.version
-            throw new Error(name + " " + version + (control.signal.aborted ? " did not come in, because the tools changed before it was ready." : " does not work. " + error.message) +
-                (old ? " " + old + " stays." : ""))
+            throw kept(control.signal.aborted ? late : " does not work. " + error.message)
         } finally { if (adding.get(name) === control) adding.delete(name) }
         room()
         const at = here()
@@ -189,8 +199,14 @@ function setupTools({pause, tell, sound}) {
     const partOf = entry => [...slot.children].find(part => part.dataset.tool === entry.tool.about.name)
     function refreshPanel(again = false) {
         const editors = shelf.filter(entry => entry.tool.about.kind === "editor" && entry.host)
-        const question = editors.length ? form?.question() : null
-        if (!question) { shown = ""; return slot.replaceChildren() }
+        const question = editors.length && !playing() ? form?.question() : null
+        if (!question) {
+            // What waits for a slow tool is not asked any more. The next good values are.
+            for (const entry of shelf) entry.want = null
+            shown = ""
+            if (!playing()) slot.replaceChildren()
+            return
+        }
         const key = JSON.stringify(question), who = question.game + entityKey(question.entity)
         if (!again && key === shown) return
         // The part for another thing would fill in the wrong fields.
@@ -202,7 +218,7 @@ function setupTools({pause, tell, sound}) {
         for (const part of [...slot.children]) if (!parts.includes(part)) part.remove()
         parts.forEach((part, i) => {
             part.dataset.tool = editors[i].tool.about.name
-            part.toggleAttribute("data-waiting", part.question !== key)
+            part.toggleAttribute("data-waiting", part.question !== key || part.host !== editors[i].host)
             if (slot.children[i] !== part) slot.insertBefore(part, slot.children[i] ?? null)
             ask(editors[i], {question, subject, key})
         })
@@ -219,11 +235,12 @@ function setupTools({pause, tell, sound}) {
             const part = partOf(entry)
             // A map that somebody holds stays until they let go, and then it asks again.
             if (key !== shown || !part || entry.host !== host || part.contains(drag)) continue
-            part.question = key
+            const again = part.host === host
+            Object.assign(part, {question: key, host})
             part.removeAttribute("data-waiting")
             // The same answer keeps its buttons, so a press that has begun still counts.
             const looks = JSON.stringify([entry.tool.about.version, panel, panel?.map && form.values([panel.map.x, panel.map.y])])
-            if (part.looks === looks) continue
+            if (again && part.looks === looks) continue
             part.looks = looks
             const focus = part.contains(document.activeElement) ? document.activeElement.dataset.part : null
             part.replaceChildren(...panel ? [box(entry, panel, subject, part)] : [])
@@ -248,8 +265,9 @@ function setupTools({pause, tell, sound}) {
             button.dataset.part = name + ":" + choice.name
             button.onclick = () => {
                 pause()
-                // Its values are for the form as it was when the tool looked at it.
-                if (home.question !== shown) return tell(name + " still has to look at the new values. Try again.")
+                // Its values are for the form as it was when the tool looked at it, and from the
+                // version that was here then.
+                if (home.question !== shown || home.host !== entry.host) return tell(name + " still has to look at the new values. Try again.")
                 form.fill(choice.rows.map(row => [row.field, Object.values(row.value)[0][0]]))
             }
             bar.append(button)
@@ -347,6 +365,7 @@ function setupTools({pause, tell, sound}) {
     addEventListener("hashchange", () => {
         el("deskSafe").hidden = !safe()
         if (!safe()) return
+        cleared = ++turn
         for (const control of adding.values()) control.abort()
         for (const entry of shelf) turnOff(entry)
     })

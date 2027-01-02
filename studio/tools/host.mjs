@@ -160,7 +160,7 @@ async function pictureIn(data) {
             if (palette || packed.length || !size || size > 768 || size % 3) return false
             palette = true
         } else {
-            if (!/^[a-z][A-Za-z]{3}$/.test(name) || name === "tRNS") return false
+            if (!/^[a-z][A-Za-z][A-Z][A-Za-z]$/.test(name) || name === "tRNS") return false
             ended = packed.length > 0
         }
     }
@@ -188,8 +188,10 @@ export async function readReply(data) {
     try { say = JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(data.subarray(4, 4 + head))) } catch { throw broken }
     const file = data.subarray(4 + head)
     if (typeof say?.ok !== "boolean" || typeof say.text !== "string" || say.text.length > 400 || say.size !== file.length || file.length > TOOL_INPUT_LIMIT) throw broken
-    if (!say.ok) { if (file.length || !say.text.trim()) throw broken; return {text: say.text} }
     const unfit = new Error("It made a file that no game can read.")
+    // The importer looked at its own file and saw that it is no good.
+    if (say.broken === true) throw unfit
+    if (!say.ok) { if (file.length || !say.text.trim()) throw broken; return {text: say.text} }
     if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,75}\.(wav|png)$/.test(say.name)) throw unfit
     const kind = say.name.endsWith(".wav") ? "sound" : "picture", pcm = kind === "sound" ? soundIn(file) : null
     if (kind === "sound" ? !pcm : !await pictureIn(file)) throw unfit

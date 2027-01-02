@@ -193,6 +193,13 @@ def importer(browser, tools, shot):
     choose(page, use.click, tools / "sled.wasm")
     expect(row(page, "fit").get_by_role("status")).to_contain_text("This tool reads .wav.")
     state(page, "fit", "On")
+    # One that makes a file which no game can read is.
+    add(page, tools / "fit-1.1.0.fwtool", "fit 1.1.0 took the place of the one before.")
+    choose(page, page.get_by_role("button", name="Choose a file · fit").click, tools / "sled.wasm")
+    expect(row(page, "fit").get_by_role("status")).to_contain_text("This tool reads .wav.")
+    choose(page, page.get_by_role("button", name="Choose a file · fit").click, tools / "field.wav")
+    state(page, "fit", "Stopped", "It made a file that no game can read.")
+    expect(row(page, "fit").get_by_role("button", name="Save")).to_have_count(0)
     done(page)
 
 
@@ -209,6 +216,15 @@ def slow(page, **times):
         }
         window.slowed = times
     }""", times)
+
+
+def reading(page, *times):
+    """Hold back what comes out of the next files that somebody chooses."""
+    page.evaluate("""times => {
+        const read = Blob.prototype.arrayBuffer
+        window.reads = times
+        Blob.prototype.arrayBuffer = async function () { await new Promise(done => setTimeout(done, window.reads.shift() ?? 0)); return read.call(this) }
+    }""", list(times))
 
 
 def starting(page, times):
@@ -293,6 +309,58 @@ def late(browser, tools):
     expect(page.locator("#deskNotice")).to_contain_text("plain 1.0.0 did not come in")
     page.wait_for_timeout(900)
     expect(page.locator("#deskNoTools")).to_be_visible()
+    page.evaluate("history.replaceState(null, '', location.pathname)")
+
+    # The same if the file itself is slow: all off, one removed, and a newer choice.
+    starts = lambda: page.evaluate("asked.filter(item => item.op === 'start').length")
+    count = starts()
+    reading(page, 500)
+    choose(page, page.locator("#deskAddTool").click, tools / "plain.fwtool")
+    page.evaluate("location.hash = '#safe'")
+    expect(page.locator("#deskNotice")).to_contain_text("plain 1.0.0 did not come in", timeout=3000)
+    page.evaluate("history.replaceState(null, '', location.pathname)")
+    add(page, tools / "places.fwtool")
+    page.evaluate("window.reads = [500]")
+    choose(page, page.locator("#deskAddTool").click, tools / "places-1.1.0.fwtool")
+    row(page, "places").get_by_role("button", name="Remove").click()
+    expect(page.locator("#deskNotice")).to_contain_text("places 1.1.0 did not come in", timeout=3000)
+    page.evaluate("window.reads = [700, 0]")
+    choose(page, page.locator("#deskAddTool").click, tools / "places-1.1.0.fwtool")
+    add(page, tools / "places.fwtool")
+    expect(page.locator("#deskNotice")).to_contain_text("places 1.1.0 did not come in, because the tools changed before it was ready. 1.0.0 stays.", timeout=3000)
+    assert starts() == count + 2
+    expect(row(page, "places")).to_contain_text("1.0.0")
+
+    # What waits behind a slow answer is not asked when the form is no good, or a run plays.
+    asks = lambda: page.evaluate("asked.filter(item => item.op === 'panel').length")
+    for stop in (lambda: x.fill(""), lambda: page.locator("#deskPlay").click()):
+        x.fill("99")
+        expect(page.get_by_role("button", name="Snap X to 8")).to_be_visible()
+        slow(page, panel=[500])
+        x.fill("43")
+        x.fill("51")
+        count = asks()
+        stop()
+        page.wait_for_timeout(700)
+        assert asks() == count, (asks(), count)
+        if page.locator("#deskPlay").get_attribute("aria-label") == "Pause":
+            page.locator("#deskPlay").click()
+        x.fill("99")
+        expect(page.get_by_role("button", name="Snap X to 8")).to_be_visible()
+    page.locator("#deskReset").click()
+
+    # The buttons of the old version do nothing more, also before the new one has answered.
+    x.fill("99")
+    expect(page.get_by_role("button", name="Snap X to 8")).to_be_visible()
+    slow(page, panel=[900])
+    add(page, tools / "places-1.1.0.fwtool", "places 1.1.0 took the place of the one before.")
+    page.get_by_role("button", name="Snap X to 8").click()
+    expect(page.locator("#deskNotice")).to_contain_text("places still has to look at the new values")
+    assert x.input_value() == "99"
+    page.get_by_role("button", name="Snap X to 16").click()
+    assert x.input_value() == "96"
+    page.locator("#deskReset").click()
+    row(page, "places").get_by_role("button", name="Remove").click()
 
     # Two files for one importer: it makes one at a time, and the last one stays.
     add(page, tools / "fit.fwtool")
@@ -329,6 +397,9 @@ def upgrade(browser, tools):
     assert field(page, "Centre X").input_value() == "99"
     add(page, tools / "upgrade.fwtool", "places 1.2.0 does not work. It is for contract 2, and this Studio has 1. 1.1.0 stays.")
     state(page, "places", "On")
+    # The same file once more gives buttons that look the same, and they belong to the new copy.
+    add(page, tools / "places-1.1.0.fwtool", "places 1.1.0 took the place of the one before.")
+    expect(page.locator("#deskTool [data-tool=places]:not([data-waiting])")).to_have_count(1)
     page.get_by_role("button", name="Snap X to 16").click()
     assert field(page, "Centre X").input_value() == "96"
     row(page, "fit").get_by_role("button", name="Remove").click()

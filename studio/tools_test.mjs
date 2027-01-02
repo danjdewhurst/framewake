@@ -125,7 +125,7 @@ for (const data of [png(ihdr, idat), png(ihdr, text, ...halves, text), png(top(3
     assert.equal((await readReply(reply(say("a.png", data), data))).kind, "picture")
 for (const data of [
     png(ihdr, idat).subarray(0, -1), Buffer.concat([png(ihdr, idat), Buffer.alloc(1)]), at(png(ihdr, idat), 45, 0), at(png(ihdr, idat), 1, 0), png(idat), png(ihdr), png(ihdr, empty), png(ihdr, ihdr, idat), png(ihdr, halves[0], text, halves[1]),
-    png(ihdr, halves[0]), png(ihdr, piece("tRNS", Buffer.alloc(6)), idat), png(ihdr, piece("ABCD", Buffer.alloc(0)), idat), png(ihdr, idat, piece("PLTE", Buffer.alloc(6))), png(top(3, 2, 16, 6, 0, 0, 0), idat), png(top(3, 2, 8, 6, 0, 0, 1), idat), png(top(0, 2, 8, 6, 0, 0, 0), idat),
+    png(ihdr, halves[0]), png(ihdr, piece("tRNS", Buffer.alloc(6)), idat), png(ihdr, piece("ABCD", Buffer.alloc(0)), idat), png(ihdr, piece("tExt", Buffer.alloc(0)), idat), png(ihdr, idat, piece("PLTE", Buffer.alloc(6))), png(top(3, 2, 16, 6, 0, 0, 0), idat), png(top(3, 2, 8, 6, 0, 0, 1), idat), png(top(0, 2, 8, 6, 0, 0, 0), idat),
     png(ihdr, piece("IDAT", deflateSync(rows(3, 2, 4, 5)))), png(ihdr, piece("IDAT", deflateSync(rows(3, 3, 4)))), png(ihdr, piece("IDAT", deflateSync(rows(3, 1, 4)))), png(top(4096, 1025, 8, 6, 0, 0, 0), idat), png(ihdr, piece("IDAT", deflateSync(Buffer.alloc(1 << 26))))
 ]) await assert.rejects(readReply(reply(say("a.png", data), data)), /no game can read/)
 // A small file that grows to 64 MiB is given up after the first bytes.

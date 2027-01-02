@@ -98,14 +98,16 @@ them back.
 **To start without any tools**, put `#safe` at the end of the address of the page:
 `studio.html#safe`. All tools are in the list, and all are off. Turn on one at a time to find
 the bad one, and then `remove` it from the project. In a page that is open, `#safe` turns
-them off too, and a tool that is still starting does not come in. `target/framewake.html` never has tools of its own, so that page is the second
-way back.
+them off too, and a tool that is still on its way does not come in.
+`target/framewake.html` never has tools of its own, so that page is the second way back.
 
 ## Write one
 
 Copy [`places`](places) or [`fit`](fit) into your project, with [`desk`](desk/desk.blood) and
-the packages that it needs. Put all of their folders into `editor` in
-[`extensions.json`](README.md#pin-a-package), so that no game can link them by mistake.
+the packages that it needs. Put the folders that only tools use, such as `extensions/desk` and
+your tool, into `editor` in [`extensions.json`](README.md#pin-a-package). Then no game can link
+them by mistake. Leave out what your game uses too, such as `draw` or `sound`, because no game
+can be exported with a package from that list.
 
 | | |
 | --- | --- |

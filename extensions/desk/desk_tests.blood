@@ -32,8 +32,8 @@ test "a tool can offer only what the form could say" {
 }
 
 @derive(Copy)
-priv struct Broken {}
-impl Importer for Broken {
+priv struct Wrong {}
+impl Importer for Wrong {
     fn about() -> About { About { name: "broken", version: "1.0.0", contract: 1, kind: "importer" } }
     fn reads() -> Vec<str> { [".txt"] }
     fn make(name: str, bytes: [u8]) -> Made fails { Refused } {
@@ -42,12 +42,16 @@ impl Importer for Broken {
 }
 test "nobody gets a file that the asset tool cannot read" {
     for (word, ok) in [("a", false), ("b", false), ("c", true)] {
-        let all = reply<Broken>("x.txt",std.bytes.of_str(word))
+        let all = reply<Wrong>("x.txt",std.bytes.of_str(word))
         let head = all[0].to_u64()+all[1].to_u64()*256
         let .Ok(say) = try std.text.from_utf8_slice(all[4..4+head]) else { assert false; return }
         assert say.contains("\"ok\":$ok") && (all.len() > 4+head) == ok
-        if !ok { assert say.contains("no game can read") }
+        // Studio stops a tool that makes such a file. A file that it cannot read is no fault.
+        assert say.contains("\"broken\":${!ok}") && (ok || say.contains("no game can read"))
     }
+    let refused = reply<Wrong>("x.wav",[1])
+    let .Ok(say) = try std.text.from_utf8_slice(refused[4..]) else { assert false; return }
+    assert say.contains("\"ok\":false") && say.contains("\"broken\":false") && say.contains("This tool reads .txt.")
 }
 test "a name has nothing in it that leads to another place" {
     for bad in ["", ".a", "a/b.wav", "..", "a\\b", "a b.wav", "a.", "é.wav"] { assert !file_name_ok(bad) }
