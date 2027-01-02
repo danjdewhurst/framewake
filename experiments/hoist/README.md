@@ -93,10 +93,10 @@ pairs and hits.
 - **Workers.** With 0, 1, 3 and 8 worker threads Linux has the same ticks. The page uses
   none.
 - **Branches.** Two ends of the same start are the same again in a new world.
-- **Saved states.** A session keeps one each second, and goes on from there. Nine ticks
-  around the edges of those seconds were tried. A state needs the same bodies and joints
+- **Saved states.** A session keeps one each second, and goes on from there. Twelve
+  ticks were tried, also at the edges of those seconds. A state needs the same bodies and joints
   in the same order, and the same build of the same solver. It is never in a file.
-- **No solver.** All seven runs give the same game from keys and boxes alone. Eight
+- **No solver.** All seven runs give the same game from keys and boxes alone. Seven
   more runs, with other keys, are the same on both hosts.
 - **Another result.** If a solver gives one bit that is not in the file, the page says
   from which tick on, and the boxes of the file go on.
@@ -126,7 +126,7 @@ time and says what came out.
 | Worker threads | Yes, same result | **Not supported** |
 | Count what memory it asks for | Yes | **Not supported** |
 | Play the yard twice, go on from a saved state | Same bits | Same bits |
-| Play a file of the other solver | Same game, by its boxes | Same game, by its boxes |
+| Play a file of the other solver | Not tried | Same game, by its boxes |
 | The same bodies as the other solver | No | No |
 | Linux and web from one source | Yes | Not with this binding |
 
@@ -171,7 +171,8 @@ Workers cost more than they save in a yard of this size.
 | WebAssembly | 1,254,919 bytes more | 264,977 bytes |
 | Solver ready on the page | 6 ms | – |
 
-The page is one file of 2.2 MB. Jolt asked for memory twice in a median tick and five
+The page is one file of 2.2 MB, and it has the licences of Jolt and of the run time that
+its compiler adds. Jolt asked for memory twice in a median tick and five
 times in 99 of 100. So it breaks the rule of the engine that a warm tick asks for none.
 A saved state is at most 8,228 bytes. The Rapier library has 8,798,408 bytes.
 
