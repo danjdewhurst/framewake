@@ -319,9 +319,15 @@ def in_headset(browser, work):
     page.click("#run")
     page.click("#enter")
     room.ticks(300)
-    times = page.evaluate("moorings.times()")
     page.evaluate("device.activeSession.end()")
+    room.until("() => document.querySelector('#headset').textContent.startsWith('A headset is ready')")
+    # The times of the headset stay until the next start.
+    times = page.evaluate("moorings.times()")
+    room.ticks(20)
+    assert page.evaluate("moorings.times()") == times and "in the headset" in page.locator("#count").inner_text()
+    page.click("#restart")
     room.ticks(5)
+    assert page.evaluate("moorings.times()")["pictures"] < 60
     room.close()
 
     # A player says no to the height of the floor. Then the game takes one, and plays.

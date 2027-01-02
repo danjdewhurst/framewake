@@ -102,7 +102,8 @@ async function start() {
     canvas.addEventListener("webglcontextrestored",() => { paint = painter(gl) })
 
     const times = watch()
-    let running = true, fresh = true, last, session, rate, shown = "", told = 0
+    // After a headset, its times stay until the game starts again.
+    let running = true, fresh = true, last, session, rate, worn = false, shown = "", told = 0
     const pointer = {x:.2,y:-.1,down:false}, keys = new Set()
     const say = text => { byId("notice").textContent = text }
 
@@ -139,7 +140,7 @@ async function start() {
         }
         if (!api.xr_screen(aspect,OUT,16)) return
         draw(null,[{x:0,y:0,width,height,matrix:matrix()}])
-        times.add(time,performance.now()-begin)
+        if (!worn) times.add(time,performance.now()-begin)
         show(time)
     }
 
@@ -169,6 +170,7 @@ async function start() {
         mine.addEventListener("visibilitychange",() => { byId("stage").dataset.visible = mine.visibilityState })
         session = mine
         rate = mine.frameRate
+        worn = true
         rest()
         times.clear()
         byId("stage").dataset.visible = mine.visibilityState
@@ -261,7 +263,7 @@ async function start() {
             : f.differs ? `Tick ${f.differs} came out in another way than in the recording.`
             : f.tick === f.length ? `All ${f.length} ticks came out the same as in the recording.` : `A recording of ${f.length} ticks.`
         if (tape !== shown) byId("tape").textContent = shown = tape
-        byId("count").textContent = t.pictures
+        byId("count").textContent = worn ? `${t.pictures} in the headset` : t.pictures
         byId("pace").textContent = `${ms(t.gap.half)}, 95% below ${ms(t.gap.most)}`
         byId("late").textContent = t.late
         byId("work").textContent = `${ms(t.work.half)}, 95% below ${ms(t.work.most)}`
@@ -284,7 +286,15 @@ async function start() {
     document.addEventListener("visibilitychange",() => { if (document.hidden && !session) rest() })
 
     byId("run").onclick = () => { running = !running; rest(); update() }
-    const restart = record => { api.xr_restart(id,record); byId("record").checked = record; running = true; rest(); say(""); update() }
+    const restart = record => {
+        if (worn && !session) { worn = false; rate = undefined; times.clear() }
+        api.xr_restart(id,record)
+        byId("record").checked = record
+        running = true
+        rest()
+        say("")
+        update()
+    }
     byId("restart").onclick = () => {
         if (facts().mode === "show") { api.xr_seek(id,0); running = true; rest(); update() } else restart(byId("record").checked)
     }

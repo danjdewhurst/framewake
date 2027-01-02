@@ -132,7 +132,7 @@ nothing of a headset.
 ## What to try on a headset
 
 Nobody has done any of this yet. **Times** on the page counts the pictures, the late ones and the work
-for each. **Save these times** writes them to a file with the name of the browser.
+for each. They stay after you leave the headset. **Save these times** writes them to a file with the name of the browser.
 
 1. Play for ten minutes at 72 and at 90 pictures in a second. Write down the late ones and how warm
    the headset gets.
