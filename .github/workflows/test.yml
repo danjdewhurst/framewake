@@ -86,6 +86,11 @@ jobs:
         run: |
           blood build orchardcli.main --release -o "$RUNNER_TEMP/orchard"
           python3 -IB netplay/verify.py "$RUNNER_TEMP/orchard"
+      - name: Upgrade, refuse, remove and restore a gameplay package in two games
+        env:
+          BLOOD_OFFLINE: "1"
+          BLOOD_THREADS: "4"
+        run: python3 -IB extensions/verify.py "$RUNNER_TEMP/runs"
       - name: Run native SDL2 device tests
         env:
           BLOOD_OFFLINE: "1"

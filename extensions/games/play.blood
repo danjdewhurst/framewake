@@ -1,0 +1,110 @@
+namespace extended
+
+/// Ten minutes.
+pub const LONGEST: u64 = 36_000
+/// Bytes of a recording file that a program reads.
+pub const LARGEST: u64 = 67_108_864
+pub const INTERVAL: u32 = 16
+// What these recordings mean. A change in a game or in this file needs new numbers. The
+// numbers of an extension are in each save.
+const SCHEMA: u32 = 40
+const CONTENT: u32 = 1
+// The build of a recording names the whole program: this number, and the build of its
+// extension in the last three digits. Without an extension they are zero.
+const BUILD: u32 = 1
+// Bytes of a save for the game itself and for all labels. An extension has its own room.
+const OWN: u64 = 512
+
+/// A game with one extension, or with `extensions.Nothing`.
+pub struct Play<G, E> {
+    pub game: G, pub extension: E
+    origin: u64, tick: u64 = 0, closed: bool = false
+    turn: extensions.Turn, known: bool = true
+    rows: Vec<inspection.Row> = [], saved: Vec<u8> = []
+}
+pub fn limits(ticks: u64) -> recording.Limits { recording.Limits { ticks, data: (OWN+extensions.ROOM)*(ticks/INTERVAL.to_u64()+2)+ticks, facts: 8+5*ticks, fields: 16*(ticks+1) } }
+pub fn version<G: Base, E: extensions.Extension>(p: Play<G, E>) -> inspection.Version {
+    let ((game, _), a) = (Base.title(p.game), extensions.Extension.about(p.extension))
+    inspection.Version { game, build: BUILD*1_000+(if a.name.is_empty() { 0 } else { a.build }), schema: SCHEMA, content: CONTENT }
+}
+
+pub fn start<G: Base, E: extensions.Extension>(run: u64) -> Option<Play<G, E>> {
+    // The game comes first, so its things have the same numbers with any extension.
+    let t = extensions.turn(run,0,1)
+    let made: Option<G> = Base.fresh(mut t)
+    let g = made?
+    let e: E = extensions.Extension.fresh(mut t)
+    let p = Play { game: move g, extension: move e, origin: run, turn: move t }
+    if !p.capture(true) { return .None }
+    .Some(move p)
+}
+/// One tick. The game moves first, and then the extension hears what happened. If one of
+/// them says no, this play is spoiled, so give it a copy or a loaded one.
+pub fn Play.step<G: Base, E: extensions.Extension>(mut p: Play<G, E>, run: u64, keys: u8, save: bool) -> bool {
+    if p.closed || p.tick == LONGEST { return false }
+    p.turn.begin(run,p.tick+1)
+    p.known = true
+    if !Base.step(mut p.game,keys,mut p.turn) || !extensions.Extension.step(mut p.extension,mut p.turn) { return false }
+    p.tick += 1
+    if Base.over(p.game) { extensions.Extension.close(mut p.extension,mut p.turn); p.closed = true }
+    p.capture(save)
+}
+pub fn Play.over<G, E>(p: Play<G, E>) -> bool { p.closed }
+pub fn Play.tick<G, E>(p: Play<G, E>) -> u64 { p.tick }
+pub fn Play.rows<G, E>(p: Play<G, E>) -> [inspection.Row] { p.rows.view_of() }
+pub fn Play.observed<G, E>(p: Play<G, E>) -> recording.Observation {
+    recording.Observation { coverage: recording.Coverage { fields: true, events: p.known }, facts: p.turn.facts.view_of(), fields: p.rows.view_of(), snapshot: p.saved.view_of() }
+}
+// No, if the extension has more to save than it may. Then there is no save at all.
+priv fn Play.capture<G: Base, E: extensions.Extension>(mut p: Play<G, E>, save: bool) -> bool {
+    p.rows.clear()
+    Base.rows(p.game,mut p.rows)
+    extensions.Extension.rows(p.extension,mut p.rows)
+    p.saved.clear()
+    if !save { return true }
+    for n in [p.origin, p.tick, p.turn.next()] { p.saved.push_u64_le(n) }
+    let own: Vec<u8> = []
+    Base.save(p.game,mut own)
+    p.saved.push_u32_le(own.len().to_u32())
+    for b in own { p.saved.push(b) }
+    let bare = extensions.Extension.about(p.extension).name.is_empty()
+    extensions.shelve(mut p.saved,if bare { 0 } else { 1 })
+    bare || extensions.put(mut p.saved,p.extension)
+}
+impl<G: Base, E: extensions.Extension> recording.Game for Play<G, E> {
+    fn load(at: inspection.Stamp, seeds: [recording.Seed], bytes: [u8]) -> Option<Self> { restore(at,bytes) }
+    fn advance(mut g: Self, at: inspection.Stamp, inputs: [u8], save: bool) -> bool { inputs.len() == 1 && at.boundary == g.tick+1 && g.step(at.run,inputs[0],save) }
+    fn observe(g: Self) -> recording.Observation { g.observed() }
+}
+priv fn restore<G: Base, E: extensions.Extension>(at: inspection.Stamp, bytes: [u8]) -> Option<Play<G, E>> {
+    let src = std.bytes.Reader.new(bytes)
+    let (origin, tick, next) = (src.u64_le()?, src.u64_le()?, src.u64_le()?)
+    if tick != at.boundary || tick > LONGEST || origin == 0 || origin > at.run || next == 0 { return .None }
+    if tick == 0 {
+        // Only the start itself is a start.
+        let p = start<G, E>(at.run)?
+        return if p.saved.view_of() == bytes { .Some(move p) } else { .None }
+    }
+    let (own, size): (Vec<u8>, u64) = ([], src.u32_le()?.to_u64())
+    if size > bytes.len { return .None }
+    for _ in 0u64..size { own.push(src.u8()?) }
+    let game: Option<G> = Base.load(at,own)
+    let g = game?
+    let all = extensions.sections(mut src)?
+    if src.remaining() != 0 { return .None }
+    let e = taken<E>(all,at)?
+    let p = Play { closed: Base.over(g), game: move g, extension: move e, origin, tick, turn: extensions.turn(at.run,tick,next), known: false }
+    // The recorder compares what this writes now with the bytes that it came from.
+    if !p.capture(true) { return .None }
+    .Some(move p)
+}
+// The sections must be those of this build: the same one, or none.
+priv fn taken<E: extensions.Extension>(all: [extensions.Section], at: inspection.Stamp) -> Option<E> {
+    let probe = wanted<E>()
+    if probe.name.is_empty() { return if all.is_empty() { bare<E>() } else { .None } }
+    if all.len() != 1 { return .None }
+    extensions.take(all[0],probe,at)
+}
+priv fn wanted<E: extensions.Extension>() -> extensions.About { let (t, e) = probe<E>(); extensions.Extension.about(e) }
+priv fn probe<E: extensions.Extension>() -> (extensions.Turn, E) { let t = extensions.turn(1,0,1); let e: E = extensions.Extension.fresh(mut t); (move t, move e) }
+priv fn bare<E: extensions.Extension>() -> Option<E> { let (t, e) = probe<E>(); .Some(move e) }

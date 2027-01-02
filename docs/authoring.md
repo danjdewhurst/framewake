@@ -456,6 +456,9 @@ grants. The host reads the staging directory. A frozen build needs a
 provisioned cache. The writer runs with an empty search path and reproduces
 the USTAR bytes of the 0.39.0 Linux kit. Games do not link this package.
 
+To share a rule of the game between two games, [link a gameplay package](../extensions/README.md).
+It is pinned by its files and leaves old recordings as they are.
+
 ## Reproduce the package probe
 
 A fresh offline cache could resolve none of the twelve packages tested

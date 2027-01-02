@@ -1,0 +1,83 @@
+namespace stretch
+
+// Mote and Crossing at the command line, with the extension that this program links. A
+// recording comes in and a new one goes out, so nothing here can spoil an old one.
+
+// The registration. This line and the dependency in package.blood are all that ties this
+// program to a gameplay package. `extensions.Nothing` is a game without one.
+priv fn linked(args: [str]) -> Result<Vec<u8>, str> needs { std.sys.Stdio } { chosen<streaks.Streaks>(args) }
+
+const USAGE: str = "Usage: stretch about | (mote|crossing) (record [KEYS] | trace | seek N | fork N RUN [KEYS] | bare | labels)
+KEYS is one number for each tick, with commas. All but record read a recording from the input."
+
+@derive(std.Json)
+priv struct View { at: u64, end: u64, build: u32, rows: Vec<inspection.Row>, facts: Vec<recording.Fact>, over: bool }
+@derive(std.Json)
+priv struct Entry { label: extensions.Label, bytes: u64 }
+
+priv fn chosen<E: extensions.Extension>(args: [str]) -> Result<Vec<u8>, str> needs { std.sys.Stdio } {
+    if args.len() == 1 && args[0] == "about" {
+        let t = extensions.turn(1,0,1)
+        let e: E = extensions.Extension.fresh(mut t)
+        return .Ok(line(std.json.encode(extensions.Extension.about(e))))
+    }
+    if args.len() < 2 { return .Err(USAGE) }
+    match args[0] { "mote" => run<extended.Pond, E>(args[1..]), "crossing" => run<extended.Harbour, E>(args[1..]), _ => .Err(USAGE) }
+}
+priv fn line(text: str) -> Vec<u8> { std.bytes.of_str("$text\n") }
+priv fn keys_of(text: str) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    for word in text.split(",") { let n = std.num.parse_u64(word) ?? return .None; if n > 255 { return .None }; out.push(n.to_u8()) }
+    .Some(move out)
+}
+priv fn run<G: extended.Base, E: extensions.Extension>(args: [str]) -> Result<Vec<u8>, str> needs { std.sys.Stdio } {
+    let (command, rest) = (args[0].clone(), args[1..])
+    if command == "record" && rest.len() <= 1 {
+        let keys = if rest.len() == 1 { keys_of(rest[0]) } else { extended.demo<G, E>() }
+        let .Some(k) = keys else { return .Err(USAGE) }
+        let .Some(r) = extended.record<G, E>(k) else { return .Err("The game does not know these keys.") }
+        return .Ok(r.encode())
+    }
+    let wants = match command { "trace" => 0u64, "bare" => 0, "labels" => 0, "seek" => 1, "fork" => 2, _ => return .Err(USAGE) }
+    if rest.len() != wants && !(command == "fork" && rest.len() == 3) { return .Err(USAGE) }
+    let input = std.sys.Stdio.read_all_bytes(extended.LARGEST) ?? return .Err("The input is not a recording.")
+    let .Some(r) = extended.decode(input) else { return .Err("The input is not a recording.") }
+    // These two read a recording that no package of this program knows.
+    if command == "labels" {
+        let (.Some(all), out): (Option<Vec<extensions.Section>>, Vec<Entry>) = (extended.labels(r), []) else { return .Err("The labels are damaged.") }
+        for s in all { out.push(Entry { label: s.label.clone(), bytes: s.bytes.len() }) }
+        return .Ok(line(std.json.encode(out)))
+    }
+    if command == "bare" {
+        let .Some((bare, found)) = extended.bare_of<G>(r) else { return .Err("These keys do not work without the extension, or the recording does not know all of its rows and events.") }
+        if found.apart is .Some(t) { return .Err("The game was not the same at boundary $t.") }
+        return .Ok(bare.encode())
+    }
+    if extended.objection<E>(r) is .Some(x) { let (name, why) = (x.name.clone(), std.json.encode(x.why)); return .Err("The extension $name does not fit: $why. Nothing was loaded.") }
+    let .Some(p) = extended.open<G, E>(r) else { return .Err("This build does not do the same as the recording, or it is for another game.") }
+    if command == "trace" {
+        let out: Vec<u8> = []
+        for t in 0u64..r.end()+1 { let .Some(v) = view(mut p,r,t) else { return .Err("There is no boundary $t.") }; out.push_bytes(line(v)) }
+        return .Ok(move out)
+    }
+    let n = std.num.parse_u64(rest[0]) ?? return .Err(USAGE)
+    if command == "seek" { let .Some(v) = view(mut p,r,n) else { return .Err("There is no boundary $n.") }; return .Ok(line(v)) }
+    let fresh = std.num.parse_u64(rest[1]) ?? return .Err(USAGE)
+    let keys: Option<Vec<u8>> = if rest.len() == 3 { keys_of(rest[2]) } else { .Some([]) }
+    let .Some(k) = keys else { return .Err(USAGE) }
+    let .Some(trial) = extended.fork<G, E>(r,n,fresh,k) else { return .Err("The trial could not start there.") }
+    .Ok(trial.encode())
+}
+priv fn view<G: extended.Base, E: extensions.Extension>(mut p: recording.Playback<extended.Play<G, E>>, r: recording.Run, at: u64) -> Option<str> {
+    if !p.seek(at) { return .None }
+    let b = r.at(at)?
+    let (rows, facts): (Vec<inspection.Row>, Vec<recording.Fact>) = (p.game().rows().to_vec(), b.observed.facts.to_vec())
+    .Some(std.json.encode(View { at, end: r.end(), build: b.at.version.build, rows: move rows, facts: move facts, over: p.game().over() }))
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    match linked(std.os.args()) {
+        .Ok(bytes) => { std.sys.Stdio.write_out(bytes) ?? return 2; 0 }
+        .Err(why) => { std.sys.Stdio.eprintln(why); 1 }
+    }
+}

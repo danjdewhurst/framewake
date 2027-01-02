@@ -1,0 +1,9 @@
+Package {
+    name: "stretchweb"
+    deps: [
+        Dep { name: "extended", caps: [.Stdio] }, Dep { name: "extensions" }, Dep { name: "recording" }, Dep { name: "streaks" }
+        Dep { name: "framewake" }, Dep { name: "draw" }, Dep { name: "crossing", caps: [.Stdio] }, Dep { name: "mote" }, Dep { name: "motescene" }
+    ]
+    caps: [.Stdio]
+    ffi: Ffi { symbols: ["stretch_*"] }
+}

@@ -1,0 +1,101 @@
+namespace extended
+
+// Recordings of these games. Each function makes a new one and leaves the one that it gets
+// as it is, so going back is to open that one again.
+
+/// Play from the start with these keys, one mask for each tick, until they or the game end.
+pub fn record<G: Base, E: extensions.Extension>(keys: [u8]) -> Option<recording.Run> {
+    let p = start<G, E>(1)?
+    let header = recording.Header { version: version(p), run: 1, interval: INTERVAL }
+    let r = recording.Run.start(header,[],limits(keys.len()),p.observed())?
+    for k in keys { if p.over() { break }; if !note(mut p,mut r,k) { return .None } }
+    .Some(move r)
+}
+/// The keys of the built-in run.
+pub fn demo<G: Base, E: extensions.Extension>() -> Option<Vec<u8>> {
+    let (p, out): (Play<G, E>, Vec<u8>) = (start<G, E>(1)?, [])
+    while !p.over() { let k = Base.demo(p.game,p.tick); out.push(k); if !p.step(1,k,false) { return .None } }
+    .Some(move out)
+}
+priv fn note<G: Base, E: extensions.Extension>(mut p: Play<G, E>, mut r: recording.Run, keys: u8) -> bool {
+    let (tick, h) = (p.tick, r.header())
+    p.step(h.run,keys,(tick+1)%h.interval.to_u64() == 0) && r.record(tick,[keys],p.observed())
+}
+/// Do all of a recording again with this build, and compare every boundary. Recordings of
+/// other builds are welcome: if they do not come out the same, they are refused.
+pub fn open<G: Base, E: extensions.Extension>(r: recording.Run) -> Option<recording.Playback<Play<G, E>>> {
+    r.open<Play<G, E>>(version(start<G, E>(1)?)) { _ => true }
+}
+pub fn decode(bytes: [u8]) -> Option<recording.Run> { recording.Run.decode(bytes,limits(LONGEST)) }
+
+/// Go on from a boundary with other keys, and then with the recorded ones.
+pub fn fork<G: Base, E: extensions.Extension>(r: recording.Run, from: u64, fresh: u64, keys: [u8]) -> Option<recording.Run> {
+    let p = open<G, E>(r)?
+    if !p.seek(from) { return .None }
+    let (trial, g) = (p.fork(fresh,limits(r.end()+keys.len()))?, p.into_game())
+    for k in keys { if g.over() { break }; if !note(mut g,mut trial,k) { return .None } }
+    for t in from+keys.len()..r.end() { if g.over() { break }; if !note(mut g,mut trial,r.at(t+1)?.inputs[0]) { return .None } }
+    .Some(move trial)
+}
+
+/// The labels in a recording. They can be read without the packages.
+pub fn labels(r: recording.Run) -> Option<Vec<extensions.Section>> {
+    let src = std.bytes.Reader.new(r.at(0)?.observed.snapshot)
+    for _ in 0u32..3 { let _ = src.u64_le()? }
+    for _ in 0u32..src.u32_le()? { let _ = src.u8()? }
+    extensions.sections(mut src)
+}
+@derive(Eq, std.Json)
+pub struct Objection { pub name: str, pub why: extensions.Refusal }
+/// The first label that is not for this build. It is there before anything is loaded.
+pub fn objection<E: extensions.Extension>(r: recording.Run) -> Option<Objection> {
+    let (want, all) = (wanted<E>(), labels(r)?)
+    for s in all { if extensions.fits(s.label,want) is .Some(why) { return .Some(Objection { name: s.label.name.clone(), why }) } }
+    if all.is_empty() && !want.name.is_empty() { return .Some(Objection { name: want.name.clone(), why: .Missing }) }
+    .None
+}
+
+/// What was the same when an extension went away, and the first boundary where it was not.
+/// A recording has the rows and the events of the game at each boundary. It has the whole
+/// state of the game only where it has a save, so `saves` says at how many that was the same.
+@derive(Copy, Eq, std.Json)
+pub struct Removal { pub boundaries: u64 = 0, pub saves: u64 = 0, pub apart: Option<u64> = Option<u64>.None }
+/// The same keys without any extension, and a comparison of all that the two recordings have
+/// of the game. It needs no package for what goes away, but it must be a recording of this
+/// game with these rules. It stops at the first boundary that differs. Until then, a
+/// boundary with unknown rows or events cannot show that they are the same, so there is
+/// no answer for it.
+pub fn bare_of<G: Base>(r: recording.Run) -> Option<(recording.Run, Removal)> {
+    let (keys, found): (Vec<u8>, Removal) = ([], Removal {})
+    for t in 1u64..r.end()+1 { let k = r.at(t)?.inputs; if k.len != 1 { return .None }; keys.push(k[0]) }
+    let (out, was) = (record<G, extensions.Nothing>(keys)?, r.header().version)
+    let now = out.header().version
+    if was.game != now.game || was.schema != now.schema || was.content != now.content { return .None }
+    for t in 0u64..r.end()+1 {
+        if t > out.end() { found.apart = .Some(t); break }
+        let (a, b) = (r.at(t)?.observed, out.at(t)?.observed)
+        if !a.coverage.fields || !a.coverage.events { return .None }
+        // The rows of the game are the first ones, and its things have the lowest numbers.
+        let n = b.fields.len
+        if n == 0 || a.fields.len < n || a.fields[..n] != b.fields || !same_facts(a.facts,b.facts,b.fields[n-1].entity.serial) { found.apart = .Some(t); break }
+        if a.snapshot.len != 0 {
+            if b.snapshot.len == 0 || own_state(a.snapshot)? != own_state(b.snapshot)? { found.apart = .Some(t); break }
+            found.saves += 1
+        }
+        found.boundaries += 1
+    }
+    .Some((move out, found))
+}
+// The bytes of the game in a save. What comes before them counts the things of everybody.
+priv fn own_state(saved: [u8]) -> Option<Vec<u8>> {
+    let (src, out): (std.bytes.Reader, Vec<u8>) = (std.bytes.Reader.new(saved), [])
+    for _ in 0u32..3 { let _ = src.u64_le()? }
+    for _ in 0u32..src.u32_le()? { out.push(src.u8()?) }
+    .Some(move out)
+}
+priv fn whose(f: recording.Fact) -> u64 { match f { .Created(id) => id.serial, .Removed(id) => id.serial, .Event { entity, .. } => if entity is .Some(id) { id.serial } else { 0 } } }
+priv fn same_facts(all: [recording.Fact], own: [recording.Fact], last: u64) -> bool {
+    let i = 0u64
+    for f in all { if whose(f) > last { continue }; if i == own.len || own[i] != f { return false }; i += 1 }
+    i == own.len
+}

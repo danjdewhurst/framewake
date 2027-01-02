@@ -1,0 +1,83 @@
+namespace stretchweb
+
+test "both games play, look back, go on as a trial and come back" {
+    for (game, last, longest) in [(1u32, 124i32, 2i32), (2, 341, 3)] {
+        let id = new(game)
+        assert id != 0 && state(id,12) == 1
+        // Ten seconds are enough for both, and nothing comes after the end.
+        for _ in 0u32..10 { let _ = pass(id,1_000_000,0,0) }
+        assert state(id,0) == last && state(id,1) == last && state(id,7) == 1 && state(id,3) == longest && state(id,13) == -1
+        let first = Vec.filled(200_000,0u8)
+        let size = save(id,mut first)
+        assert size > 1_000 && size.to_u64() < first.len()
+        assert bare(id) == last+1 && state(id,13) == last+1
+        // The marker is on the screen while the time of the streak runs.
+        assert look(id,80) && state(id,8) == 1 && state(id,0) == 80 && state(id,1) == last
+        let (x, y) = (state(id,5), state(id,6))
+        assert state(id,2) > 0 && state(id,4) > 0 && x >= 0 && x < state(id,10) && y >= 0 && y < state(id,11)
+        assert pass(id,1_000_000,2,0) == 0 && !look(id,last.to_u32()+1)
+        let trial = Vec.filled(200_000,0u8)
+        assert again(id) && state(id,9) == 1 && state(id,8) == 0 && state(id,1) == 80 && pass(id,500_000,1,0) == 30 && state(id,1) == 110
+        let _ = save(id,mut trial)
+        assert trial != first && back(id) && state(id,9) == 0 && state(id,1) == last
+        let after = Vec.filled(200_000,0u8)
+        assert save(id,mut after) == size && after == first && !back(id) && !again(id)
+        let list = [0u32; 8]
+        assert ends(id,mut list) == (if game == 1 { 1u32 } else { 3 }) && list[1] > 0
+        let pixels = Vec.filled(480*270,0u32)
+        assert paint(id,mut pixels) && pixels[1_000] != 0
+        assert restart(id,game,false) && state(id,1) == 0 && state(id,12) == 0 && !restart(id,3,true)
+    }
+    assert new(3) == 0
+}
+test "time in any parts gives the same run" {
+    let sizes: Vec<Vec<u8>> = []
+    for part in [5_000_000u32, 16_667, 7_001] {
+        let id = new(2)
+        let left = 5_000_000u32
+        while left > 0 { let n = std.num.min(part,left); let _ = pass(id,n,0,0); left -= n }
+        let out = Vec.filled(200_000,0u8)
+        let n = save(id,mut out)
+        assert state(id,1) == 300
+        sizes.push(out[..n.to_u64()].to_vec())
+    }
+    assert sizes[0] == sizes[1] && sizes[1] == sizes[2]
+}
+test "the first run goes on as it did before a trial" {
+    for (game, last) in [(1u32, 124u32), (2, 341)] {
+        let (whole, id, a, b) = (new(game), new(game), Vec.filled(200_000,0u8), Vec.filled(200_000,0u8))
+        assert pass(whole,10_000_000,0,0) == last
+        // A trial of a trial still leads back to the run of the page.
+        assert pass(id,1_000_000,0,0) == 60 && look(id,40) && again(id) && pass(id,100_000,1,4) == 6 && look(id,42) && again(id) && pass(id,50_000,1,4) == 3
+        assert state(id,12) == 0 && back(id) && state(id,12) == 1 && state(id,1) == 60 && pass(id,10_000_000,1,0) == last-60
+        assert save(id,mut a) == save(whole,mut b) && a == b
+        // Somebody who played by hand goes on by hand.
+        assert restart(id,game,false) && pass(id,500_000,2,0) == 30 && look(id,20) && again(id) && back(id) && state(id,12) == 0
+    }
+}
+test "a trial and a look back leave the part of a tick as it was" {
+    for game in [1u32, 2] {
+        // 7 ms are no tick, and 10 ms more are one.
+        let (id, other) = (new(game), new(game))
+        assert pass(id,507_000,0,0) == 30 && pass(other,507_000,0,0) == 30
+        assert look(id,10) && pass(id,9_000,0,1) == 0 && look(id,30) && pass(id,2_000,0,0) == 0 && pass(other,2_000,0,0) == 0
+        // A trial starts with a whole tick, and its rest goes with it.
+        assert look(id,10) && again(id) && pass(id,16_000,0,0) == 0 && pass(id,2_000,0,0) == 1 && back(id)
+        assert pass(id,7_000,0,0) == 0 && pass(other,7_000,0,0) == 0 && pass(id,1_000,0,0) == 1 && pass(other,1_000,0,0) == 1
+    }
+}
+test "a press that waits for its tick is still there after a trial" {
+    let (id, other) = (new(2), new(2))
+    for k in [id, other] { assert restart(k,2,false) && pass(k,483_334,2,0) == 29 && pass(k,7_000,2,4) == 0 }
+    // The trial does not get the press, and the first run does.
+    assert look(id,20) && again(id) && pass(id,300_000,2,0) == 18 && state(id,3) == 0 && back(id)
+    for k in [id, other] { assert pass(k,10_000,2,0) == 1 && pass(k,800_000,2,0) == 48 && state(k,3) == 1 }
+    let (a, b) = (Vec.filled(1_000_000,0u8), Vec.filled(1_000_000,0u8))
+    let n = save(id,mut a)
+    assert n > 0 && n == save(other,mut b) && a == b
+}
+test "to hold the jump is to jump once" {
+    let id = new(2)
+    assert restart(id,2,false) && pass(id,483_334,2,0) == 29 && pass(id,16_667,6,4) == 1
+    assert pass(id,800_000,6,0) == 48 && state(id,3) == 1 && state(id,7) == 0
+}

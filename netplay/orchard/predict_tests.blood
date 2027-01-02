@@ -172,10 +172,14 @@ test "a longer lead near the end of the window does not take the keys from a cor
             for i in until+1..c.ahead() { went[i.to_u64()] = went[until.to_u64()]; pressed[i.to_u64()] = pressed[until.to_u64()] }
             if c.ahead() > until { until = c.ahead(); went[until.to_u64()] = t; pressed[until.to_u64()] = keys }
             if c.tick == was || a.id == 0 || a.last < c.tick || !c.spoil(X,16) { continue }
-            let (last, old, g) = (a.last, a.now.slots[a.seat()], game(0))
+            let (last, old, g, guess) = (a.last, a.now.slots[a.seat()], game(0), a.steps[(c.tick%WINDOW).to_u64()])
             a.notes.clear()
             let _ = a.follow(c,keys)
-            if a.notes.is_empty() { continue }
+            // The spoiled row can be the guess by chance. Any other one has its correction.
+            let wrong = false
+            for r in c.rows() { if r.id == a.id && r.words != guess.words { wrong = true } }
+            assert wrong == (a.notes.len() == 1)
+            if !wrong { continue }
             let n = a.notes[0]
             assert n.tick == c.tick && n.last == last && n.age == .Some(t-went[n.tick.to_u64()]) && n.keys == pressed[n.tick.to_u64()]
             // The same ticks again with the keys that were sent, and nothing of the client.

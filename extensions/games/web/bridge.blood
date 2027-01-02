@@ -1,0 +1,191 @@
+namespace stretchweb
+
+// Mote and Crossing in one page, both with the extension that it links. The games paint
+// themselves as always, and the page only adds what the extension knows.
+
+/// Two minutes, so looking back stays quick.
+pub const LONGEST: u64 = 7_200
+
+priv trait Screen {
+    fn size(g: Self) -> (u64, u64)
+    fn camera(g: Self) -> i32
+    fn paint(g: Self, tick: u64, mut pixels: [u32]) -> bool
+    fn won(g: Self) -> bool
+}
+impl Screen for extended.Pond {
+    fn size(g: Self) -> (u64, u64) { (320, 180) }
+    fn camera(g: Self) -> i32 { 0 }
+    fn paint(g: Self, tick: u64, mut pixels: [u32]) -> bool { motescene.paint(g.player,mut pixels) }
+    fn won(g: Self) -> bool { g.player.won() }
+}
+impl Screen for extended.Harbour {
+    fn size(g: Self) -> (u64, u64) { (480, 270) }
+    fn camera(g: Self) -> i32 { g.course.camera(g.player.position) }
+    fn paint(g: Self, tick: u64, mut pixels: [u32]) -> bool { g.course.paint(g.player,tick,mut pixels) }
+    fn won(g: Self) -> bool { g.player.outcome == .Arrived }
+}
+
+// All that decides what the next tick gets: the part of it that has passed, who plays, and
+// a press that waits for it. A trial has its own, and the one of the first run is kept.
+@derive(Copy)
+priv struct Hands { clock: framewake.Clock = framewake.Clock {}, demo: bool = true, tapped: u8 = 0 }
+
+// The registration: the one place that says which extension the games have.
+// Both games are there all the time, and the page shows one.
+priv struct Session {
+    game: u32, mote: extended.Reel<extended.Pond, streaks.Streaks>, crossing: extended.Reel<extended.Harbour, streaks.Streaks>
+    now: Hands = Hands {}, before: Hands = Hands {}, saves: i32 = 0, same: i32 = -1, pixels: Vec<u32>
+}
+
+priv fn start(game: u32) -> Option<Session> {
+    let (m, c): (Option<extended.Reel<extended.Pond, streaks.Streaks>>, Option<extended.Reel<extended.Harbour, streaks.Streaks>>) = (extended.reel(LONGEST), extended.reel(LONGEST))
+    .Some(Session { game, mote: m?, crossing: c?, pixels: Vec.filled(480*270,0u32) })
+}
+/// A session with Mote, 1, or Crossing, 2. Zero if it did not start.
+@export("stretch_new")
+pub fn new(game: u32) -> u64 {
+    if game != 1 && game != 2 { return 0 }
+    let .Some(s) = start(game) else { return 0 }
+    std.hot.box_new(s)
+}
+/// Another game or the same one from the start, played by the built-in run or a person.
+@export("stretch_restart")
+pub fn restart(id: u64, game: u32, demo: bool) -> bool {
+    if game != 1 && game != 2 { return false }
+    std.hot.with_box_mut<Session, bool>(id) { s =>
+        let .Some(new) = start(game) else { return false }
+        s = move new
+        s.now.demo = demo
+        true
+    }
+}
+
+priv fn go<G: extended.Base+Clone, E: extensions.Extension+Clone>(mut r: extended.Reel<G, E>, demo: bool, keys: u8) -> bool {
+    let k = if demo { extended.Base.demo(r.shown().game,r.shown().tick()) } else { keys }
+    r.tick(k)
+}
+priv fn Session.tick(mut s: Session, held: u32) -> bool {
+    // Crossing takes a jump as a press. To hold the key is not to press it again.
+    let keys = (held&(if s.game == 1 { 15 } else { 3 })).to_u8()|s.now.tapped
+    s.now.tapped = 0
+    let went = if s.game == 1 { go(mut s.mote,s.now.demo,keys) } else { go(mut s.crossing,s.now.demo,keys&7) }
+    if went { s.same = -1 }
+    went
+}
+/// Let time pass with the keys that are held. A tap counts for one tick.
+@export("stretch_pass")
+pub fn pass(id: u64, microseconds: u32, held: u32, tapped: u32) -> u32 {
+    std.hot.with_box_mut<Session, u32>(id) { s =>
+        // To look back stops the clock. Its part of a tick is there when the game goes on.
+        let still = if s.game == 1 { s.mote.looking() } else { s.crossing.looking() }
+        if still { return 0 }
+        s.now.tapped |= (tapped&15).to_u8()
+        let ran = 0u32
+        for _ in 0u64..s.now.clock.advance(microseconds.to_u64()*1_000,std.u64.MAX) { if !s.tick(held) { break }; ran += 1 }
+        ran
+    }
+}
+
+priv fn told<G: extended.Base+Screen>(r: extended.Reel<G, streaks.Streaks>, what: u32) -> i32 {
+    let p = r.shown()
+    let e = p.extension
+    let (at, (wide, high)) = (e.at(), Screen.size(p.game))
+    match what {
+        0 => p.tick().to_i32(), 1 => r.run().end().to_i32()
+        2 => e.count().to_i32(), 3 => e.best().to_i32(), 4 => e.left().to_i32()
+        5 => if at is .Some(q) { q.x-Screen.camera(p.game) } else { -1 }
+        6 => if at is .Some(q) { q.y } else { -1 }
+        7 => if p.over() { if Screen.won(p.game) { 1 } else { 2 } } else { 0 }
+        8 => if r.looking() { 1 } else { 0 }, 9 => if r.trial() { 1 } else { 0 }
+        10 => wide.to_i32(), 11 => high.to_i32()
+        _ => 0
+    }
+}
+/// What the page shows, by number.
+@export("stretch_state")
+pub fn state(id: u64, what: u32) -> i32 {
+    std.hot.with_box_mut<Session, i32>(id) { s =>
+        if what == 12 { return if s.now.demo { 1 } else { 0 } }
+        if what == 13 { return s.same }
+        if what == 14 { return s.saves }
+        if s.game == 1 { told(s.mote,what) } else { told(s.crossing,what) }
+    }
+}
+priv fn drawn<G: extended.Base+Screen>(r: extended.Reel<G, streaks.Streaks>, mut out: [u32]) -> bool {
+    let (p, (wide, high)) = (r.shown(), Screen.size(r.shown().game))
+    out.len() >= wide*high && Screen.paint(p.game,p.tick(),mut out[..wide*high])
+}
+@export("stretch_paint")
+pub fn paint(id: u64, mut out: [u32]) -> bool {
+    std.hot.with_box_mut<Session, bool>(id) { s =>
+        let fine = if s.game == 1 { drawn(s.mote,mut s.pixels) } else { drawn(s.crossing,mut s.pixels) }
+        if !fine || out.len() < s.pixels.len() { return false }
+        for i in 0u64..s.pixels.len() { out[i] = s.pixels[i] }
+        true
+    }
+}
+
+/// Look at a boundary of the recording. The last one is the running game.
+@export("stretch_look")
+pub fn look(id: u64, at: u32) -> bool { std.hot.with_box_mut<Session, bool>(id) { s => if s.game == 1 { s.mote.look(at.to_u64()) } else { s.crossing.look(at.to_u64()) } } }
+/// Go on from there with the keys of a person.
+@export("stretch_again")
+pub fn again(id: u64) -> bool {
+    std.hot.with_box_mut<Session, bool>(id) { s =>
+        let first = !(if s.game == 1 { s.mote.trial() } else { s.crossing.trial() })
+        let fine = if s.game == 1 { s.mote.again() } else { s.crossing.again() }
+        if fine { if first { s.before = s.now }; s.now = Hands { demo: false }; s.same = -1 }
+        fine
+    }
+}
+/// Throw the trial away. The first run goes on as it did before, by itself or by hand.
+@export("stretch_back")
+pub fn back(id: u64) -> bool {
+    std.hot.with_box_mut<Session, bool>(id) { s =>
+        let fine = if s.game == 1 { s.mote.back() } else { s.crossing.back() }
+        if fine { s.now = s.before; s.same = -1 }
+        fine
+    }
+}
+priv fn without<G: extended.Base>(r: recording.Run) -> (i32, i32) {
+    let .Some((bare, found)) = extended.bare_of<G>(r) else { return (-2, 0) }
+    if found.apart is .Some(_) { (-2, 0) } else { (found.boundaries.to_i32(), found.saves.to_i32()) }
+}
+/// Play the same keys without the extension. It gives the boundaries at which the game was
+/// the same, or -2 if it was not always the same. State 14 has the number of whole saves.
+@export("stretch_bare")
+pub fn bare(id: u64) -> i32 {
+    std.hot.with_box_mut<Session, i32>(id) { s =>
+        let (same, saves) = if s.game == 1 { without<extended.Pond>(s.mote.run()) } else { without<extended.Harbour>(s.crossing.run()) }
+        s.same = same
+        s.saves = saves
+        same
+    }
+}
+priv fn ends_of(r: recording.Run) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for t in 0u64..r.end()+1 {
+        let .Some(b) = r.at(t) else { continue }
+        for f in b.observed.facts { if f is .Event { kind, value, .. } && kind == streaks.ENDED { out.push(t.to_u32()); out.push(value.to_u32()) } }
+    }
+    out
+}
+/// Each streak that is over: the boundary, and how long it was. It gives how many.
+@export("stretch_ends")
+pub fn ends(id: u64, mut out: [u32]) -> u32 {
+    std.hot.with_box_mut<Session, u32>(id) { s =>
+        let all = if s.game == 1 { ends_of(s.mote.run()) } else { ends_of(s.crossing.run()) }
+        if all.len() > out.len() { return 0 }
+        for i in 0u64..all.len() { out[i] = all[i] }
+        (all.len()/2).to_u32()
+    }
+}
+/// The recording as a file. It gives its size, and writes it if there is room.
+@export("stretch_save")
+pub fn save(id: u64, mut out: [u8]) -> u32 {
+    std.hot.with_box_mut<Session, u32>(id) { s =>
+        let bytes = if s.game == 1 { s.mote.run().encode() } else { s.crossing.run().encode() }
+        if bytes.len() <= out.len() { for i in 0u64..bytes.len() { out[i] = bytes[i] } }
+        bytes.len().to_u32()
+    }
+}

@@ -1,0 +1,69 @@
+namespace extensions
+
+// The part of a save that belongs to extensions. Each one has a label in front of its
+// bytes, so a game sees whose they are before it gives them to anybody, and a game without
+// that package can still step over them.
+
+/// Extensions that one game can have, and bytes that one of them can save.
+pub const MOST: u64 = 8
+pub const ROOM: u64 = 4_096
+const NAME: u64 = 32
+
+/// Whose bytes they are, and what they mean.
+@derive(Eq, std.Json)
+pub struct Label { pub name: str, pub contract: u32, pub schema: u32, pub content: u32 }
+pub struct Section { pub label: Label, pub bytes: Vec<u8> }
+
+/// A name that fits into a label: small letters, digits and hyphens.
+pub fn name_ok(name: str) -> bool {
+    if name.is_empty() || name.len() > NAME { return false }
+    for i in 0u64..name.len() { let c = name.byte(i); if !(c >= 'a' && c <= 'z') && !(i > 0 && (c == '-' || (c >= '0' && c <= '9'))) { return false } }
+    true
+}
+pub fn shelve(mut out: Vec<u8>, count: u8) { out.push(count) }
+/// Put one extension after the others. The order is part of the save.
+pub fn put<E: Extension>(mut out: Vec<u8>, e: E) -> bool {
+    let (a, bytes): (About, Vec<u8>) = (Extension.about(e), [])
+    Extension.save(e,mut bytes)
+    if !name_ok(a.name) || a.build == 0 || a.build > 999 || bytes.len() > ROOM { return false }
+    out.push(a.name.len().to_u8())
+    for i in 0u64..a.name.len() { out.push(a.name.byte(i)) }
+    for n in [a.contract, a.schema, a.content, bytes.len().to_u32()] { out.push_u32_le(n) }
+    for b in bytes { out.push(b) }
+    true
+}
+/// All sections of a save, whoever they belong to. Nothing if they are damaged, or if a
+/// name is there twice.
+pub fn sections(mut src: std.bytes.Reader) -> Option<Vec<Section>> {
+    let (count, out): (u64, Vec<Section>) = (src.u8()?.to_u64(), [])
+    if count > MOST { return .None }
+    for _ in 0u64..count {
+        let name: Vec<u8> = []
+        let size = src.u8()?.to_u64()
+        if size > NAME { return .None }
+        for _ in 0u64..size { name.push(src.u8()?) }
+        let text = std.text.from_utf8_slice(name) ?? return .None
+        if !name_ok(text) { return .None }
+        for s in out { if s.label.name == text { return .None } }
+        let label = Label { name: move text, contract: src.u32_le()?, schema: src.u32_le()?, content: src.u32_le()? }
+        let (length, bytes): (u64, Vec<u8>) = (src.u32_le()?.to_u64(), [])
+        if length > ROOM { return .None }
+        for _ in 0u64..length { bytes.push(src.u8()?) }
+        out.push(Section { label: move label, bytes: move bytes })
+    }
+    .Some(move out)
+}
+
+/// Why a section is not for an extension.
+@derive(Copy, Eq, std.Json)
+pub enum Refusal { Missing, Other, Contract, Schema, Content }
+/// Compare the label before any byte of the state is read.
+pub fn fits(have: Label, want: About) -> Option<Refusal> {
+    if have.name != want.name { .Some(.Other) } else if have.contract != want.contract { .Some(.Contract) }
+    else if have.schema != want.schema { .Some(.Schema) } else if have.content != want.content { .Some(.Content) } else { .None }
+}
+/// A new extension from its section. Nothing of the running game is touched.
+pub fn take<E: Extension>(s: Section, want: About, at: inspection.Stamp) -> Option<E> {
+    if fits(s.label,want) is .Some(_) { return .None }
+    Extension.load(at,s.bytes)
+}
