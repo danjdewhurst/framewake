@@ -65,16 +65,17 @@ The first command needs Node.js and no screen. The second also needs Python,
 Playwright and Chrome, and no network. It prints the numbers below.
 
 - **Same particles.** Linux and Wasm agree on 2,329 ticks bit by bit. That is
-  every tick of both takes of both games as made, and every seventh at the
-  limit. A checksum covers numbers from the game, each field of each particle,
+  every tick of both takes of both games as made, and every seventh with the
+  settings of the limit. The pool fills up over those ticks. A checksum covers numbers from the game, each field of each particle,
   and each word of the scene and the particles in its frame. Wasm also goes
-  backwards and in leaps.
+  back over all of them, and then leaps to 1,320 of them at random.
 - **Same without a device.** A program with no graphics calls writes those
   checksums. The window and the page draw each of the same ticks and take the
   checksum after that. All three lists are equal.
 - **Same game.** A test plays both games with and without particles. It compares
-  all that each tells about every tick as made, and every third at the limit. For
-  Skyhook that leaves out only the count of seeks.
+  each tick as made, and every third with the settings of the limit. For Gantry it
+  compares the actor, tiles, trace, length and markers. For Skyhook it compares the
+  moment, events and outcome, but not the count of seeks.
 - **Same picture.** Linux and Chrome differ by at most 0.16 of 255 in the mean
   over eight views and the one with missing pictures.
 - **Walls.** One particle is drawn before a wall, behind it and close to it, with a

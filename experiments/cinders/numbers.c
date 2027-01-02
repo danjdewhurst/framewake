@@ -22,7 +22,9 @@ int main(void) {
                 for (int32_t t=0;t<=now[2];t+=limit?7:1) {
                     NEED(cinders_seek(id,take,(uint32_t)t));
                     NEED(cinders_write(id,.2));
-                    printf("%016" PRIx64 "\n",cinders_sum(id));
+                    uint64_t sum=cinders_sum(id);
+                    NEED(sum);
+                    printf("%016" PRIx64 "\n",sum);
                 }
             }
         }

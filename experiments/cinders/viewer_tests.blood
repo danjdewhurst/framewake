@@ -8,6 +8,7 @@ priv fn same(a: Takes, b: Takes, take: u64) -> bool {
         let y = b.courier[take]
         return x.trace() == y.trace() && x.actor() == y.actor() && x.end() == y.end() && x.length() == y.length() && x.grace() == y.grace() && x.rejected() == y.rejected() && x.last_support() == y.last_support()
     }
+    if a.pilot[take].events() != b.pilot[take].events() || a.pilot[take].outcome() != b.pilot[take].outcome() { return false }
     let (.Some(x), .Some(y)) = (a.pilot[take].moment(), b.pilot[take].moment()) else { return false }
     // The revision counts the seeks, and the viewer makes more of them.
     x.revision = y.revision

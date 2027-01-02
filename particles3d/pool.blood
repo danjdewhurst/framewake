@@ -29,15 +29,15 @@ pub fn Pool.clear(mut p: Pool) { p.count = 0 }
 
 /// Show a boundary. The result depends only on the arguments and never on the
 /// fill before it, so playing, pausing, going back and a branch all agree. There
-/// is one way for each emitter. Nothing for a request that is not valid, or for an
-/// emitter that changed without `Bursts.admit`. The pool then keeps what it had.
+/// is one way for each emitter. Nothing for a request that is not valid, or if an
+/// emitter with bursts is gone or changed without `Bursts.admit`. The pool then
+/// keeps what it had.
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 pub fn Pool.fill(mut p: Pool, emitters: [Emitter], ways: [Way], bursts: Bursts, boundary: u64) -> Option<Filled> {
-    if boundary >= FOREVER || ways.len() != emitters.len() { return .None }
+    if boundary >= FOREVER || ways.len() != emitters.len() || !bursts.agrees(emitters) { return .None }
     let need = 0u64
-    for i in 0u64..emitters.len() {
-        let e = emitters[i]
-        if !e.valid() || !bursts.agrees(e,i.to_u32()) { return .None }
+    for e in emitters {
+        if !e.valid() { return .None }
         need += e.capacity.to_u64()
         if need > p.slots.len() { return .None }
     }
@@ -76,6 +76,7 @@ pub fn Pool.fill(mut p: Pool, emitters: [Emitter], ways: [Way], bursts: Bursts, 
             let now = ways[i].at(boundary)
             let .Some(to) = (if e.space == .Local { now } else { ways[i].at(born) }) else { out.unknown += e.count.to_u64(); continue }
             // Spread a birth over its tick, so that a fast source leaves no gaps.
+            // At the start of the way there is no tick before, so it stays in one place.
             let from = if e.space == .Local || born == 0 { to } else { ways[i].at(born-1) ?? to }
             p.birth(e,i.to_u32(),born,k,(from,to),(0i64,0i64,0i64),boundary)
         }

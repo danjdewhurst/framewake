@@ -173,10 +173,9 @@ pub fn Bursts.admit(mut b: Bursts, emitters: [Emitter]) -> bool {
     for i in 0u64..b.list.len() { b.room[i] = b.fits(emitters[b.list[i].emitter.to_u64()],i) }
     true
 }
-// Steady births never look at a burst.
-fn Bursts.agrees(b: Bursts, e: Emitter, emitter: u32) -> bool {
-    if e.every != 0 { return true }
-    for t in b.terms { if t.emitter == emitter { return t == e.terms(emitter) } }
+// Every emitter with bursts is there and as it was when they got their room.
+fn Bursts.agrees(b: Bursts, emitters: [Emitter]) -> bool {
+    for t in b.terms { if t.emitter.to_u64() >= emitters.len() || t != emitters[t.emitter.to_u64()].terms(t.emitter) { return false } }
     true
 }
 

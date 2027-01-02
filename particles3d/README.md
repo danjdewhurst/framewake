@@ -75,6 +75,9 @@ as if you had played up to there. This has limits:
 - A steady `World` particle needs the place of its source at its birth. A `Local`
   one needs it now, and a local burst both. If your way does not go that far,
   those particles are left out, and `Filled.unknown` counts them.
+- A trail spreads the particles of a birth over the tick before it. The first
+  place of a way has no tick before, so they all start there. Push one place more
+  at the front if you need that birth exactly.
 - Particles know nothing of walls. They fly through a floor until they fade.
 - A changed setting applies to the whole recording, the past too. Call
   `Bursts.admit` after you change the count, life, capacity or overflow of a part

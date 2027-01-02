@@ -95,6 +95,7 @@ test "overflow keeps the new or the old births and says what is missing" {
         let list: Vec<(u64, u64)> = []
         for k in 0u64..200 { let at = e.first+k*e.every.to_u64(); if at < 150 { list.push((k,at)) } }
         let bursts = must(Bursts.new(200))
+        let none = must(Bursts.new(1))
         let once = Emitter { every: 0, ..e }
         for b in list { assert bursts.push([once.clone()],Burst { emitter: 0, boundary: b.1, at: place(0,0,0) }) }
         let still = [must(Way.still(place(0,0,0)))]
@@ -102,7 +103,7 @@ test "overflow keeps the new or the old births and says what is missing" {
             let want = kept(e,list,t)
             let alive = 0u64
             for b in list { if b.1 <= t && t-b.1 < life.to_u64() { alive += 1 } }
-            let .Some(f) = p.fill([e.clone()],still,bursts,t) else { assert false; return }
+            let .Some(f) = p.fill([e.clone()],still,none,t) else { assert false; return }
             assert f.live == want.len() && f.crowded == alive-want.len() && f.unknown == 0
             for a in p.live() { let ok = for k in want { if e.first+k*e.every.to_u64()+a.age.to_u64() == t { break true } } else { false }; assert ok }
             let .Some(g) = p.fill([once.clone()],still,bursts,t) else { assert false; return }
@@ -128,10 +129,14 @@ test "local particles go with the source and a trail has no gaps" {
     assert p.fill([near.clone()],ways,none,40) is .Some(_)
     for a in p.live() { assert a.x == 40*3_600_000 }
     assert p.fill([near.clone()],ways,none,60) is .Some(f) && f.live == 0 && f.unknown == 100
-    // A way that begins later only leaves out what it cannot know.
+    // A way that begins later only leaves out what it cannot know. Its first birth
+    // has no tick before it, so all four are in one place.
     let late = must(Way.moving(30,100))
     for t in 30i32..60 { assert late.push(place(t*3600,0,0)) }
-    assert p.fill([trail()],[late],none,40) is .Some(g) && g.live == 44 && g.unknown == 56
+    let begun = [move late]
+    assert p.fill([trail()],begun,none,40) is .Some(g) && g.live == 44 && g.unknown == 56
+    assert p.fill([trail()],begun,none,30) is .Some(_) && p.live().len() == 4
+    for a in p.live() { assert a.x == 30*3_600_000 }
 }
 
 test "a request that is not valid leaves the pool as it was" {
@@ -155,9 +160,10 @@ test "a request that is not valid leaves the pool as it was" {
     assert bursts.push([once.clone()],Burst { emitter: 0, boundary: 9, at: place(0,0,0) }) && bursts.push([once.clone()],Burst { emitter: 0, boundary: 9, at: place(0,0,0) })
     assert !bursts.push([once.clone()],Burst { emitter: 0, boundary: 9, at: place(0,0,0) }) && bursts.list().len() == 3
     // The largest of everything stays inside the numbers.
+    let empty = must(Bursts.new(1))
     let wild = Emitter { seed: 3, every: 1, count: 1, life: Span { lo: 600, hi: 600 }, reach: place(3_600_000,3_600_000,3_600_000), x: Span { lo: 60_000_000, hi: 60_000_000 }, outward: Span { lo: -60_000_000, hi: 60_000_000 }, lift: -60_000_000, capacity: 50 }
-    assert p.fill([wild.clone()],[must(Way.still(place(1_000_000_000,-1_000_000_000,1_000_000_000)))],bursts,5000) is .Some(_)
-    assert p.fill([Emitter { drag: 999, overflow: .KeepOld, ..wild }],still,bursts,FOREVER-1) is .Some(_)
+    assert p.fill([wild.clone()],[must(Way.still(place(1_000_000_000,-1_000_000_000,1_000_000_000)))],empty,5000) is .Some(_)
+    assert p.fill([Emitter { drag: 999, overflow: .KeepOld, ..wild }],still,empty,FOREVER-1) is .Some(_)
 }
 
 test "speed, drag and lift move a particle as the numbers say" {
@@ -206,6 +212,10 @@ test "a changed setting decides again which bursts have room" {
             assert p.fill([next.clone()],still,bursts,t) is .Some(f) && f.live == want.len()*next.count.to_u64()
             for a in p.live() { let ok = for k in want { if marks[k]+a.age.to_u64() == t { break true } } else { false }; assert ok }
         }
+        // Nor can the emitter become a steady one, or go.
+        assert p.fill([next.clone()],still,bursts,12) is .Some(_)
+        let now = p.live().to_vec()
+        assert p.fill([Emitter { every: 1, ..next }],still,bursts,12) is .None && p.fill([],[],bursts,12) is .None && p.live().to_vec() == now
         // What cannot be leaves the old answer.
         for bad in [Emitter { every: 1, ..base }, Emitter { capacity: 1, ..base }] { assert !bursts.admit([bad]) }
         assert !bursts.admit([]) && p.fill([next.clone()],still,bursts,12) is .Some(_)

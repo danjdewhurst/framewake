@@ -22,7 +22,9 @@ window.check = async () => {
                     view.seek(take,t)
                     if (full<0 && view.read()[4] === 16384) full = t
                     view.draw(.2,0)
-                    sums.push(BigInt.asUintN(64,wasm.api.cinders_sum(view.id)).toString(16).padStart(16,"0"))
+                    const sum = wasm.api.cinders_sum(view.id)
+                    need(sum,"Checksum")
+                    sums.push(BigInt.asUintN(64,sum).toString(16).padStart(16,"0"))
                 }
             }
             const at = limit && full>=0 ? full : view.first
