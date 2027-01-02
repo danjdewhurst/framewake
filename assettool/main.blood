@@ -10,6 +10,7 @@ priv const USAGE: str = r#"Run from the Framewake checkout
   assettool sync DIR
   assettool watch DIR PASSES
   assettool export DIR NEW_DIR
+  assettool merge BASE OURS THEIRS NEW_DIR [--take AT=ours|theirs]...
 
 Use nonzero decimal IDs and paths relative to DIR/sources.
 Set all inputs of a new or existing pack in game order.
@@ -47,9 +48,11 @@ priv fn run(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock 
         "status" | "sync" => 2
         "watch" | "export" => 3
         "set-pack" if args.len() >= 5 && args.len() <= 10 => args.len()
+        "merge" if args.len() >= 5 => args.len()
         _ => fail usage
     }
     if args.len() != count { fail usage }
+    if cmd == "merge" { return merge(args)? }
     if cmd == "init" { init(args[1], number(args[2])?, args[3])?; return 0 }
     if std.sys.Fs.lstat(args[1])?.kind != .Dir { fail assetindex.Problem { message: "expected a project directory" } }
     let dir = std.sys.Fs.resolve(args[1])?

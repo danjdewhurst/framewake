@@ -152,7 +152,7 @@ priv fn record_level(args: [str]) -> StudioReply needs { std.sys.Fs } fails { St
 priv fn level_request(args: [str]) -> StudioReply needs { std.sys.Fs } fails { StudioProblem } {
     let n = args.len()
     if n == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
-        return success(r#"{"example":"wake level example NEW.fwproject.json","record":"wake level record PROJECT WALK_JSON NEW.fwrn","check":"wake level check SAVED_PROJECT EDITED_PROJECT PLAYTEST_DIR [--all]","accept":"wake level accept SAVED_PROJECT EDITED_PROJECT PLAYTEST_DIR NEW_DIR [--anyway]","exit":{"pass":0,"failure":1,"missing_or_error":2}}"#)
+        return success(r#"{"example":"wake level example NEW.fwproject.json","record":"wake level record PROJECT WALK_JSON NEW.fwrn","check":"wake level check SAVED_PROJECT EDITED_PROJECT PLAYTEST_DIR [--all]","accept":"wake level accept SAVED_PROJECT EDITED_PROJECT PLAYTEST_DIR NEW_DIR [--anyway]","merge":"wake level merge BASE OURS THEIRS NEW [--take AT=ours|theirs]... [--preview NEW_DIR] [--replace]","split":"wake level split PROJECT NEW_DIR","join":"wake level join DIR NEW.fwproject.json","reserve":"wake level reserve PROJECT NEW FIRST_ID","exit":{"pass":0,"failure":1,"missing_or_error":2}}"#)
     }
     if n == 2 && args[0] == "example" {
         write_studio_file(args[1], encode_level(levels.garden())?)?
@@ -167,6 +167,9 @@ priv fn level_request(args: [str]) -> StudioReply needs { std.sys.Fs } fails { S
         return StudioReply { status: impact.status(), json: std.json.encode(impact) }
     }
     if (n == 5 || (n == 6 && args[5] == "--anyway")) && args[0] == "accept" { return accept_level(args, n == 6)? }
+    if n >= 5 && args[0] == "merge" { return merge_level(args)? }
+    if n == 3 && (args[0] == "split" || args[0] == "join") { return convert_level(args,args[0] == "split")? }
+    if n == 4 && args[0] == "reserve" { return reserve_level(args)? }
     fail level_usage()
 }
 

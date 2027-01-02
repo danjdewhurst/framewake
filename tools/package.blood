@@ -3,7 +3,7 @@ Package {
     entry: "wake.main"
     deps: [
         Dep { name: "crossing", caps: [.Stdio] }, Dep { name: "framewake" }, Dep { name: "draw" }
-        Dep { name: "projects", caps: [.Stdio] }, Dep { name: "workbench" }, Dep { name: "inspection" }, Dep { name: "levels" }
+        Dep { name: "projects", caps: [.Stdio] }, Dep { name: "workbench" }, Dep { name: "inspection" }, Dep { name: "levels" }, Dep { name: "threeway" }
     ]
     caps: [.Env, .Fs, .Stdio]
 }

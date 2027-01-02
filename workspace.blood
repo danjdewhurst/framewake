@@ -17,7 +17,7 @@ Workspace {
         "assetindex", "assettool",
         "profiles", "profiles/cli", "profiles/player", "profiles/native",
         "scaffold/builder", "author", "webexport", "live", "rebuild",
-        "inspection", "inspector", "inspector/cli",
+        "threeway", "inspection", "inspector", "inspector/cli",
         "actions/map", "actions/bay", "actions/linux", "actions/web",
         "extensions", "extensions/streaks", "extensions/games", "extensions/games/cli", "extensions/games/web", "extensions/tool",
         "netplay", "netplay/orchard", "netplay/orchard/cli", "netplay/orchard/web",

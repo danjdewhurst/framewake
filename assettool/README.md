@@ -86,7 +86,8 @@ result. Missing or invalid files produce an error on stderr. The watcher
 retries on the next pass and exits with the last pass's status. It checks
 bytes even if a timestamp is unchanged.
 
-Keep `project.json` and `sources/` in version control. The tool stages
+Keep `project.json` and `sources/` in version control. Two people can
+[merge their versions](../docs/merging.md#sounds-and-pictures). The tool stages
 a complete build in a private directory under the project. It rechecks
 the manifest and sources before switching the relative `current` link.
 A failed import or write leaves the previous build available.

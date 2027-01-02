@@ -1,0 +1,514 @@
+namespace levels
+
+// Two versions of one project become one. Objects are told apart by their IDs, and each
+// field of an object is a change of its own. Where both versions changed the same field,
+// a person has to choose. Nothing here writes a file, so all three projects stay as they are.
+
+/// An object or a scene that both versions made with the same number. Both get a new one, so
+/// nothing that still has the old number can find the wrong thing. The new numbers are the
+/// same whichever version comes first.
+@derive(Copy, Eq, std.Json)
+pub struct Renumbered { pub side: threeway.Side, pub from: u32, pub to: u32 }
+
+@derive(Eq, std.Json)
+pub struct MergeReport {
+    pub version: u32 = 1
+    pub project: str
+    /// Values that only one version changed, or both in the same way.
+    pub ours: u64
+    pub theirs: u64
+    pub both: u64
+    pub conflicts: Vec<threeway.Conflict>
+    /// The scenes that have a conflict in them.
+    pub scenes: Vec<u32> = []
+    pub renumbered: Vec<Renumbered>
+    /// Scenes that could start in both versions and cannot start now.
+    pub blocked: Vec<u32> = []
+    /// Why there is no result, when no choice can help.
+    pub refused: Option<str> = .None
+}
+pub struct Merged { pub report: MergeReport, pub project: Option<Project> }
+
+priv struct Version { p: Project, at: Map<u32,Address> }
+priv fn version(move p: Project) -> Version { let at = p.addresses(); Version { p: move p, at: move at } }
+priv fn Version.find(v: Version, id: u32) -> Option<view Entity> { if v.at.lookup(id) is .Some(a) { .Some(v.p.object(a)) } else { .None } }
+priv fn Version.home(v: Version, id: u32) -> u32 { if v.at.lookup(id) is .Some(a) { v.p.scenes[a.file].id } else { 0 } }
+priv fn Version.place(v: Version, id: u32) -> Option<Vec<u32>> { if v.find(id) is .Some(e) { .Some([v.home(id), e.parent]) } else { .None } }
+priv fn Version.link(v: Version, id: u32) -> Option<Binding> { if v.p.library.binding(id) is .Some(a) { .Some(v.p.library.instances[a.file].members[a.row].clone()) } else { .None } }
+priv fn Version.source(v: Version, id: u32) -> u32 { if v.link(id) is .Some(k) { k.source } else { 0 } }
+priv fn Version.instance(v: Version, root: u32) -> Option<view Instance> {
+    for i in 0u64..v.p.library.instances.len() { if v.p.library.instances[i].members[0].id == root { return .Some(v.p.library.instances[i]) } }
+    .None
+}
+priv fn Instance.sources(i: Instance) -> Vec<Vec<u32>> { [[k.source, k.id] for k in i.members] }
+// What a copy has of its own. The list of its fields stays when one of them gets another value.
+priv fn Version.same_copy(v: Version, old: Version, i: Instance) -> bool {
+    i.members.all { k => v.link(k.id) == old.link(k.id) && PROPERTIES.all { key => v.authored(k.id,key) == old.authored(k.id,key) } }
+}
+// A field has a value of its own, or takes the one of its source. Only the first is authored.
+priv fn Version.authored(v: Version, id: u32, key: Property) -> Option<str> {
+    let e = v.find(id)?
+    if v.link(id) is .Some(b) && !b.local(key) { return .None }
+    .Some(match key {
+        .Name => e.name.clone(), .X => "${e.rect.x}", .Y => "${e.rect.y}", .Width => "${e.rect.width}", .Height => "${e.rect.height}"
+        .Locked => if e.kind == .SealedGate { "true" } else { "false" }
+    })
+}
+// What this version changed by itself. A copy that it let go still has the values that it
+// took from its source in the base. Nobody wrote those.
+priv fn Version.written(v: Version, base: Version, id: u32, key: Property) -> Option<str> {
+    let value = v.authored(id,key)?
+    if v.link(id) is .None && base.link(id) is .Some(b) && !b.local(key) && base.find(id) is .Some(old) && v.find(id) is .Some(e) && key.same(old,e) { return .None }
+    .Some(value)
+}
+// In JSON a name is text, and everything else is a number or a truth.
+priv fn shown(key: Property, value: Option<str>) -> Option<str> { if value is .Some(v) { .Some(if key == .Name { std.json.encode(v) } else { v.clone() }) } else { .Some("null") } }
+priv fn Property.word(key: Property) -> str { match key { .Name => "name", .X => "x", .Y => "y", .Width => "width", .Height => "height", .Locked => "locked" } }
+priv fn Version.same(v: Version, old: Version, id: u32) -> bool {
+    if v.place(id) != old.place(id) || v.p.library.templates.contains(id) && !old.p.library.templates.contains(id) { return false }
+    if v.source(id) != old.source(id) { return false }
+    for key in PROPERTIES { if v.authored(id,key) != old.authored(id,key) { return false } }
+    true
+}
+priv fn Version.same_scene(v: Version, old: Version, id: u32) -> bool {
+    let (.Some(i), .Some(k)) = (v.p.index(id), old.p.index(id)) else { return false }
+    if v.p.scenes[i].name != old.p.scenes[k].name || v.p.scenes[i].entities.len() != old.p.scenes[k].entities.len() { return false }
+    for n in 0u64..v.p.scenes[i].entities.len() {
+        let one = v.p.scenes[i].entities[n].id
+        if one != old.p.scenes[k].entities[n].id || !v.same(old,one) { return false }
+    }
+    true
+}
+// A group can be in another scene in each version.
+priv fn Version.children(v: Version, scene: u32, parent: u32) -> Vec<u64> {
+    let .Some(i) = v.p.index(if parent == 0 { scene } else { v.home(parent) }) else { return [] }
+    [e.id.to_u64() for e in v.p.scenes[i].entities if e.parent == parent]
+}
+
+priv fn Version.starts(v: Version, scene: u32) -> bool { if v.p.index(scene) is .Some(i) { v.p.scenes[i].spawn() is .Some(_) } else { false } }
+
+// --- Numbers that both versions gave out ------------------------------------------------------
+priv fn Version.fresh(v: Version, base: Version) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for s in v.p.scenes {
+        if base.p.index(s.id) is .None { out.push(s.id) }
+        for e in s.entities { if base.find(e.id) is .None { out.push(e.id) } }
+    }
+    out.sort()
+    out
+}
+priv fn same_new(a: Version, b: Version, id: u32) -> bool {
+    if a.p.index(id) is .Some(i) { return b.p.index(id) is .Some(k) && a.p.scenes[i] == b.p.scenes[k] }
+    let (.Some(x), .Some(y)) = (a.find(id), b.find(id)) else { return false }
+    x == y && a.home(id) == b.home(id) && a.link(id) == b.link(id)
+}
+priv fn renumber(move p: Project, ids: Map<u32,u32>) -> Project {
+    p.start = ids.lookup(p.start) ?? p.start
+    for s in mut p.scenes {
+        s.id = ids.lookup(s.id) ?? s.id
+        for e in mut s.entities { e.id = ids.lookup(e.id) ?? e.id; e.parent = ids.lookup(e.parent) ?? e.parent }
+    }
+    for id in mut p.library.templates { id = ids.lookup(id) ?? id }
+    for i in mut p.library.instances { for b in mut i.members { b.source = ids.lookup(b.source) ?? b.source; b.id = ids.lookup(b.id) ?? b.id } }
+    p
+}
+
+/// One scene of a project as it looks in Studio, with a frame around each thing that has a
+/// conflict. None if the project has no such scene.
+pub fn Project.picture(p: Project, scene: u32, report: MergeReport) -> Option<Vec<u32>> {
+    let s = Editor.open(p.encode()?,1,false)?
+    if s.scene().id != scene && s.apply(Command { at: s.stamp(), action: .Scene { id: scene } }) is .Some(_) { return .None }
+    let out = Vec.filled((WIDTH*HEIGHT).to_u64(),0u32)
+    if !s.paint(mut out) { return .None }
+    for i in 0u64..s.scene().entities.len() {
+        let id = s.scene().entities[i].id
+        if !(report.conflicts.any { c => c.at == "object/$id" || c.at.starts_with("object/$id/") || c.at == "link/$id" }) { continue }
+        if s.scene().bounds(i) is .Some(r) { frame(mut out,r) }
+    }
+    .Some(move out)
+}
+priv fn frame(mut out: [u32], r: Rect) {
+    for (grow, color) in [(3i32, 0x1a1230u32), (2, 0xffe14d), (1, 0x1a1230)] {
+        let (x, y, w, h) = (r.x-grow, r.y-grow, r.width+2*grow, r.height+2*grow)
+        for side in [Rect { x, y, width: w, height: 1 }, Rect { x, y: y+h-1, width: w, height: 1 }, Rect { x, y, width: 1, height: h }, Rect { x: x+w-1, y, width: 1, height: h }] {
+            let _ = VIEW.fill(mut out,draw.Rect { x: side.x, y: side.y, width: side.width, height: side.height },ink(color,255))
+        }
+    }
+}
+
+// --- The merge ----------------------------------------------------------------------------------------
+priv fn refuse(move r: MergeReport, why: str) -> Merged { r.refused = .Some(why.clone()); Merged { report: move r, project: .None } }
+
+/// The project is there if nobody has to choose any more, and if it is a whole project.
+pub fn merge(base: Project, ours: Project, theirs: Project, choices: [threeway.Choice]) -> Merged {
+    let report = MergeReport { project: ours.name.clone(), ours: 0, theirs: 0, both: 0, conflicts: [], renumbered: [] }
+    if !base.valid() || !ours.valid() || !theirs.valid() { return refuse(move report,"One of the three is not a whole project.") }
+    let (b, o, t) = (version(base.clone()), version(ours.clone()), version(theirs.clone()))
+    let next = std.num.max(base.next_id,std.num.max(ours.next_id,theirs.next_id))
+    let (mine, yours) = (o.fresh(b), t.fresh(b))
+    let clash: Option<u32> = .None
+    for id in mine { if clash is .None && yours.contains(id) && !same_new(o,t,id) { clash = .Some(id) } }
+    if clash is .Some(found) {
+        let first = found
+        // A linked copy has one number for each part. All of it moves, or none of it.
+        let low = first
+        while true {
+            for list in [o.p.library.instances.clone(), t.p.library.instances.clone()] { for i in list { if i.members[0].id < low && i.members[i.members.len()-1].id >= low { low = i.members[0].id } } }
+            if low == first { break }
+            first = low
+        }
+        // The text decides who is first, and not who is called ours.
+        let order: [bool; 2] = if ours.document() > theirs.document() { [false, true] } else { [true, false] }
+        for of_ours in order {
+            let ids = Map.new<u32,u32>()
+            for id in if of_ours { mine } else { yours } {
+                // All later ones move too. A copy keeps a higher number than its source.
+                if id < first { continue }
+                if next == std.u32.MAX { return refuse(move report,"This project has no numbers left.") }
+                ids.insert(id,next)
+                report.renumbered.push(Renumbered { side: if of_ours { .Ours } else { .Theirs }, from: id, to: next })
+                next += 1
+            }
+            if of_ours { o = version(renumber(ours.clone(),ids)) } else { t = version(renumber(theirs.clone(),ids)) }
+        }
+    }
+    let m = threeway.start(choices)
+    let result = combine(b,o,t,next,mut m)
+    report.ours = m.ours
+    report.theirs = m.theirs
+    report.both = m.both
+    report.conflicts = m.conflicts().to_vec()
+    for c in report.conflicts {
+        let words = c.at.split("/")
+        if words.len() < 2 { continue }
+        let id: u32 = std.num.parse_u32(words[1]) ?? continue
+        for v in [b.home(id), o.home(id), t.home(id), if c.at.starts_with("scene/") { id } else { 0 }] {
+            if v != 0 && !report.scenes.contains(v) { report.scenes.push(v) }
+        }
+    }
+    report.scenes.sort()
+    match result {
+        .Err(why) => return refuse(move report,why)
+        .Ok(p) => {
+            if m.stray() is .Some(at) { return refuse(move report,"There is nothing to choose at $at. Look at the conflicts again.") }
+            if !m.settled() { return Merged { report: move report, project: .None } }
+            if !p.valid() { return refuse(move report,"The two versions do not fit together. Each is fine by itself, but the result has too many things, or a linked copy that is not like its source.") }
+            for s in p.scenes {
+                if s.spawn() is .None && o.starts(s.id) && t.starts(s.id) { report.blocked.push(s.id) }
+            }
+            return Merged { report: move report, project: .Some(move p) }
+        }
+    }
+}
+
+// What is there in the end, and where. First come the answers: a question for each thing that
+// one version removed and the other one changed, or put something into. Then `layout` works
+// out the tree from all answers at once. If that needs one more answer, it starts again.
+priv struct Answers {
+    scenes: Set<u32>
+    /// Whether a thing stays that one version removed. It holds for all in it, down to the
+    /// next thing with an answer of its own.
+    stays: Map<u32,bool>
+    /// Whose place a thing has that is in both versions, and where a person chose that.
+    sides: Map<u32,threeway.Side>
+    chosen: Set<u32>
+}
+priv struct Layout {
+    places: Map<u32,(u32, u32)>
+    /// Groups that are gone in one version and have something new in the other one. Each is
+    /// a question, also when it is back for another thing. So no answer takes a question away.
+    wants: Vec<u32>
+    bad: Option<str>
+}
+@derive(Copy)
+priv enum Fate { Stays, Gone, Open }
+
+priv fn gone(mut m: threeway.Merge, at: str, was: Option<str>, name: str, ours: bool) -> bool {
+    let whole: Option<str> = .Some(std.json.encode(name))
+    let side = m.conflict(at,"$name: removed in one version and changed in the other",if was is .Some(old) { .Some(std.json.encode(old)) } else { .None },if ours { whole.clone() } else { .None },if ours { .None } else { whole.clone() })
+    (side == .Ours) == ours
+}
+priv fn Version.name(v: Version, id: u32) -> Option<str> { if v.find(id) is .Some(e) { .Some(e.name.clone()) } else { .None } }
+priv fn Version.up(v: Version, id: u32) -> u32 { if v.find(id) is .Some(e) { e.parent } else { 0 } }
+priv fn union(b: [u32], o: [u32], t: [u32]) -> Vec<u32> {
+    let (all, out) = (Set.new<u32>(), b.to_vec())
+    for id in b { let _ = all.insert(id) }
+    for list in [o.to_vec(), t.to_vec()] { for id in list { if all.insert(id) { out.push(id) } } }
+    out.sort()
+    out
+}
+priv fn objects(v: Version) -> Vec<u32> { let out: Vec<u32> = []; for s in v.p.scenes { for e in s.entities { out.push(e.id) } }; out }
+// One version has the scene and the other one does not.
+priv fn lone_scene(b: Version, v: Version, id: u32, ours: bool, mut keep: Answers, mut m: threeway.Merge) {
+    let .Some(i) = v.p.index(id) else { return }
+    if b.p.index(id) is .None { m.count(ours); let _ = keep.scenes.insert(id); return }
+    if v.same_scene(b,id) { m.count(!ours); return }
+    if gone(mut m,"scene/$id",if b.p.index(id) is .Some(k) { .Some(b.p.scenes[k].name.clone()) } else { .None },v.p.scenes[i].name,ours) { let _ = keep.scenes.insert(id) }
+}
+priv fn lone_object(b: Version, v: Version, other: Version, id: u32, ours: bool, mut keep: Answers, mut m: threeway.Merge) {
+    // With a scene that is gone, all in it is gone, and a scene that stays has all that it
+    // had. That was one decision.
+    let home = v.home(id)
+    if !keep.scenes.contains(home) || (other.p.index(home) is .None && b.home(id) == home) { return }
+    if b.find(id) is .None { m.count(ours); return }
+    if v.same(b,id) { m.count(!ours); return }
+    keep.stays.insert(id,gone(mut m,"object/$id",b.name(id),v.name(id) ?? "",ours))
+}
+priv fn first_answers(b: Version, o: Version, t: Version, everything: [u32], mut m: threeway.Merge) -> Answers {
+    let keep = Answers { scenes: Set.new<u32>(), stays: Map.new<u32,bool>(), sides: Map.new<u32,threeway.Side>(), chosen: Set.new<u32>() }
+    for id in union([s.id for s in b.p.scenes],[s.id for s in o.p.scenes],[s.id for s in t.p.scenes]) {
+        let (mine, yours) = (o.p.index(id) is .Some(_), t.p.index(id) is .Some(_))
+        if mine && yours { let _ = keep.scenes.insert(id) } else if mine { lone_scene(b,o,id,true,mut keep,mut m) } else if yours { lone_scene(b,t,id,false,mut keep,mut m) } else { m.both += 1 }
+    }
+    for id in everything {
+        let (mine, yours) = (o.find(id) is .Some(_), t.find(id) is .Some(_))
+        if mine && !yours { lone_object(b,o,t,id,true,mut keep,mut m); continue }
+        if yours && !mine { lone_object(b,t,o,id,false,mut keep,mut m); continue }
+        if !mine { m.both += 1; continue }
+        let (x, y, z) = (b.place(id), o.place(id), t.place(id))
+        if y != z && x != y && x != z { let _ = keep.chosen.insert(id) }
+        keep.sides.insert(id,m.side("object/$id/place","${o.name(id) ?? ""} · place in the tree",x,y,z))
+    }
+    keep
+}
+
+// What the answers say about a thing that only version `v` has. The nearest answer counts,
+// from the thing up to the first group that both versions have.
+priv fn Answers.fate(a: Answers, b: Version, v: Version, other: Version, id: u32) -> Fate {
+    let at = id
+    while at != 0 {
+        if a.stays.lookup(at) is .Some(stays) { return if stays { .Stays } else { .Gone } }
+        if other.find(at) is .Some(_) { break }
+        at = v.up(at)
+    }
+    // A scene that somebody kept has all that it had, also what is in a group that both have.
+    let home = v.home(id)
+    if a.scenes.contains(home) { if other.p.index(home) is .None && b.home(id) == home { .Stays } else { .Open } } else if at == 0 { .Gone } else { .Open }
+}
+priv fn Answers.layout(a: Answers, b: Version, o: Version, t: Version, everything: [u32]) -> Layout {
+    let l = Layout { places: Map.new<u32,(u32, u32)>(), wants: [], bad: .None }
+    // Things whose groups stay without a question, the groups that came back for one of them,
+    // and things that are at their other place.
+    let (firm, back, moved, list): (Set<u32>, Set<u32>, Set<u32>, Vec<u32>) = (Set.new<u32>(), Set.new<u32>(), Set.new<u32>(), [])
+    for id in everything {
+        let (y, z) = (o.place(id), t.place(id))
+        let single = y is .None || z is .None
+        let side: threeway.Side = if !single { a.sides.lookup(id) ?? .Ours } else if y is .Some(_) { .Ours } else { .Theirs }
+        let .Some(at) = (if side == .Ours { y } else { z }) else { continue }
+        if single {
+            let fate = if side == .Ours { a.fate(b,o,t,id) } else { a.fate(b,t,o,id) }
+            if fate is .Gone || (fate is .Open && b.find(id) is .Some(_)) { continue }
+            if a.stays.lookup(id) is .Some(_) { let _ = firm.insert(id) }
+        }
+        l.places.insert(id,(at[0], at[1]))
+        list.push(id)
+    }
+    let n = 0u64
+    while n < list.len() {
+        let id = list[n]
+        n += 1
+        let .Some((scene, parent)) = l.places.lookup(id) else { continue }
+        if if parent == 0 { a.scenes.contains(scene) } else { l.places.lookup(parent) is .Some(_) && (firm.contains(id) || !back.contains(parent)) } { continue }
+        let both = o.find(id) is .Some(_) && t.find(id) is .Some(_)
+        if parent != 0 {
+            let mine = o.find(parent) is .Some(_)
+            if (if mine { a.fate(b,o,t,parent) } else { a.fate(b,t,o,parent) }) is .Open {
+                if !firm.contains(id) { if !l.wants.contains(parent) { l.wants.push(parent) }; continue }
+                // Who keeps a thing keeps the groups around it. That is no second question.
+                let _ = firm.insert(parent)
+                let _ = back.insert(parent)
+                l.places.insert(parent,if mine { (o.home(parent), o.up(parent)) } else { (t.home(parent), t.up(parent)) })
+                list.push(parent)
+                continue
+            }
+        }
+        // Its group or its scene is gone by an answer. A thing that both versions have stays
+        // where the other one has it, unless a person chose this place.
+        let other: Option<Vec<u32>> = if both && !a.chosen.contains(id) && moved.insert(id) { if (a.sides.lookup(id) ?? .Ours) == .Ours { t.place(id) } else { o.place(id) } } else { .None }
+        let .Some(at) = other else {
+            l.bad = .Some("These choices keep object $id and remove what is around it, ${if parent == 0 { "scene $scene" } else { "object $parent" }}. Choose the same version for both.")
+            continue
+        }
+        l.places.insert(id,(at[0], at[1]))
+        list.push(id)
+    }
+    l.wants.sort()
+    l
+}
+// Ask until the layout needs no more answers. Each round asks something new, so it ends.
+priv fn settle(b: Version, o: Version, t: Version, everything: [u32], mut a: Answers, mut m: threeway.Merge) -> Layout {
+    let (l, asked) = (a.layout(b,o,t,everything), true)
+    while asked {
+        asked = false
+        for id in l.wants {
+            let mine = o.find(id) is .Some(_)
+            // A question for a group is one for all groups in it, so the outer one comes first.
+            let (inner, up) = (false, if mine { o.up(id) } else { t.up(id) })
+            while up != 0 { inner = inner || l.wants.contains(up); up = if mine { o.up(up) } else { t.up(up) } }
+            if inner { continue }
+            a.stays.insert(id,gone(mut m,"object/$id",b.name(id),(if mine { o.name(id) } else { t.name(id) }) ?? "",mine))
+            asked = true
+        }
+        // Two groups can each have moved into the other one.
+        let rings = if asked { [] } else { [id for id in everything if circles(l.places,id)] }
+        for id in rings {
+            let (x, y, z) = (b.place(id), o.place(id), t.place(id))
+            if y == z || y is .None || z is .None || !a.chosen.insert(id) { continue }
+            asked = true
+            a.sides.insert(id,m.conflict("object/$id/place","${o.name(id) ?? ""} · place in the tree",.Some(std.json.encode(x)),.Some(std.json.encode(y)),.Some(std.json.encode(z))))
+        }
+        if asked { l = a.layout(b,o,t,everything) } else if !rings.is_empty() { l.bad = .Some("These choices put a group into itself. Choose one version for both groups.") }
+    }
+    l
+}
+
+priv fn combine(b: Version, o: Version, t: Version, next: u32, mut m: threeway.Merge) -> Result<Project, str> {
+    let everything = union(objects(b),objects(o),objects(t))
+    let keep = first_answers(b,o,t,everything,mut m)
+    let tree = settle(b,o,t,everything,mut keep,mut m)
+    if m.settled() && tree.bad is .Some(why) { return .Err(why.clone()) }
+    let all = [id for id in everything if tree.places.lookup(id) is .Some(_)]
+
+    // Links. A copy that one version let go is an object of its own, unless the other one
+    // changed what it has of its own.
+    let links: Vec<Instance> = []
+    let roots = union([i.members[0].id for i in b.p.library.instances],[i.members[0].id for i in o.p.library.instances],[i.members[0].id for i in t.p.library.instances])
+    for id in roots {
+        if tree.places.lookup(id) is .None { continue }
+        let (x, y, z) = (b.instance(id), o.instance(id), t.instance(id))
+        let .Some(one) = (if y is .Some(_) { y } else { z }) else { continue }
+        if (y is .None || z is .None) && x is .Some(old) && o.find(id) is .Some(_) && t.find(id) is .Some(_) {
+            let ours = y is .Some(_)
+            if one.members.len() == old.members.len() && (if ours { o } else { t }).same_copy(b,one) { if ours { m.theirs += 1 } else { m.ours += 1 }; continue }
+            let name = (if ours { o.name(id) } else { t.name(id) }) ?? ""
+            if !gone(mut m,"link/$id",b.name(id),name,ours) { continue }
+        }
+        let one = one.to_owned()
+        // Each part has a source. It can be another one in each version.
+        if y is .Some(mine) && z is .Some(yours) {
+            let was: Option<Vec<Vec<u32>>> = if x is .Some(old) { .Some(old.sources()) } else { .None }
+            if m.side<Vec<Vec<u32>>>("link/$id","${o.name(id) ?? ""} · the source of this copy",was,.Some(mine.sources()),.Some(yours.sources())) == .Theirs { one = yours.to_owned() }
+        }
+        links.push(move one)
+    }
+    let linked = Map.new<u32,Address>()
+    for i in 0u64..links.len() { for k in 0u64..links[i].members.len() { linked.insert(links[i].members[k].id,Address { file: i, row: k }) } }
+
+    // The fields of each object.
+    let made = Map.new<u32,Entity>()
+    for id in all {
+        let (y, z) = (o.find(id), t.find(id))
+        let both = y is .Some(_) && z is .Some(_)
+        let .Some(e) = (if y is .Some(_) { y } else { z }) else { continue }
+        let one = e.to_owned()
+        if both {
+            let .Some(other) = z else { continue }
+            if other.kind.base() != e.kind.base() { return .Err("Object $id is another kind of thing in each version.") }
+            let (mine, yours): (bool, bool) = (false, false)
+            for key in PROPERTIES {
+                if !key.supported(e.kind) { continue }
+                let (p, q, r) = (b.authored(id,key), o.written(b,id,key), t.written(b,id,key))
+                let side: threeway.Side = if q != r && q != p && r != p {
+                    m.conflict("object/$id/${key.word()}","${e.name} · ${key.word()}",shown(key,p),shown(key,q),shown(key,r))
+                } else { m.side("object/$id/${key.word()}","",p,q,r) }
+                // Nobody changed a copy that one version let go. That version has the values.
+                let let_go = q is .None && r is .None && linked.lookup(id) is .None && t.link(id) is .None
+                if side == .Theirs || let_go { one.assign(other,key) }
+                if q != p && side == .Ours { mine = true }
+                if r != p && side == .Theirs { yours = true }
+                if linked.lookup(id) is .Some(a) {
+                    let own = (if side == .Ours { q } else { r }) is .Some(_)
+                    links[a.file].members[a.row].set(key,own)
+                }
+            }
+            // One moved it, and the other made it larger. Together they leave the scene.
+            if mine && yours && !one.valid() && linked.lookup(id) is .None {
+                let side = m.conflict("object/$id/box","${e.name} · place and size together",.Some(std.json.encode((b.find(id) ?? e).rect)),.Some(std.json.encode(e.rect)),.Some(std.json.encode(other.rect)))
+                one.rect = if side == .Ours { e.rect } else { other.rect }
+            }
+        }
+        made.insert(id,move one)
+    }
+    // Each list of own fields keeps its order if only one version touched it.
+    for i in mut links { for k in mut i.members { k.overrides = tidy(k,b.link(k.id),o.link(k.id),t.link(k.id)) } }
+    links.sort_by(|a, c| a.members[0].id.cmp(c.members[0].id))
+    for i in links {
+        for k in i.members {
+            let (.Some(source), .Some(copy)) = (made.lookup(k.source), made.lookup(k.id)) else { return .Err("Object ${k.source} is the source of a linked copy in one version, and is gone in the other. Detach the copy first, or keep the source.") }
+            let new = copy.clone()
+            for key in PROPERTIES { if key.supported(new.kind) && !k.local(key) { new.assign(source,key) } }
+            made.insert(k.id,move new)
+        }
+    }
+
+    let templates: Vec<u32> = []
+    let named = union(b.p.library.templates,o.p.library.templates,t.p.library.templates)
+    for id in named {
+        let (x, y, z) = (b.p.library.templates.contains(id), o.p.library.templates.contains(id), t.p.library.templates.contains(id))
+        let used = links.any { i => i.members[0].source == id }
+        if made.lookup(id) is .Some(_) && (used || (if y == z { y } else { !x })) { templates.push(id) }
+    }
+    let sorted = threeway.start([])
+    let order = sorted.order("","",wide(b.p.library.templates),wide(o.p.library.templates),wide(t.p.library.templates),wide(templates))
+    if sorted.settled() { templates = [id.to_u32() for id in order] }
+
+    // The tree, in paint order.
+    let (scenes, count): (Vec<Scene>, u64) = ([], 0)
+    let ids = [id.to_u64() for id in union([s.id for s in b.p.scenes],[s.id for s in o.p.scenes],[s.id for s in t.p.scenes]) if keep.scenes.contains(id)]
+    for id in m.order("project/scenes","Order of the scenes",[s.id.to_u64() for s in b.p.scenes],[s.id.to_u64() for s in o.p.scenes],[s.id.to_u64() for s in t.p.scenes],ids) {
+        let n = id.to_u32()
+        let (x, y, z) = (b.p.index(n), o.p.index(n), t.p.index(n))
+        let name = if y is .Some(i) && z is .Some(k) {
+            m.side("scene/$n/name","Name of the scene",if x is .Some(h) { .Some(b.p.scenes[h].name.clone()) } else { .None },.Some(o.p.scenes[i].name.clone()),.Some(t.p.scenes[k].name.clone())) == .Ours
+        } else { y is .Some(_) }
+        let title = if name { if y is .Some(i) { o.p.scenes[i].name.clone() } else { "" } } else { if z is .Some(k) { t.p.scenes[k].name.clone() } else { "" } }
+        let scene = Scene { id: n, name: move title, entities: [] }
+        plant(b,o,t,mut m,tree.places,made,all,n,0,mut scene)
+        count += scene.entities.len()
+        scenes.push(move scene)
+    }
+    // Nothing goes missing without a word, whatever else is wrong.
+    if m.settled() && count != all.len() { return .Err("These choices leave ${all.len()-count} things without a place. Choose one version for more of them.") }
+    let p = Project {
+        framewake_project: FORMAT, next_id: next, scenes: move scenes, library: Library { templates: move templates, instances: move links }
+        name: m.value("project/name","Name of the project",b.p.name,o.p.name,t.p.name), start: m.value("project/start","The scene that opens first",b.p.start,o.p.start,t.p.start)
+    }
+    p.framewake_project = p.format()
+    if m.settled() && p.index(p.start) is .None { return .Err("The scene that opens first is gone in the other version. Choose another first scene in one of them.") }
+    .Ok(move p)
+}
+priv fn wide(list: [u32]) -> Vec<u64> { [id.to_u64() for id in list] }
+priv fn circles(places: Map<u32,(u32, u32)>, id: u32) -> bool {
+    let at = id
+    for _ in 0u64..places.len()+1 {
+        let .Some((_, parent)) = places.lookup(at) else { return false }
+        if parent == 0 { return false }
+        if parent == id { return true }
+        at = parent
+    }
+    false
+}
+priv fn plant(b: Version, o: Version, t: Version, mut m: threeway.Merge, places: Map<u32,(u32, u32)>, made: Map<u32,Entity>, all: [u32], scene: u32, parent: u32, mut out: Scene) {
+    let here: Vec<u64> = []
+    for id in all { if places.lookup(id) is .Some((s, p)) { if p == parent && (parent != 0 || s == scene) { here.push(id.to_u64()) } } }
+    if here.is_empty() { return }
+    let (at, name) = if parent == 0 { ("scene/$scene/order", "Order in the scene") } else { ("object/$parent/order", "Order in the group") }
+    for id in m.order(at,name,b.children(scene,parent),o.children(scene,parent),t.children(scene,parent),here) {
+        let .Some(e) = made.lookup(id.to_u32()) else { continue }
+        let new = e.clone()
+        new.parent = parent
+        out.entities.push(move new)
+        plant(b,o,t,mut m,places,made,all,scene,id.to_u32(),mut out)
+    }
+}
+priv fn Binding.set(mut b: Binding, key: Property, own: bool) {
+    if b.local(key) == own { return }
+    if own { b.overrides.push(key) } else { b.overrides = [k for k in b.overrides if k != key] }
+}
+priv fn same_set(a: [Property], b: [Property]) -> bool { a.len == b.len && !(a.any { k => !(b.any { q => q == k }) }) }
+priv fn tidy(now: Binding, b: Option<Binding>, o: Option<Binding>, t: Option<Binding>) -> Vec<Property> {
+    // First the version that changed it, and then the other one.
+    let sides = if o == b { [t.clone(), o.clone()] } else { [o.clone(), t.clone()] }
+    if o == b || t == b || o == t { for s in sides { if s is .Some(k) && same_set(k.overrides,now.overrides) { return k.overrides.clone() } } }
+    [key for key in PROPERTIES if now.local(key)]
+}

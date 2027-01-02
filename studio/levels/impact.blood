@@ -80,6 +80,9 @@ pub const MAX_CHECKS: u64 = 32
 pub struct Review {
     priv base: Option<Project>
     priv next: Project
+    /// Both are from one editor. Its undo can bring back a thing under its old
+    /// number, and never gives that number to another one.
+    pub one_history: bool = false
     priv checks: Vec<Check> = []
     // The inputs behind each check, in the same order. An answer can only
     // ever replay the recording it was given.
@@ -176,6 +179,23 @@ priv fn Review.push(mut r: Review, move c: Check, move run: Option<Vec<u8>>) {
     r.runs.push(move run)
 }
 
+// Why the scene in the edited project is not the one that was played, or may not be.
+priv fn Review.stranger(r: Review, t: Take) -> Option<Reason> {
+    let .Some(i) = r.next.index(t.source.id) else { return .Some(.Scene) }
+    let scene = r.next.scenes[i]
+    // Scene IDs restart in every project. A different player means that the
+    // recording comes from elsewhere or that the scene was rebuilt.
+    let player = t.final_status().player
+    if scene.index(player) is .Some(k) && scene.entities[k].kind != .Player || scene.index(player) is .None { return .Some(.Player) }
+    let .Some(base) = r.base else { return .None }
+    if scene == t.source || r.one_history { return .None }
+    // The saved project gave out a number and has no such thing now. The one in
+    // the edited project can come from another person, as after a merge.
+    let .Some(k) = base.index(scene.id) else { return if scene.id < base.next_id { .Some(.Scene) } else { .None } }
+    if player < base.next_id && base.scenes[k].index(player) is .None { return .Some(.Player) }
+    .None
+}
+
 /// Add one verified recording under a distinct name. Recordings whose scene
 /// matches the edited project are not replayed unless `all` is set.
 pub fn Review.add(mut r: Review, name: str, t: Take, all: bool) -> bool {
@@ -184,23 +204,13 @@ pub fn Review.add(mut r: Review, name: str, t: Take, all: bool) -> bool {
         name: name.clone(), scene: t.source.id, title: t.source.name.clone(), verdict: .Same
         before: .Some(t.final_status().outcome()), outdated: !r.saved(t.source)
     }
-    let .Some(i) = r.next.index(t.source.id) else {
+    if r.stranger(t) is .Some(why) {
         c.verdict = .Unknown
-        c.reason = .Scene
+        c.reason = why
         r.push(move c,.None)
         return true
     }
-    let scene = r.next.scenes[i].clone()
-    // Scene IDs restart in every project. A different player means that the
-    // recording comes from elsewhere or that the scene was rebuilt.
-    let player = t.final_status().player
-    let here = scene.index(player) is .Some(j) && scene.entities[j].kind == .Player
-    if !here {
-        c.verdict = .Unknown
-        c.reason = .Player
-        r.push(move c,.None)
-        return true
-    }
+    let scene = r.next.scenes[r.next.index(t.source.id) ?? return false].clone()
     for e in t.source.edits(scene) {
         c.objects.push(e.id)
         c.collision = c.collision || e.collision

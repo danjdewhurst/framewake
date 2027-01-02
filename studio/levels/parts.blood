@@ -1,0 +1,111 @@
+namespace levels
+
+// A project as a folder of small text files. Each region is one file: an object at the top of
+// a scene, with all that is in it. Two people who work in two regions write two files. Each
+// object has one line, so a review shows which ones changed.
+//
+//   level.json           name, first scene, order of the scenes, next number, templates
+//   scenes/1/scene.json  name of the scene, and its regions in paint order
+//   scenes/1/4.json      object 4, what is in it, and the links of its copies
+
+pub const PARTS: u32 = 1
+/// The most files that one project can have.
+pub const MAX_PARTS: u64 = 1+MAX_SCENES*(1+MAX_ENTITIES)
+
+@derive(Eq)
+pub struct Part { pub path: str, pub text: str }
+
+@derive(std.Json)
+priv struct Head { framewake_parts: u32, name: str, next_id: u32, start: u32, scenes: Vec<u32>, templates: Vec<u32> }
+@derive(std.Json)
+priv struct Place { id: u32, name: str, regions: Vec<u32> }
+@derive(std.Json)
+priv struct Region { objects: Vec<Entity>, links: Vec<Instance> }
+
+priv fn lines<T: std.Json>(list: [T]) -> str {
+    if list.is_empty() { return "[]" }
+    "[\n${std.text.join([std.json.encode(one) for one in list],",\n")}\n]"
+}
+/// One number in each line, so two people can add one at two places.
+priv fn Head.text(h: Head) -> str {
+    "{\n\"framewake_parts\": ${h.framewake_parts},\n\"name\": ${std.json.encode(h.name)},\n\"next_id\": ${h.next_id},\n\"start\": ${h.start},\n\"scenes\": ${lines(h.scenes)},\n\"templates\": ${lines(h.templates)}\n}\n"
+}
+priv fn Place.text(s: Place) -> str { "{\n\"id\": ${s.id},\n\"name\": ${std.json.encode(s.name)},\n\"regions\": ${lines(s.regions)}\n}\n" }
+priv fn Region.text(r: Region) -> str { "{\n\"objects\": ${lines(r.objects)},\n\"links\": ${lines(r.links)}\n}\n" }
+
+/// The same project always gives the same files. None if it is not a whole project.
+pub fn Project.parts(p: Project) -> Option<Vec<Part>> {
+    if !p.valid() { return .None }
+    let head = Head { framewake_parts: PARTS, name: p.name.clone(), next_id: p.next_id, start: p.start, scenes: [s.id for s in p.scenes], templates: p.library.templates.clone() }
+    let out: Vec<Part> = [Part { path: "level.json", text: head.text() }]
+    for s in p.scenes {
+        let roots = [e.id for e in s.entities if e.parent == 0]
+        out.push(Part { path: "scenes/${s.id}/scene.json", text: (Place { id: s.id, name: s.name.clone(), regions: roots.clone() }).text() })
+        for id in roots {
+            let i = s.index(id)?
+            let objects = s.entities[i..s.end(i)].to_vec()
+            // A copy can be a part of a region. Its link is with the objects that it binds.
+            let links = [l.clone() for l in p.library.instances if objects.any { e => e.id == l.members[0].id }]
+            out.push(Part { path: "scenes/${s.id}/$id.json", text: (Region { objects, links }).text() })
+        }
+    }
+    .Some(move out)
+}
+
+priv fn wrong(path: str, why: str) -> Problem { Problem { path: path.clone(), message: why.clone() } }
+pub struct Problem { pub path: str, pub message: str }
+priv fn part<T: std.Json>(list: [Part], path: str, mut used: u64) -> T fails { Problem } {
+    for one in list {
+        if one.path != path { continue }
+        used += 1
+        // A conflict of a text merge has marks that are no JSON.
+        let count = members(one.text) ?? fail wrong(path,"This is too long, or it is no JSON.")
+        let .Ok(value) = try std.json.decode<T>(one.text) else { fail wrong(path,"This is no JSON with these fields. Are there marks from a text merge in it?") }
+        if members(std.json.encode(value)) != .Some(count) { fail wrong(path,"This has a field that does not belong here, or one that is there twice.") }
+        return value
+    }
+    fail wrong(path,"This file is not there, and another file names it.")
+}
+/// Put a folder together again. All files have to fit, and no file may be left over, so that
+/// nothing that somebody made is lost without a word.
+pub fn join(list: [Part]) -> Project fails { Problem } {
+    let used = 0u64
+    let head = part<Head>(list,"level.json",mut used)?
+    if head.framewake_parts != PARTS { fail wrong("level.json","This is version ${head.framewake_parts}. This program reads version $PARTS.") }
+    let p = Project { framewake_project: FORMAT, name: head.name.clone(), next_id: head.next_id, start: head.start, scenes: [], library: Library { templates: head.templates.clone(), instances: [] } }
+    let seen = Set.new<u32>()
+    for id in head.scenes {
+        let path = "scenes/$id/scene.json"
+        if !seen.insert(id) { fail wrong("level.json","Scene $id is there twice.") }
+        let place = part<Place>(list,path,mut used)?
+        if place.id != id { fail wrong(path,"This says that it is scene ${place.id}.") }
+        let scene = Scene { id, name: place.name.clone(), entities: [] }
+        for root in place.regions {
+            let file = "scenes/$id/$root.json"
+            if !seen.insert(root) { fail wrong(path,"Number $root is there twice.") }
+            let all = part<Region>(list,file,mut used)?
+            for i in 0u64..all.objects.len() {
+                let e = all.objects[i].clone()
+                if (i == 0) != (e.id == root) || (i == 0) != (e.parent == 0) { fail wrong(file,"The first object is object $root, and all others are in it.") }
+                if i > 0 && !seen.insert(e.id) { fail wrong(file,"Number ${e.id} is there twice. Two people can have made it at the same time. Use wake level merge for this.") }
+                scene.entities.push(move e)
+            }
+            if all.objects.is_empty() { fail wrong(file,"There is no object in it.") }
+            for l in all.links {
+                if l.members.is_empty() || !(all.objects.any { e => e.id == l.members[0].id }) { fail wrong(file,"A link is for an object that is not in this region.") }
+                p.library.instances.push(l.clone())
+            }
+        }
+        p.scenes.push(move scene)
+    }
+    if used != list.len {
+        let named: Vec<str> = ["level.json"]
+        for s in p.scenes { named.push("scenes/${s.id}/scene.json"); for e in s.entities { if e.parent == 0 { named.push("scenes/${s.id}/${e.id}.json") } } }
+        for one in list { if !named.contains(one.path) { fail wrong(one.path,"No scene has this file.") } }
+        fail wrong("level.json","A file is there twice.")
+    }
+    p.library.instances.sort_by(|a, c| a.members[0].id.cmp(c.members[0].id))
+    p.framewake_project = p.format()
+    if !p.valid() { fail wrong("level.json","The files do not make a whole project. Check the next number, the groups, the links and the places.") }
+    p
+}

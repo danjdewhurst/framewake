@@ -2,7 +2,7 @@ namespace levels
 
 const VIEW: draw.View = draw.View { width: WIDTH, height: HEIGHT }
 
-priv fn ink(rgb: u32, alpha: u8) -> u32 {
+fn ink(rgb: u32, alpha: u8) -> u32 {
     draw.rgba((rgb >> 16).to_u8(), ((rgb >> 8) & 255).to_u8(), (rgb & 255).to_u8(), alpha)
 }
 

@@ -33,7 +33,7 @@ function levelChecks({get, takes, beginOpen, flush, edited, accept, revert, tell
     }
     function describe(c) {
         const lines = []
-        if (c.reason === "Scene") lines.push("This project has no scene #" + c.scene + ".")
+        if (c.reason === "Scene") lines.push("The saved or the edited project has no scene #" + c.scene + " of this recording.")
         else if (c.reason === "Player") lines.push("The recorded player is not in this scene.")
         else if (c.reason === "File") lines.push("This recording cannot be read.")
         else if (c.reason === "Start") lines.push("The player cannot start here. Move the wall or thorns.")
