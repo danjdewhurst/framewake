@@ -100,6 +100,7 @@ pub fn ground(place: Place, rests: [Rest]) -> Vec<controller3d.Body> {
         let bounds = bounds_of_part(w)
         // Nothing of the crane is as low as the person can jump.
         if bounds.lo.y > 5*UNIT { continue }
+        if place == .Track { bounds = fenced(w.id,bounds) }
         out.push(controller3d.Body { id: w.id, bounds, filter: controller3d.Filter { layer: YARD } })
     }
     for r in rests { out.push(controller3d.Body { id: r.id, bounds: r.bounds, filter: controller3d.Filter { layer: LOOSE } }) }

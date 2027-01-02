@@ -244,6 +244,13 @@ def alone(root, takes, person=None):
 
 # --- The page -----------------------------------------------------------------------
 
+# Keep the picture after Chrome shows it, so that the test can read it.
+KEEP = """const get=HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext=function(type,options) {
+        return get.call(this,type,type==='webgl2'?{...options,preserveDrawingBuffer:true}:options)
+    }"""
+
+
 def pixels(page):
     return base64.b64decode(page.evaluate("""() => {
         const gl = document.querySelector("canvas").getContext("webgl2")
@@ -576,9 +583,20 @@ def sizes(page, does='[data-place="0"]'):
         page.tap("#solid")
 
 
-def bare(chrome, root):
+def small(page):
+    """The picture in the size that `cells` takes."""
+    page.locator("canvas").evaluate("x => { x.style.width='640px'; x.style.height='360px' }")
+    page.wait_for_function("() => { const x = document.querySelector('canvas'); return x.width === 640 && x.height === 360 }")
+    data = pixels(page)
+    page.locator("canvas").evaluate("x => x.removeAttribute('style')")
+    settled(page)
+    return data
+
+
+def bare(chrome, root, parked):
     """A browser that cannot run the solver still has the yard and the track."""
     page = chrome.new_page(viewport={"width": 1120, "height": 680})
+    page.add_init_script(KEEP)
     page.add_init_script("""const start = WebAssembly.instantiate
         WebAssembly.instantiate = (bytes,needs) => needs?.wasi_snapshot_preview1 ? Promise.reject(Error("No solver here")) : start(bytes,needs)""")
     page.goto((root / "hoist.html").as_uri())
@@ -596,12 +614,15 @@ def bare(chrome, root):
     expect(page.locator("#title")).to_have_text("Your run")
     seek(page, COURSE)
     assert facts(page)["Person"] == "stands on the cart" and facts(page)["Course"] == "parked"
+    # The cart is drawn where it is solid, with the person on it.
+    gaps = [abs(x - y) for x, y in zip(cells(small(page)), parked)]
+    assert sum(gaps) / len(gaps) < 1.5 and sum(g > 24 for g in gaps) / len(gaps) < .01, (sum(gaps) / len(gaps), sum(g > 24 for g in gaps) / len(gaps))
     page.close()
 
 
 # --- The track ------------------------------------------------------------------------
 COURSE = 1020
-VIEWS = (110, 200, 280, 720, COURSE)
+VIEWS = (110, 170, 230, 720, COURSE)
 
 
 def track(page, root, where):
@@ -618,7 +639,7 @@ def track(page, root, where):
     seek(page, 170)
     lies = shown(page)
     assert lies[1]["Person"].startswith("down for ") and "The person trips" in lies[2][0]
-    seek(page, 300)
+    seek(page, 230)
     assert facts(page)["Person"] == "gets up"
     seek(page, 720)
     assert facts(page)["Person"] == "down for 22 ticks" and any("The cart hits the person" in line for line in shown(page)[2])
@@ -730,11 +751,7 @@ def pages(root, game, solver, pack):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-        # Keep the picture after Chrome shows it, so that the test can read it.
-        page.add_init_script("""const get=HTMLCanvasElement.prototype.getContext
-            HTMLCanvasElement.prototype.getContext=function(type,options) {
-                return get.call(this,type,type==='webgl2'?{...options,preserveDrawingBuffer:true}:options)
-            }""")
+        page.add_init_script(KEEP)
         page.goto((root / "hoist.html").as_uri())
         page.wait_for_selector("body[data-ready]", state="attached")
         where = Path(temporary)
@@ -749,7 +766,10 @@ def pages(root, game, solver, pack):
         settled(page)
         track(page, root, where)
         assert not errors, errors
-        bare(chrome, root)
+        page.click("#place1")
+        page.click("#take0")
+        seek(page, COURSE)
+        bare(chrome, root, cells(small(page)))
         print(f"Chrome {chrome.version}: keys, pointer, touch, both takes, the solver off and on, files, lost graphics, no solver at all and five window sizes passed, in the yard and on the track.")
         cost(chrome, root, game, solver, pack)
         chrome.close()

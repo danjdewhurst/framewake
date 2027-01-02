@@ -58,11 +58,24 @@ const yard = await open("")
 const bad = [change(b=>{ b.place = 2 }),change(b=>{ b.keys[3] = 32 }),change(b=>{ b.keys[3] = 65536 }),change(b=>{ b.told.reverse() }),change(b=>{ b.told[0].tick = 0 }),change(b=>{ b.told.at(-1).tick = END+1 }),
     change(b=>{ b.told.push({tick:END,struck:0,stage:true,rise:[]}) }),change(b=>{ told(b,t=>t.struck).struck = 40 }),change(b=>{ told(b,t=>t.struck).tick = trip+5; b.told.sort((p,q)=>p.tick-q.tick) }),
     change(b=>{ b.told.push({tick:trip,struck:CART,stage:false,rise:[]}); b.told.sort((p,q)=>p.tick-q.tick) }),change(b=>{ b.told.push({tick:rises[0]+5,struck:CART,stage:false,rise:[]}); b.told.sort((p,q)=>p.tick-q.tick) }),
+    change(b=>{ told(b,t=>t.rise.length).tick = trip+44 }),change(b=>{ b.told.splice(b.told.findLastIndex(t=>t.rise.length),1) }),
+    change(b=>{ Object.assign(told(b,t=>t.rise.length),{rise:[17*M,0,0,1,0]}) }),
     change(b=>{ b.told.push({tick:10,struck:0,stage:false,rise:[0,0,0,1,0]}); b.told.sort((p,q)=>p.tick-q.tick) }),
     ...[0,1,2,3,4].flatMap(i=>big.map(v=>change(b=>{ told(b,t=>t.rise.length).rise[i] = v }))),change(b=>{ told(b,t=>t.rise.length).rise.pop() }),
     change(b=>{ Object.assign(told(b,t=>t.rise.length),{rise:[0,0,-M/2,1,0]}) }),change(b=>{ Object.assign(told(b,t=>t.rise.length),{rise:[0,0,0,0,0]}) }),
     JSON.stringify({...recorded,told:[]}),JSON.stringify({...recorded,place:0}),change(b=>{ b.place = 0 }),yard.file()]
 for (const [i,b] of bad.entries()) { assert(alone.load(b),`file ${i} was not refused`); assert(alone.file() === before && end(alone) === 220) }
+// The fence is low enough to jump over, but the person stays on the track. So every run
+// opens again.
+for (const way of [LEFT,RIGHT,UP,DOWN]) {
+    assert.equal(alone.load(file),"")
+    alone.seek(1,0)
+    for (let t=0;t<900;t++) assert(alone.a.hst_press(alone.id,way|JUMP))
+    for (let t=0;t<120;t++) assert(alone.a.hst_press(alone.id,t ? 0 : TRIP))
+    const [x,height,z] = [5,6,7].map(i=>alone.row()[i]/M), text = alone.file()
+    assert(Math.abs(x)<16.3 && Math.abs(z)<9.8 && height>=0 && height<1 && alone.load(text) === "",`${way}: ${x} ${height} ${z}`)
+}
+assert.equal(alone.load(before),"")
 assert.equal(alone.load(yard.file()),"This is a run of the yard.")
 assert.equal(yard.load(file),"This is a run of the track.")
 assert(!yard.a.hst_press(yard.id,GAS) && !alone.a.hst_press(alone.id,32) && !yard.pose().length)
@@ -84,6 +97,8 @@ takes[0] = [file.toString(),rows]
 takes.length = 1
 // Nothing of the picture or the session is in this comparison, and all of the rest.
 const keys = recorded.keys
+const poses = (y,take,to) => Array.from({length:to+1},(_,t)=>{ y.seek(take,t); return Buffer.from(y.pose().buffer) })
+const figures = poses(y,0,END)
 const touching = t => { y.seek(0,t); const r = y.result(), from = 4+15*r[0]; return Array.from({length:r[1]},(_,i)=>[r[from+7*i],r[from+7*i+1]]).some(v=>v.some(n=>n>=LIMB && n<LIMB+LIMBS)) }
 const contact = [trip+20,trip+60,struck+2,struck+20,struck+60]
 assert(contact.every(touching),String(contact.map(touching)))
@@ -94,18 +109,21 @@ for (const tick of [-1,0,59,60,...contact,trip-1,trip,trip+1,rises[0]-1,rises[0]
     assert(v[4] === 1 && v[21] === -1 && v[28] === END && !v[29] && v[19] === END-v[20],`${tick}: ${v.slice(18,30)}`)
 }
 same(run(y,0,END),rows,"the recording")
+same(poses(y,0,END),figures,"the figure")
 // A branch with the same keys is the same run, and one with others is the same again
 // in a new world: bodies, parts, touches and the game.
 for (const from of [0,...contact,rises[0],rises[1]-1,parks]) {
     y.seek(0,from)
     for (let t=from;t<END;t++) press(y,keys[t])
     same(run(y,1,END),rows,`a branch from ${from}`)
+    same(poses(y,1,END),figures,`the figure of a branch from ${from}`)
 }
 async function afresh(say) {
     const last = end(y), own = run(y,1,last), text = y.file(), z = await fresh()
     assert(z.load(text) === "" && work(z.a,z.id,z.solver))
     assert(z.row()[22] === -1 && z.row()[4] === 1 && z.row()[18] === last)
     same(run(z,1,last),own,say)
+    same(poses(z,1,last),poses(y,1,last),say)
     assert.equal(alone.load(text),"")
     assert.deepEqual(states(alone,1,last),states(y,1,last))
     takes.push([text,own])
@@ -124,6 +142,17 @@ for (const from of [1,trip+30,rises[0]+10,struck+8,struck+40]) {
     const text = y.file(), own = states(y,1,struck+220)
     assert(y.a.hst_live(y.id,1))
     for (const z of [y,alone]) { assert.equal(z.load(text),""); assert(work(z.a,z.id,y.solver)); assert.deepEqual(states(z,1,struck+220),own) }
+}
+// They walk away and trip again, still without a solver. Then the figure is where they
+// are, and not where the parts of the fall before it were.
+{
+    y.seek(0,struck+20)
+    assert(y.a.hst_live(y.id,0))
+    for (let t=0;t<320;t++) assert(y.a.hst_press(y.id,t<150 ? 0 : t<280 ? RIGHT : t === 280 ? TRIP : 0))
+    const feet = [5,6,7].map(i=>y.row()[i]/M), v = y.pose()
+    assert(y.row()[35] === 1 && feet[0]>0,`${feet}`)
+    for (let i=0;i<LIMBS;i++) assert(apart(v.slice(3*i,3*i+3),feet)<1.9,`a joint is ${v.slice(3*i,3*i+3)} and the person ${feet}`)
+    assert(y.a.hst_live(y.id,1))
 }
 // A solver that gives other bits keeps what the file says: who was hit, where they got
 // up and how far the cart was.
@@ -192,9 +221,18 @@ console.log(`In ${seen} ticks of a fall the two sides of a joint were at most ${
     press(z,0)
     press(z,0)
     const pill = (half,r) => Math.PI*r*r*(2*half+4/3*r)*1000
+    const game = y => y.state().slice(-10*LIMBS)
     const mass = [.15*.11*.1*8000,.18*.17*.11*8000,4/3*Math.PI*.15**3*500,...[0,1].flatMap(()=>[pill(.075,.05),pill(.1,.045)]),...[0,1].flatMap(()=>[pill(.11,.075),pill(.13,.06)])], all = mass.reduce((a,b)=>a+b)
     const middle = () => { const r = z.result(); return [0,1,2].map(k=>mass.reduce((s,m,i)=>s+m*body(r,LIMB+i).at[k],0)/all) }
     const track = [middle()]
+    // The parts go on as fast as the person was, and only gravity changes that. Joints
+    // and muscles push two parts the opposite ways.
+    z.seek(1,11)
+    const given = [0,1,2].map(k=>mass.reduce((s,m,i)=>s+m*game(z)[10*i+7+k]/M,0)/all)
+    z.seek(1,12)
+    const gone = [0,1,2].map(k=>mass.reduce((s,m,i)=>s+m*body(z.result(),LIMB+i).speed[k],0)/all)
+    assert(given[1]>1 && given[0]>.5 && apart(gone,[given[0],given[1]-9.81/60,given[2]])<.02,`${given} ${gone}`)
+    z.seek(1,13)
     for (let t=0;t<12;t++) { press(z,0); track.push(middle()) }
     const r = z.result()
     assert(r[1] === 0 || !touchesOf(r).some(v=>v.some(n=>n>=LIMB)),"the parts met something in the air")
@@ -260,6 +298,18 @@ assert(low>.33 && high>.47 && high<.7 && lean>.95,`${low} ${high} ${lean}`)
     z.seek(0,0)
     for (let t=0;t<300;t++) press(z,GAS)
     assert(z.log().some(n=>n[1] === 1 && n[2] === 63))
+}
+
+// One shove is one push. It does not go on when the key is up.
+{
+    let pushes = 0
+    const z = await fresh(own=>({tick:(words,build)=>{ if (!build) for (let i=0;i<words.length;i+=LONG[words[i]]) pushes += words[i] === 6; return own.tick(words,build) }}))
+    z.seek(0,0)
+    for (let t=0;t<200 && z.row()[5]>-11.1*M;t++) press(z,LEFT)
+    pushes = 0
+    press(z,SHOVE)
+    for (let t=0;t<60;t++) press(z,0)
+    assert(pushes === 1 && z.log().some(n=>n[1] === 2 && n[2]),`${pushes} ${z.log().slice(-3)}`)
 }
 
 // --- For the other host --------------------------------------------------------------------

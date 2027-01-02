@@ -36,6 +36,17 @@ fn track_walls() -> Vec<Part> {
     }
     out
 }
+// Nobody leaves the track. For the person the fence goes on, up and away from it. The
+// cart is too heavy to fly.
+fn fenced(id: u32, b: controller3d.Bounds) -> controller3d.Bounds {
+    let out = b
+    if id > FIXED && id <= FIXED+4 { out.hi.y = 20*UNIT }
+    if id == FIXED+1 { out.hi.x = 30*UNIT }
+    if id == FIXED+2 { out.lo.x = -30*UNIT }
+    if id == FIXED+3 { out.lo.z = -30*UNIT }
+    if id == FIXED+4 { out.hi.z = 30*UNIT }
+    out
+}
 fn track_parts() -> Vec<Part> {
     let all = std.u32.MAX
     let out = track_walls()
@@ -97,14 +108,14 @@ fn track_recording(tick: u32) -> u32 {
 // person, and parks. Then the person climbs on it.
 const TRACK_KEYS: [(u32, u32, u32); 49] = [
     (24u32, 144u32, GAS), (90, 132, RIGHT), (130, 131, TRIP), (156, 168, GAS), (180, 192, GAS), (204, 216, GAS)
-    (228, 240, GAS), (252, 276, STEER_LEFT), (276, 300, GAS), (276, 312, STEER_RIGHT), (312, 324, STEER_LEFT), (324, 336, STEER_RIGHT)
-    (336, 348, GAS), (336, 372, STEER_LEFT), (340, 391, LEFT), (360, 372, GAS), (384, 396, GAS), (384, 396, STEER_LEFT)
+    (228, 240, GAS), (252, 276, STEER_LEFT), (276, 300, GAS), (276, 312, STEER_RIGHT), (300, 383, LEFT), (312, 324, STEER_LEFT)
+    (324, 336, STEER_RIGHT), (336, 348, GAS), (336, 372, STEER_LEFT), (360, 372, GAS), (384, 396, GAS), (384, 396, STEER_LEFT)
     (408, 420, GAS), (408, 420, STEER_LEFT), (432, 444, GAS), (432, 444, STEER_LEFT), (456, 468, GAS), (456, 468, STEER_LEFT)
     (480, 492, STEER_LEFT), (480, 516, GAS), (504, 516, STEER_LEFT), (528, 540, GAS), (528, 540, STEER_LEFT), (540, 564, STEER_RIGHT)
-    (552, 612, GAS), (576, 588, STEER_RIGHT), (583, 636, DOWN), (600, 612, STEER_RIGHT), (624, 636, GAS), (624, 636, STEER_LEFT)
+    (552, 612, GAS), (576, 588, STEER_RIGHT), (583, 639, DOWN), (600, 612, STEER_RIGHT), (624, 636, GAS), (624, 636, STEER_LEFT)
     (636, 648, STEER_RIGHT), (648, 660, GAS), (672, 684, GAS), (696, 732, GAS), (720, 732, STEER_LEFT), (732, 756, STEER_RIGHT)
-    (756, 768, STEER_LEFT), (768, 780, STEER_RIGHT), (780, 804, STEER_LEFT), (804, 852, BRAKE), (877, 878, JUMP), (877, 898, DOWN)
-    (877, 904, LEFT)
+    (756, 768, STEER_LEFT), (768, 780, STEER_RIGHT), (780, 804, STEER_LEFT), (804, 852, BRAKE), (872, 889, DOWN), (872, 929, LEFT)
+    (889, 890, JUMP)
 ]
 
 test "the keys of a place fit, and the course goes on one stage at a time" {

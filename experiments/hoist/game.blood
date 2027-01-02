@@ -83,7 +83,7 @@ pub fn Game.words(g: Game) -> Vec<i32> {
     for r in g.rests { for n in [r.id.to_i32(),r.bounds.lo.x,r.bounds.lo.y,r.bounds.lo.z,r.bounds.hi.x,r.bounds.hi.y,r.bounds.hi.z] { out.push(n) } }
     if g.place == .Track {
         let m = g.motion
-        for n in [g.look[0],g.look[1],g.steer,g.stage.to_i32(),g.rose.to_i32(),m.pace.to_i32(),(m.phase>>1).to_i32(),m.idle.to_i32(),if g.fall is .Some(f) { f.since.to_i32() } else { -1 }] { out.push(n) }
+        for n in [g.look[0],g.look[1],g.steer,g.stage.to_i32(),g.rose.to_i32(),m.pace.to_i32(),(m.phase>>16).to_i32(),(m.phase&65_535).to_i32(),m.idle.to_i32(),if g.fall is .Some(f) { f.since.to_i32() } else { -1 }] { out.push(n) }
         if g.fall is .Some(f) { for l in f.limbs { for v in l.at { out.push(v) }; for v in l.turn { out.push(v) }; for v in l.speed { out.push(v) } } }
     }
     out
@@ -99,6 +99,7 @@ pub fn Game.ready(g: Game) -> bool { g.fall is .None && (g.rose == 0 || g.tick >
 fn Game.led(g: Game, keys: u32, rig: Option<Rig>, mut log: Vec<Note>) -> Game {
     let n = g.clone()
     n.tick = g.tick+1
+    n.push = .None
     let (x, z) = if g.ready() { (axis(keys,LEFT,RIGHT), axis(keys,UP,DOWN)) } else { (0i32, 0i32) }
     if x != 0 || z != 0 { n.face_x = x; n.face_z = z }
     if g.fall is .None && controller3d.tick(g.person,walk_rules(),controller3d.Input { x, z, jump: g.ready() && keys&JUMP != 0 },ground(g.place,g.rests)) is .Some(row) { n.person = row.next }
@@ -115,7 +116,6 @@ fn Game.led(g: Game, keys: u32, rig: Option<Rig>, mut log: Vec<Note>) -> Game {
     n.pace += std.num.max(-50,std.num.min(50,want-n.pace))
     n.trolley += n.pace
     if n.trolley < TROLLEY_FROM || n.trolley > TROLLEY_TO { n.trolley = std.num.max(TROLLEY_FROM,std.num.min(TROLLEY_TO,n.trolley)); n.pace = 0 }
-    n.push = .None
     if keys&DROP != 0 && g.hooked { n.hooked = false; log.push(Note { tick: n.tick, what: .Drops, id: LOAD }) }
     let kept: Vec<Shot> = []
     for s in g.shots { if s.tick+GONE > g.tick { kept.push(s) } }
@@ -167,6 +167,8 @@ fn commands(g: Game, next: Game, keys: u32, rig: Option<Rig>, before: Option<Vec
     }
     lead(mut out,PERSON,person_at(next.feet()))
     if g.place == .Yard { lead(mut out,TROLLEY,trolley_at(next.trolley)) }
+    // Each part goes on as fast as the person was.
+    if g.fall is .Some(f) && f.since == g.tick { f.go(mut out) }
     if g.push is .Some((id, x, z)) { push(mut out,id,[PUSH_BY*x.to_f32(),PUSH_BY*0.25,PUSH_BY*z.to_f32()]) }
     let at = person_at(g.feet())
     if g.place == .Track {

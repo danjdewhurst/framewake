@@ -249,9 +249,10 @@ pub fn Session.frame(mut s: Session, l: Look, mut out: [f32]) -> i32 {
     let r = result(words)
     if s.place == .Track {
         p.track(mut out,g.stage)
-        p.person_dark(mut out,g,r)
+        let lies = t.fallen(s.tick)
+        p.person_dark(mut out,g,result(lies))
         p.cart(mut out,cart,g.steer,t.rolled(s.tick))
-        if l.solid && g.fall is .Some(_) && r is .Some(x) { p.limbs(mut out,x) }
+        if l.solid && g.fall is .Some(_) && result(lies) is .Some(x) { p.limbs(mut out,x) }
     }
     let all = parts(s.place)
     for b in g.shots { all.push(bolt(b.n,START,1,0)) }
@@ -285,16 +286,22 @@ pub fn Session.frame(mut s: Session, l: Look, mut out: [f32]) -> i32 {
 /// The words of the cart at a tick. Without a solver it stays where it was.
 fn Take.cart(t: Take, tick: u32) -> [u32; 15] {
     let out = cart_start()
-    let .Some(k) = t.last(tick) else { return out }
-    let .Some(r) = result(t.results[k.to_u64()]) else { return out }
-    let .Some(w) = r.body(CART) else { return out }
-    for i in 0u64..WORDS { out[i] = w[i] }
+    if t.last(tick) is .Some(k) && result(t.results[k.to_u64()]) is .Some(r) && r.body(CART) is .Some(w) { for i in 0u64..WORDS { out[i] = w[i] } }
+    // Nobody knows more than its box then.
+    if t.results[tick.to_u64()].is_empty() && t.games[tick.to_u64()].rests.find(|o| o.id == CART) is .Some(o) {
+        let last = pose(out)
+        let here = o.bounds.pose(last).at
+        if here.sub(last.at).dot(here.sub(last.at)) > 0.0 { for (k, v) in [(AT,here.x),(AT+1,here.y),(AT+2,here.z),(TURN,0.0),(TURN+1,0.0),(TURN+2,0.0),(TURN+3,1.0)] { out[k] = v.to_f32().to_bits() } }
+    }
     out
 }
 /// The last result with the parts of the person who lies or gets up at this tick.
+/// There is none if no solver has made a tick of this fall.
 fn Take.fallen(t: Take, tick: u32) -> Vec<u32> {
     let g = t.games[tick.to_u64()].clone()
-    let k = if g.fall is .Some(_) { t.last(tick) ?? 0 } else if g.ready() { 0 } else { t.last(g.rose) ?? 0 }
+    let (at, of) = if g.fall is .Some(_) { (tick,tick) } else if g.ready() { return [] } else { (g.rose,g.rose-1) }
+    let (.Some(k), .Some(f)) = (t.last(at),t.games[of.to_u64()].fall.clone()) else { return [] }
+    if k <= f.since { return [] }
     t.results[k.to_u64()].clone()
 }
 priv fn Pen.outline(mut p: Pen, mut out: [f32], b: controller3d.Bounds, tint: u32) {
@@ -326,4 +333,14 @@ test "without a solver a crate is drawn where its box is, and only there" {
         if at.sub(to).dot(at.sub(to)) < 0.5 { here += 1 }
     }
     assert here > 30 && there == 0
+}
+
+test "without a solver the cart is where its box is" {
+    let t = take(.Track)
+    let bounds = bounds_of([-478_800,10_080,-182_880,-406_800,23_040,-148_320])
+    let rests: Vec<Rest> = [Rest { id: CART, bounds }]
+    t.alone(0,.Some(Facts { rests: move rests }),.None)
+    let at = pose(t.cart(1)).at
+    assert (at.x+12.3).abs() < 1e-4 && (at.y-0.46).abs() < 1e-4 && (at.z+4.6).abs() < 1e-4
+    assert pose(t.cart(0)).at.z == 5.0
 }

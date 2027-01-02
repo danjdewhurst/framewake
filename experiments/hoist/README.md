@@ -168,10 +168,10 @@ step of the solver and reading all bodies. Times are milliseconds.
 
 | | Median | 99 of 100 | Most | With 15 or more awake, median |
 |---|---:|---:|---:|---:|
-| Linux, on the calling thread | 0.013 | 0.084 | 0.130 | 0.044 |
-| Linux, 1 worker | 0.024 | 0.095 | 0.128 | 0.056 |
-| Linux, 3 workers | 0.047 | 0.121 | 0.461 | 0.081 |
-| WebAssembly in Node | 0.018 | 0.100 | 0.279 | 0.056 |
+| Linux, on the calling thread | 0.011 | 0.075 | 0.147 | 0.044 |
+| Linux, 1 worker | 0.024 | 0.096 | 0.160 | 0.057 |
+| Linux, 3 workers | 0.040 | 0.111 | 0.148 | 0.070 |
+| WebAssembly in Node | 0.021 | 0.114 | 0.390 | 0.061 |
 
 Chrome only tells tenths of a millisecond. There the median was under one tenth, 99 of
 100 ticks took at most 0.2 ms, and the slowest took 0.3 ms. With other heavy work on the
@@ -180,11 +180,11 @@ Workers cost more than they save in a yard of this size.
 
 | | With Jolt | Without |
 |---|---:|---:|
-| A tick of the game, Linux | 0.031 ms | 0.0028 ms |
-| A tick of the game, Chrome | 0.047 ms | 0.0041 ms |
+| A tick of the game, Linux | 0.030 ms | 0.0027 ms |
+| A tick of the game, Chrome | 0.046 ms | 0.0039 ms |
 | Wasm memory for the game and the solver | 38.6 MB | 2.9 MB |
-| Linux library | 1,374,616 bytes more | 640,168 bytes |
-| WebAssembly | 1,258,368 bytes more | 503,326 bytes |
+| Linux library | 1,374,616 bytes more | 643,496 bytes |
+| WebAssembly | 1,258,368 bytes more | 506,766 bytes |
 | Solver ready on the page | 8 ms | – |
 
 Without a solver, the time is for opening a file, which plays each tick twice. The memory

@@ -230,7 +230,7 @@ static int play(void) {
 // Every second view has no frames around what is solid.
 static int check(void) {
     static uint8_t pixels[640*360*4];
-    const int yards[]={0,200,420,656,960},tracks[]={110,200,280,720,1020},*ticks=track ? tracks : yards;
+    const int yards[]={0,200,420,656,960},tracks[]={110,170,230,720,1020},*ticks=track ? tracks : yards;
     fprintf(stderr,"Renderer %s\n",glGetString(RENDERER));
     for (int i=0;i<5;i++) {
         solid=i%2==0;

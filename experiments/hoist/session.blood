@@ -381,13 +381,16 @@ priv fn File.plan(f: File, place: Place, rig: Option<Rig>) -> Option<Take> {
             if o.stage && t.games[n].stage >= PARKED { return .None }
             // Who lies can only get up, and only who stands can fall, once.
             if o.struck != 0 && (!t.games[n].ready() || f.keys[n]&TRIP != 0) || !o.rise.is_empty() && !was { return .None }
+            if !o.rise.is_empty() && t.games[n].fall is .Some(l) && t.games[n].tick+1-l.since < LIES[0] { return .None }
             facts.struck = o.struck
             facts.stage = o.stage
             if o.rise.len() == 5 { facts.rise = .Some((controller3d.V3 { x: o.rise[0], y: o.rise[1], z: o.rise[2] },o.rise[3],o.rise[4])) }
         }
         let rises = facts.rise is .Some(_)
         t.alone(f.keys[n],.Some(move facts),rig)
-        if rises { for w in walls(place) { if touches(bounds_of_part(w),t.games[n+1].person.bounds) { return .None } } }
+        if rises { for w in ground(place,[]) { if touches(w.bounds,t.games[n+1].person.bounds) { return .None } } }
+        // Nobody lies there longer than the game lets them.
+        if t.games[n+1].fall is .Some(o) && t.games[n+1].tick-o.since >= LIES[1] { return .None }
         // Nothing comes to rest where the person is.
         for r in rests { if touches(r.bounds,t.games[n+1].person.bounds) { return .None } }
     }
