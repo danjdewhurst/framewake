@@ -2,9 +2,9 @@ namespace relight
 
 // Both projects use the first four seconds of a real recording. Moving
 // the playhead invokes the game's seek operation even on a reverse scrub.
-enum Route { Yard(gantry.Run), Lift(skyhook.Session) }
+pub enum Route { Yard(gantry.Run), Lift(skyhook.Session) }
 
-fn Route.new(game: u32) -> Option<Route> {
+pub fn Route.new(game: u32) -> Option<Route> {
     match game {
         0 => .Some(.Yard(gantry.Run.example(4)?)),
         1 => .Some(.Lift(skyhook.Session.new(skyhook.route(265),4)?)),
@@ -13,7 +13,7 @@ fn Route.new(game: u32) -> Option<Route> {
 }
 
 @derive(Copy)
-struct Frame { anchor: camera3d.Vec3, count: u64, actor: [i32;3] }
+pub struct Frame { anchor: camera3d.Vec3, count: u64, actor: [i32;3] }
 
 priv fn yard(mut run: gantry.Run, tick: u64, angle: f64, aspect: f64, mut out: [f32],
              mut ledger: geometry3d.Ledger) -> Option<Frame> {
@@ -91,7 +91,7 @@ fn triple(out: [f32], offset: u64) -> camera3d.Vec3 {
 }
 
 // A ledger with room also gets the object that wrote each corner.
-fn Route.frame(mut route: Route, p: Project, tick: u64, aspect: f64, mut out: [f32],
+pub fn Route.frame(mut route: Route, p: Project, tick: u64, aspect: f64, mut out: [f32],
                mut ledger: geometry3d.Ledger) -> Option<Frame> {
     ledger.clear()
     if tick > 240 || aspect < 0.25 || aspect > 6.0 || !aspect.is_finite() { return .None }

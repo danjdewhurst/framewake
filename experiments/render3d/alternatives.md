@@ -5,7 +5,9 @@ This keeps the existing SDL2 runtime dependency and works with the browser API
 that passed the local probe. The cost is two small renderers. Share geometry,
 material data, transforms and test scenes. Keep GPU objects and presentation
 timing out of Blood simulation state. Revisit Sokol when a second native API
-is needed. A WebGPU-only page would fail on this test machine.
+is needed. A WebGPU-only page would fail on this test machine. A later
+[comparison](../webgpu/README.md) drew two games with both browser backends
+and keeps WebGL 2.
 
 ## Reproduce the browser check
 
