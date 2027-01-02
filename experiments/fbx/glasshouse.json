@@ -1,0 +1,5 @@
+{
+  "project": 720, "id": 9000,
+  "source": "Glasshouse · original meshes and textures", "licence": "MIT", "credit": "Framewake contributors",
+  "materials": {"Enamel": {"map": "glaze.png"}}
+}

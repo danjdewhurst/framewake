@@ -1,0 +1,254 @@
+namespace fbx
+
+// Small files made here, value by value. Each has one thing that a real exporter does.
+
+priv fn Tree.put(mut t: Tree, at: u64, name: str, values: [Value]) -> u64 {
+    let me = t.nodes.len()
+    t.nodes.push(Node { name: name.clone(), values: values.to_vec(), inner: [] })
+    t.nodes[at].inner.push(me.to_u32())
+    me
+}
+priv fn Tree.set(mut t: Tree, list: u64, name: str, values: [f64]) { let row: Vec<Value> = [.Text(name.clone()), .Text("double"), .Text(""), .Text("")]; for v in values { row.push(.Real(v)) }; let _ = t.put(list,"P",row) }
+priv fn Tree.link(mut t: Tree, child: i64, parent: i64, prop: str = "") {
+    let at = t.find(0,"Connections") ?? 0
+    let values: Vec<Value> = [.Text(if prop == "" { "OO" } else { "OP" }), .Int(child), .Int(parent)]
+    if prop != "" { values.push(.Text(prop.clone())) }
+    let _ = t.put(at,"C",values)
+}
+// An object with its settings.
+priv fn Tree.object(mut t: Tree, kind: str, id: i64, name: str, sub: str) -> u64 {
+    let at = t.find(0,"Objects") ?? 0
+    let me = t.put(at,kind,[.Int(id), .Text("$name\x00\x01$kind"), .Text(sub.clone())])
+    let _ = t.put(me,"Properties70",[])
+    me
+}
+priv fn Tree.settings(t: Tree, at: u64) -> u64 { t.find(at,"Properties70") ?? 0 }
+// A file with Y up and centimetres, and nothing in it. The axes are side, up and front.
+priv fn empty(axes: [f64; 6] = [0.0, 1.0, 1.0, 1.0, 2.0, 1.0], unit: f64 = 1.0) -> Tree {
+    let t = Tree { version: 7400, nodes: [Node { name: "", values: [], inner: [] }] }
+    let set = t.put(0,"GlobalSettings",[])
+    let list = t.put(set,"Properties70",[])
+    for (i, name) in [(0u64, "CoordAxis"), (1, "CoordAxisSign"), (2, "UpAxis"), (3, "UpAxisSign"), (4, "FrontAxis"), (5, "FrontAxisSign")] { t.set(list,name,[axes[i]]) }
+    t.set(list,"UnitScaleFactor",[unit])
+    t.set(list,"TimeMode",[11.0])
+    let _ = t.put(0,"Objects",[])
+    let _ = t.put(0,"Connections",[])
+    t
+}
+// One triangle with its corners at (100, 0, 0), (0, 200, 0) and (0, 0, 300) on thing 1.
+priv fn Tree.triangle(mut t: Tree, parent: i64 = 0) -> u64 {
+    let thing = t.object("Model",1,"Sail","Mesh")
+    let g = t.object("Geometry",2,"Sail","Mesh")
+    let _ = t.put(g,"Vertices",[.Reals([100.0, 0.0, 0.0, 0.0, 200.0, 0.0, 0.0, 0.0, 300.0])])
+    let _ = t.put(g,"PolygonVertexIndex",[.Ints([0, 1, -3])])
+    t.link(1,parent)
+    t.link(2,1)
+    thing
+}
+priv fn Tree.layer(mut t: Tree, name: str, by: str, how: str, list: str, move values: Value) -> u64 {
+    let g = t.find(0,"Objects") ?? 0
+    let at = t.put(t.find(g,"Geometry") ?? 0,name,[.Int(0)])
+    let _ = t.put(at,"MappingInformationType",[.Text(by.clone())])
+    let _ = t.put(at,"ReferenceInformationType",[.Text(how.clone())])
+    let _ = t.put(at,list,[move values])
+    at
+}
+
+priv fn le(mut out: Vec<u8>, v: u64, width: u64) { for i in 0u64..width { out.push((v >> (8*i) & 255).to_u8()) } }
+priv fn signed(mut out: Vec<u8>, v: i64, width: u32) { for i in 0u32..width { out.push((v >> (8*i).to_i64() & 255).to_u8()) } }
+priv fn Value.save(v: Value, mut out: Vec<u8>, packed: bool) {
+    match v {
+        .Int(n) => { out.push('L'); signed(mut out,n,8) }
+        .Real(n) => { out.push('D'); le(mut out,n.to_bits(),8) }
+        .Text(s) => { out.push('S'); le(mut out,s.len(),4); out.append_cloned(std.bytes.of_str(s)) }
+        .Raw(n) => { out.push('R'); le(mut out,n,4); for _ in 0u64..n { out.push(0) } }
+        .Ints(list) => { let wide = list.any { n => n > 2_147_483_647 }; let body: Vec<u8> = []; for n in list { signed(mut body,n,if wide { 8 } else { 4 }) }; out.push(if wide { 'l' } else { 'i' }); listed(mut out,list.len(),body,packed) }
+        .Reals(list) => { let body: Vec<u8> = []; for n in list { le(mut body,n.to_bits(),8) }; out.push('d'); listed(mut out,list.len(),body,packed) }
+    }
+}
+priv fn listed(mut out: Vec<u8>, count: u64, body: [u8], packed: bool) {
+    let inner = if packed { std.compress.deflate.deflate_zlib(body) } else { body.to_vec() }
+    le(mut out,count,4)
+    le(mut out,if packed { 1 } else { 0 },4)
+    le(mut out,inner.len(),4)
+    out.append_cloned(inner)
+}
+priv fn Tree.save_node(t: Tree, at: u64, mut out: Vec<u8>, wide: u64, packed: bool) {
+    let (head, values): (u64, Vec<u8>) = (out.len(), [])
+    for v in t.nodes[at].values { v.save(mut values,packed) }
+    for _ in 0u64..3*wide { out.push(0) }
+    out.push(t.nodes[at].name.len().to_u8())
+    out.append_cloned(std.bytes.of_str(t.nodes[at].name))
+    out.append_cloned(values)
+    if !t.nodes[at].inner.is_empty() {
+        for k in t.nodes[at].inner { t.save_node(k.to_u64(),mut out,wide,packed) }
+        for _ in 0u64..3*wide+1 { out.push(0) }
+    }
+    for (i, n) in [(0u64, out.len()), (1, t.nodes[at].values.len()), (2, values.len())] { for b in 0u64..wide { out[head+i*wide+b] = (n >> (8*b) & 255).to_u8() } }
+}
+priv fn Tree.save(t: Tree, packed: bool = false) -> Vec<u8> {
+    let (out, wide): (Vec<u8>, u64) = (b"Kaydara FBX Binary  \x00\x1a\x00".to_vec(), if t.version >= 7500 { 8 } else { 4 })
+    le(mut out,t.version.to_u64(),4)
+    for k in t.nodes[0].inner { t.save_node(k.to_u64(),mut out,wide,packed) }
+    for _ in 0u64..3*wide+1 { out.push(0) }
+    out
+}
+priv fn said(bytes: [u8]) -> str { try { let _ = read(bytes,60)?; "" } catch { Refused { reason } => reason } }
+priv fn Report.corner(r: Report, i: u64) -> [f64; 3] { let c = r.meshes[0].corners[8*i..8*i+3]; [c[0], c[1], c[2]] }
+priv fn near(a: [f64; 3], b: [f64; 3]) -> bool { for k in 0u64..3 { if a[k]-b[k] > 0.000001 || b[k]-a[k] > 0.000001 { return false } }; true }
+
+test "axes and units come from the settings of the file" {
+    for (axes, unit, want) in [
+        ([0.0f64, 1.0, 1.0, 1.0, 2.0, 1.0], 1.0f64, [[1.0f64, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 3.0]]),
+        // Z up and metres, as Blender has it: its front is at -Y.
+        ([0.0, 1.0, 2.0, 1.0, 1.0, -1.0], 100.0, [[100.0, 0.0, 0.0], [0.0, 0.0, -200.0], [0.0, 300.0, 0.0]]),
+        // X up and inches.
+        ([1.0, -1.0, 0.0, 1.0, 2.0, 1.0], 2.54, [[0.0, 2.54, 0.0], [-5.08, 0.0, 0.0], [0.0, 0.0, 7.62]])
+    ] {
+        for version in [7400u32, 7700] { for packed in [false, true] {
+            let t = empty(axes,unit)
+            t.version = version
+            let _ = t.triangle()
+            let r = read(t.save(packed),60)?
+            for i in 0u64..3 { assert near(r.corner(i),want[i]) }
+            assert r.version == version && r.rate == 24.0 && r.meshes[0].triangles == 1 && r.left_out.is_empty()
+        } }
+    }
+}
+test "a thing turns around its pivots, in the order that it names" {
+    let t = empty()
+    let p = t.settings(t.triangle())
+    t.set(p,"RotationPivot",[100.0, 0.0, 0.0])
+    t.set(p,"Lcl Rotation",[0.0, 0.0, 90.0])
+    t.set(p,"Lcl Translation",[0.0, 0.0, 50.0])
+    // The first corner is the pivot, and stays. The second one goes round it.
+    let r = read(t.save(),60)?
+    assert near(r.corner(0),[1.0, 0.0, 0.5]) && near(r.corner(1),[-1.0, -1.0, 0.5])
+    // A quarter around X and one around Z: the Y corner ends at Z, or at -X.
+    for (order, want) in [(0.0f64, [0.0f64, 0.0, 2.0]), (5.0, [-2.0, 0.0, 0.0])] {
+        let t = empty()
+        let p = t.settings(t.triangle())
+        t.set(p,"RotationOrder",[order])
+        t.set(p,"Lcl Rotation",[90.0, 0.0, 90.0])
+        assert near(read(t.save(),60)?.corner(1),want)
+    }
+    // A turn before, a turn after, and a size around its own pivot.
+    let t = empty()
+    let p = t.settings(t.triangle())
+    t.set(p,"PreRotation",[0.0, 0.0, 90.0])
+    t.set(p,"PostRotation",[0.0, 0.0, 90.0])
+    t.set(p,"Lcl Scaling",[2.0, 2.0, 2.0])
+    t.set(p,"ScalingPivot",[100.0, 0.0, 0.0])
+    let r = read(t.save(),60)?
+    assert near(r.corner(0),[1.0, 0.0, 0.0]) && near(r.corner(1),[-1.0, 4.0, 0.0])
+}
+test "the mesh can have a place that its children do not get" {
+    let t = empty()
+    let above = t.object("Model",9,"Mast","Null")
+    let a = t.settings(above)
+    t.set(a,"Lcl Translation",[0.0, 100.0, 0.0])
+    t.link(9,0)
+    let p = t.settings(t.triangle(9))
+    t.set(p,"GeometricTranslation",[0.0, 0.0, 700.0])
+    let _ = t.object("Model",8,"Flag","Null")
+    t.link(8,1)
+    let r = read(t.save(),60)?
+    assert near(r.corner(0),[1.0, 1.0, 7.0]) && r.things.len() == 3 && r.things[2].name == "Flag" && r.things[2].parent == 1
+    assert near([r.things[2].world[3], r.things[2].world[7], r.things[2].world[11]],[0.0, 1.0, 0.0])
+}
+test "sides and texture places can belong to a corner, a point, a polygon or the mesh" {
+    let up: Vec<f64> = [0.0, 1.0, 0.0]
+    for (by, how, values) in [("AllSame", "Direct", up.clone()), ("ByPolygon", "Direct", up.clone()), ("ByVertice", "Direct", [0.0f64, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0].to_vec()), ("ByPolygonVertex", "IndexToDirect", up.clone())] {
+        let t = empty()
+        let p = t.settings(t.triangle())
+        // A size that is not the same each way turns a side the other way.
+        t.set(p,"Lcl Scaling",[1.0, 2.0, 1.0])
+        let at = t.layer("LayerElementNormal",by,how,"Normals",.Reals(values.clone()))
+        if how == "IndexToDirect" { let _ = t.put(at,"NormalsIndex",[.Ints([0, 0, 0])]) }
+        let uv = t.layer("LayerElementUV","ByPolygonVertex","IndexToDirect","UV",.Reals([0.25, 0.5, 0.75, 1.0]))
+        let _ = t.put(uv,"UVIndex",[.Ints([0, 1, 1])])
+        let c = read(t.save(),60)?.meshes[0].corners.clone()
+        assert near([c[3], c[4], c[5]],[0.0, 1.0, 0.0]) && c[6] == 0.25 && c[7] == 0.5 && c[14] == 0.75 && c[15] == 1.0
+    }
+    let t = empty()
+    let _ = t.triangle()
+    let _ = t.layer("LayerElementNormal","ByEdge","Direct","Normals",.Reals(up.clone()))
+    assert said(t.save()).contains("unknown order")
+}
+test "a clip starts at its own time, and joints carry the skin" {
+    let t = empty()
+    let _ = t.triangle()
+    let _ = t.object("Model",5,"Hip","LimbNode")
+    t.link(5,0)
+    let _ = t.object("Deformer",6,"","Skin")
+    t.link(6,2)
+    let c = t.object("Deformer",7,"","Cluster")
+    let _ = t.put(c,"Indexes",[.Ints([0, 1, 2])])
+    let _ = t.put(c,"Weights",[.Reals([1.0, 1.0, 1.0])])
+    let _ = t.put(c,"Transform",[.Reals([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0])])
+    t.link(7,6)
+    t.link(5,7)
+    let s = t.object("AnimationStack",20,"walk","")
+    let list = t.settings(s)
+    for (name, time) in [("LocalStart", SECOND), ("LocalStop", 2*SECOND)] { let _ = t.put(list,"P",[.Text(name.clone()), .Text("KTime"), .Text("Time"), .Text(""), .Int(time)]) }
+    let _ = t.object("AnimationLayer",21,"","")
+    t.link(21,20)
+    let _ = t.object("AnimationCurveNode",22,"T","")
+    t.link(22,21)
+    t.link(22,5,"Lcl Translation")
+    let k = t.object("AnimationCurve",23,"","")
+    let times = t.put(k,"KeyTime",[.Ints([SECOND, 2*SECOND])])
+    let _ = t.put(k,"KeyValueFloat",[.Reals([0.0, 600.0])])
+    t.link(23,22,"d|X")
+    // A face shape moves too, and this reader says that it leaves that out.
+    let _ = t.object("AnimationCurveNode",24,"DeformPercent","")
+    t.link(24,21)
+    let r = read(t.save(),60)?
+    let clip = r.clips[0].clone()
+    assert r.joints == ["Hip"] && clip.name == "walk" && clip.start == 1.0 && clip.ticks == 60 && clip.joints.len() == 183
+    for (tick, x) in [(0u64, 0.0f64), (15, 1.5), (60, 6.0)] { assert near([clip.joints[3*tick], clip.joints[3*tick+1], clip.joints[3*tick+2]],[x, 0.0, 0.0]) }
+    // The second corner of the sail goes with the joint.
+    assert clip.poses.len() == 3 && near([clip.poses[1].points[3], clip.poses[1].points[4], clip.poses[1].points[5]],[3.0, 2.0, 0.0])
+    assert r.meshes[0].joints == 1 && r.meshes[0].most_joints == 1 && r.left_out.len() == 1 && r.left_out[0].contains("face shapes")
+    // Keys out of order, and a time after all days.
+    for bad in [[2*SECOND, SECOND].to_vec(), [SECOND, 1_000_000*SECOND].to_vec()] { t.nodes[times].values = [.Ints(bad.clone())]; assert said(t.save()).contains("not in order") }
+}
+test "what this reader does not know is refused or named" {
+    let t = empty()
+    let _ = t.triangle()
+    let good = t.save()
+    assert said(good) == "" && said(b"; FBX 7.4.0 project file with enough letters").contains("no binary FBX") && said([]).contains("no binary FBX")
+    for (version, word) in [(7000u32, "version 7000"), (7800, "version 7800")] { let old = good.clone(); for b in 0u64..4 { old[23+b] = (version >> (8*b.to_u32()) & 255).to_u8() }; assert said(old).contains(word) }
+    // Axes that are twice the same, a mirror, and no unit.
+    for (axes, unit, word) in [([0.0f64, 1.0, 1.0, 1.0, 1.0, 1.0], 1.0f64, "the same"), ([0.0, 1.0, 1.0, 1.0, 2.0, -1.0], 1.0, "left-handed"), ([0.0, 1.0, 5.0, 1.0, 2.0, 1.0], 1.0, "axes of this file are unknown"), ([0.0, 1.0, 1.0, 1.0, 2.0, 1.0], 0.0, "unit of this file")] {
+        let t = empty(axes,unit)
+        let _ = t.triangle()
+        assert said(t.save()).contains(word)
+    }
+    // A thing in two places, a thing without a size, and another kind of surface.
+    let two = empty()
+    let _ = two.triangle()
+    let _ = two.object("Model",9,"Mast","Null")
+    two.link(9,0)
+    two.link(1,9)
+    assert said(two.save()).contains("in two places")
+    let flat = empty()
+    let p = flat.settings(flat.triangle())
+    flat.set(p,"Lcl Scaling",[1.0, 0.0, 1.0])
+    assert said(flat.save()).contains("size of zero")
+    let odd = empty()
+    let _ = odd.triangle()
+    let _ = odd.object("Model",9,"Lamp","Light")
+    odd.link(9,0)
+    assert read(odd.save(),60)?.left_out == ["Light objects"]
+}
+test "a damaged file never gets through as another one, and never stops the program" {
+    let t = empty()
+    let _ = t.triangle()
+    for packed in [false, true] {
+        let good = t.save(packed)
+        for n in 0u64..good.len()-13 { assert said(good[..n]) != "" }
+        // Each byte with other bits. Some of these are still a file, with another value.
+        for i in 0u64..good.len() { for bit in [1u8, 128, 255] { let bad = good.clone(); bad[i] = bad[i] ^ bit; let _ = said(bad) } }
+    }
+}

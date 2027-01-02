@@ -1,0 +1,5 @@
+Package {
+    name: "fbx"
+    entry: "fbx.main"
+    caps: [.Env, .Fs, .Stdio]
+}

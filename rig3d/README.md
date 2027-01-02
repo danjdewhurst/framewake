@@ -38,6 +38,8 @@ blood build rig.main --release --frozen -o "$out/rig"
 
 ## Prepare your character in Blender
 
+For an FBX file, see [Bring in an FBX file](../experiments/fbx/README.md).
+
 1. Use one armature with one mesh. Leave the object of each where it is, without
    a turn or a size of its own. Each joint name must be unique. Every joint
    belongs to one tree with one root.

@@ -1,0 +1,179 @@
+namespace fbx
+
+fn push3(mut out: Vec<f64>, v: [f64; 3]) { for k in 0u64..3 { out.push(v[k]) } }
+fn Reading.mesh(mut r: Reading, object: i64, number: u32, worlds: Map<i64,Matrix>, mut bodies: Vec<Body>) -> Option<Mesh> fails { Refused } {
+    let shapes = r.ids(object,"Geometry")
+    if shapes.is_empty() { return .None }
+    let id = shapes[0]
+    let name = r.name(object)
+    if r.sub(id) != "Mesh" { r.skip("${r.sub(id)} geometry"); return .None }
+    let g = r.at.lookup(id) ?? 0
+    let (points, ends) = (r.t.reals(g,"Vertices"), r.t.ints(g,"PolygonVertexIndex"))
+    if points.len()%3 != 0 || points.is_empty() || ends.is_empty() { fail no("The mesh of $name is not whole.") }
+    let count = points.len()/3
+    let (normal, uv, paint) = (r.t.find(g,"LayerElementNormal"), r.t.find(g,"LayerElementUV"), r.t.find(g,"LayerElementMaterial"))
+    for what in ["LayerElementNormal", "LayerElementUV", "LayerElementMaterial"] { if r.t.all(g,what).len() > 1 { r.skip("more than one $what of a mesh") } }
+    let normals = if normal is .Some(l) { r.t.reals(l,"Normals") } else { [] }
+    let uvs = if uv is .Some(l) { r.t.reals(l,"UV") } else { [] }
+    let colours = [r.name(m) for (m, _) in r.below(object,"Material")]
+    let out = Mesh { thing: number, geometry: id, points: count, triangles: 0, corners: [], materials: [], shapes: [], joints: 0, most_joints: 0 }
+
+    let body = Body { object, points: points.clone(), binds: [] }
+    let world = worlds.lookup(object) ?? ONE
+    // An object can move its mesh without its children.
+    let k = r.at.lookup(object) ?? 0
+    let own = move_by(r.t.triple(k,"GeometricTranslation",0.0)).times(turn(r.t.triple(k,"GeometricRotation",0.0),0)).times(grow_by(r.t.triple(k,"GeometricScaling",1.0)))
+    for (d, _) in r.below(id,"Deformer") {
+        match r.sub(d) {
+            "Skin" => for (c, _) in r.below(d,"Deformer") {
+                let at = r.at.lookup(c) ?? 0
+                let joints = r.ids(c,"Model")
+                let (list, weights, from) = (r.t.ints(at,"Indexes"), r.t.reals(at,"Weights"), r.t.reals(at,"Transform"))
+                if joints.len() != 1 || list.len() != weights.len() || from.len() != 16 { fail no("A joint of the skin of $name is not whole.") }
+                for i in list { if i < 0 || i >= count.to_i64() { fail no("The skin of $name has a point that is not there.") } }
+                let m = ONE
+                for row in 0u64..3 { for col in 0u64..4 { m.m[4*row+col] = from[4*col+row] } }
+                body.binds.push(Bind { joint: joints[0], points: move list, weights: move weights, from: m })
+            }
+            "BlendShape" => for (c, _) in r.below(d,"Deformer") { let shape = r.name(c); if !out.shapes.contains(shape) { out.shapes.push(move shape) } }
+            _ => r.skip("${r.sub(d)} deformers")
+        }
+    }
+    let most = Vec.filled(count,0u64)
+    for b in body.binds { for i in 0u64..b.points.len() { if b.weights[i] > 0.0 { most[b.points[i].to_u64()] += 1 } } }
+    for n in most { out.most_joints = std.num.max(out.most_joints,n) }
+    out.joints = body.binds.len()
+
+    // The sides of a surface turn with the inverse of its matrix.
+    let all = world.times(own)
+    let back = all.inverse() ?? fail no("$name has a size of zero.")
+    let (polygon, first) = (0u64, 0u64)
+    for corner in 0u64..ends.len() {
+        let raw = ends[corner]
+        let point = if raw < 0 { -raw-1 } else { raw }
+        if point >= count.to_i64() { fail no("The mesh of $name has a corner that is not there.") }
+        let p = point.to_u64()
+        push3(mut out.corners,all.point([points[3*p], points[3*p+1], points[3*p+2]]))
+        let n: [f64; 3] = [0.0, 0.0, 0.0]
+        if normal is .Some(l) {
+            let at = spot(r.t,l,corner,p,polygon,"NormalsIndex") ?? fail no("The normals of $name are in an unknown order.")
+            if 3*at+2 >= normals.len() { fail no("The mesh of $name has too few normals.") }
+            for c in 0u64..3 { for q in 0u64..3 { n[c] += back.m[4*q+c]*normals[3*at+q] } }
+            let length = std.f64.sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2])
+            if length > 0.0 { for c in 0u64..3 { n[c] = n[c]/length } }
+        }
+        push3(mut out.corners,n)
+        let (u, v) = (0.0f64, 0.0f64)
+        if uv is .Some(l) {
+            let at = spot(r.t,l,corner,p,polygon,"UVIndex") ?? fail no("The texture places of $name are in an unknown order.")
+            if 2*at+1 >= uvs.len() { fail no("The mesh of $name has too few texture places.") }
+            u = uvs[2*at]
+            v = uvs[2*at+1]
+        }
+        out.corners.push(u)
+        out.corners.push(v)
+        if raw >= 0 { continue }
+        if corner-first < 2 { fail no("The mesh of $name has a polygon with fewer than three corners.") }
+        out.triangles += corner-first-1
+        let side = if paint is .Some(l) { spot(r.t,l,corner,p,polygon,"") ?? fail no("The materials of $name are in an unknown order.") } else { 0 }
+        let ids = if paint is .Some(l) { r.t.ints(l,"Materials") } else { [] }
+        let which = if side < ids.len() && ids[side] >= 0 { ids[side].to_u64() } else { 0 }
+        let word = if which < colours.len() { colours[which].clone() } else { "" }
+        if !out.materials.contains(word) { out.materials.push(move word) }
+        polygon += 1
+        first = corner+1
+    }
+    if first != ends.len() { fail no("The last polygon of $name has no end.") }
+    bodies.push(move body)
+    .Some(move out)
+}
+
+fn Reading.tracks(mut r: Reading, stack: i64) -> Vec<Track> fails { Refused } {
+    let out: Vec<Track> = []
+    let layers = r.ids(stack,"AnimationLayer")
+    if layers.len() > 1 { r.skip("animation layers after the first one") }
+    if layers.is_empty() { return out }
+    let on_things = Set.new<i64>()
+    for object in r.models { for node in r.ids(object,"AnimationCurveNode") { let _ = on_things.insert(node) } }
+    for node in r.ids(layers[0],"AnimationCurveNode") { if !on_things.contains(node) { r.skip("motion that is not of a thing, such as face shapes") } }
+    for object in r.models.clone() { for (node, what) in r.below(object,"AnimationCurveNode") {
+        if !r.ids(layers[0],"AnimationCurveNode").contains(node) { continue }
+        let kind: u32 = match what { "Lcl Translation" => 0, "Lcl Rotation" => 1, "Lcl Scaling" => 2, _ => { r.skip("an animated $what"); continue } }
+        let k = r.at.lookup(node) ?? 0
+        let track = Track { object, what: kind, otherwise: [r.t.number(k,"d|X",0.0), r.t.number(k,"d|Y",0.0), r.t.number(k,"d|Z",0.0)], axes: [[], [], []] }
+        for (curve, axis) in r.below(node,"AnimationCurve") {
+            let n: u64 = match axis { "d|X" => 0, "d|Y" => 1, "d|Z" => 2, _ => continue }
+            let c = r.at.lookup(curve) ?? 0
+            let (times, values) = (r.t.ints(c,"KeyTime"), r.t.reals(c,"KeyValueFloat"))
+            if times.len() != values.len() { fail no("A curve of ${r.name(object)} is not whole.") }
+            for i in 0u64..times.len() { if times[i] < -LATEST || times[i] > LATEST || (i > 0 && times[i] <= times[i-1]) { fail no("The keys of ${r.name(object)} are not in order.") } }
+            track.axes[n] = [Key { time: times[i], value: values[i] } for i in 0u64..times.len()]
+        }
+        out.push(move track)
+    } }
+    out
+}
+fn posed(b: Body, worlds: Map<i64,Matrix>) -> Vec<f64> {
+    let out = Vec.filled(b.points.len(),0.0f64)
+    for one in b.binds {
+        let m = (worlds.lookup(one.joint) ?? ONE).times(one.from)
+        for i in 0u64..one.points.len() {
+            let p = one.points[i].to_u64()
+            let to = m.point([b.points[3*p], b.points[3*p+1], b.points[3*p+2]])
+            for k in 0u64..3 { out[3*p+k] += one.weights[i]*to[k] }
+        }
+    }
+    out
+}
+
+/// Read one file. `rate` is the number of ticks in a second for the clips.
+pub fn read(bytes: [u8], rate: u64) -> Report fails { Refused } {
+    let t = parse(bytes)?
+    let version = t.version
+    let r = start(move t)?
+    let still = r.worlds([],0)
+    let scale = 0.0
+    for v in r.base.m { scale = std.num.max(scale,if v < 0.0 { -v } else { v }) }
+    let out = Report { version, metres: scale, axes: "", rate: r.rate, things: [], materials: [], meshes: [], joints: [], clips: [], left_out: [] }
+    // For each axis of the file, where it points here.
+    for c in 0u64..3 { for (row, word) in [(0u64, "x"), (1, "y"), (2, "z")] { let v = r.base.m[4*row+c]; if v != 0.0 { out.axes.push(if v < 0.0 { "-$word " } else { "+$word " }) } } }
+    out.axes = out.axes.trim()
+
+    let (bodies, joints): (Vec<Body>, Vec<i64>) = ([], [])
+    let models = r.models.clone()
+    for i in 0u64..models.len() {
+        let id = models[i]
+        let k = r.at.lookup(id) ?? 0
+        let kind = r.sub(id)
+        if kind != "Mesh" && kind != "LimbNode" && kind != "Null" && kind != "Root" { r.skip("$kind objects") }
+        if r.t.number(k,"InheritType",1.0) != 1.0 { r.skip("another rule for the size of children") }
+        if kind == "LimbNode" { out.joints.push(r.name(id)); joints.push(id) }
+        let parent = -1i32
+        for n in 0u64..i { if models[n] == (r.parents.lookup(id) ?? 0i64) { parent = n.to_i32() } }
+        let world = if still.lookup(id) is .Some(m) { m.m.to_vec() } else { [] }
+        out.things.push(Thing { id: whole(r.t.number(k,"fw_id",0.0)), name: r.name(id), kind, parent, world })
+        if r.mesh(id,i.to_u32(),still,mut bodies)? is .Some(mesh) { out.meshes.push(move mesh) }
+    }
+    let objects = r.t.find(0,"Objects") ?? 0
+    for k in r.t.all(objects,"Material") { if r.t.nodes[k].int(0) is .Some(id) { let m = r.material(id); out.materials.push(move m) } }
+    for k in r.t.all(objects,"AnimationStack") {
+        let .Some(id) = r.t.nodes[k].int(0) else { continue }
+        let (begin, end) = (time_of(r.t,k,"LocalStart"), time_of(r.t,k,"LocalStop"))
+        let tracks = r.tracks(id)?
+        if rate == 0 || end < begin || begin < -LATEST || end > LATEST || (end-begin)/SECOND > (MAX_TICKS/rate).to_i64() { fail no("The clip ${r.name(id)} is too long, or it ends before it starts.") }
+        let per = (end-begin).to_f64()*rate.to_f64()/SECOND.to_f64()
+        let ticks = (per+0.5).to_u64()
+        if per-ticks.to_f64() > 0.001 || ticks.to_f64()-per > 0.001 { r.skip("the part of the last tick of ${r.name(id)}") }
+        let clip = Clip { name: r.name(id), start: begin.to_f64()/SECOND.to_f64(), ticks, joints: [], poses: [] }
+        for tick in 0u64..ticks+1 {
+            let worlds = r.worlds(tracks,begin+tick.to_i64()*SECOND/rate.to_i64())
+            for j in joints { let m = worlds.lookup(j) ?? ONE; push3(mut clip.joints,[m.m[3], m.m[7], m.m[11]]) }
+            if tick != 0 && tick != ticks/2 && tick != ticks { continue }
+            for b in bodies { if !b.binds.is_empty() { clip.poses.push(Pose { tick, points: posed(b,worlds) }) } }
+        }
+        out.clips.push(move clip)
+    }
+    out.left_out = r.left.clone()
+    out
+}
+fn time_of(t: Tree, at: u64, name: str) -> i64 { if t.row(at,name) is .Some(n) { n.int(4) ?? 0 } else { 0 } }
