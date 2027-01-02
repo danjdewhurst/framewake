@@ -1,0 +1,339 @@
+namespace terrace
+
+// Draw a tick, and find what is under the pointer. Nothing here changes a run.
+
+pub const CORNERS: u64 = 65_535
+pub const WORDS: u64 = geometry3d.HEADER+CORNERS*geometry3d.STRIDE
+// How the shader treats a surface.
+const PLAIN: i32 = 0
+const GRASS: i32 = 1
+const WALL: i32 = 2
+const LINE: i32 = 3
+const PLANKS: i32 = 4
+const LEAVES: i32 = 5
+const POND: i32 = 6
+const GRAVEL: i32 = 7
+const STONE: i32 = 8
+const STRIPES: i32 = 9
+const SPOT: i32 = 10
+const COLOURS: [u32; 5] = [0xd9622b, 0x2f7fc1, 0xb13f86, 0xe0ad1f, 0x2c9a86]
+/// Open, steep, low, tight, and the way of a ferry.
+const VERDICTS: [u32; 5] = [0x1f8f5a, 0xd33b2c, 0x8b4fd0, 0xe08a1e, 0x2a79d0]
+
+/// `yaw` zero looks north. `near` goes from 0 to 1.
+@derive(Copy)
+pub struct Look { pub aspect: f64, pub yaw: f64, pub pitch: f64, pub near: f64, pub mesh: bool, pub ways: bool, pub who: u32 }
+
+fn metre(v: i32) -> f64 { v.to_f64()/36_000.0 }
+fn point(p: controller3d.V3) -> camera3d.Vec3 { camera3d.vec(metre(p.x),metre(p.y),metre(p.z)) }
+
+fn Look.camera(l: Look) -> Option<camera3d.Camera> {
+    if !(l.aspect > 0.0) || !l.yaw.is_finite() || !(l.pitch >= 0.2 && l.pitch <= 1.5) || !(l.near >= 0.0 && l.near <= 1.0) { return .None }
+    let room = (if l.aspect < 1.45 { 1.45/l.aspect.max(0.4) } else { 1.0 })*(19.5-12.0*l.near)
+    camera3d.orbit(camera3d.vec(9.0,0.5,6.0),camera3d.Orbit { yaw: std.f64.PI*0.5+l.yaw, pitch: l.pitch, distance: room },camera3d.Perspective { aspect: l.aspect, scale: 2.35, near: 0.2, far: 90.0, lead: if l.aspect > 1.3 { -0.16 } else { 0.0 }, rise: -0.06 })
+}
+
+// --- Pointer --------------------------------------------------------------------
+
+/// What a ray meets first: a gardener from 1 on or nobody, its tile, and the place.
+@derive(Copy)
+pub struct Found { pub who: u32, pub tile: u32, pub at: controller3d.V3 }
+
+// Where a ray goes into a box, as a part of its length.
+priv fn into(r: camera3d.Ray, b: controller3d.Bounds) -> Option<f64> {
+    let (from, to) = (0.0f64, r.length)
+    for (o, d, lo, hi) in [(r.origin.x,r.direction.x,b.lo.x,b.hi.x), (r.origin.y,r.direction.y,b.lo.y,b.hi.y), (r.origin.z,r.direction.z,b.lo.z,b.hi.z)] {
+        let (lo, hi) = (metre(lo), metre(hi))
+        if d.abs() < 1.0e-12 { if o < lo || o > hi { return .None }; continue }
+        let (a, c) = ((lo-o)/d, (hi-o)/d)
+        from = from.max(a.min(c))
+        to = to.min(a.max(c))
+    }
+    if from <= to { .Some(from) } else { .None }
+}
+// How high an incline is at a place, in metres.
+priv fn lean(r: controller3d.Ramp, x: f64, z: f64) -> f64 {
+    let b = r.bounds
+    let k = match r.uphill { .PositiveX => x-metre(b.lo.x), .NegativeX => metre(b.hi.x)-x, .PositiveZ => z-metre(b.lo.z), .NegativeZ => metre(b.hi.z)-z }
+    metre(b.lo.y)+metre(b.hi.y-b.lo.y)*k.clamp(0.0,1.0)
+}
+priv fn over(a: camera3d.Vec3, d: camera3d.Vec3, r: controller3d.Ramp, k: f64) -> f64 { a.y+d.y*k-lean(r,a.x+d.x*k,a.z+d.z*k) }
+pub fn Session.pick(s: Session, l: Look, x: f64, y: f64) -> Option<Found> {
+    let ray = l.camera()?.ray(x,y)?
+    let g = s.takes[s.take].stages[s.stage()].level
+    let (best, tile) = (ray.length, Option<u32>.None)
+    for b in g.boxes { if into(ray,b.bounds) is .Some(t) && t < best { best = t; tile = tile_of(b.id) } }
+    for r in g.ramps {
+        let .Some(t) = into(ray,r.bounds) else { continue }
+        // From where it enters the box of the slope, go on to the incline.
+        let (a, d) = (ray.origin, ray.direction)
+        let hit = t
+        if over(a,d,r,t) > 0.0 {
+            let (lo, hi) = (t, t+3.0)
+            if over(a,d,r,hi) > 0.0 { continue }
+            for _ in 0u32..40 { let m = (lo+hi)*0.5; if over(a,d,r,m) > 0.0 { lo = m } else { hi = m } }
+            hit = hi
+            let (px, pz) = (a.x+d.x*hit, a.z+d.z*hit)
+            if px < metre(r.bounds.lo.x)-0.001 || px > metre(r.bounds.hi.x)+0.001 || pz < metre(r.bounds.lo.z)-0.001 || pz > metre(r.bounds.hi.z)+0.001 { continue }
+        }
+        if hit < best { best = hit; tile = tile_of(r.id) }
+    }
+    let (who, w) = (0u32, s.takes[s.take].plan.limits.walker())
+    for a in s.takes[s.take].states[s.tick.to_u64()].crowd.agents { if into(ray,w.body(a.feet)) is .Some(t) && t < best { best = t; who = a.id; tile = .Some((a.feet.z/UNIT).to_u32()*WIDE+(a.feet.x/UNIT).to_u32()) } }
+    let p = ray.origin.add(ray.direction.mul(best))
+    .Some(Found { who, tile: tile?, at: place((p.x*36_000.0).round().to_i32(),(p.y*36_000.0).round().to_i32(),(p.z*36_000.0).round().to_i32()) })
+}
+
+// --- Picture --------------------------------------------------------------------
+
+priv struct Pen { w: geometry3d.Writer, eye: camera3d.Vec3 }
+priv fn Pen.box(mut p: Pen, mut out: [f32], lo: camera3d.Vec3, hi: camera3d.Vec3, tint: u32, surface: i32) {
+    p.w.mat = surface
+    let d = hi.sub(lo)
+    p.w.solid(mut out,lo.add(hi).mul(0.5),camera3d.vec(d.x,0.0,0.0),camera3d.vec(0.0,d.y,0.0),camera3d.vec(0.0,0.0,d.z),tint)
+}
+priv fn Pen.bounds(mut p: Pen, mut out: [f32], b: controller3d.Bounds, tint: u32, surface: i32) { p.box(mut out,point(b.lo),point(b.hi),tint,surface) }
+priv fn Pen.face(mut p: Pen, mut out: [f32], a: camera3d.Vec3, b: camera3d.Vec3, c: camera3d.Vec3, d: camera3d.Vec3, tint: u32, surface: i32) {
+    p.w.mat = surface
+    let n = b.sub(a).cross(c.sub(a)).unit()
+    if n.dot(a.sub(p.eye)) > 0.0 { return }
+    p.w.quad(mut out,a.sub(p.eye),b.sub(p.eye),c.sub(p.eye),d.sub(p.eye),n,geometry3d.rgb(tint))
+}
+// The ground of a slope, with its two sides.
+priv fn Pen.ramp(mut p: Pen, mut out: [f32], r: controller3d.Ramp) {
+    let (lo, hi) = (point(r.bounds.lo), point(r.bounds.hi))
+    let (a, b) = (camera3d.vec(lo.x,lean(r,lo.x,lo.z),lo.z), camera3d.vec(lo.x,lean(r,lo.x,hi.z),hi.z))
+    let (c, d) = (camera3d.vec(hi.x,lean(r,hi.x,hi.z),hi.z), camera3d.vec(hi.x,lean(r,hi.x,lo.z),lo.z))
+    p.face(mut out,a,b,c,d,0xb9a98a,GRAVEL)
+    let (e, f, g, h) = (camera3d.vec(lo.x,lo.y,lo.z), camera3d.vec(lo.x,lo.y,hi.z), camera3d.vec(hi.x,lo.y,hi.z), camera3d.vec(hi.x,lo.y,lo.z))
+    for (i, j, k, m) in [(f,g,c,b), (h,e,a,d), (e,f,b,a), (g,h,d,c)] { p.side(mut out,i,j,k,m) }
+}
+// A side with its lower edge first. It can have no height at one or both ends.
+priv fn Pen.side(mut p: Pen, mut out: [f32], a: camera3d.Vec3, b: camera3d.Vec3, c: camera3d.Vec3, d: camera3d.Vec3) {
+    if c.y-b.y < 1.0e-9 && d.y-a.y < 1.0e-9 { return }
+    if c.y-b.y > 1.0e-9 { p.face(mut out,a,b,c,d,0xa08f78,WALL) } else { p.face(mut out,a,b,d,d,0xa08f78,WALL) }
+}
+
+priv fn Pen.ground(mut p: Pen, mut out: [f32], g: Stage) {
+    for b in g.level.boxes {
+        let (at, c) = ((b.id-100)/8, b.bounds)
+        let t = g.tiles[at.to_u64()]
+        let (lo, hi) = (point(c.lo), point(c.hi))
+        match part_of(b.id,g.tiles) {
+            0 => {
+                // The sides are stone. The top comes as its own face.
+                p.sides(mut out,g,at,lo,hi)
+                if t.shape != FLAT { continue }
+                let bed = t.height < WATER
+                p.face(mut out,camera3d.vec(lo.x,hi.y,lo.z),camera3d.vec(lo.x,hi.y,hi.z),camera3d.vec(hi.x,hi.y,hi.z),camera3d.vec(hi.x,hi.y,lo.z),if bed { 0x6d6a52 } else if (at%WIDE+at/WIDE)%2 == 0 { 0x8fb35f } else { 0x89ad5a },if bed { PLAIN } else { GRASS })
+            }
+            3 => if t.thing == HEDGE { p.box(mut out,lo.add(camera3d.vec(0.04,0.0,0.04)),hi.sub(camera3d.vec(0.04,0.0,0.04)),0x4c7a3a,LEAVES) } else {
+                p.box(mut out,lo,hi.sub(camera3d.vec(0.0,0.08,0.0)),0x9a6b43,PLANKS)
+                p.box(mut out,camera3d.vec(lo.x+0.07,hi.y-0.09,lo.z+0.07),camera3d.vec(hi.x-0.07,hi.y-0.03,hi.z-0.07),0x4f3a28,PLAIN)
+                for k in 0u32..6 {
+                    let (x, z) = (lo.x+0.22+0.28*(k%3).to_f64(), lo.z+0.3+0.4*(k/3).to_f64())
+                    let tall = 0.18+0.05*((at*7+k*5)%4).to_f64()
+                    p.box(mut out,camera3d.vec(x-0.07,hi.y-0.05,z-0.07),camera3d.vec(x+0.07,hi.y-0.05+tall,z+0.07),0x5f8f45,LEAVES)
+                    p.box(mut out,camera3d.vec(x-0.05,hi.y-0.05+tall,z-0.05),camera3d.vec(x+0.05,hi.y+0.05+tall,z+0.05),[0xd9486au32,0xf0c23c,0xe8e4f4,0xd9486a][((at+k)%4).to_u64()],PLAIN)
+                }
+            }
+            4 => p.box(mut out,lo,hi,0xb98d5c,PLANKS)
+            _ => p.box(mut out,lo,hi,0xb5aca0,STONE)
+        }
+        if t.deck != 0 && b.id%8 == 4 {
+            // Posts where the deck has a free corner over the ground.
+            let (i, j) = (at%WIDE, at/WIDE)
+            for (x, z) in [(0i32,0i32), (1,0), (0,1), (1,1)] {
+                let (u, v) = (i.to_i32()+2*x-1, j.to_i32()+2*z-1)
+                let near = if u < 0 || u >= WIDE.to_i32() { false } else { let o = g.tiles[(j*WIDE+u.to_u32()).to_u64()]; o.deck == t.deck || o.top() >= t.deck-THICK }
+                let side = if v < 0 || v >= DEEP.to_i32() { false } else { let o = g.tiles[(v.to_u32()*WIDE+i).to_u64()]; o.deck == t.deck || o.top() >= t.deck-THICK }
+                if near || side { continue }
+                let (px, pz) = (metre(i.to_i32()*UNIT)+0.06+0.88*x.to_f64(), metre(j.to_i32()*UNIT)+0.06+0.88*z.to_f64())
+                p.box(mut out,camera3d.vec(px-0.05,metre(t.height*STEP),pz-0.05),camera3d.vec(px+0.05,metre((t.deck-THICK)*STEP),pz+0.05),0x8a6540,PLAIN)
+            }
+        }
+    }
+    for r in g.level.ramps { p.ramp(mut out,r) }
+}
+// Only the part of a side that is above the next tile.
+priv fn Pen.sides(mut p: Pen, mut out: [f32], g: Stage, at: u32, lo: camera3d.Vec3, hi: camera3d.Vec3) {
+    let (i, j) = ((at%WIDE).to_i32(), (at/WIDE).to_i32())
+    for (x, z) in [(1i32,0i32), (-1,0), (0,1), (0,-1)] {
+        let (u, v) = (i+x, j+z)
+        let y = if u < 0 || v < 0 || u >= WIDE.to_i32() || v >= DEEP.to_i32() { lo.y+1.2 } else { metre(g.tiles[(v*WIDE.to_i32()+u).to_u64()].height*STEP) }
+        if y >= hi.y { continue }
+        let c = match (x,z) {
+            (1,_) => [(hi.x,hi.z), (hi.x,lo.z)]
+            (-1,_) => [(lo.x,lo.z), (lo.x,hi.z)]
+            (_,1) => [(lo.x,hi.z), (hi.x,hi.z)]
+            _ => [(hi.x,lo.z), (lo.x,lo.z)]
+        }
+        p.face(mut out,camera3d.vec(c[0].0,y,c[0].1),camera3d.vec(c[1].0,y,c[1].1),camera3d.vec(c[1].0,hi.y,c[1].1),camera3d.vec(c[0].0,hi.y,c[0].1),0xa39a8c,WALL)
+    }
+}
+
+// A quad around a place, a little above it.
+priv fn tilted(c: camera3d.Vec3, lean: camera3d.Vec3, x: f64, z: f64) -> camera3d.Vec3 { c.add(camera3d.vec(x,lean.x*x+lean.z*z,z)) }
+priv fn Pen.pad(mut p: Pen, mut out: [f32], at: controller3d.V3, half: f64, lift: f64, lean: camera3d.Vec3, tint: u32, surface: i32) {
+    let c = point(at).add(camera3d.vec(0.0,lift,0.0))
+    p.face(mut out,tilted(c,lean,-half,-half),tilted(c,lean,-half,half),tilted(c,lean,half,half),tilted(c,lean,half,-half),tint,surface)
+}
+// A line on the ground between two places.
+priv fn Pen.line(mut p: Pen, mut out: [f32], a: controller3d.V3, b: controller3d.V3, lift: f64, wide: f64, tint: u32) {
+    let (from, to) = (point(a).add(camera3d.vec(0.0,lift,0.0)), point(b).add(camera3d.vec(0.0,lift,0.0)))
+    let d = to.sub(from)
+    let n = camera3d.vec(-d.z,0.0,d.x).unit().mul(wide*0.5)
+    if n.dot(n) < 1.0e-12 { p.w.mat = LINE; p.w.beam(mut out,from,to,wide,tint); return }
+    p.face(mut out,from.sub(n),from.add(n),to.add(n),to.sub(n),tint,LINE)
+}
+
+priv fn Pen.mesh(mut p: Pen, mut out: [f32], g: Stage) {
+    let m = g.mesh
+    for k in 0u32..m.cells.len().to_u32() {
+        let c = m.cells[k.to_u64()]
+        // The bed of the pond is no place to go to.
+        if c.feet.y < WATER*STEP { continue }
+        let lean = camera3d.vec(0.0,0.0,0.0)
+        // The feet are at the highest point. The middle of a slope is lower.
+        let at = c.feet
+        if tile_of(c.floor) is .Some(t) && g.tiles[t.to_u64()].shape >= SLOPE && g.tiles[t.to_u64()].shape < STEPS && c.floor%8 == 5 {
+            let way = g.tiles[t.to_u64()].shape-SLOPE
+            let k = metre(g.tiles[t.to_u64()].rise*STEP)
+            lean = match way { 0 => camera3d.vec(k,0.0,0.0), 1 => camera3d.vec(-k,0.0,0.0), 2 => camera3d.vec(0.0,0.0,k), _ => camera3d.vec(0.0,0.0,-k) }
+            at.y -= (k*0.25*36_000.0).round().to_i32()
+        }
+        let v = match c.verdict { .Open => 0u64, .Steep => 1, .Low => 2, .Tight => 3, .Swept => 4 }
+        if v != 0 { p.pad(mut out,at,0.23,0.03,lean,VERDICTS[v],STRIPES); continue }
+        p.pad(mut out,at,0.075,0.03,lean,VERDICTS[0],SPOT)
+        for way in 0u64..2 {
+            let .Some(t) = m.link(k,way) else { continue }
+            p.line(mut out,c.feet,m.cells[t.to_u64()].feet,0.025,0.022,VERDICTS[0])
+        }
+    }
+    for d in m.docks { p.line(mut out,m.cells[d.cell.to_u64()].feet,middle(m.ferries[d.ferry.to_u64()].at_stop(d.stop).bounds),0.035,0.03,VERDICTS[4]) }
+}
+// The middle of a top.
+priv fn middle(b: controller3d.Bounds) -> controller3d.V3 { place((b.lo.x+b.hi.x)/2,b.hi.y,(b.lo.z+b.hi.z)/2) }
+
+// A way from here on, over the ground. Ferries get a thin straight line.
+priv fn Pen.way(mut p: Pen, mut out: [f32], m: walk3d.Mesh, from: controller3d.V3, legs: [walk3d.Leg], first: u64, lift: f64, wide: f64, tint: u32) {
+    let here = from
+    for n in first..legs.len() {
+        let leg = legs[n]
+        if leg.ferry != 0 {
+            for f in m.ferries { if f.id == leg.ferry {
+                let (a, b) = (f.at_stop(leg.stop).bounds, f.at_stop(1-leg.stop).bounds)
+                p.line(mut out,here,middle(a),lift,wide*0.5,tint)
+                p.w.mat = LINE
+                p.w.beam(mut out,point(middle(a)).add(camera3d.vec(0.0,lift+0.01,0.0)),point(middle(b)).add(camera3d.vec(0.0,lift+0.01,0.0)),wide*0.5,tint)
+                p.line(mut out,middle(b),leg.to,lift,wide*0.5,tint)
+            } }
+            here = leg.to
+            continue
+        }
+        // Pieces of half a second follow slopes and steps.
+        let all = m.ground.walker.strides(here,leg.to)
+        let (k, last) = (0i64, here)
+        while k < all {
+            let to = std.num.min(k+6,all)
+            let (x, z) = (here.x.to_i64()+(leg.to.x.to_i64()-here.x.to_i64())*to/all, here.z.to_i64()+(leg.to.z.to_i64()-here.z.to_i64())*to/all)
+            let .Ok(next) = try m.ground.walk(last,place(x.to_i32(),0,z.to_i32()),[],[]) else { return }
+            p.line(mut out,last,next,lift,wide,tint)
+            last = next
+            k = to
+        }
+        here = leg.to
+    }
+}
+
+priv fn scaled(size: (f64, f64), x: f64, y: f64, z: f64) -> camera3d.Vec3 { camera3d.vec(x*size.0,y*size.1,z*size.0) }
+priv fn Pen.person(mut p: Pen, mut out: [f32], a: walk3d.Agent, was: controller3d.V3, tall: f64, wide: f64, tick: u32) {
+    let tint = COLOURS[(a.id-1).to_u64()]
+    let feet = point(a.feet)
+    let (dx, dz) = ((a.feet.x-was.x).to_f64(), (a.feet.z-was.z).to_f64())
+    let far = (dx*dx+dz*dz).sqrt()
+    let going = far > 1.0 && a.doing != .Ride
+    let ahead = if going { camera3d.vec(dx/far,0.0,dz/far) } else if a.legs.is_empty() || a.leg.to_u64() >= a.legs.len() { camera3d.vec(0.0,0.0,1.0) } else {
+        let t = a.legs[a.leg.to_u64()].to
+        let d = camera3d.vec((t.x-a.feet.x).to_f64(),0.0,(t.z-a.feet.z).to_f64()).unit()
+        if d.dot(d) < 0.5 { camera3d.vec(0.0,0.0,1.0) } else { d }
+    }
+    p.w.turn(feet,ahead)
+    let (h, w) = (tall/1.8, wide/0.5)
+    let swing = if going { (tick.to_f64()*0.28+a.id.to_f64()).sin()*0.17 } else { 0.0 }
+    let size = (w, h)
+    p.w.mat = PLAIN
+    for (side, k) in [(-0.085f64,1.0f64), (0.085,-1.0)] {
+        p.w.beam(mut out,scaled(size,0.0,0.84,side),scaled(size,swing*k,0.07,side),0.12*w,0x46506a)
+        p.w.block(mut out,scaled(size,swing*k+0.04,0.04,side),scaled(size,0.24,0.08,0.11),0x3a2f28)
+        p.w.beam(mut out,scaled(size,0.0,1.34,side*2.45),scaled(size,-swing*k*0.9+0.03,0.86,side*2.5),0.085*w,0xd9a07a)
+    }
+    p.w.block(mut out,scaled(size,0.0,1.1,0.0),scaled(size,0.21,0.56,0.33),tint)
+    p.w.block(mut out,scaled(size,0.115,0.98,0.0),scaled(size,0.03,0.42,0.24),0xf1e6cf)
+    p.w.block(mut out,scaled(size,0.02,1.51,0.0),scaled(size,0.2,0.24,0.2),0xd9a07a)
+    p.w.block(mut out,scaled(size,0.02,1.65,0.0),scaled(size,0.4,0.03,0.4),0xe3c987)
+    p.w.block(mut out,scaled(size,0.02,1.73,0.0),scaled(size,0.22,0.14,0.22),0xe3c987)
+    p.w.reset(camera3d.vec(0.0,0.0,0.0))
+}
+
+/// Write one frame and return its corners. Less than zero is a failure.
+pub fn Session.frame(s: Session, l: Look, mut out: [f32]) -> i32 {
+    let .Some(camera) = l.camera() else { return -1 }
+    let take = s.takes[s.take]
+    let g = take.stages[s.stage()]
+    let now = take.states[s.tick.to_u64()].clone()
+    let was = take.states[if s.tick == 0 { 0u64 } else { s.tick.to_u64()-1 }].clone()
+    if out.len() != WORDS || !geometry3d.write_view(mut out,camera,geometry3d.Uniforms { time: s.tick.to_f64()/60.0 }) { return -1 }
+    // The places of the five, for their shadows.
+    for i in 0u64..5 { out[20+2*i] = metre(now.crowd.agents[i].feet.x).to_f32(); out[21+2*i] = metre(now.crowd.agents[i].feet.z).to_f32() }
+    let .Some(w) = geometry3d.Writer.for_camera(out,geometry3d.HEADER,camera) else { return -1 }
+    let p = Pen { w: move w, eye: camera.eye() }
+    p.w.reset(camera3d.vec(0.0,0.0,0.0))
+    p.box(mut out,camera3d.vec(-40.0,-1.3,-40.0),camera3d.vec(58.0,-0.9,52.0),0x7d9a56,GRASS)
+    p.ground(mut out,g)
+    let y = metre(WATER*STEP)
+    p.face(mut out,camera3d.vec(12.0,y,4.0),camera3d.vec(12.0,y,12.0),camera3d.vec(15.0,y,12.0),camera3d.vec(15.0,y,4.0),0x4f8a95,POND)
+    for f in g.level.ferries {
+        let b = f.body(s.tick.to_u64()).bounds
+        p.bounds(mut out,b,if f.id == LIFT { 0xc4a04a } else { 0xa8743f },if f.id == LIFT { STONE } else { PLANKS })
+        let (lo, hi) = (point(b.lo), point(b.hi))
+        if f.id == LIFT { for x in [lo.x+0.03, hi.x-0.03] { p.box(mut out,camera3d.vec(x-0.03,0.0,hi.z-0.06),camera3d.vec(x+0.03,4.1,hi.z),0x4a4f57,PLAIN) } }
+        else { for z in [lo.z, hi.z-0.06] { p.box(mut out,camera3d.vec(lo.x,hi.y,z),camera3d.vec(hi.x,hi.y+0.09,z+0.06),0x7a4f2a,PLAIN) } }
+    }
+    let b = now.gate_bounds()
+    let (lo, hi) = (point(b.lo), point(b.hi))
+    for k in 0u32..6 { let z = lo.z+0.02+0.168*k.to_f64(); p.box(mut out,camera3d.vec(lo.x+0.08,lo.y+0.05,z),camera3d.vec(hi.x-0.08,hi.y,z+0.11),0xe9e2d0,PLAIN) }
+    for y in [0.25f64, 0.85] { p.box(mut out,camera3d.vec(lo.x+0.05,y,lo.z),camera3d.vec(hi.x-0.05,y+0.09,hi.z),0xcfc6b0,PLAIN) }
+    let b = now.cart_bounds()
+    let (lo, hi) = (point(b.lo), point(b.hi))
+    p.box(mut out,camera3d.vec(lo.x+0.04,0.2,lo.z+0.06),camera3d.vec(hi.x-0.04,hi.y,hi.z-0.06),0x3f7a78,PLANKS)
+    p.box(mut out,camera3d.vec(lo.x+0.1,hi.y-0.01,lo.z+0.12),camera3d.vec(hi.x-0.1,hi.y+0.09,hi.z-0.12),0x5a4230,LEAVES)
+    for x in [lo.x+0.2, hi.x-0.2] { for z in [lo.z+0.01, hi.z-0.07] { p.box(mut out,camera3d.vec(x-0.13,0.0,z),camera3d.vec(x+0.13,0.26,z+0.06),0x2f2c2a,PLAIN) } }
+    let limits = take.plan.limits
+    for i in 0u64..5 { p.person(mut out,now.crowd.agents[i].clone(),was.crowd.agents[i].feet,limits.height.to_f64()/1000.0,limits.width.to_f64()/1000.0,s.tick) }
+    if l.mesh { p.mesh(mut out,g) }
+    if l.ways { for a in now.crowd.agents { if a.doing != .Lost { p.way(mut out,g.mesh,a.feet,a.legs,a.leg.to_u64(),0.05,0.07,COLOURS[(a.id-1).to_u64()]) } } }
+    if s.trial is .Some(t) {
+        p.way(mut out,g.mesh,t.from,t.legs,0,0.05,0.18,0xffffff)
+        p.way(mut out,g.mesh,t.from,t.legs,0,0.07,0.1,COLOURS[(t.who-1).to_u64()])
+        for (x, z) in [(-0.3f64,-0.3f64), (0.3,-0.3), (0.3,0.3), (-0.3,0.3)] { let c = point(t.goal); p.box(mut out,c.add(camera3d.vec(x-0.04,0.0,z-0.04)),c.add(camera3d.vec(x+0.04,0.5,z+0.04)),COLOURS[(t.who-1).to_u64()],LINE) }
+    }
+    if l.who > 0 && l.who <= PEOPLE {
+        // An arrow over the one that you chose.
+        let c = point(now.crowd.agents[(l.who-1).to_u64()].feet).add(camera3d.vec(0.0,limits.height.to_f64()/1000.0+0.25,0.0))
+        p.box(mut out,c.sub(camera3d.vec(0.05,0.0,0.05)),c.add(camera3d.vec(0.05,0.28,0.05)),COLOURS[(l.who-1).to_u64()],LINE)
+        p.box(mut out,c.sub(camera3d.vec(0.12,0.0,0.12)),c.add(camera3d.vec(0.12,0.08,0.12)),COLOURS[(l.who-1).to_u64()],LINE)
+    }
+    if s.mark is .Some((a, b)) {
+        for j in std.num.min(a/WIDE,b/WIDE)..std.num.max(a/WIDE,b/WIDE)+1 { for i in std.num.min(a%WIDE,b%WIDE)..std.num.max(a%WIDE,b%WIDE)+1 {
+            let t = g.tiles[(j*WIDE+i).to_u64()]
+            let y = if t.deck != 0 { t.deck } else { t.top()+TALL[t.thing.to_u64()] }
+            p.frame_of(mut out,i.to_f64(),metre(y*STEP)+0.04,j.to_f64())
+        } }
+    }
+    let n = p.w.count() ?? return -1
+    n.to_i32()
+}
+priv fn Pen.frame_of(mut p: Pen, mut out: [f32], x: f64, y: f64, z: f64) {
+    for (a, b, c, d) in [(0.02f64,0.02f64,0.98f64,0.08f64), (0.02,0.92,0.98,0.98), (0.02,0.08,0.08,0.92), (0.92,0.08,0.98,0.92)] { p.box(mut out,camera3d.vec(x+a,y,z+b),camera3d.vec(x+c,y+0.02,z+d),0xffffff,LINE) }
+}

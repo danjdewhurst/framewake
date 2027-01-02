@@ -1,0 +1,200 @@
+namespace terrace
+
+// One interface for the Linux window and the web page. A call that can refuse
+// returns the length of its reason, and zero if it worked. Nothing changed then.
+
+pub const HEAD: u64 = 48
+pub const PERSON: u64 = 12
+pub const NOTE: u64 = 4
+
+@export("ter_open")
+pub fn open() -> u64 { try { std.hot.box_new(session()?) } catch { walk3d.Invalid { .. } => 0 } }
+@export("ter_drop")
+pub fn close(id: u64) { std.hot.box_drop<Session>(id) }
+
+// Without room for all of it nothing is written.
+priv fn text(value: str, mut out: [u8]) -> i32 {
+    let bytes = std.bytes.of_str(value)
+    if bytes.len() <= out.len() { for i in 0u64..bytes.len() { out[i] = bytes[i] } }
+    bytes.len().to_i32()
+}
+
+@export("ter_seek")
+pub fn seek(id: u64, take: i32, tick: i32) -> bool {
+    let s = std.hot.try_box_take<Session>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    take >= 0 && tick >= 0 && s.seek(take.to_u64(),tick.to_u32())
+}
+
+/// Use a tool on the tiles from `a` to `b`, at the tick on the screen. Tool 0 is
+/// the gate, and 10 starts again with the recording.
+@export("ter_tool")
+pub fn tool(id: u64, what: u32, a: u32, b: u32, mut out: [u8]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    text(try { if what == 0 { s.gate()? } else if what == 10 { s.reset()? } else { s.tool(what,a,b)? }; "" } catch { walk3d.Invalid { reason } => reason },mut out)
+}
+/// Other limits for everybody, in millimetres and percent.
+@export("ter_limit")
+pub fn limit(id: u64, width: i32, height: i32, step: i32, slope: i32, mut out: [u8]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    text(try { s.limit(Limits { width, height, step, slope })?; "" } catch { walk3d.Invalid { reason } => reason },mut out)
+}
+/// Look for the way of somebody to a place. `who` of zero takes the last way away.
+@export("ter_aim")
+pub fn aim(id: u64, who: u32, x: i32, y: i32, z: i32, mut out: [u8]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    if who == 0 { s.trial = .None; return 0 }
+    text(try { s.aim(who,place(x,y,z))?; "" } catch { walk3d.Invalid { reason } => reason },mut out)
+}
+@export("ter_send")
+pub fn send(id: u64, mut out: [u8]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    text(try { s.send()?; "" } catch { walk3d.Invalid { reason } => reason },mut out)
+}
+@export("ter_undo")
+pub fn undo(id: u64, back: bool) -> bool {
+    let s = std.hot.try_box_take<Session>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    if back { s.undo() } else { s.redo() }
+}
+/// Mark the tiles from `a` to `b`. Less than zero is no mark.
+@export("ter_mark")
+pub fn mark(id: u64, a: i32, b: i32) {
+    let s = std.hot.try_box_take<Session>(id) ?? return
+    defer std.hot.box_put(id,move s)
+    s.mark = if a < 0 || b < 0 || a.to_u64() >= TILES || b.to_u64() >= TILES { .None } else { .Some((a.to_u32(),b.to_u32())) }
+}
+
+@export("ter_save")
+pub fn save(id: u64, mut out: [u8]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    text(s.save(),mut out)
+}
+@export("ter_load")
+pub fn load(id: u64, bytes: [u8], mut out: [u8]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    text(try { s.load(bytes)?; "" } catch { walk3d.Invalid { reason } => reason },mut out)
+}
+
+@export("ter_frame")
+pub fn frame(id: u64, aspect: f64, yaw: f64, pitch: f64, near: f64, flags: u32, who: u32, mut out: [f32]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    s.frame(Look { aspect, yaw, pitch, near, mesh: flags&1 != 0, ways: flags&2 != 0, who },mut out)
+}
+/// What is under the pointer: who, tile, and the place in three. `x` and `y` go
+/// from -1 to 1, to the right and up.
+@export("ter_pick")
+pub fn pick(id: u64, aspect: f64, yaw: f64, pitch: f64, near: f64, x: f64, y: f64, mut out: [i32]) -> bool {
+    let s = std.hot.try_box_take<Session>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    if out.len() < 5 { return false }
+    let f = s.pick(Look { aspect, yaw, pitch, near, mesh: false, ways: false, who: 0 },x,y) ?? return false
+    let row = [f.who.to_i32(), f.tile.to_i32(), f.at.x, f.at.y, f.at.z]
+    for i in 0u64..5 { out[i] = row[i] }
+    true
+}
+
+priv fn doing(d: walk3d.Doing) -> i32 { match d { .Idle => 0, .Walk => 1, .Queue => 2, .Board => 3, .Ride => 4, .Leave => 5, .Lost => 6 } }
+// What a solid is, for a name: its part from 0 on, or 10 for the lift and 11 for
+// the punt.
+priv fn floor_of(g: Stage, a: walk3d.Agent, ferries: [controller3d.Body]) -> i32 {
+    let b = g.mesh.ground.walker.body(a.feet)
+    for f in ferries { if f.bounds.hi.y == a.feet.y && b.lo.x < f.bounds.hi.x && b.hi.x > f.bounds.lo.x && b.lo.z < f.bounds.hi.z && b.hi.z > f.bounds.lo.z { return if f.id == LIFT { 10 } else { 11 } } }
+    let q = g.terrain.query()
+    let on = g.terrain.inspect(mut q,b,controller3d.Filter {}) ?? return -1
+    part_of(on.id,g.tiles).to_i32()
+}
+
+/// What the page writes beside the picture.
+///  0 take, 1 tick, 2 last tick, 3 first tick at which your run differs or -1,
+///  4 steps to undo, 5 to redo, 6 checks, 7 first tick at which one failed or -1,
+///  8 to 11 width, height, step and slope, 12 to 16 open, steep, low, tight and
+///  ferry cells, 17 to 20 the last change of the ground up to here: its tick,
+///  squares baked again, squares linked again and all squares, 21 how many had to
+///  look for another way then, 22 whether the gate is shut, 23 changes of your plan.
+///  Then a way that was tried: 24 who or 0, 25 ticks, 26 millimetres, 27 up, 28
+///  down, 29 slope, 30 step, 31 headroom, 32 rides, 33 to 35 the goal.
+/// From 48 on each gardener has 12: 0 to 2 place, 3 what it does, 4 what it stands
+/// on, 5 what is in the way, 6 legs to go, 7 ticks it waited, 8 to 10 its goal,
+/// 11 whether it has one.
+@export("ter_read")
+pub fn read(id: u64, mut out: [i32]) -> bool {
+    let s = std.hot.try_box_take<Session>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    if out.len() != HEAD+PERSON*PEOPLE.to_u64() { return false }
+    for i in 0u64..out.len() { out[i] = 0 }
+    let t = s.takes[s.take]
+    let g = t.stages[s.stage()]
+    let l = t.plan.limits
+    let n = [0i32; 5]
+    for c in g.mesh.cells { if c.feet.y >= WATER*STEP { n[match c.verdict { .Open => 0u64, .Steep => 1, .Low => 2, .Tight => 3, .Swept => 4 }] += 1 } }
+    let now = s.now()
+    let head = [
+        s.take.to_i32(), s.tick.to_i32(), LENGTH.to_i32(), if s.differs() is .Some(d) { d.to_i32() } else { -1 }, s.undos().to_i32(), s.redos().to_i32()
+        t.checks.to_i32(), if t.bad is .Some(b) { b.to_i32() } else { -1 }, l.width, l.height, l.step, l.slope, n[0], n[1], n[2], n[3], n[4]
+        g.tick.to_i32(), g.renewed.cells.to_i32(), g.renewed.links.to_i32(), g.renewed.all.to_i32(), g.redo.len().to_i32(), if now.shut { 1 } else { 0 }, t.plan.acts.len().to_i32()
+    ]
+    for i in 0u64..24 { out[i] = head[i] }
+    if s.trial is .Some(a) {
+        let row = [a.who.to_i32(), a.ticks.to_i32(), (a.gauge.distance/36).to_i32(), (a.gauge.up/36).to_i32(), (a.gauge.down/36).to_i32(), a.gauge.slope, a.gauge.step/36, a.gauge.headroom/36, a.gauge.rides.to_i32(), a.goal.x, a.goal.y, a.goal.z]
+        for i in 0u64..12 { out[24+i] = row[i] }
+    }
+    let ferries: Vec<controller3d.Body> = []
+    for f in g.level.ferries { ferries.push(f.body(s.tick.to_u64())) }
+    for k in 0u64..PEOPLE.to_u64() {
+        let a = now.crowd.agents[k].clone()
+        let (goal, has) = if a.goal is .Some(v) { (v,1i32) } else { (a.feet,0i32) }
+        let row = [a.feet.x, a.feet.y, a.feet.z, doing(a.doing), floor_of(g,a,ferries), a.by.to_i32(), (a.legs.len()-std.num.min(a.leg.to_u64(),a.legs.len())).to_i32(), a.waited.to_i32(), goal.x, goal.y, goal.z, has]
+        for i in 0u64..12 { out[HEAD+PERSON*k+i] = row[i] }
+    }
+    true
+}
+
+/// What happened up to this tick, the newest first: tick, who, what and by whom.
+@export("ter_log")
+pub fn log(id: u64, mut out: [i32]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    let t = s.takes[s.take]
+    let (n, k) = (0u64, t.log.len())
+    while k > 0 && (n+1)*NOTE <= out.len() {
+        k -= 1
+        let v = t.log[k]
+        if v.tick > s.tick { continue }
+        let row = [v.tick.to_i32(), v.who.to_i32(), v.what.to_i32(), v.by.to_i32()]
+        for i in 0u64..NOTE { out[NOTE*n+i] = row[i] }
+        n += 1
+    }
+    n.to_i32()
+}
+
+/// The mesh at this tick, for a test: how many cells and ways it has, a checksum
+/// of all in two halves, and the same for a bake of everything from the start.
+@export("ter_mesh")
+pub fn mesh(id: u64, mut out: [u32]) -> bool {
+    let s = std.hot.try_box_take<Session>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    if out.len() != 8 { return false }
+    let g = s.takes[s.take].stages[s.stage()]
+    let .Ok(whole) = try walk3d.bake(g.level,s.takes[s.take].plan.limits.walker()) else { return false }
+    let (a, b) = (digest(g.mesh), digest(whole))
+    for i in 0u64..4 { out[i] = a[i]; out[4+i] = b[i] }
+    true
+}
+priv fn digest(m: walk3d.Mesh) -> [u32; 4] {
+    let (h, ways) = (0xcbf29ce484222325u64, 0u32)
+    for k in 0u32..m.cells.len().to_u32() {
+        let c = m.cells[k.to_u64()]
+        for v in [c.feet.x.to_i64(), c.feet.y.to_i64(), c.feet.z.to_i64(), c.floor.to_i64(), match c.verdict { .Open => 0i64, .Steep => 1, .Low => 2, .Tight => 3, .Swept => 4 }] { h = (h^(v+4_294_967_296).to_u64()).wrapping_mul(0x100000001b3) }
+        for w in 0u64..8 { if m.link(k,w) is .Some(t) { ways += 1; h = (h^t.to_u64()).wrapping_mul(0x100000001b3) } }
+    }
+    for d in m.docks { for v in [d.ferry, d.stop, d.cell, d.strides] { h = (h^v.to_u64()).wrapping_mul(0x100000001b3) } }
+    [m.cells.len().to_u32(), ways, (h>>32).to_u32(), (h&0xffffffff).to_u32()]
+}

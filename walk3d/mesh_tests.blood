@@ -31,11 +31,11 @@ test "a slope, a low roof, a wall and a step are open or not for their reason" {
         l.ramps.push(slope_of(2,8,0,4,16,rise,12,.PositiveX))
         l.boxes.push(block(3,16,0,4,24,rise,12))
         let m = baked(l)
-        assert m.spot(5,3,1).verdict == want && m.spot(5,3,1).floor == 2
-        assert m.spot(9,3,1).verdict == .Open && m.spot(9,3,1).feet.y == rise*900
+        assert m.spot(5,3,0).verdict == want && m.spot(5,3,0).floor == 2
+        assert m.spot(9,3,0).verdict == .Open && m.spot(9,3,0).feet.y == rise*900
         // The top is open, but only a slope that is not too steep gets there.
         let (top, _) = m.column(3*24+9)
-        assert (m.link(top+1,2) is .Some(_)) && m.route(0,top+1) == (want == .Open)
+        assert (m.link(top,2) is .Some(_)) && m.route(0,top) == (want == .Open)
     }
     for (height, want) in [(72i32,Verdict.Open),(71,.Low)] {
         let l = floor()
@@ -49,8 +49,8 @@ test "a slope, a low roof, a wall and a step are open or not for their reason" {
         let m = baked(l)
         let (top, end) = m.column(3*24+5)
         assert m.cells[end.to_u64()-1].feet.y == height*900 && m.route(0,end-1) == can
-        // Under the top of a low step is no place that somebody would look for.
-        assert end-top == (if can { 1 } else { 2 })
+        // The ground under something is no floor.
+        assert end-top == 1
     }
     // A gap of half a metre is enough. One of 25 cm is not.
     for (gap, can) in [(2i32,true),(1,false)] {
@@ -59,6 +59,15 @@ test "a slope, a low roof, a wall and a step are open or not for their reason" {
         l.boxes.push(block(3,20,0,14+gap,22,100,32))
         let m = baked(l)
         assert m.route(0,m.cells.len().to_u32()-1) == can
+    }
+}
+
+test "a wide walker finds no room beside a wall" {
+    let l = floor()
+    l.boxes.push(block(2,20,0,12,22,40,14))
+    for (width, want) in [(18_000i32,Verdict.Open),(18_200,.Tight)] {
+        let .Ok(m) = try bake(l,Walker { width }) else { assert false }
+        assert m.spot(9,6,0).verdict == want && m.spot(10,6,0).feet.y == 36_000 && m.spot(8,6,0).verdict == .Open
     }
 }
 

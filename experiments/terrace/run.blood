@@ -1,0 +1,248 @@
+namespace terrace
+
+// One run of the garden: five gardeners, a gate and a cart. A plan has the limits,
+// the tiles and what happens at which tick. The same plan always gives the same
+// run, so an edit in the middle only plays again what comes after it.
+
+/// Thirty seconds.
+pub const LENGTH: u32 = 1_800
+pub const PEOPLE: u32 = 5
+pub const NAMES: [str; 5] = ["Ash", "Birch", "Cedar", "Elm", "Fir"]
+pub const MAX_ACTS: u64 = 400
+
+pub const SEND: u32 = 1
+pub const TURN_GATE: u32 = 2
+pub const EDIT: u32 = 3
+/// Something that happens at a tick: a gardener gets a goal, the gate opens or
+/// shuts, or the ground changes.
+@derive(Eq, std.Json)
+pub struct Act { pub tick: u32, pub what: u32, pub who: u32 = 0, pub x: i32 = 0, pub y: i32 = 0, pub z: i32 = 0, pub tiles: Vec<Put> = [] }
+/// Lengths in millimetres and the slope in percent.
+@derive(Copy, Eq, std.Json)
+pub struct Limits { pub width: i32 = 500, pub height: i32 = 1_800, pub step: i32 = 165, pub slope: i32 = 60 }
+@derive(Eq, std.Json)
+pub struct Plan { pub limits: Limits, pub tiles: Vec<Tile>, pub acts: Vec<Act> }
+
+pub fn Limits.walker(l: Limits) -> walk3d.Walker { walk3d.Walker { width: l.width*36/2*2, height: l.height*36, step: l.step*36, slope: l.slope, stride: 900 } }
+fn Limits.valid(l: Limits) -> bool { l.width >= 200 && l.width <= 900 && l.width%10 == 0 && l.height >= 500 && l.height <= 3_000 && l.step >= 0 && l.step <= 400 && l.slope >= 0 && l.slope <= 300 }
+
+/// Everything that moves at one boundary.
+@derive(Eq)
+pub struct State { pub crowd: walk3d.Crowd, pub shut: bool = false, pub gate: i32 = 0, pub cart: i32 = 0, pub back: bool = false, pub rest: u32 = 60 }
+
+/// The ground from one tick on.
+pub struct Stage {
+    pub tick: u32
+    pub tiles: Vec<Tile>
+    pub level: walk3d.Level
+    pub mesh: walk3d.Mesh
+    terrain: controller3d.Terrain
+    /// What the last bake did again, and who had to look for another way.
+    pub renewed: walk3d.Renewed
+    pub redo: Vec<u32>
+}
+
+pub const MISSED: u32 = 7
+/// It is so from this tick on. `what` is the number of a `walk3d.What`, or 7 if somebody could not get a goal
+/// at this time.
+@derive(Copy, Eq)
+pub struct Note { pub tick: u32, pub who: u32, pub what: u32, pub by: u32 }
+
+/// `bad` is the first tick at which the collision of the player disagrees.
+pub struct Take { pub plan: Plan, pub stages: Vec<Stage>, pub states: Vec<State>, pub log: Vec<Note>, pub checks: u32, pub bad: Option<u32> }
+
+const GATE_TICKS: i32 = 40
+const CART_WAY: i32 = 3*UNIT
+const CART_REST: u32 = 150
+
+priv fn gate_at(n: i32) -> controller3d.Bounds {
+    let z = 8*UNIT+UNIT/GATE_TICKS*n
+    controller3d.Bounds { lo: place(5*UNIT+UNIT*3/8,0,z), hi: place(5*UNIT+UNIT*5/8,44*STEP,z+UNIT) }
+}
+priv fn cart_at(x: i32) -> controller3d.Bounds { controller3d.Bounds { lo: place(7*UNIT+x,0,10*UNIT+UNIT/8), hi: place(8*UNIT+x,24*STEP,11*UNIT-UNIT/8) } }
+fn State.gate_bounds(s: State) -> controller3d.Bounds { gate_at(s.gate) }
+fn State.cart_bounds(s: State) -> controller3d.Bounds { cart_at(s.cart) }
+priv fn both(a: controller3d.Bounds, b: controller3d.Bounds) -> controller3d.Bounds {
+    controller3d.Bounds { lo: place(std.num.min(a.lo.x,b.lo.x),std.num.min(a.lo.y,b.lo.y),std.num.min(a.lo.z,b.lo.z)), hi: place(std.num.max(a.hi.x,b.hi.x),std.num.max(a.hi.y,b.hi.y),std.num.max(a.hi.z,b.hi.z)) }
+}
+
+/// The gate and the cart as they are, standing still.
+fn State.still(s: State) -> Vec<controller3d.Body> { [controller3d.Body { id: GATE, bounds: gate_at(s.gate) }, controller3d.Body { id: CART, bounds: cart_at(s.cart) }] }
+
+// One tick. First the gate and the cart, if nobody is there. Then the gardeners
+// in the order of their names.
+priv fn step(g: Stage, s: State, tick: u32, mut p: walk3d.Planner, mut log: Vec<Note>) -> State {
+    let next = s.clone()
+    let n = std.num.max(0,std.num.min(GATE_TICKS,s.gate+if s.shut { 1 } else { -1 }))
+    if n != s.gate && s.crowd.free(g.mesh,both(gate_at(s.gate),gate_at(n))) { next.gate = n }
+    if s.rest > 0 { next.rest -= 1 } else {
+        let x = s.cart+if s.back { -600 } else { 600 }
+        if s.crowd.free(g.mesh,both(cart_at(s.cart),cart_at(x))) {
+            next.cart = x
+            if x == 0 || x == CART_WAY { next.back = x != 0; next.rest = CART_REST }
+        }
+    }
+    let movers = [
+        controller3d.Body { id: GATE, bounds: gate_at(s.gate), delta: place(0,0,gate_at(next.gate).lo.z-gate_at(s.gate).lo.z) }
+        controller3d.Body { id: CART, bounds: cart_at(s.cart), delta: place(next.cart-s.cart,0,0) }
+    ]
+    let events: Vec<walk3d.Event> = []
+    next.crowd.tick(g.mesh,mut p,tick.to_u64(),movers[..],mut events)
+    for e in events { log.push(Note { tick: tick+1, who: e.agent, what: number_of(e.what), by: e.by }) }
+    next
+}
+priv fn number_of(w: walk3d.What) -> u32 { match w { .Start => 0, .Turn => 1, .Wait => 2, .Board => 3, .Leave => 4, .Arrive => 5, .Lost => 6 } }
+
+// Names instead of numbers.
+fn named(reason: str) -> str {
+    let out = reason.clone()
+    for i in 0u32..PEOPLE { out = out.replace("Walker ${i+1} ","${NAMES[i.to_u64()]} ") }
+    out.replace("Ferry $LIFT ","The lift ").replace("Ferry $PUNT ","The punt ").replace("ferry $LIFT","the lift").replace("ferry $PUNT","the punt")
+}
+
+priv fn stage(tick: u32, move tiles: Vec<Tile>, move l: walk3d.Level, move mesh: walk3d.Mesh, renewed: walk3d.Renewed, move redo: Vec<u32>) -> Stage fails { walk3d.Invalid } {
+    let terrain = controller3d.Terrain.build(l.boxes,l.ramps) ?? fail refuse("The controller cannot use this ground.")
+    Stage { tick, tiles: move tiles, level: move l, mesh: move mesh, terrain: move terrain, renewed, redo: move redo }
+}
+/// Where they start.
+const HOMES: [(i32, i32, i32); 5] = [(3,10,0), (7,9,0), (15,1,80), (0,8,0), (9,2,80)]
+fn metres(x: i32, z: i32, y: i32) -> controller3d.V3 { place(x*UNIT+UNIT/4,y*STEP,z*UNIT+UNIT/4) }
+
+fn Plan.valid(p: Plan) -> bool {
+    if !p.limits.valid() || p.tiles.len() != TILES || p.acts.len() > MAX_ACTS { return false }
+    for i in 0u32..TILES.to_u32() { let t = p.tiles[i.to_u64()]; if !t.valid() || (!owner(i%WIDE,i/WIDE).is_empty() && t != garden()[i.to_u64()]) { return false } }
+    let last = 0u32
+    for a in p.acts {
+        if a.tick < last || a.tick >= LENGTH || a.what < SEND || a.what > EDIT || (a.what == EDIT) != !a.tiles.is_empty() || a.tiles.len() > TILES { return false }
+        if a.what == SEND && (a.who == 0 || a.who > PEOPLE) { return false }
+        if a.x.abs() > 1_000_000 || a.y.abs() > 1_000_000 || a.z.abs() > 1_000_000 { return false }
+        for b in a.tiles { if b.at.to_u64() >= TILES || !b.tile.valid() || !owner(b.at%WIDE,b.at/WIDE).is_empty() { return false } }
+        last = a.tick
+    }
+    true
+}
+
+// The first tick at which two plans are not the same.
+priv fn Plan.parts(a: Plan, b: Plan) -> u32 {
+    if a.limits != b.limits || a.tiles != b.tiles { return 0 }
+    for i in 0u64..a.acts.len() { if i == b.acts.len() || a.acts[i] != b.acts[i] { return if i == b.acts.len() { a.acts[i].tick } else { std.num.min(a.acts[i].tick,b.acts[i].tick) } } }
+    if b.acts.len() > a.acts.len() { b.acts[a.acts.len()].tick } else { LENGTH+1 }
+}
+
+/// Play a plan. What another take has up to the first difference stays as it is.
+/// If an edit is not possible at its tick, nothing comes back but the reason.
+pub fn play(move plan: Plan, old: Option<view Take>, mut p: walk3d.Planner) -> Take fails { walk3d.Invalid } {
+    if !plan.valid() { fail refuse("This plan is damaged, or it is for another garden.") }
+    let from = if old is .Some(o) { o.plan.parts(plan) } else { 0u32 }
+    let t = Take { plan: move plan, stages: [], states: [], log: [], checks: 0, bad: .None }
+    if from > 0 && old is .Some(o) {
+        for s in o.stages { if s.tick < from { t.stages.push(s.clone()) } }
+        for s in o.states[..std.num.min(from.to_u64(),o.states.len())] { t.states.push(s.clone()) }
+        for n in o.log { if n.tick < from { t.log.push(n) } }
+        if o.bad is .Some(b) && b < from { t.bad = o.bad }
+    } else {
+        let l = level(t.plan.tiles)
+        let m = try { walk3d.bake(l,t.plan.limits.walker())? } catch { walk3d.Invalid { reason } => fail refuse(named(reason)) }
+        let all = m.squares()
+        t.stages.push(stage(0,t.plan.tiles.clone(),move l,move m,walk3d.Renewed { cells: all, links: all, all },[])?)
+    }
+    let act = 0u64
+    while act < t.plan.acts.len() && t.plan.acts[act].tick < from { act += 1 }
+    for tick in from..LENGTH+1 {
+        let s = if tick == 0 { t.begin()? } else { step(t.stages[t.stages.len()-1],t.states[tick.to_u64()-1],tick-1,mut p,mut t.log) }
+        while act < t.plan.acts.len() && t.plan.acts[act].tick == tick {
+            t.act(act,mut s)?
+            act += 1
+        }
+        t.states.push(move s)
+    }
+    t.judge(from)
+    t
+}
+priv fn Take.begin(t: Take) -> State fails { walk3d.Invalid } {
+    let m = t.stages[0].mesh
+    let s = State { crowd: walk3d.Crowd.new(m) }
+    for i in 0u32..PEOPLE { let (x, z, y) = HOMES[i.to_u64()]; if !s.crowd.add(m,i+1,metres(x,z,y)) { fail refuse("${NAMES[i.to_u64()]} has no place to start with these limits.") } }
+    s
+}
+priv fn Take.act(mut t: Take, n: u64, mut s: State) fails { walk3d.Invalid } {
+    let a = t.plan.acts[n].clone()
+    let last = t.stages.len()-1
+    if a.what == TURN_GATE { s.shut = !s.shut; return }
+    if a.what == SEND {
+        if !s.crowd.send(t.stages[last].mesh,a.who,place(a.x,a.y,a.z)) { t.log.push(Note { tick: a.tick, who: a.who, what: MISSED, by: 0 }) }
+        return
+    }
+    let tiles = t.stages[last].tiles.clone()
+    for b in a.tiles { tiles[b.at.to_u64()] = b.tile }
+    let l = level(tiles)
+    try {
+        let (m, renewed) = t.stages[last].mesh.rebake(t.stages[last].level,l)?
+        let redo = s.crowd.adopt(t.stages[last].mesh,m)?
+        for b in s.still() { if !clear(l,b.bounds) { fail refuse("The gate and the cart need their place.") } }
+        t.stages.push(stage(a.tick,move tiles,move l,move m,renewed,move redo)?)
+    } catch { walk3d.Invalid { reason } => fail refuse("At tick ${a.tick}: ${named(reason)}") }
+}
+priv fn clear(l: walk3d.Level, b: controller3d.Bounds) -> bool {
+    for c in l.boxes { let (p, q) = (b,c.bounds); if c.id%8 != 1 && p.lo.x < q.hi.x && p.hi.x > q.lo.x && p.lo.y < q.hi.y && p.hi.y > q.lo.y && p.lo.z < q.hi.z && p.hi.z > q.lo.z { return false } }
+    true
+}
+
+pub fn Take.stage_at(t: Take, tick: u32) -> u64 { let n = 0u64; for i in 0u64..t.stages.len() { if t.stages[i].tick <= tick { n = i } }; n }
+
+priv fn overlap(p: controller3d.Bounds, q: controller3d.Bounds) -> bool { p.lo.x < q.hi.x && p.hi.x > q.lo.x && p.lo.y < q.hi.y && p.hi.y > q.lo.y && p.lo.z < q.hi.z && p.hi.z > q.lo.z }
+
+// Ask the collision of the player about each boundary. It knows nothing of the
+// mesh. Who is not on a ferry must stand on something, and nobody may be in
+// something, in somebody, or higher than one step above the tick before.
+priv fn Take.judge(mut t: Take, from: u32) {
+    let w = t.plan.limits.walker()
+    let i = t.stage_at(from)
+    let q = t.stages[i].terrain.query()
+    for tick in from..LENGTH+1 {
+        if i+1 < t.stages.len() && t.stages[i+1].tick <= tick { while i+1 < t.stages.len() && t.stages[i+1].tick <= tick { i += 1 }; q = t.stages[i].terrain.query() }
+        if t.bad is .Some(_) { break }
+        let (s, l) = (t.states[tick.to_u64()].clone(), t.stages[i].level.ferries.clone())
+        let good = true
+        for a in s.crowd.agents {
+            let b = w.body(a.feet)
+            let ground = t.stages[i].terrain.inspect(mut q,b,controller3d.Filter {})
+            let on = false
+            for f in l {
+                let d = f.body(tick.to_u64()).bounds
+                if overlap(b,d) { good = false }
+                if d.hi.y == a.feet.y && b.lo.x < d.hi.x && b.hi.x > d.lo.x && b.lo.z < d.hi.z && b.hi.z > d.lo.z { on = true }
+            }
+            match ground { .None => good = false, .Some(g) => if g.id == 0 && !on { good = false } }
+            for o in s.crowd.agents { if o.id != a.id && overlap(b,w.body(o.feet)) { good = false } }
+            if overlap(b,s.gate_bounds()) || overlap(b,s.cart_bounds()) { good = false }
+            if tick > 0 && a.doing != .Ride {
+                let was = t.states[tick.to_u64()-1].crowd.agents[(a.id-1).to_u64()]
+                if was.doing != .Ride && (a.feet.y-was.feet.y).abs() > w.step { good = false }
+            }
+        }
+        if !good { t.bad = .Some(tick) }
+    }
+    t.checks = (LENGTH+1)*PEOPLE
+}
+
+/// Add something after all else of its tick.
+pub fn Plan.put(mut p: Plan, move a: Act) {
+    let out: Vec<Act> = []
+    let tick = a.tick
+    for b in p.acts { if b.tick <= tick { out.push(b.clone()) } }
+    out.push(move a)
+    for b in p.acts { if b.tick > tick { out.push(b.clone()) } }
+    p.acts = move out
+}
+
+/// What the garden comes with. Goals are in metres, and heights in steps of 2.5 cm.
+pub fn recording() -> Plan {
+    let p = Plan { limits: Limits {}, tiles: garden(), acts: [] }
+    for (tick, who, x, z, y) in [
+        (0u32,1u32,16i32,10i32,0i32), (0,2,1,1,80), (0,4,16,6,0), (20,3,11,6,0), (60,5,3,9,0)
+        (680,1,6,7,0), (760,2,10,1,80), (820,3,2,10,0), (900,5,11,8,0), (1_480,4,15,10,0)
+    ] { let g = metres(x,z,y); p.acts.push(Act { tick, what: SEND, who, x: g.x, y: g.y, z: g.z }) }
+    for tick in [200u32, 780] { p.put(Act { tick, what: TURN_GATE }) }
+    p
+}

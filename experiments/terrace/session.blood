@@ -1,0 +1,136 @@
+namespace terrace
+
+// Two takes of the same garden. The first one is the recording and never changes.
+// The second one is yours. Each change makes it again from its plan, so undo is
+// the plan from before.
+
+const UNDO: u64 = 100
+// More headroom than this does not matter.
+pub const HIGH: i32 = 5*UNIT
+
+/// A way that somebody could go from the tick on the screen.
+pub struct Trial { pub who: u32, pub from: controller3d.V3, pub goal: controller3d.V3, pub legs: Vec<walk3d.Leg>, pub ticks: u64, pub gauge: walk3d.Gauge }
+
+pub struct Session {
+    pub takes: Vec<Take>
+    pub take: u64 = 1
+    pub tick: u32 = 0
+    past: Vec<Plan> = []
+    future: Vec<Plan> = []
+    planner: walk3d.Planner
+    pub trial: Option<Trial> = .None
+    /// The tiles between these two are marked.
+    pub mark: Option<(u32, u32)> = .None
+}
+
+pub fn session() -> Session fails { walk3d.Invalid } {
+    let p = walk3d.Planner.new()
+    let first = play(recording(),.None,mut p)?
+    let mine = play(recording(),.Some(first),mut p)?
+    Session { takes: [move first, move mine], planner: move p }
+}
+pub fn Session.now(s: Session) -> State { s.takes[s.take].states[s.tick.to_u64()].clone() }
+fn Session.stage(s: Session) -> u64 { s.takes[s.take].stage_at(s.tick) }
+
+pub fn Session.seek(mut s: Session, take: u64, tick: u32) -> bool {
+    if take > 1 || tick > LENGTH { return false }
+    if take != s.take || tick != s.tick { s.trial = .None }
+    s.take = take
+    s.tick = tick
+    true
+}
+
+priv fn Session.use_plan(mut s: Session, move plan: Plan) fails { walk3d.Invalid } {
+    let next = play(move plan,.Some(s.takes[1]),mut s.planner)?
+    s.takes[1] = move next
+    s.take = 1
+    s.trial = .None
+}
+/// Play your take again with another plan. If that fails the old one stays.
+pub fn Session.change(mut s: Session, move plan: Plan) fails { walk3d.Invalid } {
+    let old = s.takes[1].plan.clone()
+    if plan == old { fail refuse("This changes nothing.") }
+    s.use_plan(move plan)?
+    if s.past.len() == UNDO { s.past = s.past[1..].to_vec() }
+    s.past.push(move old)
+    s.future = []
+}
+pub fn Session.undos(s: Session) -> u64 { s.past.len() }
+pub fn Session.redos(s: Session) -> u64 { s.future.len() }
+pub fn Session.undo(mut s: Session) -> bool { s.swap(true) }
+pub fn Session.redo(mut s: Session) -> bool { s.swap(false) }
+priv fn Session.swap(mut s: Session, back: bool) -> bool {
+    let n = if back { s.past.len() } else { s.future.len() }
+    if n == 0 { return false }
+    let plan = if back { s.past[n-1].clone() } else { s.future[n-1].clone() }
+    let old = s.takes[1].plan.clone()
+    if (try s.use_plan(move plan)) is .Err(_) { return false }
+    if back { s.past.truncate(n-1); s.future.push(move old) } else { s.future.truncate(n-1); s.past.push(move old) }
+    true
+}
+
+// Put something into the plan at the tick on the screen, after what is there.
+priv fn Session.with(s: Session, move a: Act) -> Plan fails { walk3d.Invalid } {
+    if s.take != 1 { fail refuse("The recording stays as it is. Go to your run.") }
+    if s.tick >= LENGTH { fail refuse("Nothing comes after the last tick. Go back first.") }
+    let p = s.takes[1].plan.clone()
+    if p.acts.len() >= MAX_ACTS { fail refuse("A run has at most $MAX_ACTS changes.") }
+    p.put(move a)
+    p
+}
+pub fn Session.tool(mut s: Session, tool: u32, a: u32, b: u32) fails { walk3d.Invalid } {
+    if s.take != 1 { fail refuse("The recording stays as it is. Go to your run.") }
+    let puts = use_tool(s.takes[1].stages[s.stage()].tiles,tool,a,b)?
+    let plan = s.with(Act { tick: s.tick, what: EDIT, tiles: move puts })?
+    s.change(move plan)?
+}
+pub fn Session.gate(mut s: Session) fails { walk3d.Invalid } { let plan = s.with(Act { tick: s.tick, what: TURN_GATE })?; s.change(move plan)? }
+pub fn Session.limit(mut s: Session, l: Limits) fails { walk3d.Invalid } {
+    if !l.valid() { fail refuse("These limits are not possible.") }
+    let p = s.takes[1].plan.clone()
+    p.limits = l
+    s.change(move p)?
+}
+pub fn Session.reset(mut s: Session) fails { walk3d.Invalid } { s.change(s.takes[0].plan.clone())? }
+
+/// Look for the way of somebody to a place, from the tick on the screen.
+pub fn Session.aim(mut s: Session, who: u32, goal: controller3d.V3) fails { walk3d.Invalid } {
+    s.trial = .None
+    if who == 0 || who > PEOPLE { fail refuse("There is no such gardener.") }
+    let (now, k) = (s.now(), s.stage())
+    let a = now.crowd.agents[(who-1).to_u64()].clone()
+    let name = NAMES[(who-1).to_u64()]
+    if a.doing == .Board || a.doing == .Ride || a.doing == .Leave { fail refuse("$name is on its way with the ${if a.legs[a.leg.to_u64()].ferry == LIFT { "lift" } else { "punt" }} now. Wait until it ends.") }
+    let cell = s.takes[s.take].stages[k].mesh.nearest(goal) ?? fail refuse("Nobody can stand there with these limits.")
+    let end = s.takes[s.take].stages[k].mesh.cells[cell.to_u64()].feet
+    let r = s.planner.plan(s.takes[s.take].stages[k].mesh,a.feet,cell,s.tick.to_u64(),now.still()) ?? fail refuse("There is no way for $name to this place now.")
+    let gauge = s.takes[s.take].stages[k].mesh.gauge(a.feet,r.legs,HIGH) ?? fail refuse("There is no way for $name to this place now.")
+    s.trial = .Some(Trial { who, from: a.feet, goal: end, legs: r.legs.clone(), ticks: r.ticks, gauge })
+}
+/// Send them on the way that `aim` found.
+pub fn Session.send(mut s: Session) fails { walk3d.Invalid } {
+    let .Some(t) = s.trial else { fail refuse("Choose a place first.") }
+    let (who, g) = (t.who, t.goal)
+    let plan = s.with(Act { tick: s.tick, what: SEND, who, x: g.x, y: g.y, z: g.z })?
+    s.change(move plan)?
+}
+
+/// The first tick at which your run is not as the recording.
+pub fn Session.differs(s: Session) -> Option<u32> {
+    let (a, b) = (s.takes[0].plan.limits == s.takes[1].plan.limits, 0u32)
+    if !a { return .Some(0) }
+    for t in 0u32..LENGTH+1 {
+        b = t
+        if s.takes[0].states[t.to_u64()] != s.takes[1].states[t.to_u64()] || s.takes[0].stages[s.takes[0].stage_at(t)].tiles != s.takes[1].stages[s.takes[1].stage_at(t)].tiles { return .Some(b) }
+    }
+    .None
+}
+
+pub fn Session.save(s: Session) -> str { std.json.encode(s.takes[1].plan) }
+/// Begin with a saved plan. You can undo that too.
+pub fn Session.load(mut s: Session, bytes: [u8]) fails { walk3d.Invalid } {
+    if bytes.len() > 4_000_000 { fail refuse("This file is too large.") }
+    let .Ok(text) = try std.bytes.to_str(bytes) else { fail refuse("This is no plan of a garden.") }
+    let .Ok(plan) = try std.json.decode<Plan>(text) else { fail refuse("This is no plan of a garden.") }
+    s.change(move plan)?
+}

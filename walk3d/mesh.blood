@@ -174,7 +174,9 @@ priv fn Mesh.stands(mut m: Mesh, square: u32) {
             // A floor a little higher takes the feet. It has its own cell.
             let knees = controller3d.Bounds { lo: at(body.lo.x,body.lo.y+w.step,body.lo.z), hi: body.hi }
             let thin = controller3d.Bounds { lo: body.lo, hi: at(body.hi.x,body.lo.y+1,body.hi.z) }
-            verdict = if w.step < w.height && m.ground.hit(knees,[],[]) is .None { .None } else if m.ground.hit(thin,[],[]) is .Some(_) { .Some(.Tight) } else { .Some(.Low) }
+            // Ground with something right on top of it is no floor at all.
+            let core = controller3d.Bounds { lo: at(p.x-1,f.y,p.z-1), hi: at(p.x+1,f.y+1,p.z+1) }
+            verdict = if m.ground.hit(core,[],[]) is .Some(_) { .None } else if w.step < w.height && m.ground.hit(knees,[],[]) is .None { .None } else if m.ground.hit(thin,[],[]) is .Some(_) { .Some(.Tight) } else { .Some(.Low) }
         } else if f.slope > w.slope { verdict = .Some(.Steep) }
         else { for r in m.rooms { if meets(body,r.bounds) { verdict = .Some(.Swept) } } }
         if verdict is .Some(v) { found.push(Cell { feet: at(p.x,f.y,p.z), floor: f.id, verdict: v }) }

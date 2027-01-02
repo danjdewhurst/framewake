@@ -16,10 +16,11 @@ pub struct Route {
 }
 
 /// What a way asks of a walker. Compare it with the limits of yours. Slopes are
-/// in percent and all else in units.
+/// in percent and all else in units. `distance`, `up` and `down` are on foot.
 @derive(Copy, Eq)
 pub struct Gauge { pub distance: i64 = 0, pub up: i64 = 0, pub down: i64 = 0, pub slope: i32 = 0, pub step: i32 = 0, pub headroom: i32, pub rides: u32 = 0 }
 
+priv fn apart(a: controller3d.V3, b: controller3d.V3) -> i64 { let (x, z) = (b.x.to_i64()-a.x.to_i64(), b.z.to_i64()-a.z.to_i64()); root(x*x+z*z) }
 /// Go along a way stride by stride and keep the steepest slope, the highest step
 /// and the lowest ceiling. Headroom above `most` counts as `most`. Nothing if
 /// this mesh does not have that way.
@@ -27,7 +28,14 @@ pub fn Mesh.gauge(m: Mesh, feet: controller3d.V3, legs: [Leg], most: i32) -> Opt
     let (w, here) = (m.ground.walker, feet)
     let g = Gauge { headroom: m.ground.headroom(feet,most) }
     for leg in legs {
-        if leg.ferry != 0 { g.rides += 1; here = leg.to; g.headroom = low(g.headroom,m.ground.headroom(here,most)); continue }
+        if leg.ferry != 0 {
+            g.rides += 1
+            // The ride itself is no way on foot.
+            for f in m.ferries { if f.id == leg.ferry { g.distance += apart(here,top_of(f.at_stop(leg.stop).bounds))+apart(top_of(f.at_stop(1-leg.stop).bounds),leg.to) } }
+            here = leg.to
+            g.headroom = low(g.headroom,m.ground.headroom(here,most))
+            continue
+        }
         let (from, n) = (here, w.strides(here,leg.to))
         let before = m.ground.stand(w.body(here),here.y,here.y,[])?.slope
         for k in 1i64..n+1 {
@@ -43,8 +51,7 @@ pub fn Mesh.gauge(m: Mesh, feet: controller3d.V3, legs: [Leg], most: i32) -> Opt
             g.headroom = low(g.headroom,m.ground.headroom(next,most))
             here = next
         }
-        let (x, z) = (leg.to.x.to_i64()-from.x.to_i64(), leg.to.z.to_i64()-from.z.to_i64())
-        g.distance += root(x*x+z*z)
+        g.distance += apart(from,leg.to)
     }
     .Some(g)
 }

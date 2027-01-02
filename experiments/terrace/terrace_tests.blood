@@ -1,0 +1,12 @@
+namespace terrace
+
+fn ready() -> Session { match try session() { .Ok(s) => s, .Err(e) => { dbg(e.reason); assert false } } }
+
+test "x" {
+    let s = ready()
+    let t = s.takes[0]
+    let w = ["start","turn","wait","board","leave","arrive","lost","missed"]
+    for n in t.log { dbg("${n.tick} ${NAMES[(n.who-1).to_u64()]} ${w[n.what.to_u64()]} ${n.by}") }
+    assert t.bad is .None
+    assert false
+}
