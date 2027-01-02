@@ -200,3 +200,33 @@ function compare(t) {
 const [flat,pile] = [questions[190],questions[620]]
 assert(flat[0]>500 && flat[1]<20 && flat[2] === 0 && pile[0]>300 && pile[1]<10,String([flat,pile]))
 console.log(`With all boxes flat both collisions gave the same ${flat[0]} hits. ${flat[1]} more were a bare touch. In the pile the solver hits ${pile[2]} times what is not solid for the person, and ${pile[1]} times it is the other way round.`)
+
+// --- For the other host -----------------------------------------------------------------
+// Each run with all its ticks. Then the state of this solver at some ticks, with what
+// it had to do to get there and all commands that follow.
+if (target) {
+    const states = []
+    for (const [n,from] of [[0,180],[0,600],[2,600]]) {
+        const jobs = [], z = await yard(solver.name)
+        let saved
+        const noted = {...solver,tick:(words,build)=>{ const out = solver.tick(words,build); if (!build && jobs.push(words) === from) saved = solver.save(); return out }}
+        assert(work(z.a,z.id,noted))
+        jobs.length = 0
+        assert(z.load(takes[n][0]) === "" && work(z.a,z.id,noted))
+        // The parts at that tick, as a session asks for them.
+        z.seek(1,from)
+        let parts
+        const asked = {...solver,tick:(words,build)=>{ if (build) parts = words; return solver.tick(words,build) }}
+        assert(z.a.hst_again(z.id,0) && work(z.a,z.id,asked) && parts.length)
+        states.push([n,from,parts,saved,jobs.slice(from)])
+    }
+    const blobs = [], put = b => { const v = Buffer.from(b.buffer ?? b,b.byteOffset ?? 0,b.byteLength); blobs.push(v); return v.length }
+    const head = {
+        solver:solver.name, game:GAME,
+        takes:takes.map(([file,rows])=>({file,rows:rows.map(put)})),
+        states:states.map(([take,tick,parts,bytes,jobs])=>({take,tick,parts:put(parts),bytes:put(bytes),jobs:jobs.map(put)})),
+    }
+    const text = Buffer.from(JSON.stringify(head)), size = Buffer.alloc(4)
+    size.writeUInt32LE(text.length)
+    writeFileSync(target,Buffer.concat([size,text,...blobs]))
+}

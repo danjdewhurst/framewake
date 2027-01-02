@@ -6,7 +6,8 @@
 // then touching pairs by ID, then what the queries hit.
 //   head   bodies, touches, hits, bodies awake
 //   body   id, place 3, turn 4, speed 3, spin 3, asleep
-//   touch  lower id, higher id, points, normal 3 from the lower to the higher, depth
+//   touch  lower id, higher id, points, normal 3 from the lower to the higher, depth.
+//          The same pair can come twice.
 //   hit    query, id, fraction of the way, normal 3
 #pragma once
 #include <stdint.h>

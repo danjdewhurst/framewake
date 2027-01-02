@@ -27,6 +27,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <tuple>
 #include <vector>
 #include "solver.h"
 
@@ -77,6 +78,12 @@ struct Layers final : BroadPhaseLayerInterface, ObjectVsBroadPhaseLayerFilter, O
 };
 
 struct Touch { uint32 a, b, points; Vec3 normal; float depth; };
+// A fast body can touch the same one twice in a tick, in the step and in the search
+// of its way. Workers tell of both in any order, so the numbers decide.
+bool before(const Touch &a, const Touch &b) {
+    const auto key = [](const Touch &t) { return std::make_tuple(t.a, t.b, t.depth, t.points, t.normal.GetX(), t.normal.GetY(), t.normal.GetZ()); };
+    return key(a) < key(b);
+}
 // Workers can call this at the same time.
 struct Touches final : ContactListener {
     std::mutex lock;
@@ -379,7 +386,7 @@ int sol_tick(void *world, const uint32_t *commands, int count, int build, uint32
     w.touches.full = false;
     if (w.physics.Update(DT, 1, &w.temp, w.jobs.get()) != EPhysicsUpdateError::None || w.touches.full) return -1;
     auto *list = w.touches.list;
-    std::sort(list, list + w.touches.count, [](const Touch &a, const Touch &b) { return a.a != b.a ? a.a < b.a : a.b < b.b; });
+    std::sort(list, list + w.touches.count, before);
     const int bodies = int(w.physics.GetNumBodies()), total = SOL_HEAD + SOL_BODY * bodies + SOL_TOUCH * w.touches.count + SOL_HIT * int(w.hits.size());
     if (total > room) return -1;
     Writer o{out + SOL_HEAD};

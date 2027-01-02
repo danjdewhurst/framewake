@@ -6,7 +6,7 @@ calls := sol_name sol_open sol_close sol_tick sol_save sol_load sol_asked
 em := /work/sdk/emscripten/em++
 comma := ,
 empty :=
-join = $(subst $(empty) $(empty),$(comma),$(strip $(1)))
+listed = $(subst $(empty) $(empty),$(comma),$(strip $(1)))
 
 all: hoist/solver.so hoist/solver.wasm
 
@@ -28,4 +28,4 @@ hoist/solver.so: hoist/native/adapter.o $(patsubst %.cpp,hoist/native/%.o,$(sour
 	clang++ -shared -pthread -Wl,--gc-sections -s $^ -o $@
 hoist/solver.wasm: hoist/web/adapter.o $(patsubst %.cpp,hoist/web/%.o,$(sources))
 	$(em) -O3 $^ --no-entry -sSTANDALONE_WASM -sSTACK_SIZE=2097152 -sINITIAL_MEMORY=33554432 -sALLOW_MEMORY_GROWTH \
-	    -sEXPORTED_FUNCTIONS=$(call join,$(addprefix _,$(calls)) _malloc _free) -o $@
+	    -sEXPORTED_FUNCTIONS=$(call listed,$(addprefix _,$(calls)) _malloc _free) -o $@
