@@ -1,0 +1,260 @@
+namespace walk3d
+
+// A yard of 12 by 8 metres. A wall with two doors crosses it. Behind it a deck is
+// three metres up. A slope and a lift go there.
+fn yard() -> Level {
+    let l = floor()
+    l.boxes.push(block(10,16,0,0,18,60,6))
+    l.boxes.push(block(11,16,0,10,18,60,22))
+    l.boxes.push(block(12,16,0,26,18,60,32))
+    l.boxes.push(block(20,40,116,0,48,120,20))
+    l.ramps.push(slope_of(21,20,0,0,40,120,6,.PositiveX))
+    l.ferries.push(Ferry { id: 30, bounds: block(30,42,0,20,46,4,24).bounds, way: at(0,104_400,0), wait: 60, ride: 90 })
+    l
+}
+fn spot(i: i32, j: i32, y: i32) -> controller3d.V3 { at(i*18_000+9_000,y*900,j*18_000+9_000) }
+fn judge(l: Level) -> controller3d.Terrain { let .Some(t) = controller3d.Terrain.build(l.boxes,l.ramps) else { assert false }; t }
+
+test "the controller of a player can walk every straight way and no other" {
+    let l = yard()
+    for h in 0i32..6 { l.boxes.push(block(40+h.to_u32(),2+h*2,0,12,14,6+6*h,20)) }
+    let (m, t) = (baked(l), judge(l))
+    let q = t.query()
+    // It is as fast as a walker, and starts at full speed.
+    let w = m.ground.walker
+    let rules = controller3d.Rules { speed: w.stride*60, acceleration: w.stride*60 }
+    let (yes, no) = (0u32,0u32)
+    for s in 0u32..m.squares() {
+        let (from, to) = m.column(s)
+        for k in from..to {
+            let c = m.cells[k.to_u64()]
+            if c.verdict != .Open { continue }
+            for way in 0u64..4 {
+                let (dx, dz) = WAYS[way]
+                let rider = controller3d.State { bounds: w.body(c.feet) }
+                let n = (m.ground.area.cell/w.stride).to_i64()
+                for _ in 0i64..n {
+                    if t.tick(mut q,rider,rules,controller3d.Input { x: dx, z: dz },w.step) is .Some(r) { rider = r.trace.next } else { break }
+                }
+                let end = at(rider.bounds.lo.x+w.width/2,rider.bounds.lo.y,rider.bounds.lo.z+w.width/2)
+                if m.link(k,way) is .Some(d) { yes += 1; assert end == m.cells[d.to_u64()].feet } else {
+                    no += 1
+                    // It stops short, falls, or comes to a place that is not open.
+                    let there = end == at(c.feet.x+dx*m.ground.area.cell,end.y,c.feet.z+dz*m.ground.area.cell)
+                    let (i, j) = ((s%24).to_i32()+dx,(s/24).to_i32()+dz)
+                    if there && i >= 0 && j >= 0 && i < 24 && j < 16 {
+                        let (a, b) = m.column((j*24+i).to_u32())
+                        for o in a..b { let d = m.cells[o.to_u64()]; assert d.verdict != .Open || d.feet.y != end.y || (d.feet.y-c.feet.y).abs() > w.step }
+                    }
+                }
+            }
+        }
+    }
+    assert yes > 1000 && no > 50
+}
+
+test "a way is the quickest one, and each of its legs can be walked" {
+    let m = baked(yard())
+    let p = Planner.new()
+    let seed = 11u32
+    let found = 0u32
+    for _ in 0u32..40 {
+        let ends = [0u32;2]
+        for k in 0u64..2 { seed = (seed*1_103%65_521+12_345)%65_521; ends[k] = seed%m.cells.len().to_u32() }
+        if m.cells[ends[0].to_u64()].verdict != .Open || m.cells[ends[1].to_u64()].verdict != .Open { continue }
+        let tick = (seed%500).to_u64()
+        let best = quickest(m,ends[0],tick)
+        let a = m.cells[ends[0].to_u64()].feet
+        let r = p.plan(m,a,ends[1],tick,[])
+        assert (r is .Some(_)) == (best[ends[1].to_u64()] != NEVER)
+        let .Some(r) = r else { continue }
+        found += 1
+        assert p.price(ends[1]) == best[ends[1].to_u64()]
+        // Cutting corners is never slower, but for a ferry that it comes to early.
+        assert r.ticks <= best[ends[1].to_u64()].to_u64()
+        let here = a
+        for leg in r.legs {
+            if leg.ferry == 0 { assert (try m.ground.walk(here,leg.to,[],[])) is .Ok(e) && e == leg.to }
+            here = leg.to
+        }
+        assert here == m.cells[ends[1].to_u64()].feet
+        assert p.plan(m,a,ends[1],tick,[]) == .Some(r)
+    }
+    assert found > 25
+}
+// Try every way again and again until nothing gets better.
+fn quickest(m: Mesh, from: u32, tick: u64) -> Vec<u32> {
+    let cost = Vec.filled(m.cells.len(),NEVER)
+    cost[from.to_u64()] = 0
+    let more = true
+    while more {
+        more = false
+        for k in 0u32..m.cells.len().to_u32() {
+            let g = cost[k.to_u64()]
+            if g == NEVER { continue }
+            for way in 0u64..8 { if m.link(k,way) is .Some(t) {
+                let n = g+m.ground.walker.strides(at(m.cells[k.to_u64()].feet.x,0,m.cells[k.to_u64()].feet.z),m.cells[t.to_u64()].feet).to_u32()
+                if n < cost[t.to_u64()] { cost[t.to_u64()] = n; more = true }
+            } }
+            for d in m.docks { if d.cell == k { for e in m.docks { if e.ferry == d.ferry && e.stop != d.stop {
+                let f = m.ferries[d.ferry.to_u64()]
+                // Wait for it tick by tick.
+                let t = tick+g.to_u64()
+                while !(f.docked(t) is .Some((s, rest)) && s == d.stop && rest >= d.strides.to_u64()) { t += 1 }
+                while f.docked(t) is .Some(_) { t += 1 }
+                while f.docked(t) is .None { t += 1 }
+                let n = (t-tick).to_u32()+e.strides
+                if n < cost[e.cell.to_u64()] { cost[e.cell.to_u64()] = n; more = true }
+            } } } }
+        }
+    }
+    cost
+}
+
+// What must be true at every boundary. The collision of the player decides what
+// is solid, and not the mesh.
+fn fair(l: Level, m: Mesh, c: Crowd, t: controller3d.Terrain, mut q: controller3d.Query, tick: u64, movers: [controller3d.Body]) {
+    let w = m.ground.walker
+    for i in 0u64..c.agents.len() {
+        let a = c.agents[i].clone()
+        let body = w.body(a.feet)
+        let .Some(on) = t.inspect(mut q,body,controller3d.Filter {}) else { assert false }
+        let ferry = false
+        for f in m.ferries {
+            let b = f.body(tick).bounds
+            assert !meets(body,b)
+            if a.feet.y == b.hi.y && body.lo.x < b.hi.x && body.hi.x > b.lo.x && body.lo.z < b.hi.z && body.hi.z > b.lo.z { ferry = true }
+        }
+        if a.doing == .Ride { assert ferry } else { assert on.id != 0 || (ferry && (a.doing == .Board || a.doing == .Leave)) }
+        for r in l.ramps { if r.id == on.id { assert (r.bounds.hi.y-r.bounds.lo.y)*10/(r.bounds.hi.x-r.bounds.lo.x) <= w.slope/10 } }
+        for j in 0u64..i { assert !meets(body,w.body(c.agents[j].feet)) }
+        for b in movers { assert !meets(body,b.bounds) }
+    }
+}
+
+test "walkers share doors, a slope and a lift, and nobody goes through anybody" {
+    let l = yard()
+    let (m, t) = (baked(l), judge(l))
+    let q = t.query()
+    for repeat in 0u32..2 {
+        let (c, p, log) = (Crowd.new(m), Planner.new(), Vec.new<Event>())
+        let goals = [spot(21,8,120),spot(20,2,120),spot(22,5,120),spot(2,12,0),spot(12,14,0),spot(1,1,0)]
+        for i in 0u32..6 { assert c.add(m,100+i,spot(2+(i%3).to_i32()*2,2+(i/3).to_i32()*9,0)) }
+        assert !c.add(m,200,spot(2,2,0)) && !c.add(m,100,spot(9,9,0))
+        for i in 0u32..6 { assert c.send(m,100+i,goals[i.to_u64()]) }
+        assert !c.send(m,300,goals[0])
+        let arrived = 0u32
+        for tick in 0u64..2400 {
+            let before = c.clone()
+            c.tick(m,mut p,tick,[],mut log)
+            fair(l,m,c,t,mut q,tick+1,[])
+            for i in 0u64..6 {
+                let (a, b) = (before.agents[i].feet,c.agents[i].feet)
+                let (x, z) = ((a.x-b.x).to_i64(),(a.z-b.z).to_i64())
+                assert x*x+z*z <= (m.ground.walker.stride.to_i64()+2)*(m.ground.walker.stride.to_i64()+2)
+            }
+        }
+        for i in 0u64..6 { assert c.agents[i].doing == .Idle && c.agents[i].feet == goals[i] }
+        for e in log { if e.what == .Arrive { arrived += 1 } }
+        assert arrived == 6
+        // All back again at once, through each other.
+        for i in 0u32..6 { assert c.send(m,100+i,goals[((i+3)%6).to_u64()]) }
+        for tick in 2400u64..6400 { c.tick(m,mut p,tick,[],mut log); fair(l,m,c,t,mut q,tick+1,[]) }
+        for i in 0u64..6 { assert c.agents[i].doing == .Idle && c.agents[i].feet == goals[(i+3)%6] }
+        if repeat == 1 { continue }
+    }
+}
+
+test "the first in the list gets a place that two want" {
+    let l = floor()
+    let m = baked(l)
+    for turned in [false,true] {
+        let (c, p, log) = (Crowd.new(m), Planner.new(), Vec.new<Event>())
+        let (a, b) = if turned { (7u32,3u32) } else { (3u32,7u32) }
+        assert c.add(m,a,spot(4,6,0)) && c.add(m,b,spot(8,6,0))
+        // Both cross the same square at the same tick.
+        assert c.send(m,a,spot(8,10,0)) && c.send(m,b,spot(4,10,0))
+        for tick in 0u64..300 { c.tick(m,mut p,tick,[],mut log); assert !meets(m.ground.walker.body(c.agents[0].feet),m.ground.walker.body(c.agents[1].feet)) }
+        let first = 0u32
+        for e in log { if e.what == .Arrive && first == 0 { first = e.agent }; if e.what == .Wait { assert e.agent == b && e.by == a } }
+        assert first == a && c.agents[0].goal is .None && c.agents[1].goal is .None
+    }
+}
+
+test "a door that shuts sends them another way, and without a way they wait for it" {
+    let l = yard()
+    let (m, t) = (baked(l), judge(l))
+    let q = t.query()
+    // The wall has one door at each end. Both stop a walker.
+    let doors = [block(50,16,0,6,18,60,10),block(51,16,0,22,18,60,26)]
+    for (shut, way) in [(0u32,0u32),(1,1),(2,2),(3,3)] {
+        let (c, p, log) = (Crowd.new(m), Planner.new(), Vec.new<Event>())
+        assert c.add(m,1,spot(2,4,0)) && c.send(m,1,spot(12,4,0))
+        let side = 0i32
+        for tick in 0u64..1200 {
+            // The near door shuts on tick 20. In the last round both open again.
+            let movers: Vec<controller3d.Body> = []
+            if tick >= 20 && shut&1 != 0 && tick < 700 { movers.push(doors[0]) }
+            if tick >= 20 && shut&2 != 0 && tick < 700 { movers.push(doors[1]) }
+            c.tick(m,mut p,tick,movers,mut log)
+            fair(l,m,c,t,mut q,tick+1,movers)
+            if c.agents[0].feet.x > 150_000 && side == 0 { side = c.agents[0].feet.z }
+            if tick == 690 && way == 3 { assert c.agents[0].doing == .Lost && c.agents[0].by == 50 }
+        }
+        assert c.agents[0].goal is .None && (side > 150_000) == (way == 1)
+        let turns = 0u32
+        for e in log { if e.what == .Turn { turns += 1; assert e.by == 50 } }
+        assert turns == (if way == 1 { 1 } else { 0 })
+    }
+}
+
+test "a cart in the way makes somebody stop and then go around it" {
+    let l = floor()
+    let (m, t) = (baked(l), judge(l))
+    let q = t.query()
+    let (c, p, log) = (Crowd.new(m), Planner.new(), Vec.new<Event>())
+    assert c.add(m,1,spot(2,7,0)) && c.send(m,1,spot(20,7,0))
+    let cart = block(60,20,0,7,24,40,11)
+    for tick in 0u64..900 {
+        // It comes along Z and stops when somebody is too near.
+        let d = if tick < 400 { at(0,0,900) } else { at(0,0,0) }
+        let room = joined(cart.bounds,controller3d.Bounds { lo: at(cart.bounds.lo.x,cart.bounds.lo.y,cart.bounds.lo.z+d.z), hi: at(cart.bounds.hi.x,cart.bounds.hi.y,cart.bounds.hi.z+d.z) })
+        cart.delta = if c.free(m,room) && room.hi.z <= 288_000 { d } else { at(0,0,0) }
+        c.tick(m,mut p,tick,[cart],mut log)
+        cart.bounds.lo.z += cart.delta.z
+        cart.bounds.hi.z += cart.delta.z
+        fair(l,m,c,t,mut q,tick+1,[cart])
+    }
+    assert c.agents[0].goal is .None && log.any { e => e.by == 60 }
+}
+
+test "a new mesh keeps what still works, and says who has to look again" {
+    let l = yard()
+    let m = baked(l)
+    let (c, p, log) = (Crowd.new(m), Planner.new(), Vec.new<Event>())
+    assert c.add(m,1,spot(2,2,0)) && c.add(m,2,spot(2,13,0))
+    assert c.send(m,1,spot(20,2,120)) && c.send(m,2,spot(5,10,0))
+    for tick in 0u64..40 { c.tick(m,mut p,tick,[],mut log) }
+    // The slope gets too steep. Only the first one wanted to go there.
+    let next = l.clone()
+    next.ramps[0].bounds.lo.x += 90_000
+    let .Ok(both) = try m.rebake(l,next) else { assert false }
+    let (after, _) = both
+    assert after.same(baked(next))
+    let old = c.clone()
+    assert (try c.adopt(m,after)) is .Ok(list) && list == [1u32]
+    let t = judge(next)
+    let q = t.query()
+    for tick in 40u64..1400 { c.tick(after,mut p,tick,[],mut log); fair(next,after,c,t,mut q,tick+1,[]) }
+    // It takes the lift.
+    assert c.agents[0].goal is .None && c.agents[0].feet == spot(20,2,120) && log.any { e => e.what == .Board }
+    // With the first mesh the first crowd goes its old way.
+    for tick in 40u64..1400 { old.tick(m,mut p,tick,[],mut log) }
+    assert old.agents[0].feet == spot(20,2,120)
+    // Nobody can be walled in.
+    let worse = next.clone()
+    worse.boxes.push(block(70,38,120,2,44,140,6))
+    let bad = baked(worse)
+    let kept = c.clone()
+    assert (try c.adopt(after,bad)) is .Err(_) && c == kept
+}

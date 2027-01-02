@@ -1,0 +1,226 @@
+namespace walk3d
+
+// Where somebody can stand, and from where to where they can go. It comes from
+// the solids alone. An edit makes a new mesh and the old one stays for the undo.
+
+@derive(Copy, Eq)
+pub enum Verdict {
+    Open
+    /// The slope is steeper than the walker can climb.
+    Steep
+    /// Something hangs too low over it.
+    Low
+    /// Something beside it leaves too little room.
+    Tight
+    /// A ferry comes through here.
+    Swept
+}
+
+/// A place to stand in the middle of a square. `floor` is the ID of the solid.
+@derive(Copy, Eq)
+pub struct Cell { pub feet: controller3d.V3, pub floor: u32, pub verdict: Verdict }
+
+/// From this cell somebody gets on a ferry at a stop, and off it to here.
+@derive(Copy, Eq)
+pub struct Dock { pub ferry: u32, pub stop: u32, pub cell: u32, pub strides: u32 }
+
+/// No way in this direction.
+pub const NO_WAY: u32 = 0xffffffff
+/// Eight ways of each cell: first along X and Z, then across.
+pub const WAYS: [(i32, i32); 8] = [(1,0),(0,1),(-1,0),(0,-1),(1,1),(-1,1),(-1,-1),(1,-1)]
+
+pub struct Mesh {
+    pub ground: Ground
+    pub ferries: Vec<Ferry>
+    /// The cells of a square are in a row, the lowest first.
+    pub cells: Vec<Cell>
+    priv first: Vec<u32>
+    priv links: Vec<u32>
+    pub docks: Vec<Dock>
+    priv rooms: Vec<controller3d.Body>
+}
+
+/// What a bake had to do again, in squares.
+@derive(Copy, Eq)
+pub struct Renewed { pub cells: u32, pub links: u32, pub all: u32 }
+
+pub fn Mesh.squares(m: Mesh) -> u32 { m.ground.area.columns*m.ground.area.rows }
+/// The cells of a square, from the first up to the second.
+pub fn Mesh.column(m: Mesh, square: u32) -> (u32, u32) { (m.first[square.to_u64()],m.first[square.to_u64()+1]) }
+pub fn Mesh.link(m: Mesh, cell: u32, way: u64) -> Option<u32> { let k = m.links[cell.to_u64()*8+way]; if k == NO_WAY { .None } else { .Some(k) } }
+/// The open cell of this place that is nearest in height.
+pub fn Mesh.nearest(m: Mesh, p: controller3d.V3) -> Option<u32> {
+    let square = m.ground.area.square(p.x,p.z)?
+    let (a, b) = m.column(square)
+    let best = Option<u32>.None
+    for k in a..b {
+        let c = m.cells[k.to_u64()]
+        if c.verdict != .Open { continue }
+        if best is .None || (best is .Some(o) && (c.feet.y.to_i64()-p.y.to_i64()).abs() < (m.cells[o.to_u64()].feet.y.to_i64()-p.y.to_i64()).abs()) { best = .Some(k) }
+    }
+    best
+}
+
+/// Work out the whole mesh of a level.
+pub fn bake(l: Level, w: Walker) -> Mesh fails { Invalid } {
+    let m = blank(l,w)?
+    let all = Vec.filled(m.squares().to_u64(),true)
+    m.fill(.None,all,all)
+    m
+}
+priv fn blank(l: Level, w: Walker) -> Mesh fails { Invalid } {
+    let rooms: Vec<controller3d.Body> = []
+    let g = ground(l,w)?
+    for f in l.ferries { rooms.push(f.room(w)) }
+    Mesh { ground: move g, ferries: l.ferries.clone(), cells: [], first: [0], links: [], docks: [], rooms: move rooms }
+}
+
+/// The mesh after an edit. Only the squares near a change are worked out again.
+/// The result is the same as that of a whole bake.
+pub fn Mesh.rebake(old: Mesh, before: Level, after: Level) -> (Mesh, Renewed) fails { Invalid } {
+    let w = old.ground.walker
+    let m = blank(after,w)?
+    let n = m.squares().to_u64()
+    if before.area != after.area {
+        let all = Vec.filled(n,true)
+        m.fill(.None,all,all)
+        return (move m, Renewed { cells: n.to_u32(), links: n.to_u32(), all: n.to_u32() })
+    }
+    let (cells, links) = (Vec.filled(n,false), Vec.filled(n,false))
+    for b in changed(before,after) {
+        // The feet of a cell reach this far, and those on the way to the next one.
+        let (own, way) = ((w.width+after.area.cell)/2, (w.width+3*after.area.cell)/2)
+        for (reach, out) in [(own,0u32),(way,1)] {
+            let p = after.area.patch(controller3d.Bounds { lo: at(b.lo.x-reach,0,b.lo.z-reach), hi: at(b.hi.x+reach,1,b.hi.z+reach) })
+            for j in p.j0..p.j1+1 { for i in p.i0..p.i1+1 {
+                let k = (j*after.area.columns.to_i64()+i).to_u64()
+                if out == 0 { cells[k] = true } else { links[k] = true }
+            } }
+        }
+    }
+    m.fill(.Some(old),cells,links)
+    let (a, b) = (0u32, 0u32)
+    for k in 0u64..n { if cells[k] { a += 1 }; if links[k] { b += 1 } }
+    (move m, Renewed { cells: a, links: b, all: n.to_u32() })
+}
+// The room of everything that is new, gone or not the same.
+priv fn changed(a: Level, b: Level) -> Vec<controller3d.Bounds> {
+    let out: Vec<controller3d.Bounds> = []
+    other(a,b,mut out)
+    other(b,a,mut out)
+    out
+}
+priv fn other(x: Level, y: Level, mut out: Vec<controller3d.Bounds>) {
+    let boxes = Map.new<u32,controller3d.Body>()
+    for i in y.boxes { boxes.insert(i.id,i) }
+    for i in x.boxes { if boxes.lookup(i.id) != .Some(i) { out.push(i.bounds) } }
+    let ramps = Map.new<u32,controller3d.Ramp>()
+    for i in y.ramps { ramps.insert(i.id,i) }
+    for i in x.ramps { if ramps.lookup(i.id) != .Some(i) { out.push(i.bounds) } }
+    for i in x.ferries { if !y.ferries.contains(i) { out.push(joined(i.at_stop(0).bounds,i.at_stop(1).bounds)) } }
+}
+
+priv fn Mesh.fill(mut m: Mesh, old: Option<view Mesh>, cells: [bool], links: [bool]) {
+    let n = m.squares()
+    for s in 0u32..n {
+        if old is .Some(o) && !cells[s.to_u64()] {
+            let (a, b) = o.column(s)
+            for k in a..b { m.cells.push(o.cells[k.to_u64()]) }
+        } else { m.stands(s) }
+        m.first.push(m.cells.len().to_u32())
+    }
+    m.links = Vec.filled(m.cells.len()*8,NO_WAY)
+    let wide = m.ground.area.columns.to_i32()
+    for s in 0u32..n {
+        let (a, b) = m.column(s)
+        if old is .Some(o) && !links[s.to_u64()] {
+            // All squares around are as they were. Only their first cells moved.
+            let (from, _) = o.column(s)
+            for k in 0u32..b-a { for way in 0u64..8 {
+                let .Some(to) = o.link(from+k,way) else { continue }
+                let (dx, dz) = WAYS[way]
+                let t = (s.to_i32()+dz*wide+dx).to_u32()
+                let (was, _) = o.column(t)
+                m.links[(a+k).to_u64()*8+way] = m.first[t.to_u64()]+(to-was)
+            } }
+        } else { for k in a..b { m.ways(s,k) } }
+    }
+    m.land()
+}
+
+// Every floor of a square that somebody could stand on.
+priv fn Mesh.stands(mut m: Mesh, square: u32) {
+    let w = m.ground.walker
+    let p = m.ground.area.middle(square)
+    let foot = w.body(p)
+    if !m.ground.area.holds(foot) { return }
+    let from = std.i32.MIN
+    let found: Vec<Cell> = []
+    // From the lowest to the highest. `stand` gives the highest one below `to`.
+    let to = std.i32.MAX
+    while m.ground.stand(foot,from,to,[]) is .Some(f) {
+        let body = w.body(at(p.x,f.y,p.z))
+        let verdict = Option<Verdict>.Some(.Open)
+        if f.y.to_i64()+w.height.to_i64() > FAR { verdict = .None }
+        else if m.ground.hit(body,[],[]) is .Some(_) {
+            // A floor a little higher takes the feet. It has its own cell.
+            let knees = controller3d.Bounds { lo: at(body.lo.x,body.lo.y+w.step,body.lo.z), hi: body.hi }
+            let thin = controller3d.Bounds { lo: body.lo, hi: at(body.hi.x,body.lo.y+1,body.hi.z) }
+            verdict = if w.step < w.height && m.ground.hit(knees,[],[]) is .None { .None } else if m.ground.hit(thin,[],[]) is .Some(_) { .Some(.Tight) } else { .Some(.Low) }
+        } else if f.steep { verdict = .Some(.Steep) }
+        else { for r in m.rooms { if meets(body,r.bounds) { verdict = .Some(.Swept) } } }
+        if verdict is .Some(v) { found.push(Cell { feet: at(p.x,f.y,p.z), floor: f.id, verdict: v }) }
+        if f.y <= from+1 { break }
+        to = f.y-1
+    }
+    for k in 0u64..found.len() { m.cells.push(found[found.len()-1-k]) }
+}
+
+// Where the eight ways of a cell lead.
+priv fn Mesh.ways(mut m: Mesh, square: u32, cell: u32) {
+    let c = m.cells[cell.to_u64()]
+    if c.verdict != .Open { return }
+    let a = m.ground.area
+    let (i, j) = ((square%a.columns).to_i32(), (square/a.columns).to_i32())
+    for way in 0u64..8 {
+        let (x, z) = (i+WAYS[way].0,j+WAYS[way].1)
+        if x < 0 || z < 0 || x >= a.columns.to_i32() || z >= a.rows.to_i32() { continue }
+        let (from, to) = m.column((z*a.columns.to_i32()+x).to_u32())
+        if from == to { continue }
+        let .Ok(end) = try m.ground.walk(c.feet,m.cells[from.to_u64()].feet,[],m.rooms) else { continue }
+        for k in from..to { let d = m.cells[k.to_u64()]; if d.verdict == .Open && d.feet.y == end.y { m.links[cell.to_u64()*8+way] = k } }
+    }
+}
+
+// The cells from which somebody gets on a ferry. They must get off there too.
+priv fn Mesh.land(mut m: Mesh) {
+    for n in 0u64..m.ferries.len() {
+        let f = m.ferries[n]
+        let walls: Vec<controller3d.Body> = []
+        for k in 0u64..m.rooms.len() { if k != n { walls.push(m.rooms[k]) } }
+        for stop in [0u32,1] {
+            let deck = f.at_stop(stop)
+            let middle = top_of(deck.bounds)
+            let reach = m.ground.walker.width+m.ground.area.cell
+            let p = m.ground.area.patch(controller3d.Bounds { lo: at(deck.bounds.lo.x-reach,0,deck.bounds.lo.z-reach), hi: at(deck.bounds.hi.x+reach,1,deck.bounds.hi.z+reach) })
+            let found: Vec<Dock> = []
+            for j in p.j0..p.j1+1 { for i in p.i0..p.i1+1 {
+                let (from, to) = m.column((j*m.ground.area.columns.to_i64()+i).to_u32())
+                for k in from..to {
+                    let c = m.cells[k.to_u64()]
+                    if c.verdict != .Open { continue }
+                    let strides = m.ground.walker.strides(c.feet,middle)
+                    if strides > f.wait.to_i64() { continue }
+                    let .Ok(a) = try m.ground.walk(c.feet,middle,[deck],walls) else { continue }
+                    let .Ok(b) = try m.ground.walk(middle,c.feet,[deck],walls) else { continue }
+                    if a == middle && b == c.feet { found.push(Dock { ferry: n.to_u32(), stop, cell: k, strides: strides.to_u32() }) }
+                }
+            } }
+            found.sort_by { a, b => if a.strides != b.strides { a.strides.cmp(b.strides) } else { a.cell.cmp(b.cell) } }
+            for d in found { m.docks.push(d) }
+        }
+    }
+}
+
+/// Do both have the same cells, ways and docks?
+pub fn Mesh.same(a: Mesh, b: Mesh) -> bool { a.cells == b.cells && a.first == b.first && a.links == b.links && a.docks == b.docks }

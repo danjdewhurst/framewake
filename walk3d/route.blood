@@ -1,0 +1,217 @@
+namespace walk3d
+
+// The quickest way over a mesh. Costs are ticks, so a ferry that is about to
+// leave can be better than a long walk. Of two ways that are as good, the one
+// over the cells with lower numbers wins.
+
+/// Go straight to `to`, or take a ferry from `stop` and get off at `to`.
+@derive(Copy, Eq)
+pub struct Leg { pub to: controller3d.V3, pub ferry: u32 = 0, pub stop: u32 = 0 }
+
+@derive(Eq)
+pub struct Route {
+    pub legs: Vec<Leg>
+    /// How long it takes if nobody is in the way.
+    pub ticks: u64
+}
+
+const NEVER: u32 = 0xffffffff
+// A straight leg looks at most this many corners ahead.
+const AHEAD: u64 = 40
+
+/// Room to search in. Keep one for each thread.
+pub struct Planner {
+    priv cost: Vec<u32>
+    priv back: Vec<u32>
+    priv over: Vec<u32>
+    priv shut: Vec<bool>
+    priv close: Vec<bool>
+    priv heap: Vec<u64>
+}
+pub fn Planner.new() -> Planner { Planner { cost: [], back: [], over: [], shut: [], close: [], heap: [] } }
+
+// The lowest number first. It has the cost above and the cell below.
+priv fn add(mut h: Vec<u64>, v: u64) {
+    h.push(v)
+    let i = h.len()-1
+    while i > 0 && h[(i-1)/2] > h[i] { let p = (i-1)/2; let x = h[p]; h[p] = h[i]; h[i] = x; i = p }
+}
+priv fn take(mut h: Vec<u64>) -> Option<u64> {
+    if h.is_empty() { return .None }
+    let out = h[0]
+    let .Ok(last) = try h.pop() else { return .None }
+    if h.is_empty() { return .Some(out) }
+    h[0] = last
+    let i = 0u64
+    while true {
+        let k = 2*i+1
+        if k >= h.len() { break }
+        if k+1 < h.len() && h[k+1] < h[k] { k += 1 }
+        if h[i] <= h[k] { break }
+        let x = h[k]
+        h[k] = h[i]
+        h[i] = x
+        i = k
+    }
+    .Some(out)
+}
+
+priv fn all(a: [controller3d.Body], b: [controller3d.Body]) -> Vec<controller3d.Body> {
+    let out: Vec<controller3d.Body> = []
+    for x in a { out.push(x) }
+    for x in b { out.push(x) }
+    out
+}
+
+// The cells that these walls cover, and those from where a wall is near.
+priv fn Planner.ready(mut p: Planner, m: Mesh, walls: [controller3d.Body]) {
+    let n = m.cells.len()
+    p.cost = Vec.filled(n,NEVER)
+    p.back = Vec.filled(n,NO_WAY)
+    p.over = Vec.filled(n,0u32)
+    p.shut = Vec.filled(n,false)
+    p.close = Vec.filled(n,false)
+    p.heap.clear()
+    let (w, a) = (m.ground.walker, m.ground.area)
+    let reach = w.width+a.cell
+    for b in walls {
+        let q = a.patch(controller3d.Bounds { lo: at(b.bounds.lo.x-reach,0,b.bounds.lo.z-reach), hi: at(b.bounds.hi.x+reach,1,b.bounds.hi.z+reach) })
+        for j in q.j0..q.j1+1 { for i in q.i0..q.i1+1 {
+            let (from, to) = m.column((j*a.columns.to_i64()+i).to_u32())
+            for k in from..to { p.close[k.to_u64()] = true; if meets(w.body(m.cells[k.to_u64()].feet),b.bounds) { p.shut[k.to_u64()] = true } }
+        } }
+    }
+}
+
+// Is a wall between two places that are near each other?
+priv fn barred(w: Walker, a: controller3d.V3, b: controller3d.V3, walls: [controller3d.Body]) -> bool {
+    let room = joined(w.body(a),w.body(b))
+    for d in walls { if meets(room,d.bounds) { return true } }
+    false
+}
+
+// The cell to begin at. It can be a few strides away.
+priv fn Planner.start(p: Planner, m: Mesh, feet: controller3d.V3, walls: [controller3d.Body]) -> Option<(u32, u32)> {
+    let a = m.ground.area
+    let here = a.square(feet.x,feet.z)?
+    let (i, j) = ((here%a.columns).to_i32(), (here/a.columns).to_i32())
+    let best = Option<(u32, u32)>.None
+    for z in std.num.max(j-1,0)..std.num.min(j+2,a.rows.to_i32()) { for x in std.num.max(i-1,0)..std.num.min(i+2,a.columns.to_i32()) {
+        let (from, to) = m.column((z*a.columns.to_i32()+x).to_u32())
+        for k in from..to {
+            let c = m.cells[k.to_u64()]
+            if c.verdict != .Open || p.shut[k.to_u64()] { continue }
+            let n = if c.feet == feet { 0u32 } else { m.ground.walker.strides(feet,c.feet).to_u32() }
+            if best is .Some((_, o)) && o <= n { continue }
+            if n == 0 || (try m.ground.walk(feet,c.feet,[],walls)) is .Ok(e) && e == c.feet { best = .Some((k,n)) }
+        }
+    } }
+    best
+}
+
+/// The quickest way from a place to a cell, if one starts at this tick. `walls`
+/// are what is in the way now, such as a door that is shut.
+pub fn Planner.plan(mut p: Planner, m: Mesh, feet: controller3d.V3, goal: u32, tick: u64, walls: [controller3d.Body]) -> Option<Route> {
+    if goal.to_u64() >= m.cells.len() || m.cells[goal.to_u64()].verdict != .Open { return .None }
+    p.ready(m,walls)
+    if p.shut[goal.to_u64()] { return .None }
+    let solid = all(m.rooms,walls)
+    let (first, lead) = p.start(m,feet,solid)?
+    let w = m.ground.walker
+    let end = m.cells[goal.to_u64()].feet
+    // A ferry that is faster than a walker would make this guess too high.
+    let fast = false
+    for f in m.ferries { if root(f.way.x.to_i64()*f.way.x.to_i64()+f.way.z.to_i64()*f.way.z.to_i64()) > w.stride.to_i64()*f.ride.to_i64() { fast = true } }
+    let (straight, across) = (w.strides(at(0,0,0),at(m.ground.area.cell,0,0)).to_u32(), w.strides(at(0,0,0),at(m.ground.area.cell,0,m.ground.area.cell)).to_u32())
+    p.cost[first.to_u64()] = lead
+    add(mut p.heap,guess(w,m.cells[first.to_u64()].feet,end,lead,fast)<<32|first.to_u64())
+    while take(mut p.heap) is .Some(v) {
+        let k = (v&0xffffffff).to_u32()
+        let g = p.cost[k.to_u64()]
+        let c = m.cells[k.to_u64()].feet
+        if guess(w,c,end,g,fast) < v>>32 { continue }
+        if k == goal { break }
+        for way in 0u64..8 {
+            let .Some(t) = m.link(k,way) else { continue }
+            let n = g+if way < 4 { straight } else { across }
+            if p.shut[t.to_u64()] || n >= p.cost[t.to_u64()] { continue }
+            let d = m.cells[t.to_u64()].feet
+            if p.close[k.to_u64()] && barred(w,c,d,walls) { continue }
+            p.reach(t,n,k,0,guess(w,d,end,n,fast))
+        }
+        for d in m.docks {
+            if d.cell != k { continue }
+            let f = m.ferries[d.ferry.to_u64()]
+            if p.close[k.to_u64()] && barred(w,c,top_of(f.at_stop(d.stop).bounds),walls) { continue }
+            let .Some(go) = f.ready(tick+g.to_u64(),d.stop,d.strides.to_u64()) else { continue }
+            let .Some((_, rest)) = f.docked(go) else { continue }
+            for e in m.docks {
+                if e.ferry != d.ferry || e.stop == d.stop || p.shut[e.cell.to_u64()] { continue }
+                if p.close[e.cell.to_u64()] && barred(w,top_of(f.at_stop(e.stop).bounds),m.cells[e.cell.to_u64()].feet,walls) { continue }
+                let n = (go+rest-tick).to_u32()+f.ride+e.strides
+                if n < p.cost[e.cell.to_u64()] { p.reach(e.cell,n,k,1+2*d.ferry+d.stop,guess(w,m.cells[e.cell.to_u64()].feet,end,n,fast)) }
+            }
+        }
+    }
+    if p.cost[goal.to_u64()] == NEVER { return .None }
+    .Some(p.pulled(m,feet,first,goal,tick,solid))
+}
+priv fn guess(w: Walker, a: controller3d.V3, end: controller3d.V3, cost: u32, fast: bool) -> u64 {
+    let (x, z) = (end.x.to_i64()-a.x.to_i64(), end.z.to_i64()-a.z.to_i64())
+    cost.to_u64()+if fast { 0 } else { (root(x*x+z*z)/w.stride.to_i64()).to_u64() }
+}
+priv fn Planner.reach(mut p: Planner, cell: u32, cost: u32, back: u32, over: u32, sort: u64) {
+    p.cost[cell.to_u64()] = cost
+    p.back[cell.to_u64()] = back
+    p.over[cell.to_u64()] = over
+    add(mut p.heap,sort<<32|cell.to_u64())
+}
+
+// From cell to cell back to the start, and then with as few corners as the
+// ground allows. Each straight leg is tried stride by stride.
+priv fn Planner.pulled(p: Planner, m: Mesh, feet: controller3d.V3, first: u32, goal: u32, tick: u64, solid: [controller3d.Body]) -> Route {
+    let cells: Vec<u32> = []
+    let k = goal
+    while k != first { cells.push(k); k = p.back[k.to_u64()] }
+    cells.push(first)
+    let n = cells.len()
+    let out = Route { legs: [], ticks: 0 }
+    let (here, i) = (feet, 0u64)
+    if m.cells[first.to_u64()].feet == feet { i = 1 }
+    while i < n {
+        let c = cells[n-1-i]
+        let over = if i == 0 { 0u32 } else { p.over[c.to_u64()] }
+        if over != 0 {
+            let f = m.ferries[((over-1)/2).to_u64()]
+            out.legs.push(Leg { to: m.cells[c.to_u64()].feet, ferry: f.id, stop: (over-1)%2 })
+            out.ticks = crossed(f,tick+out.ticks,(over-1)%2,here,m.cells[c.to_u64()].feet,m.ground.walker)-tick
+            here = m.cells[c.to_u64()].feet
+            i += 1
+            continue
+        }
+        // The last corner that this leg can go to.
+        let far = i
+        let j = i+1
+        while j < n && j < i+AHEAD && p.over[cells[n-1-j].to_u64()] == 0 {
+            let to = m.cells[cells[n-1-j].to_u64()].feet
+            if (try m.ground.walk(here,to,[],solid)) is .Ok(e) && e == to { far = j }
+            j += 1
+        }
+        let to = m.cells[cells[n-1-far].to_u64()].feet
+        out.legs.push(Leg { to })
+        out.ticks += m.ground.walker.strides(here,to).to_u64()
+        here = to
+        i = far+1
+    }
+    out
+}
+// The tick at which somebody is off the ferry.
+priv fn crossed(f: Ferry, tick: u64, stop: u32, from: controller3d.V3, to: controller3d.V3, w: Walker) -> u64 {
+    let on = w.strides(from,top_of(f.at_stop(stop).bounds)).to_u64()
+    let off = w.strides(top_of(f.at_stop(1-stop).bounds),to).to_u64()
+    let go = f.ready(tick,stop,on) ?? tick
+    let rest = if f.docked(go) is .Some((_, r)) { r } else { 0u64 }
+    go+rest+f.ride.to_u64()+off
+}
+// What the last search found for a cell.
+fn Planner.price(p: Planner, cell: u32) -> u32 { p.cost[cell.to_u64()] }

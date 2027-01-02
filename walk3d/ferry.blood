@@ -1,0 +1,67 @@
+namespace walk3d
+
+/// A platform that goes between two places and waits at each. It carries one
+/// walker at a time, in the middle of its top.
+@derive(Copy, Eq)
+pub struct Ferry {
+    pub id: u32
+    /// Where it is at its first stop.
+    pub bounds: controller3d.Bounds
+    /// From the first stop to the second one.
+    pub way: controller3d.V3
+    /// Ticks at a stop, and ticks from one to the other.
+    pub wait: u32
+    pub ride: u32
+    /// It starts as if this many ticks had gone by.
+    pub phase: u32 = 0
+}
+
+priv fn moved(b: controller3d.Bounds, d: controller3d.V3) -> controller3d.Bounds { controller3d.Bounds { lo: at(b.lo.x+d.x,b.lo.y+d.y,b.lo.z+d.z), hi: at(b.hi.x+d.x,b.hi.y+d.y,b.hi.z+d.z) } }
+
+pub fn Ferry.valid(f: Ferry) -> bool {
+    if !sound(f.bounds) || f.wait == 0 || f.ride == 0 || f.wait > 36_000 || f.ride > 36_000 || f.way == (controller3d.V3 {}) { return false }
+    for (lo, hi, d) in [(f.bounds.lo.x,f.bounds.hi.x,f.way.x),(f.bounds.lo.y,f.bounds.hi.y,f.way.y),(f.bounds.lo.z,f.bounds.hi.z,f.way.z)] {
+        if lo.to_i64()+d.to_i64() < -FAR || hi.to_i64()+d.to_i64() > FAR { return false }
+    }
+    true
+}
+pub fn Ferry.period(f: Ferry) -> u64 { 2*(f.wait.to_u64()+f.ride.to_u64()) }
+priv fn Ferry.clock(f: Ferry, tick: u64) -> u64 { (tick%f.period()+f.phase.to_u64())%f.period() }
+
+/// How far it is from its first stop at the start of this tick.
+pub fn Ferry.offset(f: Ferry, tick: u64) -> controller3d.V3 {
+    let (t, wait, ride) = (f.clock(tick), f.wait.to_u64(), f.ride.to_u64())
+    let n = if t <= wait { 0u64 } else if t < wait+ride { t-wait } else if t <= 2*wait+ride { ride } else { f.period()-t }
+    let (n, r) = (n.to_i64(), ride.to_i64())
+    at((f.way.x.to_i64()*n/r).to_i32(),(f.way.y.to_i64()*n/r).to_i32(),(f.way.z.to_i64()*n/r).to_i32())
+}
+/// The platform at the start of this tick, with its way until the next one.
+pub fn Ferry.body(f: Ferry, tick: u64) -> controller3d.Body {
+    let (a, b) = (f.offset(tick), f.offset(tick+1))
+    controller3d.Body { id: f.id, bounds: moved(f.bounds,a), delta: at(b.x-a.x,b.y-a.y,b.z-a.z) }
+}
+/// The stop where it waits, and for how many ticks it still does.
+pub fn Ferry.docked(f: Ferry, tick: u64) -> Option<(u32, u64)> {
+    let (t, wait, ride) = (f.clock(tick), f.wait.to_u64(), f.ride.to_u64())
+    if t < wait { .Some((0,wait-t)) } else if t >= wait+ride && t < 2*wait+ride { .Some((1,2*wait+ride-t)) } else { .None }
+}
+// The first tick from `tick` on at which it waits at `stop` for `need` ticks.
+fn Ferry.ready(f: Ferry, tick: u64, stop: u32, need: u64) -> Option<u64> {
+    let wait = f.wait.to_u64()
+    if need > wait { return .None }
+    let begin = stop.to_u64()*(wait+f.ride.to_u64())
+    let since = (f.clock(tick)+f.period()-begin)%f.period()
+    .Some(if since <= wait-need { tick } else { tick+f.period()-since })
+}
+/// The platform while it waits at a stop.
+pub fn Ferry.at_stop(f: Ferry, stop: u32) -> controller3d.Body { controller3d.Body { id: f.id, bounds: if stop == 0 { f.bounds } else { moved(f.bounds,f.way) } } }
+/// The middle of its top, where somebody stands.
+pub fn Ferry.deck(f: Ferry, tick: u64) -> controller3d.V3 { top_of(f.body(tick).bounds) }
+fn top_of(b: controller3d.Bounds) -> controller3d.V3 { at(b.lo.x+(b.hi.x-b.lo.x)/2,b.hi.y,b.lo.z+(b.hi.z-b.lo.z)/2) }
+
+// All the room that it takes on its way, with somebody on it.
+fn Ferry.room(f: Ferry, w: Walker) -> controller3d.Body {
+    let b = joined(f.bounds,moved(f.bounds,f.way))
+    b.hi.y += w.height
+    controller3d.Body { id: f.id, bounds: b }
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "walk3d"
+    version: "0.1.0"
+    deps: [Dep { name: "controller3d" }]
+    caps: []
+}
