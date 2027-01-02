@@ -43,7 +43,7 @@ def numbers(root, trace):
             at += len(row)
     assert at == len(rows)
     lib.lamp_drop(run)
-    print(f"Linux and Wasm have the same {at // len(row)} ticks: rules, marks, weights, 18 joints, 1,834 points and bounds, bit by bit.")
+    print(f"Linux and Wasm have the same {at // len(row)} ticks bit by bit: rules, marks, weights, 18 joints, bounds and a checksum of 1,834 points and normals.")
 
 
 def pixels(page):

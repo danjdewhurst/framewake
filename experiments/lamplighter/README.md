@@ -76,6 +76,7 @@ bash experiments/lamplighter/build.sh --check "$HOME/lamplighter-check"
 This needs Node, Python 3.10 or later with Playwright, and Chrome. Use `--regression` with no
 directory for the part that needs no screen. It plays the recording and
 3,300 random inputs in WebAssembly and with the Linux library. It compares the
-state, marks, weights, joints, points and bounds of every tick bit by bit,
-forwards, backwards and in random order. Then it compares six pictures of the two
+state, the last marks, weights, joints and bounds of every tick bit by bit, and
+a checksum of all points and normals. WebAssembly shows the ticks forwards,
+backwards and in random order. Linux shows them forwards. Then it compares six pictures of the two
 hosts and uses the page with keys, pointer and touch in five window sizes.

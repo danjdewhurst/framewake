@@ -7,7 +7,11 @@ namespace lamplighter
 const FIGURE: u64 = 12_288
 /// Each joint is a block and a bar to its parent.
 const JOINTS: u64 = 64
+/// A box shows three sides at most, so 18 corners. There are 162 for houses,
+/// ground and lamps, and then the prints and the dust.
 const STREET: u64 = 6_144
+const PRINTS: u64 = 14
+const DUST: u64 = 6
 pub const CORNERS: u64 = FIGURE+72*JOINTS+STREET
 // How the shader treats a surface.
 const PLAIN: i32 = 0
@@ -108,19 +112,21 @@ priv fn Session.light(s: Session) -> [f64; 4] {
 // comes twice.
 priv fn Session.prints(s: Session, mut p: geometry3d.Writer, mut out: [f32]) {
     let list = s.seen()
-    let n = 0u64
+    let (n, puffs) = (0u64, 0u64)
     for back in 0u64..list.len() {
         let e = list[list.len()-1-back]
         let age = (s.tick-e.tick.to_u64()).to_f64()
         let (x, z) = (e.place[0].to_f64(), e.place[2].to_f64())
         if e.kind == LANDING || e.kind == TAKE_OFF {
-            if age >= 26.0 { continue }
+            // A character with more marks than that only shows the last ones.
+            if age >= 26.0 || puffs == DUST { continue }
+            puffs += 1
             let size = (if e.kind == LANDING { 0.085 } else { 0.05 })*(1.0-age/26.0)
             for (dx, dz) in [(1.0f64, 0.2f64), (0.4, 0.9), (-0.6, 0.8), (-1.0, -0.1), (-0.4, -0.8), (0.6, -0.7)] {
                 let out_by = 0.14+0.016*age
                 box(mut p,mut out,(x+dx*out_by, 0.03+0.006*age, z+dz*out_by*0.7),(size, size, size),geometry3d.rgb(0xaab2bd),PLAIN)
             }
-        } else if e.kind != HAND_UP && n < 14 {
+        } else if e.kind != HAND_UP && n < PRINTS {
             n += 1
             let fade = std.num.max(0.0,1.0-age/240.0)
             if fade == 0.0 { break }

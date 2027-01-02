@@ -1,9 +1,10 @@
 // Play the recording and a run of random inputs in Wasm. Check the rules and
 // write every number of every tick, for verify.py to compare with Linux.
 import assert from "node:assert/strict"
+import {execFileSync} from "node:child_process"
 import {readFileSync, writeFileSync} from "node:fs"
 
-const [,,wasm,pack,target,report] = process.argv
+const [,,wasm,pack,target,report,rig,model] = process.argv
 const {instance:{exports:a}} = await WebAssembly.instantiate(readFileSync(wasm))
 a.__wasm_call_ctors()
 const bytes = readFileSync(pack)
@@ -108,6 +109,39 @@ assert(look().equals(takes[1][77]))
 assert(a.lamp_drive(id,0))
 assert.equal(a.lamp_end(id,1),78)
 assert.equal(a.lamp_end(id,0),takes[0].length-1)
+
+// The most crowded street: an idle clip and a greeting that both land in
+// every tick, on top of each other. Every frame still has its room.
+{
+    const glb = readFileSync(model), size = glb.readUInt32LE(12)
+    const doc = JSON.parse(glb.subarray(20,20+size))
+    for (const clip of doc.animations) {
+        if (clip.name === "idle" || clip.name === "greet") clip.extras.fw_marks = Array.from({length:32},(_,i)=>[i,i%2 ? 5 : 4]).flat()
+    }
+    let text = Buffer.from(JSON.stringify(doc))
+    text = Buffer.concat([text,Buffer.alloc((4-text.length%4)%4,32)])
+    const top = Buffer.from(glb.subarray(0,20)), rest = glb.subarray(20+size)
+    top.writeUInt32LE(20+text.length+rest.length,8)
+    top.writeUInt32LE(text.length,12)
+    writeFileSync(target+".glb",Buffer.concat([top,text,rest]))
+    execFileSync(rig,["build",target+".glb",target+".fwc"])
+    const crowd = readFileSync(target+".fwc"), at = a.blood_alloc(crowd.length,16)>>>0
+    new Uint8Array(a.memory.buffer,at,crowd.length).set(crowd)
+    assert(a.lamp_swap(id,at,crowd.length))
+    assert(a.lamp_seek(id,0,0))
+    let most = 0
+    for (let t=0;t<60;t++) {
+        assert(a.lamp_drive(id,t ? 0 : 8))
+        for (const yaw of [-1.1,-.6,0,.6,1.1]) for (const near of [0,1]) {
+            const n = a.lamp_frame(id,16/9,yaw,near,1,frame,words)
+            assert(n>0)
+            most = Math.max(most,a.lamp_frame(id,16/9,yaw,near,0,frame,words)-body)
+        }
+    }
+    assert(a.lamp_read(id,info,64) && new Int32Array(a.memory.buffer,info,64)[32]>50)
+    assert(most>street && most<=6144, most+" corners in a crowded street")
+    console.log(`With a mark in every tick it takes ${most}.`)
+}
 a.lamp_drop(id)
 assert(!a.lamp_seek(id,0,0))
 const head = Buffer.alloc(8)

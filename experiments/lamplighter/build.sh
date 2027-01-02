@@ -59,7 +59,7 @@ echo "Workspace { toolchain: \"0.0.25\", members: [$members] }" > "$work/src/wor
 "$work/bin/rig" build rig3d/lamplighter.glb "$work/bin/lamplighter.fwc" > "$work/pack.json"
 if $verify; then
     run python3 -IB rig3d/verify.py "$work/bin/rig" "$work/probe"
-    run node "$src/trace.mjs" "$work/lamp.wasm" "$work/bin/lamplighter.fwc" "$work/wasm.trace" "$work/pack.json"
+    run node "$src/trace.mjs" "$work/lamp.wasm" "$work/bin/lamplighter.fwc" "$work/wasm.trace" "$work/pack.json" "$work/bin/rig" rig3d/lamplighter.glb
     run python3 -IB "$src/verify.py" "$work/bin" "$work/wasm.trace" --numbers
 fi
 if $numbers; then exit; fi
