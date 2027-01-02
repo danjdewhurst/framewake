@@ -66,6 +66,9 @@ for (const tick of [-1,0,59,60,61,180,199,240,400,655,700,957,END]) {
     assert(v[4] === 1 && v[21] === -1 && v[28] === END && !v[29] && v[19] === END-v[20] && v[20] === (tick<0 ? 0 : Math.min(Math.floor(tick/60)*60,900)),`${tick}: ${v.slice(18,23)}`)
 }
 same(run(y,0),first,"the recording")
+// What a check said is about its own run, and about no other ticks.
+y.seek(1,0)
+assert(y.row()[28] === 0 && y.row()[19] === 0)
 // Your run begins as the recording. With the same keys it stays the same, also in a
 // world that came back from a saved state.
 const press = (y,solver,keys) => { assert(y.a.hst_press(y.id,keys)); assert(work(y.a,y.id,solver)) }
@@ -156,9 +159,12 @@ for (const z of [y,alone]) {
     assert.deepEqual(played(z,1,660),apart)
     assert(z.row()[22] === -1 && z.row()[18] === (z === y ? 620 : 0))
 }
-// The check knows that it cannot do the rest.
+// The check knows that it cannot do the rest. A new end has no check.
+y.seek(1,660)
 assert(y.a.hst_again(y.id,1) && work(y.a,y.id,solver))
 assert(y.row()[21] === -1 && y.row()[19] === 620 && y.row()[28] === 620 && y.row()[2] === 660)
+press(y,solver,0)
+assert(y.row()[28] === 0 && y.row()[19] === 0 && y.row()[2] === 661)
 // And a run that never had a solver.
 y.seek(0,0)
 off(false)
@@ -188,12 +194,35 @@ for (const [name,start] of [["open",1],["load",0],["tick",1]]) {
     assert(z.a.hst_press(z.id,0) && work(z.a,z.id,turned))
     assert(z.row()[4] === 0 && z.row()[1] === 501 && z.row()[18] === 500)
 }
+// Nor does a saved state from which a check did not come out the same. Both takes
+// have it here. A new end at that very tick goes on from the one before.
+{
+    const z = await yard(solver.name), loaded = []
+    assert(work(z.a,z.id,solver))
+    z.seek(0,500)
+    press(z,solver,0)
+    z.seek(0,500)
+    const count = z.row()[26]
+    let broken = false
+    const turned = {...solver,load:b=>{ broken = true; loaded.push(Buffer.from(b)); return solver.load(b) },tick:(words,build)=>{ const out = solver.tick(words,build); if (broken && out && !build) out[5] ^= 1; return out }}
+    assert(z.a.hst_again(z.id,0) && work(z.a,z.id,turned))
+    assert(z.row()[20] === 480 && z.row()[21] === 481 && z.row()[26] === count-1)
+    for (const take of [1,0]) {
+        z.seek(take,480)
+        const honest = {...solver,load:b=>{ loaded.push(Buffer.from(b)); return solver.load(b) }}
+        press(z,honest,0)
+        assert(z.row()[4] === 1 && z.row()[1] === 481 && z.row()[18] === 481)
+    }
+    assert(loaded.length === 3 && loaded.slice(1).every(b=>!b.equals(loaded[0])))
+}
 // A file from another solver keeps its boxes from the tick on at which both differ.
 const bent = {...solver,tick:(words,build)=>{ const out = solver.tick(words,build); if (out && !build && ++bent.ticks === 300) out[4+15*(out[0]-1)+1] ^= 1; return out },ticks:0}
 assert.equal(y.load(takes[0][0]),"")
 assert(work(y.a,y.id,bent))
 assert(y.row()[22] === 300 && y.row()[18] === 299)
 assert.deepEqual(played(y,1,END),played(alone.load(takes[0][0]) === "" && alone,1,END))
+// That stays true of an end after it, and not of one before it.
+for (const [from,says] of [[400,300],[200,-1]]) { y.seek(1,from); press(y,solver,0); assert(y.row()[22] === says && y.row()[1] === from+1) }
 // It can fail at any tick. The game goes on without it.
 for (const bad of [0,1,2,400]) {
     let n = 0

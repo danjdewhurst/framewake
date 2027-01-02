@@ -119,14 +119,15 @@ pub fn read(id: u64, mut out: [i32]) -> bool {
     let saved = 0u64
     for c in t.copies { saved += c.bytes.len() }
     let r = result(t.results[n])
+    let report = if s.report.take == s.take { s.report } else { Report {} }
     let on = controller3d.inspect(g.person.bounds,walk_rules().filter,ground(g.rests))
     let head = [
         s.take.to_i32(), s.tick.to_i32(), t.end().to_i32(), if s.busy() { 1 } else { 0 }, if s.live { 1 } else { 0 }, feet.x, feet.y, feet.z
         if on is .Some(o) { o.id.to_i32() } else { 0 }, g.face_x, g.face_z, g.trolley, if g.hooked { 1 } else { 0 }, g.fired.to_i32(), g.sees.to_i32(), g.rests.len().to_i32()
         if r is .Some(x) { x.awake.to_i32() } else { 0 }, if r is .Some(x) { (x.touches.len()/TOUCH).to_i32() } else { 0 }, t.known().to_i32()
-        s.report.ticks.to_i32(), s.report.from.to_i32(), if s.report.first is .Some(v) { v.to_i32() } else { -1 }, if s.parted is .Some(v) { v.to_i32() } else { -1 }
+        report.ticks.to_i32(), report.from.to_i32(), if report.first is .Some(v) { v.to_i32() } else { -1 }, if s.parted is .Some(v) { v.to_i32() } else { -1 }
         s.takes[1-s.take].end().to_i32(), if s.differs() is .Some(v) { v.to_i32() } else { -1 }, saved.to_i32(), t.copies.len().to_i32(), if r is .Some(_) { 1 } else { 0 }
-        s.report.to.to_i32(), if s.report.failed { 1 } else { 0 }
+        report.to.to_i32(), if report.failed { 1 } else { 0 }
     ]
     for i in 0u64..head.len() { out[i] = head[i] }
     for k in 0u64..free.len() {

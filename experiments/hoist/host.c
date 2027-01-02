@@ -88,13 +88,17 @@ static int present(void) {
     if (!draw() || !hst_read(yard,s,NUMBERS)) return 0;
     take=s[0];
     tick=s[1];
-    char title[600],on[40],sees[40],solver[60];
+    char title[700],on[40],sees[40],solver[60],check[100]="";
     name(s[8],on,sizeof on);
     name(s[14],sees,sizeof sees);
     if (s[27]) snprintf(solver,sizeof solver,"%d awake",s[16]);
     else snprintf(solver,sizeof solver,"no solver at this tick");
+    // What the last check of this run compared, and no more than that.
+    if (s[21]>=0) snprintf(check,sizeof check,", THE CHECK IS NOT THE SAME FROM TICK %d",s[21]);
+    else if (s[29]) snprintf(check,sizeof check,", THE SOLVER FAILED IN THE CHECK");
+    else if (s[28] && s[20]+s[19]==s[28]) snprintf(check,sizeof check,", checked from %d to %d%s",s[20],s[28],s[2]>s[28] ? ", no solver made the rest" : "");
     snprintf(title,sizeof title,"Hoist  /  %s  %d / %d   |   on %s, looks at %s   |   %d solid, %s%s   |   Arrows Walk   Space Jump   Q E Crane   F Shove   R Bolt   X Drop   |   P Play   , . Step   Tab Take   V Solver   B Solid   C Check   Drag Look",
-             take ? "Your run" : "Recording",tick,s[2],on,sees,s[15],solver,s[21]>=0 ? ", THE CHECK IS NOT THE SAME" : s[29] ? ", THE SOLVER FAILED IN THE CHECK" : s[28] && s[20]+s[19]==s[28] ? ", checked" : "");
+             take ? "Your run" : "Recording",tick,s[2],on,sees,s[15],solver,check);
     SDL_SetWindowTitle(window,title);
     SDL_GL_SwapWindow(window);
     return 1;

@@ -85,6 +85,8 @@ if $verify; then
         python=(uv run --offline --no-project --with playwright python -IB)
     fi
     run "${python[@]}" "$src/verify.py" --page "$work/bin" "$work/hst.wasm" "$work/solver.wasm"
+    echo 'The same ticks in Node:'
+    run node "$src/cost.mjs" "$work/hst.wasm" "$work/solver.wasm"
 fi
 mv -T -n -- "$work/bin" "$out"
 [[ ! -e "$work/bin" ]] || { echo 'Output already exists' >&2; exit 1; }

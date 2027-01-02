@@ -106,8 +106,11 @@ speed, sleep, touching pairs and hits.
   time, and none may come to rest in the person. If it is no good, nothing changes.
 - **Another result.** If a solver gives one bit that is not in the file, the page says
   from which tick on, and the boxes of the file go on. A saved state that leads to
-  another result is not used any further.
-- **A solver that fails** stays off, and the game goes on with what was solid.
+  another result is not used any further. What a check said goes when its run gets
+  other ticks.
+- **A solver that fails** stays off, and the game goes on with what was solid. Without a
+  result, a solid crate is drawn upright at its box. Other bodies stay in the picture
+  with a grey frame, as an old place.
 - **Fast bodies.** A bolt goes four metres in a tick and stops at a fence of four
   centimetres. It goes through without `fast` in its part.
 - **The same questions.** Rays, moving boxes and standing boxes went to the solver and to
@@ -133,7 +136,7 @@ time and says what came out.
 | Worker threads | Yes, same result | **Not supported** |
 | Count what memory it asks for | Yes | **Not supported** |
 | Play the yard twice, go on from a saved state | Same bits | Same bits |
-| Play a file of the other solver | Not tried | Same game, by its boxes |
+| Play the saved run of Jolt | Same bits | Same game, by its boxes |
 | The same bodies as the other solver | No | No |
 | Linux and web from one source | Yes | Not with this binding |
 

@@ -563,7 +563,7 @@ def cost(chrome, root, game, solver):
     for name, r in rows:
         line = lambda v: f"{v['median']:.3f} / {v['p99']:.3f} / {v['most']:.3f}"
         print(f"{name:24} {line(r['solver']):>28} {line(r['busy']):>26} {r['session']:>11.3f} {r['alone']:>17.4f} {r['asked']['median']:>12.0f}, p99 {r['asked']['p99']:.0f}")
-    print(f"Saved state at most {web['state']} bytes, a file {web['file']} bytes. In Chrome the solver has {web['memory'] / 1e6:.1f} MB and the game {web['game'] / 1e6:.1f} MB. Solver ready after {web['ready']:.0f} ms.")
+    print(f"Saved state at most {web['state']} bytes, a file {web['file']} bytes. In Chrome the solver has {web['memory'] / 1e6:.1f} MB and the game {web['game'] / 1e6:.1f} MB, or {web['without'] / 1e6:.1f} MB without a solver. Solver ready after {web['ready']:.0f} ms.")
     print("Bytes: " + ", ".join(f"{p.name} {p.stat().st_size:,}" for p in (game, solver, root / "hst.so", root / "solver.so", root / "hoist.html")))
 
 

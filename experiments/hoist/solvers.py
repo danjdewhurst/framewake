@@ -1,6 +1,6 @@
 """Ask one solver behind solver.h what it can do, one operation at a time.
 
-    python3 -IB solvers.py DIRECTORY [WASM_TRACE]
+    python3 -IB solvers.py DIRECTORY
 
 The directory has hst.so and solver.so. Each line comes from a run. Nothing here is from
 the manual of a solver."""
@@ -11,7 +11,7 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from verify import NUMBERS, Solver, Yard, runs  # noqa: E402
+from verify import Solver, Yard, parted  # noqa: E402
 
 ADD, REMOVE, JOIN, CUT, MOVE, PUSH, SPEED, RAY, SWEEP, OVERLAP, MEET = range(1, 12)
 BOX, BALL, CAN, PILL, WEDGE = range(1, 6)
@@ -167,7 +167,7 @@ def states(path):
     yield "it counts what memory it asks for", w.solver.lib.sol_asked() >= 0
 
 
-def yard(root, trace):
+def yard(root):
     solver = Solver(root / "solver.so", 0)
     y = Yard(root / "hst.so", solver)
     y.work()
@@ -177,25 +177,25 @@ def yard(root, trace):
         assert y.lib.hst_seek(y.id, 0, tick) and y.lib.hst_again(y.id, False)
         y.work()
         yield f"the same again from its saved state before tick {tick}", list(y.row(0, tick)[i] for i in (4, 21)) == [1, -1]
-    if not trace:
-        return
-    # A run of Jolt in Wasm. Another solver cannot go its way, and the game still does.
-    head, takes, _ = runs(trace)
-    y = Yard(root / "hst.so", Solver(root / "solver.so", 0))
-    y.work()
-    y.load(takes[0][0])
-    y.work()
-    parted = y.row(1, 0)[22]
-    same = all(y.row(1, t)[i] == struct.unpack_from("<i", row, 4 * i)[0] for t, row in enumerate(takes[0][1]) for i in head["game"])
-    yield "a file of Jolt in Wasm gives the same game", same
-    yield f"and the same bodies, touches and sleep{'' if parted == -1 else f' (until tick {parted - 1})'}", parted == -1
+    # The saved run of Jolt. Another solver cannot go its way, and the game still does.
+    file = Path(__file__).with_name("recording.json").read_bytes()
+    y, alone = Yard(root / "hst.so", Solver(root / "solver.so", 0)), Yard(root / "hst.so", None)
+    for one in (y, alone):
+        one.work()
+        one.load(file)
+        one.work()
+    end = alone.row(1, 0)[2]
+    same = all(parted(y.look(1, t))[1] == parted(alone.look(1, t))[1] for t in range(end + 1))
+    yield f"the saved run of Jolt is the same game in all of its {end} ticks", same and end == 960
+    first = y.row(1, 0)[22]
+    yield f"and the same bodies, touches and sleep{'' if first == -1 else f' (until tick {first - 1})'}", first == -1
 
 
 if __name__ == "__main__":
-    root, trace = Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else None
+    root = Path(sys.argv[1])
     print(Solver(root / "solver.so", 0).name.decode())
     for group in (shapes, joints, motion, questions, states):
         for name, good in group(root / "solver.so"):
             print({True: "  yes ", False: "  no  ", None: "  -   "}[good] + name)
-    for name, good in yard(root, trace):
+    for name, good in yard(root):
         print({True: "  yes ", False: "  no  "}[good] + name)

@@ -35,10 +35,11 @@ pub struct Box { pub tick: u32, pub id: u32, pub at: Vec<i32> = [] }
 @derive(std.Json)
 pub struct File { pub format: str, pub solver: str, pub keys: Vec<u32>, pub boxes: Vec<Box>, pub checks: Vec<u32>, pub sum: u32 = 0 }
 
-/// What came out when a take was played again. It is the same only if `ticks` go all
+/// What came out when a take was played again. It says nothing about the other take,
+/// and it goes when its take gets other ticks. It is the same only if `ticks` go all
 /// the way from `from` to `to`, and there is no `first` difference.
 @derive(Copy)
-pub struct Report { pub from: u32 = 0, pub to: u32 = 0, pub ticks: u32 = 0, pub first: Option<u32> = .None, pub failed: bool = false }
+pub struct Report { pub take: u64 = 0, pub from: u32 = 0, pub to: u32 = 0, pub ticks: u32 = 0, pub first: Option<u32> = .None, pub failed: bool = false }
 
 pub struct Session {
     pub takes: Vec<Take>
@@ -81,12 +82,18 @@ pub fn Session.press(mut s: Session, keys: u32) -> bool {
         s.take = 1
         s.parted = .None
     }
+    s.changed(s.tick)
     if s.live && s.takes[1].sound(s.tick) { s.todo = .Step { keys }; return true }
     s.takes[1].cut(s.tick)
     s.takes[1].alone(keys,.None)
     s.tick += 1
     s.world = .None
     true
+}
+// Your run has other ticks after this one. What was said about the old ones goes.
+priv fn Session.changed(mut s: Session, tick: u32) {
+    if s.report.take == 1 { s.report = Report {} }
+    if s.parted is .Some(t) && t > tick { s.parted = .None }
 }
 /// The first tick at which both takes are not the same.
 pub fn Session.differs(s: Session) -> Option<u32> {
@@ -103,7 +110,7 @@ pub fn Session.again(mut s: Session, start: bool) -> bool {
     if end == 0 { return false }
     s.world = .None
     s.fresh = .None
-    s.report = Report { from: if start { 0 } else { s.before(s.take,std.num.min(s.tick,end-1)) }, to: end }
+    s.report = Report { take: s.take, from: if start { 0 } else { s.before(s.take,std.num.min(s.tick,end-1)) }, to: end }
     s.todo = .Again { take: s.take, to: end }
     true
 }
@@ -210,7 +217,7 @@ priv fn Session.ticked(mut s: Session, take: u64, tick: u32, words: [u32]) {
             s.fail_over()
             return
         }
-        if s.todo is .Again { to, .. } && at+1 >= to { s.todo = .Nothing; if s.report.first is .Some(_) { s.world = .None } }
+        if s.todo is .Again { to, .. } && at+1 >= to { s.todo = .Nothing; if s.report.first is .Some(_) { s.distrust(take) } }
         return
     }
     let keys = s.coming(tick)
@@ -223,6 +230,19 @@ priv fn Session.ticked(mut s: Session, take: u64, tick: u32, words: [u32]) {
         .Record => if tick+1 == LENGTH_RECORDED { s.todo = .Nothing; s.take = 0; s.tick = 0 }
         .File => s.filed(tick+1)
         _ => {}
+    }
+}
+
+// The check began at a saved state and did not come out the same. Neither that world
+// nor the state may go on. The other take can have a copy of it.
+priv fn Session.distrust(mut s: Session, take: u64) {
+    s.world = .None
+    let from = s.report.from
+    let .Some(bad) = s.takes[take].copies.find(|c| c.tick == from) else { return }
+    for i in 0u64..2 {
+        let good: Vec<Saved> = []
+        for c in s.takes[i].copies { if c != bad { good.push(c.clone()) } }
+        s.takes[i].copies = move good
     }
 }
 
@@ -270,7 +290,7 @@ pub fn Session.read(mut s: Session, bytes: [u8]) -> Option<str> {
     s.take = 1
     s.tick = 0
     s.world = .None
-    s.parted = .None
+    s.changed(0)
     s.plan = move plan
     s.checks = f.checks.clone()
     if s.live && !s.checks.is_empty() && s.checks[0] != 0 { s.todo = .File } else { s.by_file() }
