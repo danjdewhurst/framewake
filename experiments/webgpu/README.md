@@ -55,7 +55,8 @@ Open `webgpu.html`. It is one file, and it needs no server and no network.
    file is what a decision for your hardware needs. It stays on your computer.
 
 Add `#webgpu` to the address to start with WebGPU. With `#compare` the page draws nothing
-before you choose **Compare both**, so neither backend has warm shaders then. On a computer without a graphics card,
+before you choose **Compare both** or play the game. You can choose the game and the
+quality first, and neither backend has warm shaders then. On a computer without a graphics card,
 start Chrome with these switches. Both backends then use the same software renderer:
 
 ```sh

@@ -224,6 +224,8 @@ async function measure(game, tier, rounds = 2, burst = 6) {
 async function start() {
     const core = await engine()
     let view = core.open(0), device, run = 0, playing = false, clock = 0, left = 0, report
+    // Nothing is drawn before somebody plays, so that a comparison starts cold on both.
+    let cold = location.hash === "#compare"
     // Each tick that the game made, in the order in which it did.
     const made = []
     const gameBox = byId("game"), tierBox = byId("tier"), backendBox = byId("backend"), play = byId("play")
@@ -260,7 +262,10 @@ async function start() {
     async function choose(name, reason = "") {
         const mine = ++run, wanted = () => mine === run
         device = undefined
+        cold = false
         view.release()
+        // A device that failed in a step has not shown that step.
+        show()
         byId("lose").disabled = true
         fact("name","Opening…")
         const reasons = reason ? [reason] : []
@@ -297,6 +302,7 @@ async function start() {
         fact("name","None")
         say(reasons.join(". ")+". The game goes on without a picture.",true)
     }
+    const wake = () => { if (cold) choose(backendBox.value) }
     function pause() { playing = false; play.textContent = "Play" }
     function loop(now) {
         if (!playing) return
@@ -314,25 +320,26 @@ async function start() {
     }
     play.addEventListener("click",() => {
         if (playing) return pause()
+        wake()
         playing = true
         play.textContent = "Pause"
         clock = performance.now()
         left = 0
         requestAnimationFrame(loop)
     })
-    byId("step").addEventListener("click",() => { pause(); step(); draw() })
+    byId("step").addEventListener("click",() => { pause(); wake(); step(); draw() })
     function restart() {
         pause()
         device = undefined
         made.length = 0
         view.close()
         view = core.open(+gameBox.value)
-        show()
-        choose(backendBox.value)
+        if (cold) show()
+        else choose(backendBox.value)
     }
-    byId("restart").addEventListener("click",restart)
+    byId("restart").addEventListener("click",() => { cold = false; restart() })
     gameBox.addEventListener("change",restart)
-    tierBox.addEventListener("change",() => choose(backendBox.value))
+    tierBox.addEventListener("change",() => { if (!cold) choose(backendBox.value) })
     backendBox.addEventListener("change",() => choose(backendBox.value))
     byId("lose").addEventListener("click",() => device?.lose())
 
@@ -381,12 +388,11 @@ async function start() {
     // For the check: what the game did, and a wait for all that the device has to do.
     window.backends = {measure,engine,made,idle:async () => { await device.wait(); return [device.name,view.state()[0]] }}
     if (location.hash === "#webgpu") backendBox.value = "WebGPU"
-    if (location.hash === "#compare") {
-        // Draw nothing yet, so that both backends start cold in a comparison.
+    if (cold) {
         show()
         byId("stage").dataset.backend = "none"
         fact("name","None")
-        say("Choose Compare both, or a backend for the game.")
+        say("Choose Compare both. The game gets its picture when you play it.")
     } else await choose(backendBox.value)
 }
 start().catch(error => { byId("notice").textContent = error.message })

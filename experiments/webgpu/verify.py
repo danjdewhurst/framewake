@@ -110,8 +110,13 @@ def parity(pw):
             # A new browser for each row, so no shader of an earlier row is ready.
             # And nothing has been drawn with either backend.
             chrome = Chrome(pw, *BOTH)
-            page = chrome.open("#compare")
-            assert backend(page) == "none"
+            page = chrome.open("#compare", "const get = HTMLCanvasElement.prototype.getContext; window.opened = 0; HTMLCanvasElement.prototype.getContext = function(t,o) { if (t !== '2d') opened++; return get.call(this,t,o) }")
+            # As a person would do it. To choose does not draw.
+            page.select_option("#game", str(1 - game))
+            page.select_option("#game", str(game))
+            page.select_option("#tier", str(tier % 3 + 1))
+            page.select_option("#tier", str(tier))
+            assert backend(page) == "none" and page.evaluate("opened") == 0 and state(page)[0] == 0
             report = page.evaluate("async ([game,tier]) => { const {images,...r} = await backends.measure(game,tier,1,3); return r }", [game, tier])
             gl, gpu = report["backends"]
             assert (gl["name"], gpu["name"]) == ("WebGL 2", "WebGPU") and gl["triangles"] == gpu["triangles"] > 2000
@@ -322,6 +327,26 @@ def refusals(pw, ends):
     assert backend(page) == "none"
     expect(page.locator("#notice")).to_contain_text("goes on without a picture")
     assert finish(page) == ends[0]
+    chrome.close()
+    # The last step fails on WebGPU, and there is nothing else. The page still shows that step.
+    chrome = Chrome(pw, *BOTH)
+    page = chrome.open("#webgpu", "const get = HTMLCanvasElement.prototype.getContext, write = GPUQueue.prototype.writeBuffer; window.broken = false; HTMLCanvasElement.prototype.getContext = function(t,o) { return t === 'webgl2' ? null : get.call(this,t,o) }; GPUQueue.prototype.writeBuffer = function(...a) { if (broken) throw new RangeError('no room now'); return write.apply(this,a) }")
+    assert backend(page) == "WebGPU"
+    page.evaluate("end => { const b = document.querySelector('#step'); for (let i = 1; i < end; i++) b.click() }", END)
+    page.evaluate("broken = true")
+    page.click("#step")
+    settled(page, "none")
+    assert state(page) == ends[0] and page.locator("#now").inner_text() == str(END) and page.locator("#step").is_disabled() and page.locator("#play").is_disabled()
+    expect(page.locator("#notice")).to_contain_text("no room now")
+    chrome.close()
+    # A page that waits for a comparison wakes up when somebody plays.
+    chrome = Chrome(pw)
+    for button, tick in (("#step", 1), ("#restart", 0)):
+        page = chrome.open("#compare")
+        page.click(button)
+        settled(page, "WebGL 2")
+        assert state(page)[0] == tick
+        page.close()
     chrome.close()
     chrome = Chrome(pw)
     page = chrome.open()
