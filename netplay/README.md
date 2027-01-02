@@ -12,7 +12,7 @@ it. There is no account, no lobby and no service.
 From the repository root:
 
 ```sh
-blood build orchard.main --release -o orchard
+blood build orchardcli.main --release -o orchard
 ./orchard server --port 4400 --ticks 1800 --journal session.fnj &
 ./orchard client --port 4400 --token 11 --ticks 1500 --views one.fnv &
 ./orchard client --port 4400 --token 12 --ticks 1500 --views two.fnv
@@ -43,11 +43,31 @@ process, and the same arguments give the same session each time:
 ./orchard lab --ticks 1500 --spoil 900
 ```
 
-The second one puts a mistake into its last client, which is also the one of `--views`. The answer is
-`tick 903: score of person 1/1 is 12 on the client and 5 on the server`.
+The second one puts a mistake into its last client, which is also the one of `--views`.
+The answer is `tick 903: score of person 1/1 is 12 on the client and 5 on the server`.
 
-There is no window. A page that shows a session is the work of
-[#426](https://github.com/danjdewhurst/framewake/issues/426).
+## Play it in a browser
+
+```sh
+mkdir -p target
+blood build orchardweb --target wasm32-unknown-unknown --emit cdylib --release -o target/orchard.wasm
+blood run webexport.main -- orchard
+```
+
+Open `target/orchard.html`. The server, two other people and the line are all in that
+page, and it works offline.
+
+![The orchard with a correction that is chosen: what was guessed and what the server had](orchard/web/orchard.png)
+
+1. Choose **Play** and move with the arrow keys or WASD. Space throws.
+2. Put **Delay each way** to 300 ms. You still move at once. The dashed ring is where the
+   last snapshot has you.
+3. Turn off **Guess ahead**. Now each key shows only after it went to the server and back.
+4. Add jitter and loss, or go for the same apple as somebody else. Each wrong guess is in
+   **Corrections**. Choose one to see what was guessed, what the server had, and how old
+   your keys were when the answer came.
+5. Choose **Replay the session**. It does all of it again from the journal, and no guess
+   is in there.
 
 ## Who decides what
 
@@ -69,10 +89,10 @@ go.
 
 **Lead.** Each snapshot says how many ticks early the newest keys came, and how many keys
 came too late so far. The client takes a longer lead if they came less than 2 ticks early,
-or if more were late and they came less than 8 ticks early. Then it waits for a second to
-see what that did, and keys can still be late in that second. It takes a shorter lead only
-after a second in which all keys came more than 8 ticks early. On a line where the delay
-jumps by more than that, some keys stay late.
+or if more were late and they came less than 8 ticks early. Then it waits for 20 accepted
+snapshots, normally a second, to see what that did. Keys can still be late in that time.
+It takes a shorter lead only after 20 in which all keys came more than 8 ticks early. On a
+line where the delay jumps by more than that, some keys stay late.
 
 **Names.** A thing has a slot and the number of times that the slot was used, such as
 `person 1/2`. Each machine has the same name for it. Who takes the seat of someone who
@@ -98,9 +118,61 @@ keys of an earlier start cannot do that either.
 | Nothing comes for 600 ticks | The person goes, and the seat is free. |
 | A fifth client, or one with other rules | It is refused, and it hears why. It hears that again with each of its keys. |
 
+## Guess ahead
+
+The keys of a client go to the server and back before a snapshot shows them. So
+[`predict.blood`](orchard/predict.blood) goes on from the newest snapshot with the keys
+that were sent since then, by the same `Game.act` that the server runs. When a newer
+snapshot comes, it throws that away and does it again from there.
+
+| | |
+| --- | --- |
+| **What is guessed** | The own person, and all apples. An apple flies a known way. Everybody else stands where the last snapshot has them, as nobody knows their keys. |
+| **What is not** | Where the next apple falls. Only the server has the seed. |
+| **How far** | 64 ticks, a little over a second. If the newest snapshot is older, there is no guess, and the client shows that snapshot until the next one. |
+| **Keys that are older than that** | They are gone here. On the server, keys for a tick that is over never count, however late they come. |
+| **Two people, one apple** | The server gives it to the nearest person, and to the lower seat if both are as near. Both can have guessed that it is theirs. One of them loses it again with the next snapshot. |
+| **A name for a guess** | A thrown apple has a name above 30,000 uses until the server names it. No server gives such a name. |
+
+**Corrections.** For each snapshot, the client compares its own person in that tick with
+the one of the server, all 12 words. If they differ, `Ahead.notes` gets a `Correction`:
+the tick, both rows, the first word that differs, the keys, how many ticks old they were
+(`age`) and how far the person jumped. The newest 32 are kept. The person jumps in one
+tick. A game can smooth that in its picture, but not in its state.
+
+**Nothing counts twice.** Health, score and apples come from the snapshot each time, so a
+hit that is done again is still one hit. A sound belongs to a number in the row: how many
+apples somebody picked and threw, and how often they were hit. It plays when that number
+goes past the last one that was heard. If a correction takes the number back, the sound
+was wrong. That is counted, and the next one with that number plays. Nobody can unhear it.
+After a gap without snapshots, a sound that was guessed before it does not come again.
+
+**Nothing gets out.** A guess is in no packet, no journal and no file of views. Without
+its guesses, a session is the same to the byte. A snapshot with rows that no game has,
+such as four apples in a hand, is shown but not gone on from.
+
+After each tick of the client:
+
+```blood
+client.step(keys,mut out)
+for sound in ahead.follow(client,keys) { play(sound) }
+draw(ahead.rows())
+```
+
+**Budget.** For each client, at most 64 steps, two games of 40 rows and 32 corrections:
+under 8 kB. The most that one snapshot can ask for is the whole window again. That took 8
+µs in the middle and 19 µs for 99 of 100, of the 16,667 µs of a frame. In a real client,
+all of it took 2 µs a tick in the middle and 11 µs for 99 of 100.
+
+| Two minutes, each client | Guesses right | Ticks done again | Wrong sounds |
+| --- | --- | --- | --- |
+| 2 clients | 99.0% or more | 16,793 | 5 to 12 of 326 to 333 |
+| 4 clients | 99.5% or more | 16,793 | 5 to 9 of 365 to 370 |
+| 4 clients, bad line | 99.5% or more | 34,715 to 36,700 | 6 to 13 of 320 to 328 |
+
 ## Use it in your game
 
-Put your game into rows. A row has a name and ten whole numbers of 16 bits, and there
+Put your game into rows. A row has a name and twelve whole numbers of 16 bits, and there
 are 40 rows at most, so the whole game fits into one datagram of 1,200 bytes.
 
 ```blood
@@ -116,7 +188,7 @@ the time. The answer to an earlier start does not count then.
 Give `server.receive` and `client.receive` each datagram that comes in, and send what
 they ask for. `netplay` has no socket and no clock, so a test can do all of this on a
 [line](link.blood) that is the same each time. [`lab.blood`](orchard/lab.blood) is such a
-host, and [`main.blood`](orchard/main.blood) has the real sockets.
+host, and [`main.blood`](orchard/cli/main.blood) has the real sockets.
 
 Everything that a tick needs must be in the state that you seal: hidden counters too, and
 where chance comes from. The orchard gets each new apple from the seed and the tick, so
@@ -135,9 +207,8 @@ that tick and compares no client after it, and `show` shows nothing from there o
 
 A file of views has the rows of each snapshot that one client showed. If two came in the
 same tick, it showed the newer one. The comparison covers these ticks only, one in three on
-a good line. A difference that it found stays
-one, whatever comes later. Without one, and with snapshots that it could not compare, the
-answer is `unknown`.
+a good line. A difference that it found stays one, whatever comes later. Without one, and
+with snapshots that it could not compare, the answer is `unknown`.
 
 ## Costs
 
@@ -146,25 +217,27 @@ One Linux x86-64 virtual machine, 12 shared cores, release build, seed 7, 7,200 
 
 | | Game, middle / 99 of 100 | All | Up, each client | Down, each client | Largest datagram |
 | --- | --- | --- | --- | --- | --- |
-| 2 clients | 0.13 / 0.21 µs | 2.0 µs | 1.1 / 1.1 kB/s | 1.1 / 1.1 kB/s | 167 bytes |
-| 4 clients | 0.16 / 0.26 µs | 3.1 µs | 1.1 / 1.1 kB/s | 1.3 / 1.3 kB/s | 138 bytes |
-| 4 clients, bad line | 0.17 / 0.27 µs | 8.4 µs | 1.1 / 1.1 kB/s | 1.8 / 1.8 kB/s | 220 bytes |
+| 2 clients | 0.13 / 0.23 µs | 3.6 µs | 1.1 / 1.1 kB/s | 1.1 / 1.1 kB/s | 187 bytes |
+| 4 clients | 0.17 / 0.33 µs | 6.5 µs | 1.1 / 1.1 kB/s | 1.3 / 1.3 kB/s | 151 bytes |
+| 4 clients, bad line | 0.17 / 0.29 µs | 13.3 µs | 1.1 / 1.1 kB/s | 1.9 / 1.9 kB/s | 203 bytes |
 
-`Game` is the rules alone. `All` is the server, its clients, the line and the seals of
-all of them in one process, divided by the ticks. In the real server a tick took 8 µs in
-the middle and 66 µs for 99 of 100, with the sockets. The line has two numbers: what was
-sent, and what came, with lost and doubled datagrams. Bytes are the contents. On a wire
-each datagram has 28 more. The bad line has 5 ticks of delay, up to 6 more, 10% loss,
-and 5% each of doubled and of old datagrams.
+`Game` is the rules alone. `All` is the server, its clients with their guesses, the line
+and the seals of all of them in one process, divided by the ticks. In the real server a
+tick took 23 µs in the middle and 95 µs for 99 of 100, with the sockets. The line has two
+numbers: what was sent, and what came, with lost and doubled datagrams. Bytes are the
+contents. On a wire each datagram has 28 more. The bad line has 5 ticks of delay, up to 6
+more, 10% loss, and 5% each of doubled and of old datagrams.
 
 ## What was tried, and what was not
 
-[`verify.py`](verify.py) starts real programs and kills some. It checks every journal and
-every view: two clients for 15 seconds, a bad line in both directions, a late client, a
-goodbye, a killed client that comes back, one that does not, a flood of rubbish from
-another program, a mistake in a client, a port that is taken and damaged files. It also
-replays a session with the network turned off, if the machine lets a program do that. The tests in Blood have the same cases and
-up to 40% loss on a line that is the same each time.
+[`verify.py`](verify.py) starts real programs and kills some. It replays the journal and
+compares the views for two clients over 15 seconds, a bad line in both directions, a late
+client, a goodbye, a killed client that comes back, one that does not, a flood of rubbish
+from another program and a mistake in a client. For five clients at once, a port that is
+taken and damaged files it looks at the answers only. It also replays a session with the
+network turned off, if the machine lets a program do that. The tests in Blood have the
+same cases and up to 40% loss on a line that is the same each time. They also compare each
+guess with the journal, and count each sound.
 
 ```sh
 python3 netplay/verify.py ./orchard
@@ -173,7 +246,10 @@ python3 netplay/verify.py ./orchard
 - **Only one machine.** Nothing was sent over a real network, and the server has no way
   to listen on one. Datagrams are not encrypted. A token is a number that you choose, and
   anyone on this machine who knows it can take that seat.
-- **Clients only watch.** A client shows what the server said, some ticks ago. It does not
-  guess ahead, so a key shows only after it went to the server and back.
+- **Others are late.** You see everybody else as the last snapshot has them. An apple that
+  you throw at somebody who moves can miss them on the server and hit them in your guess.
+  The server does not look back at what you saw.
+- **The picture.** The page shows a correction as a jump, and moves others in steps of
+  three ticks.
 - **The clock.** The server makes up ticks that it missed, and says how late it was.
 - **Linux only.** Nothing was tried on Windows, macOS or ARM.

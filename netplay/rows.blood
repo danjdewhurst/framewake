@@ -4,13 +4,13 @@ namespace netplay
 // it. The game says what the words mean. Nothing here knows about sockets or clocks.
 
 pub const ROWS: u64 = 40
-pub const WORDS: u64 = 10
+pub const WORDS: u64 = 12
 
 /// A thing that each machine knows by the same name. The name has a slot in its low
 /// byte and above it how often that slot was used. So a thing that is gone never
 /// shares its name with the next one in its slot.
 @derive(Copy, Eq)
-pub struct Row { pub id: u32, pub words: [i16; 10] }
+pub struct Row { pub id: u32, pub words: [i16; 12] }
 
 pub fn name_of(slot: u64, generation: u32) -> u32 { generation<<8|slot.to_u32() }
 pub fn slot_of(id: u32) -> u64 { (id&255).to_u64() }
@@ -105,7 +105,7 @@ fn read_rows(mut r: Reader, base: [Row]) -> Option<Vec<Row>> {
         if head&FRESH != 0 {
             let generation = r.word()
             if head&GONE != 0 || generation == 0 || generation >= 1<<24 { return .None }
-            let row = Row { id: name_of(slot,generation), words: [0i16; 10] }
+            let row = Row { id: name_of(slot,generation), words: [0i16; 12] }
             if old is .Some(o) && o.id == row.id { return .None }
             for k in 0u64..WORDS { row.words[k] = r.short() }
             out.push(row)
@@ -114,7 +114,7 @@ fn read_rows(mut r: Reader, base: [Row]) -> Option<Vec<Row>> {
         let .Some(row) = old else { return .None }
         if head&GONE != 0 { continue }
         let mask = r.half()
-        if mask == 0 || mask>>10 != 0 { return .None }
+        if mask == 0 || mask>>12 != 0 { return .None }
         for k in 0u64..WORDS { if mask>>k.to_u16()&1 == 1 { row.words[k] = r.short() } }
         out.push(row)
     }

@@ -1,0 +1,6 @@
+Package {
+    name: "orchardweb"
+    deps: [Dep { name: "orchard" }, Dep { name: "netplay" }, Dep { name: "framewake" }]
+    caps: []
+    ffi: Ffi { symbols: ["orchard_*"] }
+}

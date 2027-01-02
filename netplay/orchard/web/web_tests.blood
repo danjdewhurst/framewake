@@ -1,0 +1,52 @@
+namespace orchardweb
+
+// The rows that are there, without the rest of the buffer.
+priv fn some(all: [i32], n: u32) -> Vec<i32> { all[..n.to_u64()*ROW].to_vec() }
+priv fn across(all: [i32], seat: i32) -> i32 { for i in 0u64..all.len()/ROW { if all[i*ROW] == seat { return all[i*ROW+2+orchard.X] } }; -1 }
+
+test "the page plays a session, shows its views and corrections, and checks it" {
+    let id = new()
+    for _ in 0u32..900 { let _ = pass(id,16_667,0,0) }
+    assert state(id,0) == 900 && state(id,12) == 1 && state(id,14) == 1 && state(id,1) > 900
+    // The guess is ahead of the last snapshot, and that is behind the server.
+    let (a, b, c) = (Vec.filled(netplay.ROWS*ROW,0i32), Vec.filled(netplay.ROWS*ROW,0i32), Vec.filled(netplay.ROWS*ROW,0i32))
+    let (i, j, k) = (rows(id,0,mut a), rows(id,1,mut b), rows(id,2,mut c))
+    let (guess, last, now) = (some(a,i), some(b,j), some(c,k))
+    assert state(id,2) < 900 && guess.len() >= 3*ROW && last != guess && now != last
+    assert state(id,3) > 150 && state(id,4) <= state(id,3)
+    let few = [0i32; 3]
+    assert rows(id,0,mut few) == 0
+    let list = Vec.filled(orchard.NOTES*NOTE,0i32)
+    let n = notes(id,mut list).to_u64()
+    assert n == state(id,13).to_u64() && n > 0
+    for i in 0u64..n {
+        let at = i*NOTE
+        let word = list[at+2].to_u64()
+        assert list[at] <= list[at+1] && list[at+5+word] != list[at+5+netplay.WORDS+word]
+        if i > 0 { assert list[at] < list[at-NOTE] }
+    }
+    assert check(id) && state(id,15) == 900 && state(id,16) == state(id,17) && state(id,16) > 150
+    let heard = [0u32; 64]
+    assert sounds(id,mut heard) > 0 && sounds(id,mut heard) == 0
+}
+
+test "a person takes over, and each tap counts once" {
+    let id = new()
+    line(id,0,0,0)
+    for _ in 0u32..300 { let _ = step(id,0) }
+    demo(id,false)
+    for _ in 0u32..60 { let _ = step(id,0) }
+    let seat = state(id,11).to_i32()
+    let all = Vec.filled(netplay.ROWS*ROW,0i32)
+    let _ = rows(id,0,mut all)
+    let from = across(all,seat)
+    let way = if from > orchard.WIDE/2 { orchard.LEFT } else { orchard.RIGHT }
+    let _ = pass(id,16_667,0,way.to_u32())
+    for _ in 0u32..40 { let _ = pass(id,16_667,0,0) }
+    for view in 0u32..3 { let _ = rows(id,view,mut all); assert (across(all,seat)-from).abs() == 40 }
+    // The same seed and line are the same session. A session ends.
+    restart(id,7,true)
+    assert state(id,0) == 0 && state(id,14) == 1
+    for _ in 0u32..40_000 { if !step(id,0) { break } }
+    assert state(id,0) == LONGEST && !step(id,0) && check(id)
+}

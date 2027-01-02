@@ -1,0 +1,6 @@
+Package {
+    name: "orchardcli"
+    entry: "orchardcli.main"
+    deps: [Dep { name: "orchard" }, Dep { name: "netplay" }]
+    caps: [.Clock, .Env, .Fs, .Net, .Stdio]
+}

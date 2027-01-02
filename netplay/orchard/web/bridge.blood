@@ -1,0 +1,145 @@
+namespace orchardweb
+
+// A server and three clients in one page, with nothing but a made-up line between them.
+// The first client is the person at the page, and only its line is bad. The page draws
+// and passes keys on. It decides nothing about the game.
+
+/// Ten minutes, as the journal and the views of a session stay in memory.
+pub const LONGEST: u32 = 36_000
+/// Numbers for each row and each correction that the page reads.
+pub const ROW: u64 = 2+netplay.WORDS
+pub const NOTE: u64 = 5+2*netplay.WORDS
+
+priv struct Session {
+    lab: orchard.Lab, weather: netplay.Weather
+    clock: framewake.Clock = framewake.Clock {}
+    // The pilot plays until somebody takes over.
+    demo: bool = true
+    tapped: u8 = 0
+    sounds: Vec<orchard.Sound> = []
+    checked: orchard.Checked = orchard.Checked {}
+}
+priv fn start(seed: u32, weather: netplay.Weather, demo: bool) -> Session {
+    let plans = [orchard.Plan { token: 11 }, orchard.Plan { token: 12 }, orchard.Plan { token: 13 }]
+    let s = Session { lab: orchard.lab(seed.to_u64(),plans,netplay.Weather { delay: 1 }), weather, demo }
+    s.weigh()
+    s
+}
+priv fn Session.weigh(mut s: Session) { s.lab.players[0].up.weather = s.weather; s.lab.players[0].down.weather = s.weather }
+
+// Only the page carries the session's number. It keeps one for its whole life.
+@export("orchard_new")
+pub fn new() -> u64 { std.hot.box_new(start(7,netplay.Weather { delay: 9, jitter: 3, loss: 50 },true)) }
+@export("orchard_restart")
+pub fn restart(id: u64, seed: u32, demo: bool) { std.hot.with_box_mut<Session, ()>(id) { s => s = start(seed,s.weather,demo) } }
+/// Who plays from now on: the pilot, or the person with their keys.
+@export("orchard_demo")
+pub fn demo(id: u64, on: bool) { std.hot.with_box_mut<Session, ()>(id) { s => s.demo = on; s.tapped = 0 } }
+/// The line of the person at the page, for what goes onto it from now on. Delay and
+/// jitter are ticks each way, and loss is of a thousand.
+@export("orchard_line")
+pub fn line(id: u64, delay: u32, jitter: u32, loss: u32) {
+    std.hot.with_box_mut<Session, ()>(id) { s =>
+        s.weather = netplay.Weather { delay: std.num.min(delay,60), jitter: std.num.min(jitter,60), loss: std.num.min(loss,1_000) }
+        s.weigh()
+    }
+}
+
+priv fn Session.tick(mut s: Session, held: u8) -> bool {
+    if s.lab.game.tick >= LONGEST { return false }
+    let was = s.lab.players[0].client.ahead()
+    s.lab.players[0].hand = if s.demo { .None } else { .Some(held|s.tapped) }
+    s.lab.step()
+    // A client waits for a tick if its keys are too early. A tap counts in the next one.
+    if s.lab.players[0].client.ahead() != was { s.tapped = 0 }
+    for x in s.lab.players[0].heard { if s.sounds.len() < 64 { s.sounds.push(x) } }
+    true
+}
+/// Let time pass with the keys that are held. A tap counts for one tick. It gives the
+/// ticks that ran.
+@export("orchard_pass")
+pub fn pass(id: u64, microseconds: u32, held: u32, tapped: u32) -> u32 {
+    std.hot.with_box_mut<Session, u32>(id) { s =>
+        s.tapped |= (tapped&31).to_u8()
+        let ran = 0u32
+        for _ in 0u64..s.clock.advance(microseconds.to_u64()*1_000,std.u64.MAX) { if s.tick((held&31).to_u8()) { ran += 1 } }
+        ran
+    }
+}
+/// One tick, while the page stands still.
+@export("orchard_step")
+pub fn step(id: u64, held: u32) -> bool { std.hot.with_box_mut<Session, bool>(id) { s => s.tick((held&31).to_u8()) } }
+
+/// What the page says about the session, by number.
+@export("orchard_state")
+pub fn state(id: u64, what: u32) -> u32 {
+    std.hot.with_box_mut<Session, u32>(id) { s =>
+        let p = s.lab.players[0]
+        let t = p.ahead.tally
+        match what {
+            0 => s.lab.game.tick, 1 => p.ahead.tick(), 2 => p.client.tick
+            3 => t.asked, 4 => t.right, 5 => t.stale, 6 => t.again, 7 => t.sounds, 8 => t.wrong
+            9 => p.client.tally.late, 10 => (p.up.lost+p.down.lost).to_u32(), 11 => p.client.seat.to_u32()
+            12 => if p.client.line == .Playing && p.client.tick != 0 { 1 } else { 0 }
+            13 => p.ahead.notes.len().to_u32(), 14 => if s.demo { 1 } else { 0 }
+            15 => s.checked.ticks, 16 => s.checked.views.to_u32(), 17 => p.views.shown.len().to_u32()
+            _ => 0
+        }
+    }
+}
+/// The rows of a view: 0 is what the person sees, 1 what the server said last, and 2 what
+/// the server has now. Each row is its slot, its use and its words. It gives how many.
+@export("orchard_rows")
+pub fn rows(id: u64, view: u32, mut out: [i32]) -> u32 {
+    std.hot.with_box_mut<Session, u32>(id) { s =>
+        let all = match view { 0 => s.lab.players[0].ahead.rows(), 1 => s.lab.players[0].client.rows(), _ => s.lab.game.rows() }
+        if all.len()*ROW > out.len() { return 0 }
+        for i in 0u64..all.len() {
+            out[i*ROW] = netplay.slot_of(all[i].id).to_i32()
+            out[i*ROW+1] = netplay.generation_of(all[i].id).to_i32()
+            for k in 0u64..netplay.WORDS { out[i*ROW+2+k] = all[i].words[k].to_i32() }
+        }
+        all.len().to_u32()
+    }
+}
+/// The corrections that are kept, the newest first: tick, shown tick, word, keys and jump,
+/// then the words that were guessed and those of the server.
+@export("orchard_notes")
+pub fn notes(id: u64, mut out: [i32]) -> u32 {
+    std.hot.with_box_mut<Session, u32>(id) { s =>
+        let all = s.lab.players[0].ahead.notes
+        if all.len()*NOTE > out.len() { return 0 }
+        for i in 0u64..all.len() {
+            let (n, at) = (all[all.len()-1-i], i*NOTE)
+            out[at] = n.tick.to_i32()
+            out[at+1] = n.shown.to_i32()
+            out[at+2] = n.word.to_i32()
+            out[at+3] = n.keys.to_i32()
+            out[at+4] = n.jump
+            for k in 0u64..netplay.WORDS { out[at+5+k] = n.guess.words[k].to_i32(); out[at+5+netplay.WORDS+k] = n.real.words[k].to_i32() }
+        }
+        all.len().to_u32()
+    }
+}
+/// The sounds since the last call: each is its kind, and 4 more if it is of the person.
+@export("orchard_sounds")
+pub fn sounds(id: u64, mut out: [u32]) -> u32 {
+    std.hot.with_box_mut<Session, u32>(id) { s =>
+        let n = std.num.min(out.len(),s.sounds.len())
+        let me = s.lab.players[0].client.seat.to_u64()
+        for i in 0u64..n { out[i] = s.sounds[i].kind.to_u32()|(if netplay.slot_of(s.sounds[i].id) == me { 4 } else { 0 }) }
+        s.sounds.clear()
+        n.to_u32()
+    }
+}
+/// Do the whole session again from its journal, and compare each snapshot that the client
+/// of the person had. Guesses are in neither.
+@export("orchard_check")
+pub fn check(id: u64) -> bool {
+    std.hot.with_box_mut<Session, bool>(id) { s =>
+        // Through the bytes of a file, as a saved journal would be.
+        let .Some(j) = netplay.journal_of(s.lab.journal.bytes()) else { return false }
+        s.checked = orchard.check(j,s.lab.players[0].views)
+        s.checked.all(j,s.lab.players[0].views)
+    }
+}
