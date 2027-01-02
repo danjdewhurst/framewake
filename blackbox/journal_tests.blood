@@ -1,0 +1,124 @@
+namespace blackbox
+
+fn sample() -> About {
+    About {
+        game: "Sample", version: "1.2", schema: 3, system: "Test", low: 0x1000, high: 0x9000, build: .Some("abcd")
+        buttons: ["Left", "Right"], values: ["x", "y"]
+        events: [Mark { name: "Hit", function: "game.hit" }, Mark { name: "Won", function: "game.win" }]
+    }
+}
+
+fn put(mut image: [u8], at: u64, words: [u64]) { for i in 0u64..words.len() { for k in 0u64..8 { image[at+8*i+k] = (words[i] >> (8*k)).to_u8() } } }
+priv fn lay(mut image: [u8], at: u64, bytes: [u8]) { for i in 0u64..bytes.len() { image[at+i] = bytes[i] } }
+
+// Play ticks as a host does. The last one stays open.
+fn played(from: u64, count: u64) -> Vec<u8> {
+    let image = Vec.filled(SIZE, 0u8)
+    lay(mut image, 0, head(sample()) ?? [])
+    for t in from..from+count {
+        if t == from || t%SPAN == 0 { lay(mut image, save_at(t), save(t, [1, 2, t.to_u8()]) ?? []) }
+        let b = begin(t, t&3)
+        put(mut image, b.at, b.words)
+        if t%100 == 7 { let h = happen(t, 1); put(mut image, h.at, h.words) }
+        if t+1 == from+count { break }
+        let e = end(t, [t.to_i64(), -5], t.to_u32()*3)
+        put(mut image, e.at, e.words)
+    }
+    image
+}
+
+test "a journal gives back its last ticks, however long the game ran" {
+    for count in [1u64, 2, 124, 511, 512, 513, 1023, 1024, 1025, 1536, 5000] {
+        let .Some(j) = read(played(0, count)) else { assert false; return }
+        let last = count-1
+        // The older save counts, as the ring still has every tick after it.
+        let first = if last < 2*SPAN { 0 } else { (last/SPAN-1)*SPAN }
+        assert j.about == sample() && !j.finished && j.first == first && j.ticks.len() == count-first
+        assert j.save == .Some(Save { tick: first, bytes: [1, 2, first.to_u8()] })
+        for i in 0u64..j.ticks.len() {
+            let .Some(t) = j.ticks[i] else { assert false; return }
+            let n = first+i
+            assert t.tick == n && t.input == n&3 && t.events == .Some(if n%100 == 7 { 1 } else { 0 })
+            if n == last { assert t.done is .None; continue }
+            let .Some(d) = t.done else { assert false; return }
+            assert d.values[0] == n.to_i64() && d.values[1] == -5 && d.digest == n.to_u32()*3
+        }
+    }
+}
+
+test "a cut or damaged journal loses only the damaged part" {
+    let whole = played(0, 300)
+    assert read(whole[..SIZE-1]) is .None && read([]) is .None && read(Vec.filled(SIZE, 0u8)) is .None && read(Vec.filled(SIZE, 0xffu8)) is .None
+    // The system wrote only the first pages.
+    let cut = whole.clone()
+    for i in RING+100*WORDS*8..SIZE { cut[i] = 0 }
+    let .Some(j) = read(cut) else { assert false; return }
+    assert j.ticks.len() == 100 && j.ticks[99] is .Some(t) && t.done is .Some(_)
+    // One wrong bit never gives a wrong tick.
+    let r = 412u64
+    let heads = 0u32
+    for _ in 0u32..3000 {
+        r = r^(r << 13)
+        r = r^(r >> 7)
+        r = r^(r << 17)
+        let at = r%(RING+300*WORDS*8)
+        let bit = 1u8 << (r >> 40 & 7).to_u8()
+        whole[at] ^= bit
+        if read(whole) is .Some(j) {
+            assert j.ticks.len() <= ROOM
+            for t in j.ticks { if t is .Some(own) { assert own.input == own.tick&3 && (if own.done is .Some(d) { d.digest == own.tick.to_u32()*3 } else { true }) } }
+            if j.save is .Some(s) { assert s.bytes == [1, 2, s.tick.to_u8()] }
+        } else { heads += 1; assert at < HEAD }
+        whole[at] ^= bit
+    }
+    assert heads > 0
+    // A damaged tick in the middle is missing, and the report counts it.
+    whole[RING+50*WORDS*8] ^= 1
+    let .Some(k) = read(whole) else { assert false; return }
+    assert k.ticks[50] is .None && k.ticks[49] is .Some(_)
+    let report = Report.of(sample(), .Some(k), "", Ending { kind: "unseen" })
+    assert report.lost == 1 && report.inputs[50] is .None && report.open == .Some(299) && report.complete == .Some(298)
+    let .Some(tape) = report.tape() else { assert false; return }
+    assert tape.inputs.len() == 50 && tape.lost == .Some(50)
+    // The same journal without its tick 0 has nothing to replay.
+    whole[RING] ^= 1
+    let .Some(none) = read(whole) else { assert false; return }
+    let .Some(empty) = Report.of(sample(), .Some(none), "", Ending { kind: "unseen" }).tape() else { assert false; return }
+    assert empty.inputs.is_empty() && empty.lost == .Some(0)
+}
+
+test "a game that said it was over has no open tick, only damaged ones" {
+    let image = played(0, 9)
+    // The last tick ends too, and then the game.
+    let e = end(8, [8, -5], 24)
+    put(mut image, e.at, e.words)
+    put(mut image, STATE, [DONE])
+    let whole = Report.of(sample(), read(image), "", Ending { kind: "exit", number: .Some(0) })
+    assert whole.open is .None && whole.complete == .Some(8) && whole.lost == 0
+    // Its end is damaged now.
+    image[e.at] ^= 1
+    let cut = Report.of(sample(), read(image), "", Ending { kind: "exit", number: .Some(0) })
+    assert cut.open is .None && cut.complete == .Some(7) && cut.lost == 1
+    image[e.at] ^= 1
+    // And the events of tick 7.
+    let h = happen(7, 1)
+    image[h.at] ^= 2
+    let dim = Report.of(sample(), read(image), "", Ending { kind: "exit", number: .Some(0) })
+    assert dim.lost == 1 && dim.events.is_empty() && dim.complete == .Some(8)
+    assert std.text.join(dim.summary(), "\n").contains("1 ticks have a damaged or missing part.")
+    // The same damage in a tick that never ended counts as well.
+    let cut = played(0, 8)
+    let g = happen(7, 1)
+    cut[g.at] ^= 2
+    let open = Report.of(sample(), read(cut), "", Ending { kind: "exit", number: .Some(3) })
+    assert open.open == .Some(7) && open.lost == 1 && open.events.is_empty()
+}
+
+test "names and saves that do not fit are refused" {
+    let a = sample()
+    a.values = Vec.filled(MAX_VALUES+1, "v")
+    assert head(a) is .None
+    let b = sample()
+    b.version = "x".repeat(HEAD)
+    assert head(b) is .None && save(0, Vec.filled(MAX_SAVE+1, 0u8)) is .None && save(0, Vec.filled(MAX_SAVE, 0u8)) is .Some(_)
+}

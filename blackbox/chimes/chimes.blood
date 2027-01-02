@@ -1,0 +1,69 @@
+namespace chimes
+
+// Mote with a chime for each lantern. The course once had two lanterns, and
+// whoever added the third forgot its chime. The game stops in the tick that
+// lights it. This fault is here on purpose, for you to find.
+
+@derive(Copy, Eq)
+struct Chimes { mote: mote.State, pitch: u32 = 0 }
+
+/// The pitch of each lantern's chime, in hertz.
+priv const PITCHES: [u32; 2] = [523, 659]
+
+fn start() -> Chimes { Chimes { mote: mote.start() } }
+
+fn pitch(lantern: u64) -> u32 { PITCHES[lantern] }
+
+/// Lanterns that a step lit, one bit for each.
+fn Chimes.step(mut c: Chimes, input: mote.Input) -> u64 {
+    let before = c.mote.lit
+    let _ = c.mote.step(input)
+    c.mote.lit & ~before
+}
+
+/// Ring for the lanterns that were just lit.
+fn Chimes.ring(mut c: Chimes, lit: u64) {
+    for i in 0u64..mote.LAMPS { if lit >> i.to_u32() & 1 != 0 { c.pitch = pitch(i) } }
+}
+
+const SCHEMA: u32 = 1
+fn Chimes.save(c: Chimes) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(28)
+    out.push_u64_le(c.mote.tick)
+    out.push_u64_le(c.mote.lit)
+    out.push_u32_le(c.mote.position.x.cast_unsigned())
+    out.push_u32_le(c.mote.position.y.cast_unsigned())
+    out.push_u32_le(c.pitch)
+    out
+}
+fn load(bytes: [u8]) -> Option<Chimes> {
+    let r = std.bytes.Reader.new(bytes)
+    let (tick, lit) = (r.u64_le()?, r.u64_le()?)
+    let (x, y, pitch) = (r.u32_le()?.cast_signed(), r.u32_le()?.cast_signed(), r.u32_le()?)
+    if r.remaining() != 0 || lit >= 1u64 << mote.LAMPS || x < mote.INSET || x > mote.WIDTH-mote.INSET || y < mote.INSET || y > mote.HEIGHT-mote.INSET { return .None }
+    .Some(Chimes { mote: mote.State { tick, lit, position: framewake.Vec2 { x, y } }, pitch })
+}
+
+/// The bits that Studio uses for Mote.
+fn bits(i: mote.Input) -> u64 { (if i.left { 1 } else { 0 }) | (if i.right { 2 } else { 0 }) | (if i.up { 4 } else { 0 }) | (if i.down { 8 } else { 0 }) }
+fn input(bits: u64) -> mote.Input { mote.Input { left: bits & 1 != 0, right: bits & 2 != 0, up: bits & 4 != 0, down: bits & 8 != 0 } }
+
+fn about() -> blackbox.About {
+    let lit = "chimes.Chimes.step"
+    blackbox.About {
+        game: "Chimes", version: "0.1.0", schema: SCHEMA
+        buttons: ["Left", "Right", "Up", "Down"]
+        values: ["x", "y", "lanterns", "pitch"]
+        events: [blackbox.Mark { name: "Lantern 1 lit", function: lit.clone() }, blackbox.Mark { name: "Lantern 2 lit", function: lit.clone() }, blackbox.Mark { name: "Lantern 3 lit", function: lit.clone() }]
+    }
+}
+fn Chimes.values(c: Chimes) -> [i64; 4] { [c.mote.position.x.to_i64(), c.mote.position.y.to_i64(), c.mote.lit.to_i64(), c.pitch.to_i64()] }
+
+/// One tick of the whole game, without a recorder.
+fn Chimes.tick(mut c: Chimes, bits: u64) -> u64 {
+    let lit = c.step(input(bits))
+    c.ring(lit)
+    lit
+}
+
+fn Chimes.digest(c: Chimes) -> u32 { blackbox.digest([c.mote.tick, c.mote.lit, c.mote.position.x.cast_unsigned().to_u64(), c.mote.position.y.cast_unsigned().to_u64(), c.pitch.to_u64()]) }

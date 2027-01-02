@@ -1,0 +1,154 @@
+namespace boxhost
+
+priv fn usage(name: str) -> str {
+    "usage: $name play DIR
+       $name recover DIR
+       $name show REPORT [CHOICES]
+       $name export REPORT NEW [CHOICES]
+       $name replay REPORT
+       $name inputs REPORT NEW
+play keeps a report in DIR if the game fails. recover makes one of a run that
+nobody saw end. show prints what export would write. Both leave out the log and
+every path from the root. CHOICES can add the log or leave out more:
+  --with log    --without inputs,values,stack,detail
+The log can hold what you leave out, so only one of the two goes.
+replay repeats the inputs of a report in this program. inputs writes them for
+wake studio record. No command replaces a file, and nothing is ever sent."
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("${blackbox.visible(line)}\n")? }
+
+/// Read a report that somebody made or sent.
+pub fn read(path: str) -> blackbox.Report needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, blackbox.MAX_REPORT)?
+    let text = bytes.to_str() ?? fail refuse("$path is not text.")
+    blackbox.Report.decode(text) ?? fail refuse("$path is not a whole report of version ${blackbox.VERSION}.")
+}
+
+// A report's words can hold codes for a terminal, so an error takes them out.
+priv fn fits(r: blackbox.Report, about: blackbox.About) fails { Problem } {
+    if r.game != about.game || r.schema != about.schema { fail refuse("The report is from ${blackbox.visible(r.game)} with saves of version ${r.schema}. This is ${about.game} with version ${about.schema}.") }
+}
+
+/// What a game needs to begin where a report began. Refuses a report of
+/// another game or with saves of another version. Use this for every way to
+/// start from a report.
+pub fn tape(path: str, about: blackbox.About) -> blackbox.Tape needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let r = read(path)?
+    fits(r, about)?
+    r.tape() ?? fail refuse("The report has no inputs to replay.")
+}
+
+// The bytes of an export. A hidden character takes more room there, so a
+// report that could be read can make one that nobody could.
+priv fn encoded(r: blackbox.Report) -> str fails { Problem } {
+    let text = r.encode()
+    if text.len() > blackbox.MAX_REPORT { fail refuse("The export would have ${text.len()} bytes. A report has at most ${blackbox.MAX_REPORT}.") }
+    text
+}
+
+// Write a file that nobody has, for its owner alone.
+priv fn publish(path: str, text: str) needs { std.sys.Fs } fails { Problem } {
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600) catch {
+        std.sys.IoError { kind, .. } => fail refuse(if kind == .Exists { "$path exists. Choose a new name." } else { "Cannot create $path." })
+    }
+    let written = try std.sys.Fs.write_all(file, std.bytes.of_str(text))
+    let closed = try std.sys.Fs.close(move file)
+    if written is .Err(_) || closed is .Err(_) {
+        fail refuse("Cannot write all of $path. Delete it.")
+    }
+}
+
+priv fn choices(args: [str], name: str) -> blackbox.Share fails { Problem } {
+    let out = blackbox.Share {}
+    let i = 0u64
+    while i < args.len() {
+        if i+1 == args.len() { fail refuse(usage(name)) }
+        for part in args[i+1].split(",") {
+            match (args[i].clone(), part.clone()) {
+                ("--with", "log") => out.log = true
+                ("--without", "inputs") => out.inputs = false
+                ("--without", "values") => out.values = false
+                ("--without", "stack") => out.stack = false
+                ("--without", "detail") => out.detail = false
+                _ => fail refuse(usage(name))
+            }
+        }
+        i += 2
+    }
+    if !out.agrees() { fail refuse("The log can hold what you leave out. Choose --with log or --without, not both.") }
+    out
+}
+
+// An old report stays if nobody knows who made it. The player should know.
+priv fn warn(dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(dir)? && !expires(dir) { say("$dir/reports.list is damaged, so no old report is deleted. Move that file away to start a new list.")? }
+}
+
+priv fn gone(dir: str, n: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if n != 0 { say("${if n == 1 { "1 more run was cut off. Its report is" } else { "$n more runs were cut off. Their reports are" }} gone, because $dir keeps the last $KEEP.")? }
+}
+
+/// The commands that every game with a recorder has. `name` is how a player
+/// starts it. The game handles `game JOURNAL [REPORT]` itself, because this
+/// starts the program again with those words.
+pub fn command(name: str, args: [str], about: blackbox.About) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    if args.len() < 2 { fail refuse(usage(name)) }
+    if blackbox.head(about) is .None { fail refuse("The names of ${about.game} do not fit in a journal.") }
+    let (what, path, rest) = (args[0].clone(), args[1].clone(), args[2..].to_vec())
+    match (what, rest.len()) {
+        ("play", 0) => {
+            let p = play(path, about)?
+            for old in p.before.paths { say("An earlier run was cut off. Its report is $old.")? }
+            gone(path, p.before.dropped)?
+            if !p.log.is_empty() { for line in p.log.trim_end().split("\n") { std.sys.Stdio.eprintln(blackbox.visible(line)) } }
+            let .Some(made) = p.path else { warn(path)?; return 0 }
+            for line in p.report.summary() { say(line)? }
+            say("The report is $made. It stays on this computer. See it with: $name show $made")?
+            warn(path)?
+            1
+        }
+        ("recover", 0) => {
+            let all = recover(path, about)?
+            if all.paths.is_empty() && all.dropped == 0 { say("No run was cut off in $path.")? }
+            gone(path, all.dropped)?
+            for made in all.paths {
+                for line in read(made)?.summary() { say(line)? }
+                say("The report is $made.")?
+            }
+            warn(path)?
+            0
+        }
+        ("show", _) => {
+            let r = read(path)?.share(choices(rest, name)?)
+            let text = encoded(r)?
+            for line in r.summary() { say(line)? }
+            say("An export would hold these ${text.len()} bytes and nothing else:")?
+            say(text)?
+            0
+        }
+        ("export", 0) => fail refuse(usage(name))
+        ("export", _) => {
+            publish(rest[0], encoded(read(path)?.share(choices(rest[1..], name)?))?)?
+            say("${rest[0]} is ready. Nothing was sent.")?
+            0
+        }
+        ("replay", 0) => {
+            let old = read(path)?
+            fits(old, about)?
+            if old.tape() is .None { fail refuse("The report has no inputs to replay.") }
+            let a = replay(old, about)?
+            for line in a.lines { say(line)? }
+            if a.verdict == .Same || a.verdict == .Passed { 0 } else { 1 }
+        }
+        ("inputs", 1) => {
+            let t = read(path)?.tape() ?? fail refuse("The report has no inputs.")
+            if t.tick != 0 { fail refuse("The report starts at tick ${t.tick}. Studio needs every input from tick 0.") }
+            publish(rest[0], "{\"version\":1,\"inputs\":${std.json.encode(t.inputs)}}\n")?
+            say("${rest[0]} has ${t.inputs.len()} inputs.")?
+            if t.lost is .Some(tick) { say("The report lost the input of tick $tick, so they end there.")? }
+            0
+        }
+        _ => fail refuse(usage(name))
+    }
+}

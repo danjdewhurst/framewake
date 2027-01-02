@@ -1,0 +1,174 @@
+namespace blackbox
+
+/// How a replay compares with the report that it came from.
+@derive(Copy, Eq, Show)
+pub enum Verdict {
+    /// The same failure of the same build in the same tick, and every state that
+    /// both have agrees.
+    Same
+    /// Another state, failure or tick.
+    Other
+    /// The replay went through the tick that failed, from the same state, and
+    /// ended well.
+    Passed
+    /// The report or the replay has too little to say any of these.
+    Unknown
+}
+
+pub struct Again {
+    pub verdict: Verdict
+    /// Ticks whose state is known in both and the same.
+    pub matched: u64
+    pub lines: Vec<str>
+}
+
+priv fn same_build(a: Report, b: Report) -> Option<bool> {
+    if a.build is .Some(x) && b.build is .Some(y) { .Some(x == y) } else { .None }
+}
+
+priv fn told(f: Failure) -> str { "${f.code}${place(f)}" }
+// What a replay stopped with, or only seems to have.
+priv fn seen(f: Failure) -> str { if f.confirmed { "The replay stopped with ${told(f)}." } else { "Nothing confirms it, but the log of the replay has ${told(f)}." } }
+
+// What a list that starts at `from` has for a tick.
+priv fn known<T: Copy>(list: [Option<T>], from: u64, tick: u64) -> Option<T> { if tick < from || tick-from >= list.len() { .None } else { list[tick-from] } }
+
+// Whether two texts of a failure are the same, or nothing if a path hides that.
+// An export has `<path>` for the rest of a line, and a file can be in another
+// directory the next time. Then the texts can differ and still mean one thing,
+// or look alike and mean two.
+priv fn alike(a: str, b: str) -> Option<bool> {
+    if a == b && !a.contains("<path>") { .Some(true) } else if no_paths(a) == no_paths(b) { .None } else { .Some(false) }
+}
+
+/// Compare a replay with the run that it repeats. Lines can move between two
+/// builds, so those count only when both have the same ID.
+pub fn compare(old: Report, new: Report) -> Again {
+    let lines: Vec<str> = []
+    let build = same_build(old, new)
+    match build {
+        .Some(true) => {}
+        .Some(false) => lines.push("This program is another build. Its result says nothing certain about the build that failed.")
+        .None => lines.push("One of the two builds has no ID, so nobody can say if they are the same.")
+    }
+    // Without the same inputs, the same states say little and a good end says
+    // nothing.
+    let (from, most) = (std.num.max(old.from, new.from), std.num.max(old.inputs.len(), new.inputs.len()))
+    for k in 0u64..most {
+        let tick = from+k
+        if known(old.inputs, old.from, tick) is .Some(a) && known(new.inputs, new.from, tick) is .Some(b) && a != b {
+            lines.push("The replay had another input in tick $tick, so nobody can compare the two.")
+            return Again { verdict: .Unknown, matched: 0, lines: move lines }
+        }
+    }
+    let (matched, first) = (0u64, Option<u64>.None)
+    for k in 0u64..most {
+        let tick = from+k
+        if known(old.digests, old.from, tick) is .Some(x) && known(new.digests, new.from, tick) is .Some(y) {
+            if x != y { first = .Some(tick); break }
+            matched += 1
+        }
+    }
+    let verdict: Verdict = .Other
+    if first is .Some(tick) {
+        let unknown = tick-old.from-matched
+        lines.push(if unknown == 0 { "Tick $tick is the first with another state. $matched ticks before it were the same." } else { "Tick $tick is the first known to have another state. $matched ticks before it were the same, and nobody knows about $unknown more." })
+        if new.failure is .Some(f) { lines.push(seen(f)) }
+        return Again { verdict, matched, lines: move lines }
+    }
+    lines.push("$matched ticks had the same state.")
+    let .Some(a) = old.failure else {
+        lines.push("The report holds no failure to compare with.")
+        if new.failure is .Some(f) { lines.push(seen(f)) }
+        return Again { verdict: .Unknown, matched, lines: move lines }
+    }
+    if !a.confirmed {
+        lines.push("Nothing confirms the failure in the report, so there is none to compare with.")
+        return Again { verdict: .Unknown, matched, lines: move lines }
+    }
+    if new.failure is .Some(b) {
+        if !b.confirmed {
+            lines.push(seen(b))
+            lines.push("The report has ${told(a)}${within(old)}. Nobody can compare the two.")
+            return Again { verdict: .Unknown, matched, lines: move lines }
+        }
+        // Between two ticks, the last whole one says when it was.
+        let when = old.open == new.open && (old.open is .Some(_) || old.complete == new.complete)
+        // The same state fails with the same words, if nobody left them out.
+        let words: Option<bool> = if old.removed.contains("detail") || new.removed.contains("detail") { .Some(true) } else { alike(a.detail, b.detail) }
+        let code = alike(a.code, b.code)
+        let place: Option<bool> = if a.kind == b.kind && code != .Some(false) && when && (words != .Some(false) || build != .Some(true)) { one_place(old, new, a, b) } else { .Some(false) }
+        if place == .Some(true) && (words is .None || code is .None) {
+            lines.push("The replay stopped with ${told(b)}${within(new)}. The report has the same place, but a path hides if both say the same.")
+            return Again { verdict: .Unknown, matched, lines: move lines }
+        }
+        if place is .None {
+            lines.push("The replay stopped with ${told(b)}${within(new)}. The report has ${told(a)}${within(old)}. Nothing tells if it was the same place in the program.")
+            return Again { verdict: .Unknown, matched, lines: move lines }
+        }
+        if place == .Some(true) {
+            verdict = .Same
+            lines.push("The same failure: ${told(b)}${within(new)}.")
+        } else {
+            lines.push("Another failure: ${told(b)}${within(new)}.")
+            lines.push("The report has ${told(a)}${within(old)}.")
+        }
+    } else if new.ending == (Ending { kind: "exit", number: .Some(0) }) {
+        // Only a whole replay of the tick that failed can show that it is well.
+        let gap = missing(old, new)
+        if gap.is_empty() {
+            verdict = .Passed
+            lines.push("No failure. The report has ${told(a)}${within(old)}.")
+        } else {
+            verdict = .Unknown
+            lines.push("The replay ended without a failure, and that says nothing about ${told(a)}. $gap")
+        }
+    } else { lines.push("The replay ended in another way: ${new.ending.kind} ${new.ending.number ?? 0}.") }
+    Again { verdict, matched, lines: move lines }
+}
+
+// Whether two failures of one kind were in the same place, or nothing if that
+// is not known. Lines and addresses count only within one build. One line can
+// fail at more than one place, and a build can copy a line into each caller,
+// so a line alone is not enough if the addresses differ.
+priv fn one_place(old: Report, new: Report, a: Failure, b: Failure) -> Option<bool> {
+    let named = a.function is .Some(_) && b.function is .Some(_)
+    if named && a.function != b.function { return .Some(false) }
+    if same_build(old, new) != .Some(true) { return .None }
+    let placed = named && a.line is .Some(_) && b.line is .Some(_)
+    if placed {
+        let file = alike(a.file ?? "", b.file ?? "")
+        if file == .Some(false) || a.line != b.line { return .Some(false) }
+        if file is .None { return .None }
+    }
+    // Without the address of the innermost place, two different ones in a
+    // library of the system look the same.
+    if old.stack.is_empty() || new.stack.is_empty() || old.stack[0].at is .None || new.stack[0].at is .None { return .None }
+    let apart = old.stack[0].at != new.stack[0].at
+    if placed { return if apart { .None } else { .Some(true) } }
+    if apart { return .Some(false) }
+    // The same innermost place can have another caller, and a caller in a
+    // library has no address here. Only whole stacks are alike then.
+    if old.stack.len() != new.stack.len() { return .None }
+    for i in 0u64..old.stack.len() { if old.stack[i].at is .None || old.stack[i].at != new.stack[i].at { return .None } }
+    .Some(true)
+}
+
+priv fn within(r: Report) -> str { if r.open is .Some(t) { ", in tick $t" } else { "" } }
+
+// Why a replay that ended well does not reach as far as the report, or nothing.
+priv fn missing(old: Report, new: Report) -> str {
+    let .Some(failed) = old.open else { return "The run did not stop inside a recorded tick." }
+    if old.tape() is .Some(t) && t.lost is .Some(tick) { return "The report lost the input of tick $tick, so the replay did not reach tick $failed." }
+    if new.from != old.from || (new.complete ?? 0) < failed || new.complete is .None { return "It did not finish tick $failed." }
+    if failed < old.from { return "The report does not say what led to tick $failed." }
+    if failed-old.from >= old.inputs.len() { return "The report does not have the input of tick $failed." }
+    let unknown = 0u64
+    for tick in old.from..failed+1 {
+        if known(old.inputs, old.from, tick) is .None || known(new.inputs, new.from, tick) is .None { return "Nobody knows if the input of tick $tick was the same." }
+        // The state of each tick before the failure, and not only as many.
+        if tick < failed && (known(old.digests, old.from, tick) is .None || known(new.digests, new.from, tick) is .None) { unknown += 1 }
+    }
+    if unknown != 0 { return "Of $unknown ticks before tick $failed, nobody knows if their state was the same." }
+    ""
+}

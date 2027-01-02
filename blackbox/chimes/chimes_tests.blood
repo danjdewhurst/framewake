@@ -1,0 +1,22 @@
+namespace chimes
+
+test "the demo flight meets its fault in the tick that lights the third lantern" {
+    let c = start()
+    let events: Vec<(u64, u64)> = []
+    for t in 0u64..mote.DEMO_TICKS {
+        assert load(c.save()) == .Some(c) && input(bits(mote.demo(t))) == mote.demo(t)
+        let lit = c.step(mote.demo(t))
+        if lit != 0 { events.push((t, lit)) }
+        // check.py plays the same flight and expects the trap of this call.
+        if lit != 4 { c.ring(lit) } else { assert t == 123 && c.pitch == 659 && PITCHES.len() == 2 }
+    }
+    assert events == [(25, 1), (71, 2), (123, 4)]
+    let whole = c.save()
+    assert load(whole[1..]) is .None && load([]) is .None
+    whole[16] = 0xff
+    assert load(whole) is .None
+    assert fits()
+}
+
+// What the recorder needs to hear about the game fits.
+priv fn fits() -> bool { blackbox.head(about()) is .Some(_) && blackbox.save(0, start().save()) is .Some(_) && about().values.len() == start().values().len() }

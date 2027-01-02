@@ -1,0 +1,6 @@
+Package {
+    name: "chimes"
+    entry: "chimes.main"
+    deps: [Dep { name: "blackbox" }, Dep { name: "boxhost", caps: [.Env, .Fs, .Process, .Stdio] }, Dep { name: "mote" }, Dep { name: "framewake" }]
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+}

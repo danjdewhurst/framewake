@@ -1,0 +1,280 @@
+namespace boxhost
+
+// A second process sees how the game ends, because the game itself may not be
+// able to say. All files stay in one directory of this computer. This package
+// has no way to send them anywhere.
+//
+// Each run has a new directory of its own in there, `run-PID-NUMBER`, with a
+// mark that says who made it. So two runs never share a file, and nothing else
+// in the player's directory is read, moved or deleted.
+
+priv const JOURNAL: str = "journal"
+priv const LOG: str = "log"
+priv const MARK: str = "made-by"
+priv const MADE: str = "framewake blackbox 1\n"
+priv const LOCK: str = "run.lock"
+/// The reports that this package wrote, each with the checksum of its bytes.
+priv const KEPT: str = "reports.list"
+/// Reports that a directory keeps. The oldest goes first.
+pub const KEEP: u64 = 8
+priv const LOG_TAIL: u64 = 65_536
+
+priv fn regular(path: str) -> bool needs { std.sys.Fs } { let s = std.sys.Fs.lstat(path) ?? return false; s.kind == .File }
+
+// The end of a file of any length. Bytes that are no text become marks.
+priv fn tail(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move file)
+    if std.sys.Fs.stat_fd(file)?.kind != .File { return "" }
+    let size = std.sys.Fs.size(file)?
+    let out = std.bytes.Bytes.with_capacity(LOG_TAIL)
+    let _ = std.sys.Fs.read_at(file, size-std.num.min(size, LOG_TAIL), LOG_TAIL, mut out)?
+    out.into_str_lossy()
+}
+
+// What the files of an ended run say.
+priv fn collect(run: str, about: blackbox.About, move ending: blackbox.Ending) -> blackbox.Report needs { std.sys.Fs } {
+    let journal: Option<blackbox.Journal> = if (try std.sys.Fs.read_regular_bounded_nofollow("$run/$JOURNAL", blackbox.SIZE)) is .Ok(bytes) { blackbox.read(bytes) } else { .None }
+    blackbox.Report.of(about, journal, tail("$run/$LOG") ?? "", move ending)
+}
+
+// A directory for one run. The mark comes first.
+priv fn begin(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let seed = std.sys.Fs.temp_seed("run")
+    let run = "$dir/run-${seed.0}-${seed.1}"
+    std.sys.Fs.create_dir_mode(run, 0o700)?
+    for (name, text) in [(MARK, MADE), (LOG, "")] {
+        let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$run/$name"), .CreateNew, 0o600)?
+        defer std.sys.Fs.close_quiet(move file)
+        std.sys.Fs.write_all(file, std.bytes.of_str(text))?
+    }
+    run
+}
+
+// The files of a run. The mark goes last.
+priv fn wrote() -> Vec<str> { [JOURNAL.clone(), "$JOURNAL$EARLY", LOG.clone(), MARK.clone()] }
+
+// Delete what a run wrote, and its directory if nothing else is in it.
+priv fn clear(run: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in wrote() { if regular("$run/$name") { std.sys.Fs.remove("$run/$name")? } }
+    std.sys.Fs.remove(run)?
+}
+
+// Whether a name has exactly the form of a run's directory: the word, a number,
+// a dash and a number.
+priv fn seeds(name: str, word: str) -> bool {
+    if !name.starts_with(word) { return false }
+    let rest = name[word.len()..]
+    let (dashes, digits) = (0u64, 0u64)
+    for i in 0u64..rest.len() {
+        let c = rest.byte(i)
+        if c == '-' { if digits == 0 { return false }; dashes += 1; digits = 0 }
+        else if c >= '0' && c <= '9' { digits += 1 }
+        else { return false }
+    }
+    dashes == 1 && digits != 0
+}
+
+// Runs that nobody finished. Only the whole mark counts. A recorder that dies
+// before it wrote that leaves a directory without a run in it, and so does
+// anybody else, so those stay.
+priv fn leftovers(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? {
+        if !seeds(e.name, "run-") && !seeds(e.name, "old-") { continue }
+        let s = std.sys.Fs.lstat("$dir/${e.name}") ?? continue
+        if s.kind != .Dir { continue }
+        let mark = std.sys.Fs.read_regular_bounded_nofollow("$dir/${e.name}/$MARK", 64) ?? continue
+        if mark.view_of() == std.bytes.of_str(MADE) { out.push(e.name.clone()) }
+    }
+    out.sort()
+    out
+}
+
+// Names are report-0001.json and so on.
+priv fn number(name: str) -> Option<u64> {
+    if name.len() != 16 || !name.starts_with("report-") || !name.ends_with(".json") { return .None }
+    for i in 7u64..11 { if name.byte(i) < '0' || name.byte(i) > '9' { return .None } }
+    let n = std.num.parse_u64(name[7..11]) ?? return .None
+    .Some(n)
+}
+
+@derive(Eq)
+priv struct Kept { number: u64, sum: str }
+priv fn file_of(dir: str, n: u64) -> str { let digits = "${10000+n}"; "$dir/report-${digits[1..]}.json" }
+priv fn checksum(bytes: [u8]) -> str { blackbox.to_hex(std.crypto.sha256(bytes)) }
+
+// What the list says, or nothing if it is not whole. A missing list is empty.
+priv fn listed(dir: str) -> Option<Vec<Kept>> needs { std.sys.Fs } {
+    let out: Vec<Kept> = []
+    if !(std.sys.Fs.exists("$dir/$KEPT") ?? return .None) { return .Some(move out) }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/$KEPT", 65_536) ?? return .None
+    let text = bytes.to_str() ?? return .None
+    if !text.starts_with(MADE) || !text.ends_with("\n") { return .None }
+    let rows = text[MADE.len()..].clone()
+    for line in rows.split("\n") {
+        if line.is_empty() { continue }
+        if line.len() != 81 || line.byte(16) != ' ' { return .None }
+        for i in 17u64..81 { if !(line.byte(i) >= '0' && line.byte(i) <= '9') && !(line.byte(i) >= 'a' && line.byte(i) <= 'f') { return .None } }
+        out.push(Kept { number: number(line[0..16])?, sum: line[17..].clone() })
+    }
+    .Some(move out)
+}
+/// False if the list of reports in `dir` is damaged. Then no report goes.
+pub fn expires(dir: str) -> bool needs { std.sys.Fs } { listed(dir) is .Some(_) }
+
+priv fn list(dir: str, all: [Kept]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = MADE.clone()
+    for k in all { let digits = "${10000+k.number}"; text = "${text}report-${digits[1..]}.json ${k.sum}\n" }
+    std.sys.Fs.write("$dir/$KEPT", std.bytes.of_str(text))?
+}
+
+// A report goes only if it still has the very bytes that this package wrote.
+// One that somebody put there or changed stays, and so does every one if the
+// list is damaged.
+priv fn expire(dir: str, n: u64, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(all) = listed(dir) else { return }
+    all.push(Kept { number: n, sum: checksum(std.bytes.of_str(text)) })
+    list(dir, all)?
+    if all.len() <= KEEP { return }
+    let (old, rest) = (all[0..all.len()-KEEP].to_vec(), all[all.len()-KEEP..].to_vec())
+    for k in old {
+        let path = file_of(dir, k.number)
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, blackbox.MAX_REPORT) ?? continue
+        if checksum(bytes.view_of()) == k.sum { std.sys.Fs.remove(path)? }
+    }
+    list(dir, rest)?
+}
+
+priv fn keep(dir: str, r: blackbox.Report) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let text = r.encode()
+    // Nobody could read a longer one. The run's own files stay where they are.
+    if text.len() > blackbox.MAX_REPORT { fail refuse("The report is too long, so the files of this run stay in $dir.") }
+    let last = 0u64
+    for e in std.sys.Fs.list(dir)? { if number(e.name) is .Some(n) { last = std.num.max(last, n) } }
+    // A number never comes back, also if somebody deleted its report.
+    for k in listed(dir) ?? [] { last = std.num.max(last, k.number) }
+    if last == 9999 { fail refuse("$dir used the number of report 9999. Choose another directory.") }
+    let path = file_of(dir, last+1)
+    // This writes a new file whole or not at all, and only its owner reads it.
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+    expire(dir, last+1, text)?
+    path
+}
+
+/// The new reports that are still there, and how many were older than the last
+/// eight and went at once.
+pub struct Recovered { pub paths: Vec<str>, pub dropped: u64 }
+priv fn there(all: [str]) -> Recovered needs { std.sys.Fs } {
+    let out = Recovered { paths: [], dropped: 0 }
+    for path in all { if regular(path) { out.paths.push(path.clone()) } else { out.dropped += 1 } }
+    out
+}
+
+/// Make a report of each run whose recorder stopped before the game did.
+pub fn recover(dir: str, about: blackbox.About) -> Recovered needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let lock = claim(dir)?
+    defer std.sys.Fs.close_quiet(move lock)
+    there(left(dir, about)?)
+}
+
+priv fn claim(dir: str) -> std.os.Fd needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let path = "$dir/$LOCK"
+    if std.sys.Fs.exists(path)? && !regular(path) { fail refuse("$path is not the file of a recorder. Choose another directory.") }
+    let lock = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreate, 0o600)?
+    errdefer std.sys.Fs.close_quiet(move lock)
+    if (try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)) is .Err(_) { fail refuse("Another run uses $dir.") }
+    lock
+}
+
+// Give a run another name. A rename puts a directory in the place of an empty
+// one without a word, and that could be anybody's. So this first makes an empty
+// one, which fails if the name is taken, and replaces only that.
+priv fn aside(dir: str, run: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let seed = std.sys.Fs.temp_seed("old")
+    let old = "$dir/old-${seed.0}-${seed.1}"
+    std.sys.Fs.create_dir_mode(old, 0o700)?
+    std.sys.Fs.rename(run, old)?
+    old
+}
+
+priv fn left(dir: str, about: blackbox.About) -> Vec<str> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let out: Vec<str> = []
+    for name in leftovers(dir)? {
+        // A game that is only now starting looks for the first name. Without it
+        // that game cannot create or name its journal, and it stops. One that
+        // has its journal needs no name any more.
+        let old = if name.starts_with("run-") { aside(dir, "$dir/$name")? } else { "$dir/$name" }
+        for e in std.sys.Fs.list(old)? {
+            if !wrote().contains(e.name) || !regular("$old/${e.name}") { fail refuse("$old has ${e.name}, which no run wrote. Move it somewhere else.") }
+        }
+        if regular("$old/$JOURNAL") {
+            let journal = std.sys.Fs.open("$old/$JOURNAL", .ReadWrite)?
+            // The game holds this lock until its process is gone.
+            let busy = (try std.sys.Fs.lock(journal, .ExclusiveNonBlocking)) is .Err(_)
+            std.sys.Fs.close_quiet(move journal)
+            if busy { fail refuse("The game still runs in $dir.") }
+        }
+        out.push(keep(dir, collect(old, about, blackbox.Ending { kind: "unseen" }))?)
+        clear(old)?
+    }
+    out
+}
+
+priv fn ending(e: std.sys.Exit) -> blackbox.Ending {
+    match e {
+        .Code { code } => blackbox.Ending { kind: "exit", number: .Some(code.to_u32()) }
+        .Signal { number } => blackbox.Ending { kind: "signal", number: .Some(number.to_u32()) }
+        .Unknown => blackbox.Ending { kind: "unseen" }
+    }
+}
+
+// Run this program again as the game, and wait for its end.
+priv fn watch(run: str, about: blackbox.About, move args: Vec<str>, limit_ns: u64) -> blackbox.Report needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cmd = std.sys.command(std.sys.Process.self_path()?)
+    cmd.args = ["game", "$run/$JOURNAL"]
+    cmd.args.append_move(move args)
+    cmd.stdout = .Inherit
+    // Only its owner can read this file, and it exists already.
+    cmd.stderr = .File { path: "$run/$LOG" }
+    cmd.timeout_ns = limit_ns
+    let seen = try std.sys.Process.run_status(cmd)
+    match seen {
+        .Ok(out) => collect(run, about, ending(out.status))
+        .Err(e) => fail refuse(if e.kind == .TimedOut { "The game did not end in time." } else { "Cannot start ${e.path}: ${e.kind}." })
+    }
+}
+
+pub struct Played { pub report: blackbox.Report, pub path: Option<str>, pub before: Recovered, pub log: str }
+
+/// Play in a second process. Any end but a normal one leaves a report in `dir`.
+pub fn play(dir: str, about: blackbox.About) -> Played needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 0o700)? }
+    let lock = claim(dir)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let before = left(dir, about)?
+    let run = begin(dir)?
+    let report = watch(run, about, [], 0)?
+    let log = tail("$run/$LOG") ?? ""
+    let normal = report.failure is .None && report.ending == (blackbox.Ending { kind: "exit", number: .Some(0) })
+    let path: Option<str> = if normal { .None } else { .Some(keep(dir, report)?) }
+    clear(run)?
+    // The report of this run can push out one of those.
+    Played { report: move report, path: move path, before: there(before), log: move log }
+}
+
+/// Repeat the inputs of a report in a second process and compare the two. The
+/// process gets a copy of what this one checked, so both have the same.
+pub fn replay(old: blackbox.Report, about: blackbox.About) -> blackbox.Again needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let seed = std.sys.Fs.temp_seed("replay")
+    let dir = "${std.sys.temp_dir()}/framewake-replay-${seed.0}-${seed.1}"
+    std.sys.Fs.create_dir_mode(dir, 0o700)?
+    // Nothing else can be in a directory that this just made.
+    defer { let _ = try std.sys.Fs.remove_tree(dir) }
+    let copy = "$dir/report.json"
+    let text = old.encode()
+    if text.len() > blackbox.MAX_REPORT { fail refuse("The report is too long to repeat.") }
+    std.sys.Fs.write(copy, std.bytes.of_str(text))?
+    let new = watch(begin(dir)?, about, [move copy], 60_000_000_000)?
+    blackbox.compare(old, new)
+}

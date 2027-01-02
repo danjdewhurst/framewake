@@ -1,0 +1,125 @@
+namespace boxhost
+
+pub struct Problem { pub message: str }
+fn refuse(message: str) -> Problem { Problem { message: message.clone() } }
+
+/// What a journal's name ends with until the game may use it.
+const EARLY: str = ".new"
+
+priv const WHOLE: u64 = blackbox.MAX_PROGRAM
+
+/// Add what this process knows about itself: the ID of its build, the system
+/// and where the system loaded it.
+pub fn identify(move about: blackbox.About) -> blackbox.About needs { std.sys.Fs } {
+    if (try std.sys.Fs.read_regular_bounded("/proc/self/exe", WHOLE)) is .Ok(program) { about.build = blackbox.build_id(program) }
+    about.system = "${kernel("ostype")} ${kernel("arch")}"
+    let path = std.sys.Fs.read_link("/proc/self/exe") ?? return about
+    let maps = std.sys.Fs.read_text("/proc/self/maps") ?? return about
+    // "low-high access offset device inode   path"
+    for line in maps.split("\n") {
+        if !line.ends_with(" $path") { continue }
+        let (low, high) = range(line) ?? continue
+        about.low = if about.high == 0 { low } else { std.num.min(about.low, low) }
+        about.high = std.num.max(about.high, high)
+    }
+    about
+}
+
+priv fn range(line: str) -> Option<(u64, u64)> {
+    let dash = line.find("-") ?? return .None
+    let space = line.find(" ") ?? return .None
+    if dash >= space { return .None }
+    .Some((blackbox.hex(line[0..dash])?, blackbox.hex(line[dash+1..space])?))
+}
+
+priv fn kernel(name: str) -> str needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded("/proc/sys/kernel/$name", 64) else { return "unknown" }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return "unknown" }
+    text.trim().clone()
+}
+
+/// Writes a game's ticks into a journal while it runs. The file is mapped, so
+/// a tick costs a few stores and no call to the system. The process may stop
+/// at any point after that and the file keeps them.
+pub linear struct Recorder {
+    priv map: std.SharedReadWriteMap
+    priv pin: std.SharedRwPin
+    priv file: std.os.Fd
+    priv tick: u64 = 0
+    priv events: u32 = 0
+}
+
+/// Start a new journal at `path`. The lock on it tells others that the game
+/// still runs. The journal gets its name only once it is locked and whole, so
+/// nobody can find one and take it for the rest of a run that ended.
+pub fn Recorder.open(path: str, about: blackbox.About) -> Recorder needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let head = blackbox.head(about) ?? fail refuse("The journal has no room for the game's names.")
+    if std.sys.Fs.exists(path)? { fail refuse("$path exists. Choose a new name.") }
+    let early = "$path$EARLY"
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(early), .ReadWriteCreateNew, 0o600)?
+    errdefer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.lock(file, .ExclusiveNonBlocking)?
+    // Write each byte, so a full disk fails here and not in a tick.
+    std.sys.Fs.write_all(file, Vec.filled(blackbox.SIZE, 0u8))?
+    let _ = std.sys.Fs.write_at(file, 0, head)?
+    // This fails if somebody already cleared this run away.
+    std.sys.Fs.rename(early, path)?
+    let map = std.sys.mmap_shm_rw_fd(file)?
+    errdefer { let _ = try map.close() }
+    let pin = map.handle().try_pin() ?? fail refuse("Cannot map the journal.")
+    Recorder { map: move map, pin: move pin, file: move file }
+}
+
+priv fn Recorder.store(r: Recorder, at: u64, words: [u64]) {
+    for i in 0u64..words.len() { let _ = r.pin.store_u64_le(at+8*i, words[i]) }
+}
+
+/// True when the game should give its save before this tick.
+pub fn Recorder.wants_save(r: Recorder, tick: u64, first: bool) -> bool { first || tick%blackbox.SPAN == 0 }
+
+/// Keep the game's own save from before `tick`. Returns false if it is too
+/// long.
+pub fn Recorder.save(mut r: Recorder, tick: u64, bytes: [u8]) -> bool {
+    let .Some(data) = blackbox.save(tick, bytes) else { return false }
+    while data.len()%8 != 0 { data.push(0) }
+    let at = blackbox.save_at(tick)
+    for i in 0u64..data.len()/8 {
+        let n = 0u64
+        for k in 0u64..8 { n |= data[8*i+k].to_u64() << (8*k) }
+        let _ = r.pin.store_u64_le(at+8*i, n)
+    }
+    true
+}
+
+/// Call this before the game steps.
+pub fn Recorder.begin(mut r: Recorder, tick: u64, input: u64) {
+    let b = blackbox.begin(tick, input)
+    r.tick = tick
+    r.events = 0
+    r.store(b.at, b.words)
+}
+
+/// Keep that event `n` of `About.events` happened in the open tick. Call it
+/// before the game acts on the event, so a failure there still shows it.
+pub fn Recorder.event(mut r: Recorder, n: u32) {
+    if n.to_u64() >= blackbox.MAX_EVENTS { return }
+    r.events |= 1u32 << n
+    let h = blackbox.happen(r.tick, r.events)
+    r.store(h.at, h.words)
+}
+
+/// Call this after the step, with the values of `About.values` and a checksum
+/// of the game's state.
+pub fn Recorder.end(mut r: Recorder, values: [i64], digest: u32) {
+    let e = blackbox.end(r.tick, values, digest)
+    r.store(e.at, e.words)
+}
+
+/// The game is over. Do not call this after a failure.
+pub fn Recorder.finish(move r: Recorder) needs { std.sys.Fs } {
+    let _ = r.pin.store_u64_le(blackbox.STATE, blackbox.DONE)
+    let Recorder { map, pin, file, .. } = move r
+    pin.release()
+    map.close() ?? ()
+    std.sys.Fs.close_quiet(move file)
+}

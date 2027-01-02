@@ -1,0 +1,133 @@
+namespace blackbox
+
+// Blood says why a program stopped on its standard error:
+//
+//   blood trap: bounds_check in pkg:pkg.fn at file.blood:12: index 3 out of ...
+//   backtrace:
+//     #0 pkg_pkg.fn (0x5dda1b76540e)
+//
+// The names come from a build with `--symbols` that nobody stripped. Without
+// them each line has only the address. This reads what is there and leaves the
+// rest empty.
+
+/// Where and why the program stopped, as far as its message says. Anything can
+/// write such a message, so `confirmed` also needs somebody who saw the program
+/// end in the way that belongs to it.
+@derive(Eq, std.Json)
+pub struct Failure {
+    /// `trap`, `failure` for an error that `main` let through, or `crash`.
+    pub kind: str
+    pub code: str
+    pub function: Option<str> = .None
+    pub file: Option<str> = .None
+    pub line: Option<u32> = .None
+    pub detail: str = ""
+    /// The signal that a crash names.
+    pub signal: Option<u32> = .None
+    pub confirmed: bool = false
+}
+
+/// One call of the stack, counted in bytes from the start of the program. It is empty for
+/// an address in a library of the system.
+@derive(Eq, std.Json)
+pub struct Frame { pub at: Option<u64>, pub name: Option<str> = .None }
+
+/// `sure` is false if other words stand between the message and its stack. They
+/// can be the rest of a long detail, or anything else.
+pub struct Stop { pub failure: Failure, pub stack: Vec<Frame>, pub sure: bool }
+
+const MAX_FRAMES: u64 = 32
+const MAX_DETAIL: u64 = 400
+
+// At most `most` bytes, and no half character.
+fn cut(text: str, most: u64) -> str {
+    if text.len() <= most { return text.clone() }
+    "${text[0..text.floor_char_boundary(most)]}…"
+}
+
+priv fn after(text: str, start: str) -> Option<str> {
+    if text.starts_with(start) { .Some(text[start.len()..].clone()) } else { .None }
+}
+
+priv fn split(text: str, by: str) -> Option<(str, str)> {
+    let at = text.find(by) ?? return .None
+    .Some((text[0..at].clone(), text[at+by.len()..].clone()))
+}
+
+// "bounds_check in pkg:pkg.fn at file.blood:12: detail". Each part stays empty
+// unless all before it was there.
+priv fn trap(text: str) -> Failure {
+    let .Some((code, rest)) = split(text, " in ") else { return Failure { kind: "trap", code: cut(text, 80) } }
+    let f = Failure { kind: "trap", code: cut(code, 80) }
+    let .Some((name, place)) = split(rest, " at ") else { f.detail = cut(rest, MAX_DETAIL); return f }
+    f.function = .Some(cut(if split(name, ":") is .Some((_, own)) { own } else { name }, 200))
+    let .Some((file, tail)) = split(place, ":") else { f.detail = cut(place, MAX_DETAIL); return f }
+    let (digits, detail) = split(tail, ": ") ?? (tail.clone(), "")
+    let line = std.num.parse_u64(digits) ?? 0
+    if line == 0 || line > 0xffffffff || file.is_empty() { f.detail = cut(place, MAX_DETAIL); return f }
+    f.file = .Some(cut(file, 200))
+    f.line = .Some(line.to_u32())
+    f.detail = cut(detail, MAX_DETAIL)
+    f
+}
+
+/// A number like 0x1f or 1f.
+pub fn hex(text: str) -> Option<u64> {
+    let digits = after(text, "0x") ?? text.clone()
+    if digits.is_empty() || digits.len() > 16 { return .None }
+    let n = 0u64
+    for i in 0u64..digits.len() {
+        let c = digits.byte(i)
+        let d = if c >= '0' && c <= '9' { c-'0' } else if c >= 'a' && c <= 'f' { c-'a'+10 } else { return .None }
+        n = n << 4 | d.to_u64()
+    }
+    .Some(n)
+}
+
+// "  #0 name (0x12)" or "  #0 0x12".
+priv fn frame(line: str, about: About) -> Option<Frame> {
+    let (_, rest) = split(after(line, "  #")?, " ")?
+    let name: Option<str> = .None
+    let address = rest.clone()
+    if split(rest, " (") is .Some((own, tail)) && tail.ends_with(")") {
+        name = .Some(cut(linked(own), 200))
+        address = tail[0..tail.len()-1].clone()
+    }
+    let n = hex(address)?
+    .Some(Frame { at: if n >= about.low && n < about.high { .Some(n-about.low) } else { .None }, name: move name })
+}
+
+// "SIGSEGV (signal 11) addr=0x3e8". The address of the fault differs in each
+// run and says nothing here.
+priv fn crash(text: str) -> Failure {
+    let .Some((name, rest)) = split(text, " ") else { return Failure { kind: "crash", code: cut(text, 80) } }
+    let f = Failure { kind: "crash", code: cut(name, 80) }
+    if split(after(rest, "(signal ") ?? "", ")") is .Some((digits, _)) {
+        let n = std.num.parse_u64(digits) ?? 0
+        if n != 0 && n < 256 { f.signal = .Some(n.to_u32()) }
+    }
+    f
+}
+
+/// Find the message about the end of a program in what it wrote. It counts
+/// only as the last thing there, because nothing runs after a real one.
+pub fn stopped(text: str, about: About) -> Option<Stop> {
+    let found: Option<Failure> = .None
+    let stack: Vec<Frame> = []
+    // Lines after the message, and whether its stack came after them.
+    let (open, loose) = (false, false)
+    for line in text.split("\n") {
+        let next: Option<Failure> = if after(line, "blood trap: ") is .Some(rest) { .Some(trap(rest)) }
+            else if after(line, "blood failure: ") is .Some(rest) { .Some(Failure { kind: "failure", code: cut(rest, MAX_DETAIL) }) }
+            else if after(line, "blood crash: ") is .Some(rest) { .Some(crash(rest)) }
+            else { .None }
+        if next is .Some(_) { found = move next; stack.clear(); open = false; loose = false; continue }
+        if line.trim().is_empty() || found is .None { continue }
+        if open {
+            if frame(line, about) is .Some(f) { if stack.len() < MAX_FRAMES { stack.push(f.clone()) } } else { found = .None }
+        } else if line == "backtrace:" { open = true }
+        else if !line.starts_with("hint: ") { loose = true }
+    }
+    if loose && !open { return .None }
+    .Some(Stop { failure: found?, stack: move stack, sure: !loose })
+}

@@ -2,7 +2,7 @@ Workspace {
     toolchain: "0.0.25"
     members: [
         "engine",
-        "saves", "saves/wasm", "saves/cli", "canvas2d", "canvas2d/gl", "canvas2d/night", "canvas2d/night/cli", "canvas2d/night/web", "traces", "traces/lab", "traces/cli", "traces/web", "view2d", "view2d/fernway", "view2d/hollow",
+        "saves", "saves/wasm", "saves/cli", "canvas2d", "canvas2d/gl", "canvas2d/night", "canvas2d/night/cli", "canvas2d/night/web", "traces", "traces/lab", "traces/cli", "traces/web", "blackbox", "blackbox/host", "blackbox/chimes", "blackbox/tool", "view2d", "view2d/fernway", "view2d/hollow",
         "recording", "recording/pond", "scenes", "doors", "doors/cli",
         "clips", "pose2d", "studio/animation", "studio/animation/cli",
         "recording/watchpost", "recording/watchpost/cli", "studio/causes",

@@ -1,0 +1,5 @@
+Package {
+    name: "boxhost"
+    deps: [Dep { name: "blackbox" }]
+    caps: [.Env, .Fs, .Process, .Stdio]
+}

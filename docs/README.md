@@ -30,6 +30,12 @@ effect off and compare the two runs.
 draw or a burst of allocations. Open the spike at its tick and compare the run
 with a clean one.
 
+## Follow a crash to its source
+
+[Let a small game stop](../blackbox/README.md) with a mistake in its source.
+Read the report it leaves on your computer, find the line and the tick, and
+repeat the failure in a debugger.
+
 ## Light a dark yard
 
 [Play Nightwatch](../canvas2d/README.md) with lights, shadows and a flame shader

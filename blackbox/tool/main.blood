@@ -1,0 +1,128 @@
+namespace boxtool
+
+struct Problem { message: str }
+fn refuse(message: str) -> Problem { Problem { message: message.clone() } }
+
+priv const USAGE: str = "usage: blackbox keep PROGRAM SOURCES NEW
+       blackbox explain REPORT SYMBOLS [SOURCES]
+keep writes the symbols of a build made with --symbols, and a checksum of each
+source file. SOURCES is the directory where you ran blood build. Run it in the
+same step as the build, before anybody edits a file. Keep the result with the
+build that players get.
+explain finds the source of a report's stack and events. It refuses symbols of
+another build. It shows a source line only if the file is still the same."
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("${blackbox.visible(line)}\n")? }
+
+priv const MAX_SOURCE: u64 = 4_194_304
+
+// A source file below `root`, or nothing. Links count as the place that they
+// lead to, and one that leads outside is refused.
+priv fn source(root: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    if path.is_empty() || path.starts_with("/") { return .None }
+    let top = std.sys.Fs.resolve(root) ?? return .None
+    let real = std.sys.Fs.resolve("$root/$path") ?? return .None
+    if !real.starts_with(if top.ends_with("/") { top } else { "$top/" }) { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(real, MAX_SOURCE) ?? return .None
+    let text = bytes.to_str() ?? return .None
+    .Some(move text)
+}
+
+priv fn checksum(text: str) -> str { blackbox.to_hex(std.crypto.sha256(std.bytes.of_str(text))) }
+
+priv fn keep(program: str, root: str, path: str) needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded(program, blackbox.MAX_PROGRAM)?
+    let s = blackbox.Symbols.of(bytes) ?? fail refuse("$program has no symbols that this can read. Build it with blood build --symbols and do not strip it.")
+    let known = 0u64
+    for i in 0u64..s.files.len() { if source(root, s.files[i].path) is .Some(text) { s.files[i].sum = .Some(checksum(text)); known += 1 } }
+    if known == 0 { fail refuse("$root has no source file of $program.") }
+    let text = s.encode()
+    if text.len() > blackbox.MAX_SYMBOLS { fail refuse("The symbols of $program are too large.") }
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600) catch { std.sys.IoError { .. } => fail refuse("Cannot create $path. Choose a new name.") }
+    let written = try std.sys.Fs.write_all(file, std.bytes.of_str(text))
+    let closed = try std.sys.Fs.close(move file)
+    if written is .Err(_) || closed is .Err(_) { fail refuse("Cannot write all of $path.") }
+    say("Kept build ${s.build}: ${s.functions.len()} functions, ${s.lines.len()} places and $known source files as they are now.")?
+}
+
+// The lines around a place, if the same file is at hand.
+priv fn show(s: blackbox.Symbols, call: blackbox.Call, root: Option<str>, around: u32) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(n) = call.file else { return }
+    let f = s.files[n.to_u64()]
+    let .Some(dir) = root else { return }
+    let .Some(sum) = f.sum else { say("       The build kept no checksum of ${f.path}.")?; return }
+    let .Some(text) = source(dir, f.path) else { say("       $dir has no ${f.path}.")?; return }
+    if checksum(text) != sum { say("       ${f.path} in $dir differs from the one that was kept with this build, so its lines are not shown.")?; return }
+    for line in blackbox.excerpt(text, call.line, around) { say("     $line")? }
+}
+
+priv fn words(s: blackbox.Symbols, call: blackbox.Call) -> str {
+    if call.file is .Some(n) { "${call.function} at ${s.files[n.to_u64()].path}:${call.line}" } else { call.function.clone() }
+}
+
+// True for a path that a shell and a debugger read as one word.
+priv fn simple(path: str) -> bool {
+    if path.is_empty() || path.starts_with("-") { return false }
+    for i in 0u64..path.len() {
+        let c = path.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '/') { return false }
+    }
+    true
+}
+
+priv fn explain(path: str, symbols: str, root: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let text = std.sys.Fs.read_regular_bounded(path, blackbox.MAX_REPORT)?.to_str() ?? fail refuse("$path is not text.")
+    let r = blackbox.Report.decode(text) ?? fail refuse("$path is not a whole report of version ${blackbox.VERSION}.")
+    for line in r.summary() { say(line)? }
+    let kept = std.sys.Fs.read_regular_bounded(symbols, blackbox.MAX_SYMBOLS)?.to_str() ?? fail refuse("$symbols is not text.")
+    let s = blackbox.Symbols.decode(kept) ?? fail refuse("$symbols does not hold whole symbols of version ${blackbox.VERSION}.")
+    say("")?
+    if r.build is .None { say("The report names no build, so nobody can say which symbols fit. No address was looked up.")?; return 1 }
+    if r.build != .Some(s.build.clone()) { say("These symbols are of build ${s.build}. They say nothing about this report, and no address was looked up.")?; return 1 }
+    say("The symbols are of the same build.")?
+    let seen = if r.failure is .Some(f) { f.confirmed } else { true }
+    if !r.stack.is_empty() { say(if seen { "Stack, innermost first:" } else { "Stack in the log, innermost first. Nothing confirms it:" })? }
+    for i in 0u64..r.stack.len() {
+        let .Some(at) = r.stack[i].at else { say("  #$i outside the program")?; continue }
+        let spot = s.spot(at)
+        if spot.calls.is_empty() { say("  #$i ${spot.within ?? "unknown"}, without a place in the source")?; continue }
+        for k in 0u64..spot.calls.len() {
+            let call = spot.calls[k]
+            say(if k == 0 { "  #$i ${words(s, call)}" } else { "     in ${words(s, call)}" })?
+            // Blood's own library is not the developer's source.
+            if call.file is .Some(n) && s.files[n.to_u64()].sum is .Some(_) { show(s, call, root, if i == 0 && k == 0 { 2 } else { 0 })? }
+        }
+    }
+    if !r.events.is_empty() { say("Events:")? }
+    for e in r.events {
+        let m = r.marks[e.mark.to_u64()]
+        let place = if s.declared(m.function) is .Some(call) { words(s, call) } else { "${m.function}, which has no single place in this build" }
+        say("  Tick ${e.tick}: ${m.name}, decided by $place")?
+    }
+    if r.failure is .Some(f) && f.file is .Some(file) && f.line is .Some(line) {
+        // The report can come from anybody. Only a path of this build goes into
+        // words that somebody may copy into a debugger.
+        for own in s.files {
+            if own.path != file || !simple(own.path) { continue }
+            say("To stop there, start a build with --dev --symbols: gdb --args PROGRAM debug REPORT")?
+            say("and then at its prompt: break ${own.path}:$line")?
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    let what = if args.is_empty() { "" } else { args[0].clone() }
+    try {
+        match (what, args.len()) {
+            ("keep", 4) => { keep(args[1], args[2], args[3])?; 0 }
+            ("explain", 3) => explain(args[1], args[2], .None)?
+            ("explain", 4) => explain(args[1], args[2], .Some(args[3].clone()))?
+            _ => fail refuse(USAGE)
+        }
+    } catch {
+        Problem { message } => { std.sys.Stdio.eprintln(message); 2 }
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("blackbox: $kind at $path"); 2 }
+    }
+}
