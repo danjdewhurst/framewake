@@ -349,16 +349,43 @@ def late(browser, tools):
         expect(page.get_by_role("button", name="Snap X to 8")).to_be_visible()
     page.locator("#deskReset").click()
 
-    # The buttons of the old version do nothing more, also before the new one has answered.
+    # The part of the old version goes with it, also before the new one has answered. So neither
+    # its buttons nor its map can fill in the form.
     x.fill("99")
-    expect(page.get_by_role("button", name="Snap X to 8")).to_be_visible()
+    grip = page.locator("#deskTool .toolMap button")
+    expect(grip).to_be_visible()
+    grip.focus()
     slow(page, panel=[900])
     add(page, tools / "places-1.1.0.fwtool", "places 1.1.0 took the place of the one before.")
-    page.get_by_role("button", name="Snap X to 8").click()
-    expect(page.locator("#deskNotice")).to_contain_text("places still has to look at the new values")
+    expect(page.locator("#deskTool section")).to_have_count(0, timeout=300)
+    page.keyboard.press("ArrowRight")
     assert x.input_value() == "99"
     page.get_by_role("button", name="Snap X to 16").click()
     assert x.input_value() == "96"
+
+    # The same while a run plays, for a tool that is turned off, removed or not wanted at all.
+    def off():
+        row(page, "places").get_by_role("button", name="Turn off").click()
+
+    def gone():
+        row(page, "places").get_by_role("button", name="Remove").click()
+
+    for stop in (off, gone, lambda: page.evaluate("location.hash = '#safe'")):
+        if not page.locator("#deskToolList li").count():
+            add(page, tools / "places.fwtool")
+        if row(page, "places").get_by_role("button", name="Turn on").count():
+            row(page, "places").get_by_role("button", name="Turn on").click()
+        x.fill("99")
+        expect(grip).to_be_visible()
+        page.locator("#deskPlay").click()
+        expect(page.locator("#deskPlay")).to_have_attribute("aria-label", "Pause")
+        # A tool that is on keeps its part, and to take it stops the run.
+        expect(grip).to_be_visible()
+        stop()
+        expect(page.locator("#deskTool > *")).to_have_count(0, timeout=300)
+        assert page.locator("#deskPlay").get_attribute("aria-label") == "Pause" and x.input_value() == "99"
+        page.locator("#deskPlay").click()
+    page.evaluate("history.replaceState(null, '', location.pathname)")
     page.locator("#deskReset").click()
     row(page, "places").get_by_role("button", name="Remove").click()
 

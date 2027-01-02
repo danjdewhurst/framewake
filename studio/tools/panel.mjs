@@ -196,9 +196,12 @@ function setupTools({pause, tell, sound, playing}) {
     // --- The part of the inspector ------------------------------------------------------------
     // Ask each time the form has other values. A tool has one question at a time and then gets
     // the newest one, so a slow tool falls behind alone. An answer to an older question is not shown.
-    const partOf = entry => [...slot.children].find(part => part.dataset.tool === entry.tool.about.name)
+    // A part belongs to one running copy of a tool and goes when that copy goes, so nothing of a
+    // tool that is off, gone or replaced can fill in the form.
+    const partOf = entry => [...slot.children].find(part => part.host === entry.host)
     function refreshPanel(again = false) {
         const editors = shelf.filter(entry => entry.tool.about.kind === "editor" && entry.host)
+        for (const part of [...slot.children]) if (!editors.some(entry => entry.host === part.host)) part.remove()
         const question = editors.length && !playing() ? form?.question() : null
         if (!question) {
             // What waits for a slow tool is not asked any more. The next good values are.
@@ -214,11 +217,10 @@ function setupTools({pause, tell, sound, playing}) {
         slot.dataset.entity = who
         shown = key
         const subject = question.subjects.find(item => entityKey(item.id) === entityKey(question.entity))
-        const parts = editors.map(entry => partOf(entry) ?? Object.assign(make("div"), {hidden: true}))
-        for (const part of [...slot.children]) if (!parts.includes(part)) part.remove()
+        const parts = editors.map(entry => partOf(entry) ?? Object.assign(make("div"), {hidden: true, host: entry.host}))
         parts.forEach((part, i) => {
             part.dataset.tool = editors[i].tool.about.name
-            part.toggleAttribute("data-waiting", part.question !== key || part.host !== editors[i].host)
+            part.toggleAttribute("data-waiting", part.question !== key)
             if (slot.children[i] !== part) slot.insertBefore(part, slot.children[i] ?? null)
             ask(editors[i], {question, subject, key})
         })
@@ -231,16 +233,15 @@ function setupTools({pause, tell, sound, playing}) {
             const {question, subject, key} = entry.want, {host} = entry
             entry.want = null
             let panel
-            try { panel = await host.panel(question, subject) } catch { break }
+            try { panel = await host.panel(question, subject) } catch { continue }
             const part = partOf(entry)
             // A map that somebody holds stays until they let go, and then it asks again.
             if (key !== shown || !part || entry.host !== host || part.contains(drag)) continue
-            const again = part.host === host
-            Object.assign(part, {question: key, host})
+            part.question = key
             part.removeAttribute("data-waiting")
             // The same answer keeps its buttons, so a press that has begun still counts.
-            const looks = JSON.stringify([entry.tool.about.version, panel, panel?.map && form.values([panel.map.x, panel.map.y])])
-            if (again && part.looks === looks) continue
+            const looks = JSON.stringify([panel, panel?.map && form.values([panel.map.x, panel.map.y])])
+            if (part.looks === looks) continue
             part.looks = looks
             const focus = part.contains(document.activeElement) ? document.activeElement.dataset.part : null
             part.replaceChildren(...panel ? [box(entry, panel, subject, part)] : [])
@@ -265,9 +266,8 @@ function setupTools({pause, tell, sound, playing}) {
             button.dataset.part = name + ":" + choice.name
             button.onclick = () => {
                 pause()
-                // Its values are for the form as it was when the tool looked at it, and from the
-                // version that was here then.
-                if (home.question !== shown || home.host !== entry.host) return tell(name + " still has to look at the new values. Try again.")
+                // Its values are for the form as it was when the tool looked at it.
+                if (home.question !== shown) return tell(name + " still has to look at the new values. Try again.")
                 form.fill(choice.rows.map(row => [row.field, Object.values(row.value)[0][0]]))
             }
             bar.append(button)
