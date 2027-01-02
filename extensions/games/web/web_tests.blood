@@ -55,6 +55,17 @@ test "the first run goes on as it did before a trial" {
         assert restart(id,game,false) && pass(id,500_000,2,0) == 30 && look(id,20) && again(id) && back(id) && state(id,12) == 0
     }
 }
+test "a trial and a look back leave the part of a tick as it was" {
+    for game in [1u32, 2] {
+        // 7 ms are no tick, and 10 ms more are one.
+        let (id, other) = (new(game), new(game))
+        assert pass(id,507_000,0,0) == 30 && pass(other,507_000,0,0) == 30
+        assert look(id,10) && pass(id,9_000,0,1) == 0 && look(id,30) && pass(id,2_000,0,0) == 0 && pass(other,2_000,0,0) == 0
+        // A trial starts with a whole tick, and its rest goes with it.
+        assert look(id,10) && again(id) && pass(id,16_000,0,0) == 0 && pass(id,2_000,0,0) == 1 && back(id)
+        assert pass(id,7_000,0,0) == 0 && pass(other,7_000,0,0) == 0 && pass(id,1_000,0,0) == 1 && pass(other,1_000,0,0) == 1
+    }
+}
 test "to hold the jump is to jump once" {
     let id = new(2)
     assert restart(id,2,false) && pass(id,483_334,2,0) == 29 && pass(id,16_667,6,4) == 1

@@ -217,3 +217,22 @@ test "a game is the same without a package only if its saves are, and only if it
     assert found == (Removal { boundaries: 32, saves: 2, apart: .Some(32) })
     assert bare_of<Pond>(r) is .None && bare_of<Harbour>(other) is .None
 }
+// The same recording, which does not know what happened at one boundary.
+priv fn forgets(r: recording.Run, at: u64, fields: bool) -> Option<recording.Run> {
+    let out = recording.Run.start(r.header(),[],limits(r.end()),r.at(0)?.observed)?
+    for t in 1u64..r.end()+1 {
+        let o = r.at(t)?.observed
+        let rows: [inspection.Row] = if t == at && fields { [] } else { o.fields }
+        let seen = recording.Observation { coverage: recording.Coverage { fields: t != at || !fields, events: t != at || fields }, facts: o.facts, fields: rows, snapshot: o.snapshot }
+        if !out.record(t-1,r.at(t)?.inputs,seen) { return .None }
+    }
+    .Some(move out)
+}
+test "what a recording does not know is not the same" {
+    let .Some(r) = session<Pond>() else { assert false; return }
+    // Nothing happens in tick 9, so only the missing word about it says that nobody looked.
+    let (.Some(whole), .Some(events), .Some(rows)) = (forgets(r,r.end()+1,false), forgets(r,9,false), forgets(r,9,true)) else { assert false; return }
+    assert whole.encode() == r.encode() && bare_of<Pond>(whole) is .Some(_)
+    assert events.unknown().events == 1 && rows.unknown().fields == 1
+    assert bare_of<Pond>(events) is .None && bare_of<Pond>(rows) is .None
+}

@@ -49,7 +49,7 @@ priv fn run<G: extended.Base, E: extensions.Extension>(args: [str]) -> Result<Ve
         return .Ok(line(std.json.encode(out)))
     }
     if command == "bare" {
-        let .Some((bare, found)) = extended.bare_of<G>(r) else { return .Err("These keys do not work without the extension.") }
+        let .Some((bare, found)) = extended.bare_of<G>(r) else { return .Err("These keys do not work without the extension, or the recording does not know all of its rows and events.") }
         if found.apart is .Some(t) { return .Err("The game was not the same at boundary $t.") }
         return .Ok(bare.encode())
     }
