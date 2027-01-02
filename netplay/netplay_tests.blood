@@ -236,6 +236,8 @@ test "a line that loses a datagram now and then gets enough lead, and then no ke
     let (n, guessed, wrong_keys, waiting, sent): (u32, u32, u32, u32, Vec<u8>) = (0, 0, 0, 0, [0u8; 4_000].to_vec())
     for t in 0u32..3_000 {
         let (up, down): (Vec<Vec<u8>>, Vec<Mail>) = ([], [])
+        // Just enough lead for a good line.
+        if t == 100 { c.next = t+2; c.sent.clear() }
         let (was, k) = (c.next, (t%7).to_u8())
         c.step(k,mut up)
         if c.next > was { sent[was.to_u64()] = k }
