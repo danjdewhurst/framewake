@@ -55,7 +55,8 @@ fn Room.again(mut r: Room) -> bool {
 fn Room.frame(mut r: Room, elapsed: u64, hands: [Option<Pose>; 2], grips: [bool; 2], fresh: bool) -> u64 {
     let (time, jump) = (elapsed, fresh)
     if elapsed > STALL { r.skipped += elapsed*60/TICK; time = 0; jump = true }
-    if jump { r.fresh = true; r.last = hands }
+    // The mark of a jump says more than a hand that was lost before it.
+    if jump { r.fresh = true; r.last = hands; r.gone = [false, false] }
     let n = r.clock.advance(time,MOST)
     r.rest = (r.rest+time*60)%TICK
     r.hands = hands
@@ -67,10 +68,12 @@ fn Room.frame(mut r: Room, elapsed: u64, hands: [Option<Pose>; 2], grips: [bool;
         let part = std.num.clamp(1.0-ago.to_f64()/(std.num.max(time,1)*60).to_f64(),0.0,1.0)
         let input = Input { fresh: r.fresh }
         for h in 0u64..2 {
-            // A hand that was lost between two ticks can be back at another place. One tick without
-            // it says so to the game and to the recording, and then that is no throw.
-            if r.gone[h] { r.gone[h] = false; continue }
+            // A hand that was lost between two ticks can be back at another place. If no tick was
+            // without it, this one is. That says so to the game and to the recording, and then it is no throw.
+            let missed = r.gone[h]
+            r.gone[h] = false
             let .Some(old) = (if ago == 0 { hands[h] } else { r.last[h] }) else { continue }
+            if missed { continue }
             let there = if hands[h] is .Some(now) { old.toward(now,part) } else { old }
             input.hands[h] = there.hand(if ago == 0 { grips[h] } else { r.down[h] })
         }
@@ -79,7 +82,8 @@ fn Room.frame(mut r: Room, elapsed: u64, hands: [Option<Pose>; 2], grips: [bool;
         done += 1
         if r.tape.take() is .Some(t) { if !t.add(input,r.game.digest()) { r.full = true }; r.tape = .Some(move t) }
     }
-    for h in 0u64..2 { if hands[h] is .None { r.gone[h] = true } }
+    // A tick at the very time of this picture was without the hand already.
+    for h in 0u64..2 { if hands[h] is .None && r.last[h] is .Some(_) && (n == 0 || r.rest > 0) { r.gone[h] = true } }
     r.last = hands
     r.down = grips
     done

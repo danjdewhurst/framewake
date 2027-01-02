@@ -62,7 +62,7 @@ maker has an emulator that runs in our checks. Nobody has tried Moorings on it y
 | WebXR with `immersive-vr` | Two views and the place of the head |
 | WebGL 2 and WebAssembly | The pictures and the game |
 | One controller or two, with a grip and a trigger, and a place that the device tracks | The rods |
-| A yes to `local-floor` | The floor as the headset measured or guessed it. If it says no, the game puts the floor 1.6 m below the eyes at the start. |
+| A yes to `local-floor` | The floor as the headset measured or guessed it. If it says no, the game puts the floor 1.6 m below the point where the headset starts to measure, and that is near the eyes. |
 
 Bare hands do not work. They need a further yes that gives a page each joint of each finger, and
 this game has no use for that.
@@ -146,11 +146,11 @@ On a Ryzen 7 3800X that did other work too, with Linux x86-64. The Blood code is
 |---|---|
 | One tick in native Blood, on one thread: the mean of 64,400, with the number of the state after each one | 0.3 µs |
 | The corners of one picture in native Blood, on one thread: the mean of 660, and nothing is drawn | 13 µs |
-| The work of the page for one picture of two eyes in headless Chrome 159: the middle one of 300 | 0.1 ms |
-| The same, and 95 of 100 took less | 0.2 ms |
+| The work of the page for one picture of two eyes in headless Chrome 159: half of 300 took no more than | 0.2 ms |
+| The same: 95 of 100 took no more than | 0.3 ms |
 
 The work of the page is from the start of its callback to its end: the hands, the ticks, the corners and the calls to WebGL.
-Chrome draws after that, so the time to draw is not in it. A headset has another processor, so measure there.
+It counts in steps of 0.1 ms. Chrome draws after that, and a few times in a second the page writes its words. Neither is in it. A headset has another processor, so measure there.
 
 ## What to try on a headset
 

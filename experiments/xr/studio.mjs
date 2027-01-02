@@ -54,16 +54,17 @@ function painter(gl) {
 }
 
 // How long it was between two pictures, and how long the page worked for one. Each picture counts,
-// in steps of a tenth of a millisecond, so an hour takes as much memory as a second. A late one
-// took more than half a picture longer than the device says, or longer than most of them. A device
-// can change its rate, and then a picture counts at the rate that it had.
+// in steps of a tenth of a millisecond, and the report has the upper end of a step. So an hour takes
+// as much memory as a second. A late one took more than half a picture longer than the device says,
+// or longer than most of them. A device can change its rate, and then a picture counts at the rate
+// that it had.
 function watch() {
     const STEPS = 20000
     const list = () => ({steps:new Uint32Array(STEPS),count:0,all:0})
     const put = (l, ms) => { l.steps[Math.min(STEPS-1,Math.max(0,Math.floor(10*ms)))]++; l.count++; l.all = Math.max(l.all,ms) }
     const at = (l, part) => {
         let left = Math.floor(part*l.count)
-        for (let i = 0; i < STEPS; i++) { left -= l.steps[i]; if (left < 0) return i/10 }
+        for (let i = 0; i < STEPS; i++) { left -= l.steps[i]; if (left < 0) return Math.min(l.all,(i+1)/10) }
         return l.all
     }
     const sum = l => ({half:at(l,.5),most:at(l,.95),all:l.all})
@@ -281,9 +282,9 @@ async function start() {
             : f.tick === f.length ? `All ${f.length} ticks came out the same as in the recording.` : `A recording of ${f.length} ticks.`
         if (tape !== shown) byId("tape").textContent = shown = tape
         byId("count").textContent = worn ? `${t.pictures} in the headset` : t.pictures
-        byId("pace").textContent = now ? `${ms(now.gap.half)}, 95% below ${ms(now.gap.most)}` : ""
+        byId("pace").textContent = now ? `Half in ${ms(now.gap.half)}, 95% in ${ms(now.gap.most)}` : ""
         byId("late").textContent = t.late
-        byId("work").textContent = now ? `${ms(now.work.half)}, 95% below ${ms(now.work.most)}` : ""
+        byId("work").textContent = now ? `Half in ${ms(now.work.half)}, 95% in ${ms(now.work.most)}` : ""
         byId("ticks").textContent = `${f.tick}${f.skipped ? `, and ${f.skipped} that a stop skipped` : ""}`
     }
     const update = () => show(performance.now(),true)

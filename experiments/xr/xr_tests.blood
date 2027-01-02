@@ -249,6 +249,80 @@ test "a hand that is lost and back between two ticks does not throw" {
     assert t.inputs[0].hands[1] == Hand {} && t.inputs[1].hands[1] == moved.hand(true) && t.inputs[2].hands[1] == moved.hand(false)
     assert r.game.lamps[0].state == .Fall && r.game.lamps[0].speed == [0, 0, 0]
 }
+test "a hand that is back just in time keeps its lamp, at each rate" {
+    for rate in [60u64, 72, 90, 120] { for (back, keeps) in [(475u64, true), (550, false)] {
+        let r = Room.new()
+        let .Some(there) = player(0).0 else { assert false; return }
+        let now = 0u64
+        for i in 0u64..rate*2 {
+            let at = i*1_000_000_000/rate
+            let gone = at >= 1_033_000_000 && at < 1_033_000_000+back*1_000_000
+            let hands: [Option<Pose>; 2] = [.None, if gone { .None } else { .Some(there) }]
+            let _ = r.frame(at-now,hands,[false, !gone && at > 100_000_000],i == 0)
+            now = at
+            if at < 1_000_000_000 && at > 150_000_000 { assert r.game.held(1) == .Some(0) }
+        }
+        assert (r.game.held(1) == .Some(0)) == keeps
+    } }
+}
+@derive(Copy)
+struct Seen { time: u64, here: bool, grip: bool, jump: bool }
+// What tick `k` has to get, from the pictures and not from how the room keeps them: the hand and the
+// button of the last picture, no hand if it was lost since the tick before, and a mark after a jump.
+priv fn due(seen: [Seen], k: u64) -> (bool, bool, bool) {
+    let (at, lost, fresh) = (0u64, false, false)
+    for i in 0u64..seen.len() {
+        let time = seen[i].time*60
+        if time > k*TICK { break }
+        at = i
+        if time >= (k-1)*TICK && seen[i].jump { lost = false; fresh = true }
+        else if time > (k-1)*TICK && !seen[i].here && seen[i-1].here { lost = true }
+    }
+    (seen[at].here && !lost, seen[at].grip, fresh)
+}
+test "each tick gets the hand, the button and the mark that the pictures before it say" {
+    let .Some(there) = player(0).0 else { assert false; return }
+    let (seed, lost) = (1u64, 0u64)
+    for _ in 0u64..300 {
+        let (r, seen, now) = (Room.new(), Vec.new<Seen>(), 0u64)
+        r.tape = .Some(Tape.new())
+        for i in 0u64..40 {
+            seed = (seed*48_271)%2_147_483_647
+            let n = seed/1_000
+            // A jump takes no time, as the page does it after each pause. Some pictures are at the time of a tick.
+            let jump = i == 0 || n%23 == 0
+            let gap = if jump { 0u64 } else if n%5 == 0 { 50_000_000 } else { (1+n%37)*1_000_000 }
+            let (here, grip) = (n%3 != 0, n%3 != 0 && n%7 < 4)
+            let _ = r.frame(gap,[.None, if here { .Some(there) } else { .None }],[false, grip],jump)
+            now += gap
+            seen.push(Seen { time: now, here, grip, jump })
+        }
+        let t = r.tape.take() ?? Tape.new()
+        assert t.inputs.len() == now*60/TICK
+        for k in 1u64..t.inputs.len()+1 {
+            // A jump at the very time of a tick can be before or after it.
+            let unclear = false
+            for s in seen { if s.jump && s.time > 0 && (s.time*60 == k*TICK || s.time*60 == (k-1)*TICK) { unclear = true } }
+            if unclear { continue }
+            let (input, (here, grip, fresh)) = (t.inputs[k-1], due(seen,k))
+            assert input.hands[1] == if here { there.hand(grip) } else { Hand {} } && input.fresh == fresh
+            if !here { lost += 1 }
+        }
+    }
+    assert lost > 1_000
+}
+test "a button that went down in the menu takes nothing" {
+    let r = Room.new()
+    let .Some(there) = player(0).0 else { assert false; return }
+    let _ = r.frame(0,[.None, .Some(there)],[false, false],true)
+    for _ in 0u64..4 { let _ = r.frame(16_666_667,[.None, .Some(there)],[false, false],false) }
+    // The page goes on to ask for pictures behind the menu, without hands.
+    for _ in 0u64..3 { assert r.frame(0,[.None, .None],[false, false],true) == 0 }
+    let _ = r.frame(0,[.None, .Some(there)],[false, true],true)
+    for _ in 0u64..5 { let _ = r.frame(16_666_667,[.None, .Some(there)],[false, true],false); assert r.game.held(1) is .None }
+    for grip in [false, false, true, true] { let _ = r.frame(16_666_667,[.None, .Some(there)],[false, grip],false) }
+    assert r.game.held(1) == .Some(0)
+}
 test "a new middle in a late picture is no throw" {
     let r = Room.new()
     let .Some(there) = player(0).0 else { assert false; return }

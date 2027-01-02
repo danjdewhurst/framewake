@@ -225,7 +225,7 @@ def on_screen(browser, work):
     long, slower, plain = page.evaluate(METER)
     assert long["pictures"] == 60000 and long["late"] == 10 and [r["rate"] for r in long["rates"]] == [90], long
     first = long["rates"][0]
-    assert first["gap"]["all"] > 29 and abs(first["gap"]["most"] - 11.1) < .11 and first["work"] == {"half": 1, "most": 1, "all": 4}, first
+    assert first["gap"]["all"] > 29 and abs(first["gap"]["most"] - 11.1) < .11 and first["work"] == {"half": 1.1, "most": 1.1, "all": 4}, first
     assert slower["pictures"] == 61001 and slower["late"] == 10 and [(r["rate"], r["pictures"], r["late"]) for r in slower["rates"]] == [(72, 1001, 0), (90, 60000, 10)], slower
     assert plain["late"] == 10 and plain["rates"][0]["rate"] is None and abs(plain["rates"][0]["usual"] - 16.7) < .11, plain
 
