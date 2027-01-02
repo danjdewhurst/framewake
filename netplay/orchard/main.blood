@@ -1,0 +1,231 @@
+namespace orchard
+
+// The server and a client as programs of their own, over UDP on this machine only, and
+// what is done with their files. Nothing here decides anything about the game.
+
+const LOCAL: u32 = 0x7f00_0001
+const USAGE: str = "orchard server --port P --ticks N [--seed S] [--journal FILE]
+orchard client --port P --token T --ticks N [--views FILE] [--leave] [--spoil TICK]
+orchard lab --ticks N [--seed S] [--clients 1..4] [--journal FILE] [--views FILE]
+orchard replay JOURNAL [VIEWS]
+orchard show JOURNAL TICK
+The views and the mistake of a lab are those of its last client.
+A server, a client and a lab take a bad line: --delay TICKS --jitter TICKS --loss N --twice N --old N (of 1000).
+A server and a client take --rate HZ, 60 if you do not say.\n"
+
+@derive(Copy)
+priv struct Options {
+    port: u32 = 0, ticks: u32 = 0, seed: u64 = 1, token: u64 = 0, clients: u32 = 2, spoil: u32 = 0, rate: u32 = 60
+    weather: netplay.Weather = netplay.Weather {}, leave: bool = false
+}
+priv struct Asked { o: Options = Options {}, journal: str = "", views: str = "" }
+priv fn asked(args: [str]) -> Option<Asked> {
+    let a = Asked {}
+    let i = 0u64
+    while i < args.len() {
+        let name = args[i]
+        i += 1
+        if name == "--leave" { a.o.leave = true; continue }
+        if i == args.len() { return .None }
+        let text = args[i]
+        i += 1
+        if name == "--journal" { a.journal = text.clone(); continue }
+        if name == "--views" { a.views = text.clone(); continue }
+        let n = std.num.parse_u32(text) ?? return .None
+        match name {
+            "--port" => { if n > 65_535 { return .None }; a.o.port = n }
+            "--ticks" => { if n.to_u64() > netplay.LONGEST { return .None }; a.o.ticks = n }
+            "--seed" => a.o.seed = n.to_u64()
+            "--token" => a.o.token = n.to_u64()
+            "--clients" => { if n == 0 || n.to_u64() > netplay.SEATS { return .None }; a.o.clients = n }
+            "--spoil" => a.o.spoil = n
+            "--rate" => { if n == 0 || n > 1_000 { return .None }; a.o.rate = n }
+            "--delay" => { if n > 600 { return .None }; a.o.weather.delay = n }
+            "--jitter" => { if n > 600 { return .None }; a.o.weather.jitter = n }
+            "--loss" => { if n > 1_000 { return .None }; a.o.weather.loss = n }
+            "--twice" => { if n > 1_000 { return .None }; a.o.weather.twice = n }
+            "--old" => { if n > 1_000 { return .None }; a.o.weather.old = n }
+            _ => return .None
+        }
+    }
+    if a.o.ticks == 0 { .None } else { .Some(move a) }
+}
+
+// --- The line -------------------------------------------------------------------------
+
+priv fn open_line(port: u16) -> Option<std.os.Fd> needs { std.sys.Net, std.sys.Stdio } {
+    let fd = std.sys.Net.socket(.V4,.Datagram) ?? return .None
+    let (bound, free) = (try std.sys.Net.bind(fd,.V4 { ip: std.sys.Ipv4Addr { addr: LOCAL }, port }), try std.sys.Net.set_nonblocking(fd,true))
+    if bound is .Ok(_) && free is .Ok(_) { return .Some(move fd) }
+    let closed = shut(move fd)
+    if !closed { std.sys.Stdio.eprintln("The port did not close.") }
+    .None
+}
+priv fn shut(move fd: std.os.Fd) -> bool needs { std.sys.Net } { let done = try std.sys.Net.close(move fd); done is .Ok(_) }
+// The port it came from, and zero if it is none of ours. Nothing when nothing is there.
+// Other machines cannot send here.
+priv fn take_one(fd: std.os.Fd, mut into: Vec<u8>) -> Option<u16> needs { std.sys.Net } {
+    let b = std.bytes.Bytes.with_capacity(netplay.LARGEST+1)
+    into.clear()
+    match try std.sys.Net.recv_from(fd,mut b,netplay.LARGEST+1) {
+        // One that is too large is taken and gone. More can be behind it.
+        .Err(e) => if e.kind == .WouldBlock { .None } else { .Some(0) }
+        .Ok(info) => {
+            into.push_bytes(b.view_of())
+            match info.addr { .V4 { ip, port } => if ip.addr == LOCAL { .Some(port) } else { .Some(0) }, _ => .Some(0) }
+        }
+    }
+}
+// A datagram that cannot go out now is lost, as on any other line. One is such a loss.
+priv fn give(fd: std.os.Fd, port: u64, bytes: [u8]) -> u64 needs { std.sys.Net } { try { if std.sys.Net.send_to(fd,.V4 { ip: std.sys.Ipv4Addr { addr: LOCAL }, port: port.to_u16() },bytes)? == bytes.len() { 0 } else { 1 } } catch { std.sys.IoError { .. } => 1 } }
+
+// Wait for a tick. If the machine was busy, the ticks that are due come one after the
+// other until all are made up.
+priv fn wait_for(start: u64, tick: u32, rate: u32) -> u64 needs { std.sys.Clock } {
+    let due = start+tick.to_u64()*1_000_000_000/rate.to_u64()
+    let now = std.sys.Clock.now()
+    if now < due { std.sys.Clock.sleep(std.time.Duration { ns: (due-now).to_i64() }); return 0 }
+    now-due
+}
+/// The middle, 99 of 100, and the longest, in microseconds.
+priv fn spread(mut all: Vec<u64>) -> str {
+    if all.is_empty() { return "null" }
+    all.sort_by(|a, b| a.cmp(b))
+    let (middle, high, most) = (all[all.len()/2].to_f64()/1000.0,all[all.len()*99/100].to_f64()/1000.0,all[all.len()-1].to_f64()/1000.0)
+    "{\"median\":${middle},\"p99\":${high},\"most\":${most}}"
+}
+
+priv fn save(path: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs } { if path.is_empty() { return true }; match try std.sys.Fs.write(path,bytes) { .Ok(_) => true, .Err(_) => false } }
+
+priv fn serve_on(a: Asked) -> Option<str> needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let o = a.o
+    let .Some(fd) = open_line(o.port.to_u16()) else { return .None }
+    let port = std.sys.Net.local_port(fd) ?? 0
+    std.sys.Stdio.eprintln("{\"port\":${port}}")
+    let (server, game, journal) = (netplay.server(RULES), game(o.seed), netplay.Journal { rules: RULES, seed: o.seed })
+    let (bytes, down) = (Vec<u8>.new(), netplay.link(o.weather,o.seed+1))
+    let (costs, late, received, got, unsent): (Vec<u64>, u64, u64, u64, u64) = (Vec.with_capacity(o.ticks.to_u64()), 0, 0, 0, 0)
+    let start = std.sys.Clock.now()
+    for tick in 0u32..o.ticks {
+        late = std.num.max(late,wait_for(start,tick,o.rate))
+        let began = std.sys.Clock.now()
+        let mail: Vec<netplay.Mail> = []
+        // A flood of datagrams does not stop the game.
+        for _ in 0u32..64 {
+            let .Some(port) = take_one(fd,mut bytes) else { break }
+            received += bytes.len()
+            got += 1
+            if port != 0 { server.receive(port.to_u64(),bytes,mut mail) } else { server.strays += 1 }
+        }
+        serve(mut server,mut game,mut journal,mut mail)
+        for m in mail { down.send(tick,m.to,m.bytes) }
+        for m in down.arrive(tick) { unsent += give(fd,m.to,m.bytes) }
+        costs.push(std.sys.Clock.now()-began)
+    }
+    if !shut(move fd) || !save(a.journal,journal.bytes()) { return .None }
+    .Some("{\"ticks\":${o.ticks},\"tick us\":${spread(mut costs)},\"late us\":${late/1000},\"datagrams in\":${got},\"bytes in\":${received},\"datagrams out\":${down.sent},\"bytes out\":${down.bytes},\"unsent\":${unsent},\"strays\":${server.strays},\"seal\":\"${game.seal()}\"}")
+}
+priv fn play_on(a: Asked) -> Option<str> needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let o = a.o
+    if o.token == 0 || o.port == 0 { return .None }
+    let .Some(fd) = open_line(0) else { return .None }
+    let attempt = (std.sys.Clock.now()/1_000%4_000_000_000).to_u32()
+    let (c, views, up) = (netplay.client(RULES,o.token,attempt), netplay.Views {}, netplay.link(o.weather,o.seed+o.token))
+    let (bytes, received, spoiled, unsent) = (Vec<u8>.new(), 0u64, false, 0u64)
+    let start = std.sys.Clock.now()
+    for tick in 0u32..o.ticks {
+        let _ = wait_for(start,tick,o.rate)
+        for _ in 0u32..64 { let .Some(port) = take_one(fd,mut bytes) else { break }; if port.to_u32() == o.port { received += bytes.len(); c.receive(bytes) } }
+        if c.line is .Refused(_) { break }
+        if o.spoil != 0 && c.tick >= o.spoil && !spoiled && views.last() != c.tick { spoiled = c.spoil(SCORE,7) }
+        views.note(c)
+        let out: Vec<Vec<u8>> = []
+        if o.leave && tick+1 == o.ticks { if c.leave() is .Some(bye) { for _ in 0u32..BYES { out.push(bye.clone()) } } }
+        c.step(pilot(c.rows(),c.seat.to_u64(),c.tick),mut out)
+        for b in out { up.send(tick,o.port.to_u64(),b) }
+        // What is still on its way goes out with the last tick.
+        for m in up.arrive(if tick+1 == o.ticks { std.u32.MAX } else { tick }) { unsent += give(fd,m.to,m.bytes) }
+    }
+    if !shut(move fd) || !save(a.views,views.bytes()) { return .None }
+    let line = match c.line { .Asking => "asking", .Playing => if c.tick == 0 { "no snapshot yet" } else { "playing" }, .Refused(why) => if why == .Full { "refused: no seat is free" } else { "refused: other rules" }, .Closed => "left" }
+    let t = c.tally
+    .Some("{\"line\":\"${line}\",\"seat\":${c.seat},\"tick\":${c.tick},\"snapshots\":${t.snapshots},\"full\":${t.full},\"useless\":${t.useless},\"late keys\":${t.late},\"apart\":${t.apart},\"first apart\":${t.first_apart},\"bytes in\":${received},\"bytes out\":${up.bytes},\"unsent\":${unsent}}")
+}
+priv fn lab_on(a: Asked) -> Option<str> needs { std.sys.Clock, std.sys.Fs } {
+    let o = a.o
+    let plans: Vec<Plan> = []
+    for i in 0u32..o.clients { plans.push(Plan { token: (i+1).to_u64(), spoil: if i+1 == o.clients { o.spoil } else { 0 } }) }
+    let l = lab(o.seed,plans,o.weather)
+    let start = std.sys.Clock.now()
+    l.run(o.ticks)
+    let all = std.sys.Clock.now()-start
+    if !save(a.journal,l.journal.bytes()) || !save(a.views,l.players[l.players.len()-1].views.bytes()) { return .None }
+    // The same ticks once more, for the cost of the game alone.
+    let (costs, g): (Vec<u64>, Game) = ([], game(o.seed))
+    for n in l.journal.ticks { let t = std.sys.Clock.now(); g.step(n.decision); costs.push(std.sys.Clock.now()-t) }
+    let players: Vec<str> = []
+    let seconds = o.ticks.to_f64()/60.0
+    for i in 0u64..l.players.len() {
+        let c = l.players[i].client
+        let p = l.players[i]
+        let told = if p.views.shown.is_empty() { "unknown" } else { found(check(l.journal,p.views),l.journal,p.views) }
+        // Who came first got the first seat, and that can be another one than in this list.
+        let score = if c.line == .Playing && c.tick != 0 { "${l.game.slots[c.seat.to_u64()].words[SCORE]}" } else { "null" }
+        players.push("{\"seat\":${c.seat},\"score\":${score},\"snapshots\":${c.tally.snapshots},\"full\":${c.tally.full},\"late keys\":${c.tally.late},\"apart\":${c.tally.apart},\"client\":\"${told}\",\"up B/s\":{\"sent\":${p.up.bytes.to_f64()/seconds},\"came\":${p.up.came_bytes.to_f64()/seconds}},\"down B/s\":{\"sent\":${p.down.bytes.to_f64()/seconds},\"came\":${p.down.came_bytes.to_f64()/seconds}}}")
+    }
+    let (made, apples, thrown) = (l.journal.ticks.len(), 0u32, 0u32)
+    for i in GROUND..AIR { apples += l.game.uses[i] }
+    for i in AIR..netplay.ROWS { thrown += l.game.uses[i] }
+    .Some("{\"ticks\":${made},\"apples\":${apples},\"thrown\":${thrown},\"largest\":${l.largest},\"all us a tick\":${all.to_f64()/1000.0/made.to_f64()},\"game us\":${spread(mut costs)},\"clients\":[${std.text.join(players,",")}]}")
+}
+priv fn read_journal(path: str) -> Option<netplay.Journal> needs { std.sys.Fs } { netplay.journal_of((std.sys.Fs.read_regular_bounded_nofollow(path,20_000_000) ?? return .None).view_of()) }
+// What is known about a client, and no more than that.
+priv fn found(c: Checked, j: netplay.Journal, v: netplay.Views) -> str {
+    if c.apart is .Some(x) { return told(x) }
+    if c.views == 0 { return "unknown: no snapshot to compare" }
+    let part = "${c.views} of ${v.shown.len()} snapshots, ticks ${c.first} to ${c.last}"
+    if c.all(j,v) { "the same in all ${part}" } else { "unknown: the same in ${part}, and nothing is known after that" }
+}
+const OTHER: str = "This journal was made with other rules. Replay it with the build that made it."
+priv fn replay_on(args: [str]) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    let j = read_journal(args[0])?
+    if j.rules != RULES { std.sys.Stdio.eprintln(OTHER); return .None }
+    let v = netplay.Views {}
+    if args.len() == 2 { v = netplay.views_of((std.sys.Fs.read_regular_bounded_nofollow(args[1],200_000_000) ?? return .None).view_of())? }
+    let c = check(j,v)
+    let apart = if args.len() == 2 { ",\"views\":${v.shown.len()},\"compared\":${c.views},\"client\":\"${found(c,j,v)}\"" } else { "" }
+    .Some("{\"ticks\":${j.ticks.len()},\"replay\":\"${if c.broken is .Some(t) { "differs at ${t}" } else { "the same" }}\"${apart}}")
+}
+priv fn show_on(args: [str]) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    let j = read_journal(args[0])?
+    let tick = std.num.parse_u32(args[1]) ?? return .None
+    if j.rules != RULES { std.sys.Stdio.eprintln(OTHER); return .None }
+    let .Some(g) = game_at(j,tick) else { std.sys.Stdio.eprintln("Nobody knows this tick: the journal is shorter, or a tick before it does not come out as it was."); return .None }
+    let out: Vec<str> = []
+    for r in g.rows() {
+        let names = if netplay.slot_of(r.id) < GROUND { PLAYER_WORDS } else if netplay.slot_of(r.id) < AIR { APPLE_WORDS } else { AIR_WORDS }
+        let line: Vec<str> = []
+        for k in 0u64..netplay.WORDS { if names[k] != "-" { line.push("${names[k]} ${r.words[k]}") } }
+        out.push("${called(r.id)}: ${std.text.join(line,", ")}")
+    }
+    .Some(std.text.join(out,"\n"))
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Stdio } {
+    let args = std.os.args()
+    let done = Option<str>.None
+    if args.len() > 1 {
+        let rest = args[1..]
+        match args[0] {
+            "server" => if asked(rest) is .Some(a) { done = serve_on(a) }
+            "client" => if asked(rest) is .Some(a) { done = play_on(a) }
+            "lab" => if asked(rest) is .Some(a) { done = lab_on(a) }
+            "replay" => if rest.len() < 3 { done = replay_on(rest) }
+            "show" => if rest.len() == 2 { done = show_on(rest) }
+            _ => {}
+        }
+    }
+    let .Some(text) = done else { std.sys.Stdio.eprintln(USAGE); return 2 }
+    std.sys.Stdio.write_out("${text}\n") ?? return 1
+    0
+}

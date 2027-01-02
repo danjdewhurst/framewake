@@ -1,0 +1,212 @@
+namespace orchard
+
+// Up to four people pick apples and throw them at each other. All numbers are whole.
+// A tick needs only the game before it and the decision of the server. The order of
+// everything in it is fixed: who leaves, who comes, moves, apples, throws, new apples.
+
+/// Change this with any rule, so that old clients and journals are refused.
+pub const RULES: u32 = 0x4f52_0001
+/// Sixteen of these are one pixel of a picture of 640 by 360.
+pub const WIDE: i32 = 10_240
+pub const HIGH: i32 = 5_760
+
+pub const LEFT: u8 = 1
+pub const RIGHT: u8 = 2
+pub const UP: u8 = 4
+pub const DOWN: u8 = 8
+pub const THROW: u8 = 16
+
+// Slots: who plays, apples on the ground, and apples in the air.
+pub const GROUND: u64 = 4
+pub const AIR: u64 = 28
+const MOST: u64 = 12
+
+// The words of each row. All have their place first.
+pub const X: u64 = 0
+pub const Y: u64 = 1
+pub const FACE_X: u64 = 2
+pub const FACE_Y: u64 = 3
+pub const HELD: u64 = 4
+pub const HEALTH: u64 = 5
+pub const SCORE: u64 = 6
+/// Ticks until this person gets up again.
+pub const DOWNED: u64 = 7
+/// The keys of the tick before, so that one press is one throw.
+pub const KEYS: u64 = 8
+// In the air, the owner has two words: seat, and how often that seat was used.
+const LIFE: u64 = 4
+const SEAT: u64 = 5
+const USE: u64 = 6
+pub const PLAYER_WORDS: [str; 10] = ["x", "y", "face x", "face y", "held", "health", "score", "down", "keys", "-"]
+pub const APPLE_WORDS: [str; 10] = ["x", "y", "-", "-", "-", "-", "-", "-", "-", "-"]
+pub const AIR_WORDS: [str; 10] = ["x", "y", "speed x", "speed y", "life", "owner seat", "owner use", "-", "-", "-"]
+
+pub const TREES: [(i32, i32); 6] = [(2_000,1_500), (5_100,1_100), (8_200,1_600), (2_300,4_200), (5_300,4_500), (8_000,4_000)]
+const HOMES: [(i32, i32); 4] = [(900,900), (9_300,4_900), (9_300,900), (900,4_900)]
+const SPEED: i32 = 40
+const BODY: i32 = 160
+const TRUNK: i32 = 256
+const REACH: i32 = 360
+
+/// The whole game. Everything that the next tick needs is in here.
+pub struct Game {
+    pub seed: u64, pub tick: u32 = 0
+    // How often each slot was used. A row with the name zero is a free slot.
+    uses: Vec<u32>, slots: Vec<netplay.Row>
+}
+const FREE: netplay.Row = netplay.Row { id: 0, words: [0i16; 10] }
+pub fn game(seed: u64) -> Game {
+    let g = Game { seed, uses: [], slots: [] }
+    for _ in 0u64..netplay.ROWS { g.uses.push(0); g.slots.push(FREE) }
+    g
+}
+/// What the clients get.
+pub fn Game.rows(g: Game) -> Vec<netplay.Row> {
+    let out: Vec<netplay.Row> = Vec.with_capacity(netplay.ROWS)
+    for r in g.slots { if r.id != 0 { out.push(r) } }
+    out
+}
+/// All of the state in one number, with what no client sees.
+pub fn Game.seal(g: Game) -> u64 {
+    let s = netplay.Seal {}
+    s.add(g.seed)
+    for u in g.uses { s.add(u.to_u64()) }
+    s.add(netplay.seal_rows(g.tick,g.slots))
+    s.sum
+}
+
+// The first free slot in a range, as a new thing that nobody knew before. A slot that
+// was used 32,767 times is never used again, as its owner would not fit into a word.
+priv fn Game.put(mut g: Game, first: u64, end: u64, words: [i16; 10]) -> bool {
+    for i in first..end {
+        if g.slots[i].id != 0 || g.uses[i] >= 32_767 { continue }
+        g.uses[i] += 1
+        g.slots[i] = netplay.Row { id: netplay.name_of(i,g.uses[i]), words }
+        return true
+    }
+    false
+}
+fn small(v: i32) -> i16 { std.num.clamp(v,-32_768,32_767).to_i16() }
+fn place(x: i32, y: i32) -> [i16; 10] { let w = [0i16; 10]; w[X] = small(x); w[Y] = small(y); w }
+fn free_ground(x: i32, y: i32, half: i32) -> bool {
+    if x < half || y < half || x > WIDE-half || y > HIGH-half { return false }
+    for (a, b) in TREES { if (x-a).abs() < half+TRUNK && (y-b).abs() < half+TRUNK { return false } }
+    true
+}
+fn home(seat: u64) -> [i16; 10] { let (x, y) = HOMES[seat]; let w = place(x,y); w[FACE_Y] = 1; w[HEALTH] = 100; w }
+
+priv fn down(keys: u8, k: u8) -> i32 { if keys&k != 0 { 1 } else { 0 } }
+/// What the keys do to one person. It needs nothing but their row.
+pub fn walk(r: netplay.Row, keys: u8) -> netplay.Row {
+    let out = r
+    if out.words[DOWNED] > 0 { return out }
+    let (dx, dy) = (down(keys,RIGHT)-down(keys,LEFT),down(keys,DOWN)-down(keys,UP))
+    if dx == 0 && dy == 0 { return out }
+    out.words[FACE_X] = small(dx)
+    out.words[FACE_Y] = small(dy)
+    // 29 is 40 along a diagonal. One way after the other, so that people slide.
+    let far = if dx != 0 && dy != 0 { 29 } else { SPEED }
+    let (x, y) = (r.words[X].to_i32(),r.words[Y].to_i32())
+    if free_ground(x+dx*far,y,BODY) { x += dx*far }
+    if free_ground(x,y+dy*far,BODY) { y += dy*far }
+    out.words[X] = small(x)
+    out.words[Y] = small(y)
+    out
+}
+
+/// One tick, as the server decided it.
+pub fn Game.step(mut g: Game, d: netplay.Decision) {
+    for i in 0u64..netplay.SEATS { if d.leaves>>i.to_u8()&1 == 1 { g.slots[i] = FREE } }
+    for i in 0u64..netplay.SEATS { if d.joins>>i.to_u8()&1 == 1 { let _ = g.put(i,i+1,home(i)) } }
+    let threw = [false; 4]
+    for i in 0u64..netplay.SEATS {
+        if g.slots[i].id == 0 { continue }
+        let p = walk(g.slots[i],d.keys[i])
+        if p.words[DOWNED] > 0 {
+            p.words[DOWNED] -= 1
+            if p.words[DOWNED] == 0 { let score = p.words[SCORE]; p.words = home(i); p.words[SCORE] = score }
+        } else { threw[i] = d.keys[i]&THROW != 0 && p.words[KEYS]&THROW.to_i16() == 0 }
+        p.words[KEYS] = d.keys[i].to_i16()
+        g.slots[i] = p
+    }
+    g.pick()
+    for i in 0u64..netplay.SEATS {
+        let p = g.slots[i]
+        if !threw[i] || p.words[HELD] == 0 { continue }
+        let w = place(p.words[X].to_i32(),p.words[Y].to_i32())
+        w[FACE_X] = p.words[FACE_X]*140
+        w[FACE_Y] = p.words[FACE_Y]*140
+        w[LIFE] = 60
+        w[SEAT] = i.to_i16()
+        w[USE] = netplay.generation_of(p.id).to_i16()
+        if g.put(AIR,netplay.ROWS,w) { g.slots[i].words[HELD] -= 1 }
+    }
+    g.fly()
+    g.tick += 1
+    if g.tick%40 == 0 { g.grow() }
+}
+// Each apple goes to the nearest person who has a free hand, and to the lower seat if
+// two are as near.
+priv fn Game.pick(mut g: Game) {
+    for a in GROUND..AIR {
+        if g.slots[a].id == 0 { continue }
+        let (who, near) = (netplay.SEATS, std.i32.MAX)
+        for i in 0u64..netplay.SEATS {
+            let p = g.slots[i]
+            if p.id == 0 || p.words[DOWNED] > 0 || p.words[HELD] >= 3 { continue }
+            let far = std.num.max((p.words[X].to_i32()-g.slots[a].words[X].to_i32()).abs(),(p.words[Y].to_i32()-g.slots[a].words[Y].to_i32()).abs())
+            if far <= REACH && far < near { who = i; near = far }
+        }
+        if who == netplay.SEATS { continue }
+        g.slots[a] = FREE
+        g.slots[who].words[HELD] += 1
+        g.slots[who].words[SCORE] = small(g.slots[who].words[SCORE].to_i32()+1)
+    }
+}
+priv fn Game.fly(mut g: Game) {
+    for a in AIR..netplay.ROWS {
+        let r = g.slots[a]
+        if r.id == 0 { continue }
+        let (x, y) = (r.words[X].to_i32()+r.words[FACE_X].to_i32(),r.words[Y].to_i32()+r.words[FACE_Y].to_i32())
+        r.words[LIFE] -= 1
+        if r.words[LIFE] == 0 || !free_ground(x,y,40) { g.slots[a] = FREE; continue }
+        r.words[X] = small(x)
+        r.words[Y] = small(y)
+        g.slots[a] = r
+        for i in 0u64..netplay.SEATS {
+            let p = g.slots[i]
+            // Who threw it is not hit. Who came into that seat later is somebody else.
+            let own = r.words[SEAT] == i.to_i16() && r.words[USE] == netplay.generation_of(p.id).to_i16()
+            if p.id == 0 || own || p.words[DOWNED] > 0 || (p.words[X].to_i32()-x).abs() > 260 || (p.words[Y].to_i32()-y).abs() > 260 { continue }
+            g.slots[a] = FREE
+            g.hit(i,r)
+            break
+        }
+    }
+}
+priv fn Game.hit(mut g: Game, i: u64, by: netplay.Row) {
+    let p = g.slots[i]
+    p.words[HEALTH] = if p.words[HEALTH] > 25 { p.words[HEALTH]-25 } else { 0 }
+    let held = p.words[HELD]
+    if p.words[HEALTH] == 0 { p.words[DOWNED] = 90; p.words[HELD] = 0 }
+    g.slots[i] = p
+    if p.words[HEALTH] != 0 { return }
+    // What they held lies around them, as new apples.
+    for k in 0i32..held.to_i32() {
+        let (x, y) = (p.words[X].to_i32()+(k-1)*420,p.words[Y].to_i32()+300)
+        if free_ground(x,y,100) { let _ = g.put(GROUND,AIR,place(x,y)) }
+    }
+    let s = by.words[SEAT].to_u64()
+    if g.slots[s].id == netplay.name_of(s,by.words[USE].to_u32()) { g.slots[s].words[SCORE] = small(g.slots[s].words[SCORE].to_i32()+5) }
+}
+// An apple falls. It depends on the seed and the tick only, so a replay or a branch
+// gets the same one without the ones before it.
+priv fn Game.grow(mut g: Game) {
+    let n = 0u64
+    for a in GROUND..AIR { if g.slots[a].id != 0 { n += 1 } }
+    if n >= MOST { return }
+    let r = births.stream(g.seed,g.tick.to_u64())
+    let (tx, ty) = TREES[births.between(mut r,0,5).to_u64()]
+    let (x, y) = (tx+births.between(mut r,-900,900),ty+births.between(mut r,-900,900))
+    if free_ground(x,y,100) { let _ = g.put(GROUND,AIR,place(x,y)) }
+}

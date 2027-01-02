@@ -1,0 +1,138 @@
+namespace netplay
+
+// What a server tells its clients about a game: a list of rows, one for each thing in
+// it. The game says what the words mean. Nothing here knows about sockets or clocks.
+
+pub const ROWS: u64 = 40
+pub const WORDS: u64 = 10
+
+/// A thing that each machine knows by the same name. The name has a slot in its low
+/// byte and above it how often that slot was used. So a thing that is gone never
+/// shares its name with the next one in its slot.
+@derive(Copy, Eq)
+pub struct Row { pub id: u32, pub words: [i16; 10] }
+
+pub fn name_of(slot: u64, generation: u32) -> u32 { generation<<8|slot.to_u32() }
+pub fn slot_of(id: u32) -> u64 { (id&255).to_u64() }
+pub fn generation_of(id: u32) -> u32 { id>>8 }
+
+/// Rows come in the order of their slots, each slot once.
+pub fn in_order(rows: [Row]) -> bool {
+    if rows.len() > ROWS { return false }
+    for i in 0u64..rows.len() {
+        let id = rows[i].id
+        if generation_of(id) == 0 || slot_of(id) >= ROWS || (i > 0 && slot_of(id) <= slot_of(rows[i-1].id)) { return false }
+    }
+    true
+}
+
+/// A thing by its whole name. Nothing if it is gone, also if its slot has another.
+pub fn find(rows: [Row], id: u32) -> Option<Row> {
+    for r in rows { if r.id == id { return .Some(r) } }
+    .None
+}
+
+priv const START: u64 = 0xcbf29ce484222325
+priv const TIMES: u64 = 0x100000001b3
+/// One number for many. Each word moves it on, in this order.
+@derive(Copy, Eq)
+pub struct Seal { pub sum: u64 = 0xcbf29ce484222325 }
+@overflow(wrap)
+pub fn Seal.add(mut s: Seal, word: u64) { s.sum = (s.sum^word)*TIMES; s.sum = s.sum^(s.sum>>29) }
+
+/// What a client compares after each snapshot.
+pub fn seal_rows(tick: u32, rows: [Row]) -> u64 {
+    let s = Seal { sum: START }
+    s.add(tick.to_u64())
+    for r in rows { s.add(r.id.to_u64()); for w in r.words { s.add((w.to_i64()+32_768).to_u64()) } }
+    s.sum
+}
+
+// --- As bytes -----------------------------------------------------------------------
+
+// Each slot that changed: its number, and then what happened to it.
+const GONE: u8 = 64
+const FRESH: u8 = 128
+
+fn push_i16(mut out: Vec<u8>, v: i16) { out.push_u16_le(((v.to_i32()+65_536)%65_536).to_u16()) }
+
+/// Write what changed since `base`. An empty base gives all rows.
+pub fn write_rows(mut out: Vec<u8>, base: [Row], now: [Row]) {
+    let count = out.len()
+    out.push(0)
+    let (i, j, n) = (0u64, 0u64, 0u8)
+    while i < base.len() || j < now.len() {
+        let (a, b) = (if i < base.len() { slot_of(base[i].id) } else { ROWS }, if j < now.len() { slot_of(now[j].id) } else { ROWS })
+        if a < b {
+            out.push(a.to_u8()|GONE)
+            n += 1
+            i += 1
+            continue
+        }
+        let r = now[j]
+        if a > b || base[i].id != r.id {
+            out.push(b.to_u8()|FRESH)
+            out.push_u32_le(generation_of(r.id))
+            for w in r.words { push_i16(mut out,w) }
+            n += 1
+        } else if base[i] != r {
+            let mask = 0u16
+            for k in 0u64..WORDS { if base[i].words[k] != r.words[k] { mask |= 1u16<<k.to_u16() } }
+            out.push(b.to_u8())
+            out.push_u16_le(mask)
+            for k in 0u64..WORDS { if mask>>k.to_u16()&1 == 1 { push_i16(mut out,r.words[k]) } }
+            n += 1
+        }
+        if a == b { i += 1 }
+        j += 1
+    }
+    out[count] = n
+}
+
+/// Read what `write_rows` wrote, with the same base. Nothing if it does not fit.
+fn read_rows(mut r: Reader, base: [Row]) -> Option<Vec<Row>> {
+    let n = r.byte()
+    if n.to_u64() > ROWS { return .None }
+    let out: Vec<Row> = Vec.with_capacity(ROWS)
+    let (i, least) = (0u64, 0u64)
+    for _ in 0u8..n {
+        let head = r.byte()
+        let slot = (head&63).to_u64()
+        if !r.ok || slot >= ROWS || slot < least { return .None }
+        least = slot+1
+        while i < base.len() && slot_of(base[i].id) < slot { out.push(base[i]); i += 1 }
+        let old = if i < base.len() && slot_of(base[i].id) == slot { i += 1; Option<Row>.Some(base[i-1]) } else { Option<Row>.None }
+        if head&FRESH != 0 {
+            let generation = r.word()
+            if head&GONE != 0 || generation == 0 || generation >= 1<<24 { return .None }
+            let row = Row { id: name_of(slot,generation), words: [0i16; 10] }
+            if old is .Some(o) && o.id == row.id { return .None }
+            for k in 0u64..WORDS { row.words[k] = r.short() }
+            out.push(row)
+            continue
+        }
+        let .Some(row) = old else { return .None }
+        if head&GONE != 0 { continue }
+        let mask = r.half()
+        if mask == 0 || mask>>10 != 0 { return .None }
+        for k in 0u64..WORDS { if mask>>k.to_u16()&1 == 1 { row.words[k] = r.short() } }
+        out.push(row)
+    }
+    while i < base.len() { out.push(base[i]); i += 1 }
+    if !r.ok { return .None }
+    .Some(move out)
+}
+
+/// Reads past the end give zero, and `ok` says so afterwards.
+pub struct Reader { bytes: Vec<u8>, at: u64 = 0, ok: bool = true }
+fn Reader.room(mut r: Reader, n: u64) -> Option<u64> {
+    if !r.ok || r.bytes.len()-r.at < n { r.ok = false; return .None }
+    r.at += n
+    .Some(r.at-n)
+}
+fn Reader.byte(mut r: Reader) -> u8 { let .Some(i) = r.room(1) else { return 0 }; r.bytes[i] }
+fn Reader.half(mut r: Reader) -> u16 { let .Some(i) = r.room(2) else { return 0 }; std.bytes.load_u16_le(r.bytes,i) }
+fn Reader.word(mut r: Reader) -> u32 { let .Some(i) = r.room(4) else { return 0 }; std.bytes.load_u32_le(r.bytes,i) }
+fn Reader.long(mut r: Reader) -> u64 { let .Some(i) = r.room(8) else { return 0 }; std.bytes.load_u64_le(r.bytes,i) }
+fn Reader.short(mut r: Reader) -> i16 { let v = r.half().to_i32(); (if v >= 32_768 { v-65_536 } else { v }).to_i16() }
+fn Reader.ends(r: Reader) -> bool { r.ok && r.at == r.bytes.len() }
