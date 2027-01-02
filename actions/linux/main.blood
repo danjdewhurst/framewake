@@ -110,7 +110,7 @@ priv fn window(mut p: bay.Session, o: Options) -> u8
     needs { desktop.Host, desktop.SDL, Controllers, Virtual, std.sys.Stdio, std.sys.Fs } {
     if desktop.Host.open(c"Beacon Bay", bay.WIDTH, bay.HEIGHT) < 0 { return 1 }
     defer desktop.Host.close()
-    let lib = desktop.SDL.load(c"libSDL2-2.0.so.0", 2)
+    let lib = desktop.library()
     if lib == 0 { return 1 }
     defer { let _ = desktop.SDL.unload(lib) }
     let .Some(d) = devices(lib) else { return error("Missing SDL2 input functions") }

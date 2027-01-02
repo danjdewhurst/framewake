@@ -72,7 +72,9 @@ priv fn video(mut s: Owner, create: VideoSetup, title: std.ffi.CStr, w: i32, h: 
     let _ = SDL.event_state(create.event_state, 0x1000, 0)
     let _ = SDL.event_state(create.event_state, 0x1001, 0)
     let centered = 0x2fff0000i32
-    s.window = SDL.window(create.create_window, title, centered, centered, 2*w, 2*h, 0x20)
+    // Resizable. On a Retina display a Mac only gives its full resolution to a window that asks.
+    let flags = if std.os.macos() { 0x2020u32 } else { 0x20 }
+    s.window = SDL.window(create.create_window, title, centered, centered, 2*w, 2*h, flags)
     if s.window == 0 { return false }
     SDL.minimum(create.minimum, s.window, w, h)
     s.renderer = SDL.renderer(create.create_renderer, s.window, -1, 1) // software
@@ -163,7 +165,7 @@ fn Session.open(slot: Session, title: std.ffi.CStr, width: i32, height: i32) -> 
     if slot.owner.get() is .Some(_) || width < 1 || height < 1 || width > 4096 || height > 4096 {
         return -1
     }
-    let lib = SDL.load(c"libSDL2-2.0.so.0", 2) // RTLD_NOW, local visibility
+    let lib = library()
     if lib == 0 { report_load_error(); return -1 }
     let .Ok(status) = try connect(slot, lib, title, width, height) else {
         report_load_error()
