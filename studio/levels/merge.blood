@@ -285,14 +285,19 @@ priv fn combine(b: Version, o: Version, t: Version, next: u32, mut m: threeway.M
     let again = true
     while again {
         again = false
-        for id in everything {
-            let parent = if o.find(id) is .Some(e) { e.parent } else if t.find(id) is .Some(e) { e.parent } else { 0u32 }
-            if !keep.left.contains(id) || keep.objects.contains(id) || !keep.chosen.contains(parent) || !keep.objects.contains(parent) { continue }
-            again = true
-            let _ = keep.objects.insert(id)
-            let _ = keep.chosen.insert(id)
-            places.insert(id,(if o.find(id) is .Some(_) { o.home(id) } else { t.home(id) }, parent))
-            all.push(id)
+        // A group can have a higher number than what is in it, so look until all of it is back.
+        let grown = true
+        while grown {
+            grown = false
+            for id in everything {
+                let parent = if o.find(id) is .Some(e) { e.parent } else if t.find(id) is .Some(e) { e.parent } else { 0u32 }
+                if !keep.left.contains(id) || keep.objects.contains(id) || !keep.chosen.contains(parent) || !keep.objects.contains(parent) { continue }
+                grown = true
+                let _ = keep.objects.insert(id)
+                let _ = keep.chosen.insert(id)
+                places.insert(id,(if o.find(id) is .Some(_) { o.home(id) } else { t.home(id) }, parent))
+                all.push(id)
+            }
         }
         let more: Vec<u32> = []
         for id in all {

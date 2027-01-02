@@ -179,7 +179,9 @@ priv fn Editor.revert(mut s: Editor) -> bool {
 /// supplies the list of edits. A new project has no such list.
 pub fn Editor.review(s: Editor) -> Option<Review> {
     if !s.editing() { return .None }
-    .Some(Review.new(s.clean.clone(),s.draft.project.clone()))
+    let r = Review.new(s.clean.clone(),s.draft.project.clone())
+    r.one_history = true
+    .Some(move r)
 }
 
 priv fn Editor.prepare_change(s: Editor, mut candidate: Draft) -> bool {

@@ -132,6 +132,14 @@ test "a group in a group stays with the groups around it, and nothing else comes
         assert m.report.conflicts.len() == 1 && m.scenes_of() == want
     }
 }
+test "a group with a higher number than what is in it comes back with all of it" {
+    let .Some(s) = Editor.new("Rings",1) else { assert false; return }
+    assert add(mut s,.Group,0,0) && add(mut s,.Group,0,0) && add(mut s,.Group,0,0)
+    let (inner, middle) = (sure(s.project(),2).name, sure(s.project(),3).name)
+    let base = edited(s.project().to_owned(),[.Inspect { id: 2, name: inner, parent: 3, rect: .None }, .Inspect { id: 3, name: middle, parent: 4, rect: .None }])
+    let (x, y) = (edited(base,[.Delete { id: 4 }]), edited(base,[.Rename { id: 4, name: "Grove" }, .Add { kind: .Crystal, x: 40, y: 40, parent: 2 }]))
+    assert pair(base,x,y,take("object/4=theirs")).encoded() == y.encode() && pair(base,x,y,take("object/4=ours")).scenes_of() == x.scenes
+}
 test "both gave out the same number, and one new thing gets another" {
     let .Some(base) = yard() else { assert false; return }
     let x = edited(base,[.Add { kind: .Group, x: 0, y: 0, parent: 0 }, .Add { kind: .Tree, x: 40, y: 40, parent: 7 }])
@@ -361,7 +369,9 @@ test "any two projects merge the same way round, and the result is a whole proje
                 }
                 let r = pair(base,sides[0],sides[1],choices)
                 assert r.project is .Some(_) || r.report.refused is .Some(_)
-                if r.project is .Some(p) { for id in both { assert thing(p,id) is .Some(_) } }
+                let new = [id for id in objects(version(sides[if side == .Ours { 0u64 } else { 1 }].clone())) if thing(base,id) is .None && m.report.renumbered.is_empty()]
+                // Nobody loses a new thing who wins each question.
+                if r.project is .Some(p) { for list in [both.clone(), new] { for id in list { assert thing(p,id) is .Some(_) } } }
             }
         }
         for side in sides { assert merge(base,side,base,[]).encoded() == side.encode() }

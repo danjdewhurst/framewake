@@ -154,7 +154,6 @@ test "revert covers the start scene, templates and placements, and undo brings e
 
 test "missing scenes, other players, blocked starts and uncovered scenes are never reported as a pass" {
     let .Some(s) = stalls() else { assert false; return }
-    let started = s.project().encode()
     let .Some(quay) = walk(mut s,5,200) else { assert false; return }
     let .Some(win) = Take.open(quay.view_of()) else { assert false; return }
     assert lower(mut s,40)
@@ -177,24 +176,6 @@ test "missing scenes, other players, blocked starts and uncovered scenes are nev
     assert other.add("quay",win,true)
     let changed = other.report()
     assert changed.checks[0].verdict == .Unknown && changed.checks[0].reason == .Player && changed.status() == 2
-    // The saved project no longer has the player or the scene, and somebody else has one with its number.
-    let .Some(old) = Project.decode(started ?? "") else { assert false; return }
-    for (at, reason) in [(1u64, Reason.Player), (2, .Scene)] {
-        let (base, next) = (old.clone(), old.clone())
-        let i = base.index(5) ?? 0
-        if at == 1 { base.scenes[i].entities = [e.clone() for e in base.scenes[i].entities if e.id != player] } else { let _ = base.scenes.remove(i)? }
-        for same in [true, false] {
-            if !same { next.scenes[i].name = "Another" }
-            let r = Review.new(.Some(base.clone()),next.clone())
-            assert r.add("quay",win,true)
-            let c = r.report().checks[0].clone()
-            assert if same { c.verdict == .Same } else { c.verdict == .Unknown && c.reason == reason }
-        }
-        // A scene that is not saved yet is new, and can change after its run.
-        base.next_id = if at == 1 { player } else { 5 }
-        let r = Review.new(.Some(base.clone()),next.clone())
-        assert r.add("quay",win,true) && r.report().checks[0].verdict == .Same
-    }
     assert edit(mut s,.DeleteScene)
     let .Some(gone) = s.review() else { assert false; return }
     assert gone.add("quay",win,false)
@@ -221,4 +202,36 @@ test "removing the only player of a scene without a playtest is a gap, and a tem
     assert r.add("quay",take,false)
     let report = r.report()
     assert report.totals.unaffected == 1 && report.uncovered == [11u32] && report.status() == 2
+}
+
+test "a number that is used again is another thing, unless one editor brought it back" {
+    for whole in [false, true] {
+        let .Some(s) = Editor.new("Yard",1) else { assert false; return }
+        let first = s.project().to_owned()
+        assert edit(mut s,.AddScene { name: "Shed" })
+        let scene = s.scene().id
+        if !whole { first = s.project().to_owned() }
+        assert add(mut s,.Player,16,40)
+        let made = s.project().to_owned()
+        assert edit(mut s,if whole { .DeleteScene } else { .Delete { id: scene+1 } }) && s.acknowledge(s.stamp())
+        let saved = s.project().to_owned()
+        assert act(mut s,.Undo) && s.project().scenes == made.scenes
+        let .Some(bytes) = walk(mut s,scene,20) else { assert false; return }
+        let .Some(run) = Take.open(bytes.view_of()) else { assert false; return }
+        assert add(mut s,.Tree,200,40)
+        let next = s.project().to_owned()
+        assert first.valid() && saved.valid() && made.valid() && next.valid()
+        // The editor knows that it is the same one. Two files alone do not say so.
+        let .Some(known) = s.review() else { assert false; return }
+        assert known.add("run",run,true) && known.report().checks[0].verdict == .Same
+        let apart = Review.new(.Some(saved.clone()),next.clone())
+        assert apart.add("run",run,true)
+        let c = apart.report().checks[0].clone()
+        assert c.verdict == .Unknown && c.reason == (if whole { Reason.Scene } else { .Player })
+        // The scene as it was played is proof. So is a number that nobody had at the last save.
+        for (base, edited) in [(saved, made), (first, next)] {
+            let r = Review.new(.Some(base.clone()),edited.clone())
+            assert r.add("run",run,true) && r.report().checks[0].verdict == .Same
+        }
+    }
 }
