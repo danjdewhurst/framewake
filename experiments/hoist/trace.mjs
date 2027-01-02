@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import {readFileSync, writeFileSync} from "node:fs"
 import {lend, openSolver, work} from "./solver.mjs"
 
-const [,,game,library,target] = process.argv
+const [,,game,library,target,saved] = process.argv
 const code = await WebAssembly.compile(readFileSync(game))
 const physics = readFileSync(library)
 const [LEFT,RIGHT,UP,DOWN,JUMP,CRANE_LEFT,CRANE_RIGHT,SHOVE,FIRE,DROP] = Array.from({length:10},(_,i)=>1<<i)
@@ -200,6 +200,9 @@ function compare(t) {
 const [flat,pile] = [questions[190],questions[620]]
 assert(flat[0]>500 && flat[1]<20 && flat[2] === 0 && pile[0]>300 && pile[1]<10,String([flat,pile]))
 console.log(`With all boxes flat both collisions gave the same ${flat[0]} hits. ${flat[1]} more were a bare touch. In the pile the solver hits ${pile[2]} times what is not solid for the person, and ${pile[1]} times it is the other way round.`)
+
+// The run that is in the repository is still this one.
+if (saved) assert.equal(takes[0][0],readFileSync(saved).toString().trim(),"recording.json is out of date")
 
 // --- For the other host -----------------------------------------------------------------
 // Each run with all its ticks. Then the state of this solver at some ticks, with what

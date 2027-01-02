@@ -48,8 +48,8 @@ async function startHoist({wasm,solver:library,vert,frag}) {
         if (body<70) return "barrel "+(body-59)
         return {70:"the ball",72:"the wedge"}[body] ?? "bolt "+(body-199)
     }
-    const KINDS = [["Solid","#1f9d55"],["Moves","#e5761c"],["Leans","#9a3fd0"],["No flat top","#2a79d0"],["Person is there","#d02f3d"]]
-    const WHY = ["solid","it moves","it leans","it has no flat top","the person is there"]
+    const KINDS = [["Solid","#1f9d55"],["Moves","#e5761c"],["Leans","#9a3fd0"],["No flat top","#2a79d0"],["In the way","#d02f3d"]]
+    const WHY = ["solid","it moves","it leans","it has no flat top","the person is in the way"]
     const SAID = [n=>n+" is solid now",n=>n+" is no longer solid",n=>"Shoves "+n,()=>"Fires a bolt",()=>"Drops the load",n=>"Hits "+n,n=>n+" goes from under the person",()=>"Shoves at nothing"]
     const big = text => text[0].toUpperCase()+text.slice(1)
     for (const [text,colour] of KINDS) {
@@ -71,11 +71,11 @@ async function startHoist({wasm,solver:library,vert,frag}) {
         const look = of(s[14])
         const sees = name(s[14])+(!look ? "" : look[1]<0 ? "" : look[1] === 0 ? ", solid" : ", "+WHY[look[1]]+(look[1] === 2 ? " "+(look[3]/10).toFixed(1)+"°" : ""))
         facts([["Stands on",s[8] ? name(s[8])+(s[6] ? " at "+metres(s[6]) : "") : "nothing, in the air"],["Looks at",sees],
-            ["Load",s[12] ? "hangs from the crane" : "fell"],["Solid",s[15]+" of "+rows.length+" bodies"],["Solver",s[27] ? s[16]+" awake, "+s[17]+(s[17] === 1 ? " touch" : " touches") : "none at this tick"]])
+            ["Load",s[12] ? "hangs" : "fell"],["Solid",s[15]+" of "+rows.length],["Solver",s[27] ? s[16]+" awake, "+s[17]+(s[17] === 1 ? " touch" : " touches") : "none at this tick"]])
         const alone = s[1]>s[18]
         el("source").className = alone ? "alone" : ""
-        put(el("source"),checked || (s[22]>=0 && take ? `This solver did not give the bodies of the file from tick ${s[22]} on. The file's own boxes went on.`
-            : alone ? "No solver made this tick. What is solid comes from the file or stays as it was. The other bodies are only a picture." : ""))
+        put(el("source"),checked || (s[22]>=0 && take ? `From tick ${s[22]} on this solver had other bodies than the file. The boxes of the file went on.`
+            : alone ? "No solver made this tick. What is solid stays so, or is as the file says." : ""))
         el("source").hidden = !el("source").textContent
         const n = a.hst_log(id,notes,3*NOTES), v = new Int32Array(a.memory.buffer,notes,3*NOTES).slice()
         const lines = Array.from({length:n},(_,i)=>[v[3*i],big(SAID[v[3*i+1]](name(v[3*i+2])))])

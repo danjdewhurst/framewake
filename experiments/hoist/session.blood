@@ -256,11 +256,14 @@ priv fn File.valid(f: File) -> bool {
     let all = parts()
     let last = 1u32
     for b in f.boxes {
-        if b.tick < last || b.tick.to_u64() > f.keys.len() || !all.any(|p| p.id == b.id && can_rest(p)) { return false }
+        // No box is larger than its body, and only these two shapes have one.
+        let most = 0i32
+        for p in all { if p.id == b.id && can_rest(p) && (p.shape == .Box || p.shape == .Can) { most = (p.half[0].max(p.half[1]).max(p.half[2]).to_f64()*72_000.0).to_i32()+2 } }
+        if b.tick < last || b.tick.to_u64() > f.keys.len() || most == 0 { return false }
         last = b.tick
         if b.at.is_empty() { continue }
         if b.at.len() != 6 { return false }
-        for (lo, hi) in [(b.at[0],b.at[3]), (b.at[1],b.at[4]), (b.at[2],b.at[5])] { if lo < -20*UNIT || hi > 20*UNIT || lo >= hi || hi-lo > 2*UNIT { return false } }
+        for (lo, hi) in [(b.at[0],b.at[3]), (b.at[1],b.at[4]), (b.at[2],b.at[5])] { if lo < -20*UNIT || hi > 20*UNIT || lo >= hi || hi-lo > most { return false } }
     }
     true
 }
