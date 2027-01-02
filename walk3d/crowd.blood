@@ -319,13 +319,7 @@ priv fn Crowd.ferried(mut c: Crowd, m: Mesh, mut p: Planner, tick: u64, movers: 
         }
     }
     if a.doing == .Ride { a.feet = f.deck(tick+1); return }
-    let now = a.legs[a.leg.to_u64()]
-    let (end, stop) = if a.doing == .Board { (top_of(f.at_stop(leg.stop).bounds),leg.stop) } else { (now.to,1-leg.stop) }
-    let count = w.strides(a.from,end)
-    let (x, z) = along(a.from,end,a.stride.to_i64()+1,count)
-    let walls: Vec<controller3d.Body> = []
-    for k in 0u64..m.rooms.len() { if k != n { walls.push(m.rooms[k]) } }
-    let .Ok(next) = try m.ground.stride(a.feet,x,z,[f.at_stop(stop)],walls) else { return }
+    let .Some((next, count)) = c.step_over(m,a,n) else { return }
     a.feet = next
     a.stride += 1
     if a.stride.to_i64() < count { return }
@@ -339,9 +333,34 @@ priv fn Crowd.ferried(mut c: Crowd, m: Mesh, mut p: Planner, tick: u64, movers: 
     if a.leg.to_u64() == a.legs.len() { c.arrive(tick,mut a,mut log) }
 }
 
+// The next stride between ferry `n` and the shore, and how many there are in all.
+priv fn Crowd.step_over(c: Crowd, m: Mesh, a: Agent, n: u64) -> Option<(controller3d.V3, i64)> {
+    let (f, leg) = (m.ferries[n], a.legs[a.leg.to_u64()])
+    let (end, stop) = if a.doing == .Board { (top_of(f.at_stop(leg.stop).bounds),leg.stop) } else { (leg.to,1-leg.stop) }
+    let count = m.ground.walker.strides(a.from,end)
+    let (x, z) = along(a.from,end,a.stride.to_i64()+1,count)
+    let walls: Vec<controller3d.Body> = []
+    for k in 0u64..m.rooms.len() { if k != n { walls.push(m.rooms[k]) } }
+    match try m.ground.stride(a.feet,x,z,[f.at_stop(stop)],walls) { .Ok(v) => .Some((v,count)), .Err(_) => .None }
+}
+// Can somebody who gets on or off a ferry finish that?
+priv fn Crowd.crosses(c: Crowd, m: Mesh, a: Agent) -> bool {
+    if a.doing == .Ride { return true }
+    let .Some(n) = m.ferry(a.legs[a.leg.to_u64()].ferry) else { return false }
+    let b = a.clone()
+    while true {
+        let .Some((next, count)) = c.step_over(m,b,n) else { return false }
+        b.feet = next
+        b.stride += 1
+        if b.stride.to_i64() >= count { return true }
+    }
+    false
+}
+
 /// Go on with the mesh of another level. Nobody may stand in something solid or
 /// over a hole, and a ferry with somebody on it must be as it was. Then a way that
 /// still works stays, and the others are made again. It returns who needs one.
+/// Who is between a ferry and the shore must be able to finish that.
 pub fn Crowd.adopt(mut c: Crowd, was: Mesh, m: Mesh) -> Vec<u32> fails { Invalid } {
     let w = m.ground.walker
     let riders = Vec.filled(m.ferries.len(),0u32)
@@ -353,7 +372,11 @@ pub fn Crowd.adopt(mut c: Crowd, was: Mesh, m: Mesh) -> Vec<u32> fails { Invalid
     }
     let redo: Vec<u32> = []
     for a in c.agents {
-        if a.doing == .Board || a.doing == .Ride || a.doing == .Leave { if !c.keeps(m,a) { redo.push(a.id) }; continue }
+        if a.doing == .Board || a.doing == .Ride || a.doing == .Leave {
+            if !c.crosses(m,a) { fail invalid("Walker ${a.id} is getting on or off a ferry there.") }
+            if !c.keeps(m,a) { redo.push(a.id) }
+            continue
+        }
         let floor = m.ground.stand(w.body(a.feet),a.feet.y,a.feet.y,[])
         if floor is .None || m.ground.hit(w.body(a.feet),[],m.rooms) is .Some(_) { fail invalid("Walker ${a.id} would stand in something or over a hole.") }
         if !a.legs.is_empty() && !c.keeps(m,a) { redo.push(a.id) }

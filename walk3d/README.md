@@ -74,7 +74,8 @@ let again = crowd.adopt(mesh,next)?
 `rebake` works out only the squares near a change. The result is that of a whole bake.
 `renewed` counts what it did again. `adopt` keeps each way that still works and looks
 again for the others. `again` has the IDs of those. If somebody would stand in
-something or over a hole, `adopt` refuses and tells who. Then the crowd is as it was.
+something or over a hole, `adopt` refuses and tells who. It also refuses to shut out
+somebody between a ferry and the shore. Then the crowd is as it was.
 
 Keep the level, the goals and their ticks to replay. A `Crowd` is plain data. Clone it
 to keep a tick.

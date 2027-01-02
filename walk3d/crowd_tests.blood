@@ -258,3 +258,34 @@ test "a new mesh keeps what still works, and says who has to look again" {
     let kept = c.clone()
     assert (try c.adopt(after,bad)) is .Err(_) && c == kept
 }
+
+test "nobody is shut out between a ferry and the shore" {
+    let l = yard()
+    let m = baked(l)
+    for (doing, x) in [(Doing.Board,39i32), (Doing.Leave,44)] {
+        let (c, p) = (Crowd.new(m), Planner.new())
+        let log: Vec<Event> = []
+        assert c.add(m,1,spot(18,11,0)) && c.send(m,1,spot(21,3,120))
+        // Away with the slope, so that the lift is the only way.
+        let flat = l.clone()
+        flat.ramps = []
+        let m = baked(flat)
+        let tick = 0u64
+        while (c.agents[0].doing != doing || c.agents[0].stride < 2) && tick < 2_000 { c.tick(m,mut p,tick,[],mut log); tick += 1 }
+        assert c.agents[0].doing == doing
+        let leg = c.agents[0].legs[c.agents[0].leg.to_u64()]
+        let old = c.clone()
+        // Something at the end of these strides, and something that is not in the way.
+        let shut = flat.clone()
+        let end = if doing == .Board { at(x*9_000,0,22*9_000) } else { leg.to }
+        shut.boxes.push(controller3d.Body { id: 77, bounds: controller3d.Bounds { lo: at(end.x-2_000,end.y,end.z-2_000), hi: at(end.x+2_000,end.y+40_000,end.z+2_000) } })
+        assert (try c.adopt(m,baked(shut))) is .Err(_)
+        assert c == old
+        let far = flat.clone()
+        far.boxes.push(block(77,4,0,4,6,40,6))
+        let next = baked(far)
+        assert (try c.adopt(m,next)) is .Ok(_)
+        for _ in 0u32..400 { c.tick(next,mut p,tick,[],mut log); tick += 1 }
+        assert c.agents[0].goal is .None && c.riders[0] == 0
+    }
+}
