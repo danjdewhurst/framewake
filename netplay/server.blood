@@ -1,0 +1,172 @@
+namespace netplay
+
+// The server decides. It has the only game that counts. A client can only say which
+// keys it held, for its own seat and for ticks that are still to come. This file has no
+// game, socket or clock in it. A host gives it datagrams and ticks, and it gives back
+// what to do in the next tick and what to send.
+
+pub const SEATS: u64 = 4
+/// A new snapshot every three ticks, 20 in a second.
+pub const EVERY: u32 = 3
+/// Snapshots that can still be a base. Older ones are forgotten.
+pub const KEPT: u64 = 32
+/// Without a word for this long, a client is away. Its keys are up then.
+pub const QUIET: u32 = 90
+/// An empty seat waits this long for its owner, and then it is free again.
+pub const HOLD: u32 = 600
+/// A seat keeps its last keys for this long if the next ones do not come.
+pub const REPEAT: u32 = 6
+/// Keys for ticks further ahead than this are refused.
+pub const AHEAD: u32 = 32
+
+@derive(Copy, Eq)
+pub enum State { Empty, Joining, Live, Away, Leaving }
+priv struct Seat {
+    state: State = .Empty, token: u64 = 0, session: u32 = 0, from: u64 = 0
+    heard: u32 = 0, ack: u32 = 0, margin: i32 = 0, late: u32 = 0
+    // Keys for the ticks from now on, and which of them came. One bit for each tick
+    // before now says the same.
+    keys: [u8; 32] = [0u8; 32], came: u32 = 0, past: u32 = 0xffffffff
+    last: u8 = 0, missing: u32 = 0
+}
+
+/// What the server decides for one tick. A game needs nothing else, so a list of
+/// these is the whole session.
+@derive(Copy, Eq)
+pub struct Decision {
+    /// Seats, one bit for each. Who leaves goes before anybody comes.
+    pub leaves: u8 = 0, pub joins: u8 = 0
+    /// Seats whose keys did not come in time, so that the server made them up.
+    pub guessed: u8 = 0
+    pub keys: [u8; 4] = [0u8; 4]
+}
+/// A datagram and where it goes.
+pub struct Mail { pub to: u64, pub bytes: Vec<u8> }
+// The last snapshots, each at the place that its tick gives it. Tick zero is none.
+struct Kept { tick: u32 = 0, rows: Vec<Row> = [] }
+fn none_kept() -> Vec<Kept> { let out: Vec<Kept> = []; for _ in 0u64..KEPT { out.push(Kept {}) }; out }
+fn place_of(tick: u32) -> u64 { (tick/EVERY).to_u64()%KEPT }
+fn kept_at(all: [Kept], tick: u32) -> Option<u64> { if tick != 0 && all[place_of(tick)].tick == tick { .Some(place_of(tick)) } else { .None } }
+
+pub struct Server {
+    rules: u32, seats: Vec<Seat>, kept: Vec<Kept>, next_session: u32 = 1
+    /// The tick that comes next.
+    pub tick: u32 = 0
+    /// Datagrams that were no packet of a client with a seat.
+    pub strays: u32 = 0
+}
+
+/// A server for a game whose rules have this number. Clients with other rules are
+/// refused.
+pub fn server(rules: u32) -> Server {
+    let seats: Vec<Seat> = []
+    for _ in 0u64..SEATS { seats.push(Seat {}) }
+    Server { rules, seats: move seats, kept: none_kept() }
+}
+pub fn Server.state(s: Server, seat: u64) -> State { s.seats[seat].state }
+pub fn Server.late(s: Server, seat: u64) -> u32 { s.seats[seat].late }
+
+/// A datagram came in. `from` is a number for the address that it came from.
+pub fn Server.receive(mut s: Server, from: u64, bytes: [u8], mut out: Vec<Mail>) {
+    match packet_of(bytes) {
+        .Some(.Hello { rules, token }) => s.hello(from,rules,token,mut out)
+        .Some(.Keys { session, ack, first, keys }) => {
+            let .Some(i) = s.owner(from,session) else { s.strays += 1; return }
+            s.seats[i].heard = s.tick
+            if s.seats[i].state == .Away { s.seats[i].state = .Live }
+            // Zero asks for all rows again. Otherwise it only goes up.
+            if ack == 0 || (ack > s.seats[i].ack && ack <= s.tick) { s.seats[i].ack = ack }
+            s.take_keys(i,first,keys)
+        }
+        .Some(.Bye { session }) => {
+            let .Some(i) = s.owner(from,session) else { s.strays += 1; return }
+            s.seats[i].state = if s.seats[i].state == .Joining { .Empty } else { .Leaving }
+        }
+        _ => s.strays += 1
+    }
+}
+priv fn Server.owner(s: Server, from: u64, session: u32) -> Option<u64> {
+    for i in 0u64..SEATS { let o = s.seats[i]; if o.session == session && o.from == from && (o.state == .Live || o.state == .Away || o.state == .Joining) { return .Some(i) } }
+    .None
+}
+priv fn Server.hello(mut s: Server, from: u64, rules: u32, token: u64, mut out: Vec<Mail>) {
+    if rules != s.rules || token == 0 { out.push(Mail { to: from, bytes: Packet.Refused { why: .Rules }.bytes() }); return }
+    let found = Option<u64>.None
+    for i in 0u64..SEATS { let o = s.seats[i]; if o.token == token && o.state != .Empty && o.state != .Leaving { found = .Some(i) } }
+    if found is .None {
+        for i in 0u64..SEATS { if found is .None && s.seats[i].state == .Empty { found = .Some(i); s.seats[i] = Seat { state: .Joining, token } } }
+    }
+    let .Some(i) = found else { out.push(Mail { to: from, bytes: Packet.Refused { why: .Full }.bytes() }); return }
+    // The same client asks again if the answer was lost. From a new address it is a
+    // new session, and nothing that the old one still sends counts.
+    if s.seats[i].session == 0 || s.seats[i].from != from {
+        s.seats[i].session = s.next_session
+        s.next_session += 1
+        s.seats[i].from = from
+    }
+    s.seats[i].ack = 0
+    s.seats[i].heard = s.tick
+    if s.seats[i].state == .Away { s.seats[i].state = .Live }
+    out.push(Mail { to: from, bytes: Packet.Welcome { session: s.seats[i].session, seat: i.to_u8(), tick: s.tick }.bytes() })
+}
+priv fn Server.take_keys(mut s: Server, i: u64, first: u32, keys: [u8]) {
+    let n = keys.len().to_u32()
+    if n == 0 || first > s.tick+AHEAD || first+n > s.tick+AHEAD { return }
+    s.seats[i].margin = (first+n).to_i32()-s.tick.to_i32()
+    for k in 0u32..n {
+        let t = first+k
+        if t < s.tick {
+            // The tick is over. Count it once, and only if nothing came for it.
+            let back = s.tick-1-t
+            if back < 32 && s.seats[i].past>>back&1 == 0 { s.seats[i].past |= 1u32<<back; s.seats[i].late += 1 }
+            continue
+        }
+        // What came first counts.
+        let at = t-s.tick
+        if s.seats[i].came>>at&1 == 0 { s.seats[i].came |= 1u32<<at; s.seats[i].keys[at.to_u64()] = keys[k.to_u64()] }
+    }
+}
+
+/// What happens in the next tick. The game must do just this, and then `publish`.
+pub fn Server.decide(mut s: Server) -> Decision {
+    let d = Decision {}
+    for i in 0u64..SEATS {
+        let o = s.seats[i]
+        let bit = 1u8<<i.to_u8()
+        match o.state {
+            .Empty => continue
+            .Joining => { d.joins |= bit; o.state = .Live }
+            .Leaving => { d.leaves |= bit; s.seats[i] = Seat {}; continue }
+            .Live => if s.tick-o.heard > QUIET { o.state = .Away }
+            .Away => if s.tick-o.heard > HOLD { d.leaves |= bit; s.seats[i] = Seat {}; continue }
+        }
+        if o.came&1 == 1 { o.last = o.keys[0]; o.missing = 0 }
+        else {
+            d.guessed |= bit
+            o.missing += 1
+            if o.missing > REPEAT { o.last = 0 }
+        }
+        d.keys[i] = o.last
+        o.past = (o.past&0x7fffffff)<<1|o.came&1
+        o.came = o.came>>1
+        for k in 0u64..31 { o.keys[k] = o.keys[k+1] }
+        s.seats[i] = o
+    }
+    s.tick += 1
+    d
+}
+/// The game after that tick, as rows in the order of their slots.
+pub fn Server.publish(mut s: Server, rows: [Row], mut out: Vec<Mail>) {
+    if s.tick%EVERY != 0 { return }
+    let seal = seal_rows(s.tick,rows)
+    for i in 0u64..SEATS {
+        let o = s.seats[i]
+        if o.state != .Live { continue }
+        let base = kept_at(s.kept,o.ack)
+        let changes: Vec<u8> = Vec.with_capacity(LARGEST)
+        if base is .Some(k) { write_rows(mut changes,s.kept[k].rows,rows) } else { write_rows(mut changes,[],rows) }
+        let p = Packet.Snapshot(Snapshot { session: o.session, tick: s.tick, base: if base is .Some(_) { o.ack } else { 0 }, margin: o.margin, late: o.late, seal, changes: move changes })
+        out.push(Mail { to: o.from, bytes: p.bytes() })
+    }
+    s.kept[place_of(s.tick)] = Kept { tick: s.tick, rows: rows.to_vec() }
+}

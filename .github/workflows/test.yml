@@ -79,6 +79,13 @@ jobs:
         run: |
           blood build rebuild.main --release -o "$RUNNER_TEMP/rebuild"
           python3 -IB rebuild/verify.py "$RUNNER_TEMP/rebuild"
+      - name: Play together over loopback, lose packets and replay
+        env:
+          BLOOD_OFFLINE: "1"
+          BLOOD_THREADS: "4"
+        run: |
+          blood build orchard.main --release -o "$RUNNER_TEMP/orchard"
+          python3 -IB netplay/verify.py "$RUNNER_TEMP/orchard"
       - name: Run native SDL2 device tests
         env:
           BLOOD_OFFLINE: "1"

@@ -1,0 +1,118 @@
+namespace orchard
+
+// A server and its clients in one process, with a bad line between them. The same plan
+// gives the same session each time, on each machine.
+
+/// What one client does. Zero is never, for each tick but the first.
+@derive(Copy, Eq)
+pub struct Plan {
+    pub token: u64, pub from: u32 = 0
+    /// Nothing gets through in either direction between these ticks.
+    pub cut: u32 = 0, pub joined: u32 = 0
+    /// It starts again here, from a new address and with nothing but its token.
+    pub again: u32 = 0
+    /// It says that it leaves, or is gone without a word.
+    pub leave: u32 = 0, pub gone: u32 = 0
+    /// A mistake in the client, here.
+    pub spoil: u32 = 0
+}
+pub struct Player { pub plan: Plan, pub client: netplay.Client, pub address: u64, pub up: netplay.Link, pub down: netplay.Link, pub views: netplay.Views, spoiled: bool = false }
+pub struct Lab { pub server: netplay.Server, pub game: Game, pub journal: netplay.Journal, pub players: Vec<Player>, pub largest: u64 = 0 }
+
+pub fn lab(seed: u64, plans: [Plan], weather: netplay.Weather) -> Lab {
+    let players: Vec<Player> = []
+    for i in 0u64..plans.len() {
+        players.push(Player { plan: plans[i], client: netplay.client(RULES,plans[i].token), address: i+1, up: netplay.link(weather,seed+2*i+1), down: netplay.link(weather,seed+2*i+2), views: netplay.Views {} })
+    }
+    Lab { server: netplay.server(RULES), game: game(seed), journal: netplay.Journal { rules: RULES, seed }, players: move players }
+}
+/// One tick of the server, for a lab and for a real one.
+pub fn serve(mut s: netplay.Server, mut g: Game, mut j: netplay.Journal, mut out: Vec<netplay.Mail>) {
+    let d = s.decide()
+    g.step(d)
+    j.ticks.push(netplay.Noted { decision: d, seal: g.seal() })
+    s.publish(g.rows(),mut out)
+}
+pub fn Lab.step(mut l: Lab) {
+    let now = l.game.tick
+    for i in 0u64..l.players.len() {
+        let p = l.players[i].plan
+        if p.again != 0 && now == p.again {
+            l.players[i].client = netplay.client(RULES,p.token)
+            l.players[i].address += 100
+            l.players[i].up.cut()
+            l.players[i].down.cut()
+        }
+        for m in l.players[i].up.arrive(now) { let mail: Vec<netplay.Mail> = []; l.server.receive(m.to,m.bytes,mut mail); l.post(now,mail) }
+    }
+    let mail: Vec<netplay.Mail> = []
+    serve(mut l.server,mut l.game,mut l.journal,mut mail)
+    l.post(now,mail)
+    for i in 0u64..l.players.len() {
+        let p = l.players[i].plan
+        if now < p.from || (p.gone != 0 && now >= p.gone) { continue }
+        let open = now < p.cut || now >= p.joined
+        for m in l.players[i].down.arrive(now) { if open { l.players[i].client.receive(m.bytes) } }
+        // In the first snapshot after that tick.
+        if p.spoil != 0 && now >= p.spoil && !l.players[i].spoiled && l.players[i].views.last() != l.players[i].client.tick { l.players[i].spoiled = l.players[i].client.spoil(netplay.name_of(l.players[i].client.seat.to_u64(),1),SCORE,7) }
+        l.players[i].views.note(l.players[i].client)
+        let out: Vec<Vec<u8>> = []
+        if p.leave != 0 && now == p.leave { if l.players[i].client.leave() is .Some(bye) { out.push(bye) } }
+        let keys = pilot(l.players[i].client.rows(),l.players[i].client.seat.to_u64(),now)
+        l.players[i].client.step(keys,mut out)
+        let to = l.players[i].address
+        for b in out { if open { l.largest = std.num.max(l.largest,b.len()); l.players[i].up.send(now,to,b) } }
+    }
+}
+priv fn Lab.post(mut l: Lab, now: u32, mail: [netplay.Mail]) {
+    for m in mail { for i in 0u64..l.players.len() {
+        if l.players[i].address != m.to { continue }
+        l.largest = std.num.max(l.largest,m.bytes.len())
+        l.players[i].down.send(now,m.to,m.bytes)
+    } }
+}
+pub fn Lab.run(mut l: Lab, ticks: u32) { for _ in 0u32..ticks { l.step() } }
+
+/// Do a session again from its journal. Gives the first tick that came out otherwise.
+pub fn replay(j: netplay.Journal) -> Option<u32> {
+    let g = game(j.seed)
+    for n in j.ticks { g.step(n.decision); if g.seal() != n.seal { return .Some(g.tick) } }
+    .None
+}
+/// The game of a journal after this many ticks.
+pub fn game_at(j: netplay.Journal, tick: u32) -> Game {
+    let g = game(j.seed)
+    for n in j.ticks { if g.tick == tick { break }; g.step(n.decision) }
+    g
+}
+@derive(Copy)
+pub struct Apart { pub tick: u32, pub what: netplay.Difference }
+/// The first tick where a client did not show what the server had.
+pub fn first_apart(j: netplay.Journal, v: netplay.Views) -> Option<Apart> {
+    let g = game(j.seed)
+    let i = 0u64
+    for n in j.ticks {
+        g.step(n.decision)
+        if i == v.shown.len() { break }
+        if v.shown[i].tick != g.tick { continue }
+        if netplay.difference(g.rows(),v.shown[i].rows) is .Some(what) { return .Some(Apart { tick: g.tick, what }) }
+        i += 1
+    }
+    .None
+}
+/// A difference in words, for a person.
+pub fn told(a: Apart) -> str {
+    match a.what {
+        .Missing(id) => "tick ${a.tick}: the client has no ${called(id)}"
+        .Extra(id) => "tick ${a.tick}: only the client has ${called(id)}"
+        .Word { id, word, here, there } => {
+            let names = if netplay.slot_of(id) < GROUND { PLAYER_WORDS } else if netplay.slot_of(id) < AIR { APPLE_WORDS } else { AIR_WORDS }
+            "tick ${a.tick}: ${names[word]} of ${called(id)} is ${there} on the client and ${here} on the server"
+        }
+    }
+}
+pub fn called(id: u32) -> str {
+    let (slot, use_of) = (netplay.slot_of(id), netplay.generation_of(id))
+    let kind = if slot < GROUND { "person" } else if slot < AIR { "apple" } else { "thrown apple" }
+    "${kind} ${slot}/${use_of}"
+}

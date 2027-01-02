@@ -1,0 +1,110 @@
+namespace netplay
+
+// A session is its seed and what the server decided in each tick. With that, a game can
+// do it all again without a client, a packet or a clock. Each tick has a seal of the
+// whole game, so the first tick that differs is known.
+
+const JOURNAL: [u8; 4] = [70u8,78,74,49]
+const VIEWS: [u8; 4] = [70u8,78,86,49]
+/// About six hours at 60 ticks in a second.
+pub const LONGEST: u64 = 1_300_000
+
+@derive(Copy, Eq)
+pub struct Noted { pub decision: Decision, pub seal: u64 }
+pub struct Journal { pub rules: u32, pub seed: u64, pub ticks: Vec<Noted> = [] }
+
+pub fn Journal.bytes(j: Journal) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(24+j.ticks.len()*14)
+    out.push_bytes(JOURNAL)
+    out.push_u32_le(j.rules)
+    out.push_u64_le(j.seed)
+    out.push_u32_le(j.ticks.len().to_u32())
+    for n in j.ticks {
+        let d = n.decision
+        out.push(d.leaves|d.joins<<4)
+        out.push(d.guessed)
+        for k in d.keys { out.push(k) }
+        out.push_u64_le(n.seal)
+    }
+    finish(mut out)
+    out
+}
+/// Nothing if the file is damaged, or if nobody could have decided that.
+pub fn journal_of(bytes: [u8]) -> Option<Journal> {
+    let r = checked(bytes,JOURNAL)?
+    let j = Journal { rules: r.word(), seed: r.long() }
+    let n = r.word().to_u64()
+    if n > LONGEST || r.bytes.len()-r.at != n*14 { return .None }
+    let taken = 0u8
+    for _ in 0u64..n {
+        let who = r.byte()
+        let d = Decision { leaves: who&15, joins: who>>4, guessed: r.byte() }
+        for k in 0u64..SEATS { d.keys[k] = r.byte() }
+        if d.leaves&~taken != 0 || d.joins&taken != 0 { return .None }
+        taken = (taken&~d.leaves)|d.joins
+        if d.guessed&~taken != 0 { return .None }
+        for k in 0u64..SEATS { if taken>>k.to_u8()&1 == 0 && d.keys[k] != 0 { return .None } }
+        j.ticks.push(Noted { decision: d, seal: r.long() })
+    }
+    .Some(move j)
+}
+priv fn checked(bytes: [u8], kind: [u8]) -> Option<Reader> {
+    if bytes.len() < 8 { return .None }
+    let end = bytes.len()-4
+    if bytes[..4] != kind || std.hash.crc32(bytes[..end]) != std.bytes.load_u32_le(bytes,end) { return .None }
+    .Some(Reader { bytes: bytes[4..end].to_vec() })
+}
+
+/// What one client showed: its rows after each snapshot.
+pub struct Views { pub shown: Vec<View> = [] }
+pub struct View { pub tick: u32, pub rows: Vec<Row> }
+
+pub fn Views.last(v: Views) -> u32 { if v.shown.is_empty() { 0 } else { v.shown[v.shown.len()-1].tick } }
+/// Note the newest snapshot of a client, once.
+pub fn Views.note(mut v: Views, c: Client) {
+    if c.tick == 0 || v.last() == c.tick { return }
+    v.shown.push(View { tick: c.tick, rows: c.rows() })
+}
+pub fn Views.bytes(v: Views) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(VIEWS)
+    out.push_u32_le(v.shown.len().to_u32())
+    for i in 0u64..v.shown.len() {
+        out.push_u32_le(v.shown[i].tick)
+        if i == 0 { write_rows(mut out,[],v.shown[i].rows) } else { write_rows(mut out,v.shown[i-1].rows,v.shown[i].rows) }
+    }
+    finish(mut out)
+    out
+}
+pub fn views_of(bytes: [u8]) -> Option<Views> {
+    let r = checked(bytes,VIEWS)?
+    let v = Views {}
+    let n = r.word().to_u64()
+    if n > LONGEST { return .None }
+    for i in 0u64..n {
+        let tick = r.word()
+        if tick == 0 || i > 0 && tick <= v.shown[i-1].tick { return .None }
+        let rows = if i == 0 { read_rows(mut r,[])? } else { read_rows(mut r,v.shown[i-1].rows)? }
+        v.shown.push(View { tick, rows: move rows })
+    }
+    if r.ends() { .Some(move v) } else { .None }
+}
+
+/// The first thing that is not the same in two lists of rows.
+@derive(Copy, Eq)
+pub enum Difference {
+    /// Only the first list has it, or only the second.
+    Missing(u32), Extra(u32)
+    Word { id: u32, word: u64, here: i16, there: i16 }
+}
+pub fn difference(here: [Row], there: [Row]) -> Option<Difference> {
+    let (i, j) = (0u64, 0u64)
+    while i < here.len() || j < there.len() {
+        if j == there.len() || (i < here.len() && here[i].id != there[j].id && slot_of(here[i].id) <= slot_of(there[j].id)) { return .Some(.Missing(here[i].id)) }
+        if i == here.len() || here[i].id != there[j].id { return .Some(.Extra(there[j].id)) }
+        for k in 0u64..WORDS { if here[i].words[k] != there[j].words[k] { return .Some(.Word { id: here[i].id, word: k, here: here[i].words[k], there: there[j].words[k] }) } }
+        i += 1
+        j += 1
+    }
+    .None
+}

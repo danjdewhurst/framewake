@@ -1,0 +1,5 @@
+Package {
+    name: "netplay"
+    deps: [Dep { name: "framewake" }]
+    caps: []
+}

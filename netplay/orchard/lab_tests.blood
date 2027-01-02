@@ -1,0 +1,179 @@
+namespace orchard
+
+priv const GOOD: netplay.Weather = netplay.Weather { delay: 1 }
+priv const POOR: netplay.Weather = netplay.Weather { delay: 5, jitter: 6, loss: 100, twice: 50 }
+priv fn person(g: Game, seat: u64) -> u32 { g.slots[seat].id }
+
+// What must hold after each session.
+priv fn wrong(l: Lab) -> str {
+    if replay(l.journal) is .Some(t) { return "the replay differs at ${t}" }
+    for i in 0u64..l.players.len() {
+        let c = l.players[i].client
+        if l.players[i].plan.spoil != 0 { continue }
+        if first_apart(l.journal,l.players[i].views) is .Some(a) { return "client ${i}: ${told(a)}" }
+        if c.tally.apart != 0 { return "client ${i} differed ${c.tally.apart} times" }
+    }
+    if l.largest <= netplay.LARGEST { "" } else { "a datagram has ${l.largest} bytes" }
+}
+
+test "two clients see what the server decides, and the journal has it all" {
+    let l = lab(7,[Plan { token: 11 }, Plan { token: 12 }],GOOD)
+    l.run(3_600)
+    assert wrong(l) == ""
+    for p in l.players { assert p.client.line == .Playing && p.client.tally.snapshots > 1_150 && p.client.tally.full == 1 && p.client.tally.late == 0 }
+    assert l.players[0].client.seat == 0 && l.players[1].client.seat == 1
+    // They did something: apples were picked and thrown.
+    let g = l.game
+    assert g.slots[0].words[SCORE]+g.slots[1].words[SCORE] > 10 && g.uses[AIR] > 3
+}
+
+test "the same plan gives the same session, and another seed another" {
+    for w in [GOOD, POOR] {
+        let plans = [Plan { token: 11 }, Plan { token: 12, from: 100 }]
+        let (a, b, c) = (lab(3,plans,w), lab(3,plans,w), lab(4,plans,w))
+        a.run(900)
+        b.run(900)
+        c.run(900)
+        assert a.journal.bytes() == b.journal.bytes() && a.players[1].views.bytes() == b.players[1].views.bytes()
+        assert a.game.seal() != c.game.seal()
+    }
+}
+
+test "packets that are late, lost, twice or out of order change only what is decided" {
+    for (loss, jitter) in [(0u32, 12u32), (50, 6), (200, 8), (400, 3)] {
+        let l = lab(5,[Plan { token: 11 }, Plan { token: 12 }, Plan { token: 13 }, Plan { token: 14 }],netplay.Weather { delay: 4, jitter, loss, twice: 100 })
+        l.run(2_400)
+        assert wrong(l) == ""
+        for p in l.players { assert p.client.line == .Playing && p.client.tally.snapshots > 300 }
+    }
+}
+
+test "who comes later gets the whole game" {
+    let l = lab(7,[Plan { token: 11 }, Plan { token: 12, from: 1_200 }],POOR)
+    l.run(1_800)
+    assert wrong(l) == ""
+    let v = l.players[1].views
+    assert v.shown[0].tick >= 1_200 && v.shown[0].tick < 1_320 && v.shown[0].rows.len() > 4
+    assert l.game.slots[0].words[SCORE] > 0
+}
+
+test "after a cut line a person is still there, and goes on" {
+    let l = lab(7,[Plan { token: 11 }, Plan { token: 12, cut: 600, joined: 900 }],POOR)
+    l.run(595)
+    let who = person(l.game,1)
+    l.run(255)
+    // Away: their keys are up, and the others see them stand.
+    assert l.server.state(1) == .Away && person(l.game,1) == who
+    let score = l.game.slots[1].words[SCORE]
+    for k in 800u64..840 { assert l.journal.ticks[k].decision.keys[1] == 0 }
+    l.run(750)
+    assert wrong(l) == ""
+    assert l.server.state(1) == .Live && person(l.game,1) == who && l.game.slots[1].words[SCORE] > score && l.players[1].client.tick > 1_580
+}
+
+test "a client that starts again gets its person back with its token" {
+    let l = lab(7,[Plan { token: 11 }, Plan { token: 12, again: 700 }],POOR)
+    l.run(699)
+    let (who, old) = (person(l.game,1), l.game.slots[1].words[SCORE])
+    l.run(700)
+    assert wrong(l) == ""
+    let c = l.players[1].client
+    assert person(l.game,1) == who && l.game.slots[1].words[SCORE] >= old && c.seat == 1 && c.tally.welcomes >= 1 && c.tick > 1_380
+    // The views of the old and the new client follow each other.
+    assert l.players[1].views.shown.len() > 300
+}
+
+test "who leaves is gone, and the next in that seat is somebody else" {
+    let l = lab(7,[Plan { token: 11 }, Plan { token: 12, leave: 600 }, Plan { token: 13, from: 700 }],GOOD)
+    l.run(599)
+    let old = person(l.game,1)
+    l.run(60)
+    assert person(l.game,1) == 0 && netplay.find(l.players[0].client.rows(),old) is .None
+    l.run(600)
+    assert wrong(l) == ""
+    let new = person(l.game,1)
+    assert netplay.slot_of(new) == 1 && netplay.generation_of(new) == netplay.generation_of(old)+1
+    assert netplay.find(l.players[0].client.rows(),old) is .None && netplay.find(l.players[0].client.rows(),new) is .Some(_)
+}
+
+test "who is gone without a word keeps the seat for ten seconds" {
+    let l = lab(7,[Plan { token: 11 }, Plan { token: 12, gone: 600 }],GOOD)
+    l.run(1_190)
+    assert person(l.game,1) != 0 && l.server.state(1) == .Away
+    l.run(20)
+    assert person(l.game,1) == 0 && l.server.state(1) == .Empty && wrong(l) == ""
+}
+
+test "a fifth client is refused, and so is one with other rules" {
+    let l = lab(7,[Plan { token: 1 }, Plan { token: 2 }, Plan { token: 3 }, Plan { token: 4 }, Plan { token: 5, from: 30 }],GOOD)
+    l.run(200)
+    assert wrong(l) == "" && l.players[4].client.line == .Refused(.Full)
+    let (c, out, mail): (netplay.Client, Vec<Vec<u8>>, Vec<netplay.Mail>) = (netplay.client(RULES+1,9), [], [])
+    c.step(0,mut out)
+    l.server.receive(50,out[0],mut mail)
+    c.receive(mail[0].bytes)
+    assert c.line == .Refused(.Rules)
+}
+
+test "a mistake in a client is found at its first tick, and the client gets over it" {
+    let l = lab(7,[Plan { token: 11 }, Plan { token: 12, spoil: 902 }],GOOD)
+    l.run(1_500)
+    assert replay(l.journal) is .None
+    let c = l.players[1].client
+    assert first_apart(l.journal,l.players[1].views) is .Some(a) && a.tick > 897 && a.tick < 909 && a.tick <= c.tally.first_apart
+    assert first_apart(l.journal,l.players[1].views) is .Some(a) && a.what is .Word { id, word, here, there } && id == person(l.game,1) && word == SCORE && there == here+7
+    assert c.tally.apart > 0 && c.tally.first_apart > 900 && c.tally.first_apart < 920 && c.tick > 1_480
+    assert l.game.rows() == game_at(l.journal,1_500).rows()
+}
+
+test "a changed journal differs from that tick on, and a damaged one is refused" {
+    let l = lab(7,[Plan { token: 11 }, Plan { token: 12 }],GOOD)
+    l.run(600)
+    let j = l.journal
+    j.ticks[300].decision.keys[0] ^= LEFT|RIGHT|UP
+    assert replay(j) is .Some(301)
+    let bytes = l.journal.bytes()
+    assert netplay.journal_of(bytes) is .Some(k) && k.bytes() == bytes
+    for i in 0u64..40 { let b = bytes.clone(); b[i*97%b.len()] ^= 1u8<<(i%8).to_u8(); assert netplay.journal_of(b) is .None }
+    for n in 0u64..40 { assert netplay.journal_of(bytes[..n*31]) is .None }
+    let v = l.players[0].views.bytes()
+    assert netplay.views_of(v) is .Some(w) && w.bytes() == v
+    for i in 0u64..40 { let b = v.clone(); b[i*997%b.len()] ^= 64; assert netplay.views_of(b) is .None }
+}
+
+test "a slot is used again with a new name, in all kinds of thing" {
+    let l = lab(9,[Plan { token: 1 }, Plan { token: 2 }, Plan { token: 3 }, Plan { token: 4 }],GOOD)
+    let seen: Vec<u32> = []
+    for _ in 0u32..120 {
+        l.run(30)
+        for r in l.game.rows() { if !seen.contains(r.id) { seen.push(r.id) } }
+    }
+    assert wrong(l) == "" && l.game.uses[GROUND] > 2 && l.game.uses[AIR] > 5
+    // No name of a thing that is gone came back.
+    let now = l.game.rows()
+    for r in now { assert netplay.generation_of(r.id) == l.game.uses[netplay.slot_of(r.id)] }
+    assert seen.len() > 30
+}
+
+test "an apple in the air belongs to one person, and not to the next in that seat" {
+    for next in [false, true] {
+        let g = game(1)
+        g.step(netplay.Decision { joins: 3 })
+        g.slots[0].words[X] = 4_000
+        g.slots[0].words[Y] = 3_000
+        g.slots[0].words[FACE_X] = 1
+        g.slots[0].words[FACE_Y] = 0
+        g.slots[0].words[HELD] = 1
+        g.slots[1].words[X] = 6_000
+        g.slots[1].words[Y] = 3_000
+        g.slots[1].words[HEALTH] = 25
+        g.step(netplay.Decision { keys: [THROW,0,0,0] })
+        assert g.slots[AIR].id != 0 && g.slots[0].words[HELD] == 0
+        if next { g.step(netplay.Decision { leaves: 1, joins: 1 }); assert g.slots[0].id == netplay.name_of(0,2) }
+        for _ in 0u32..20 { g.step(netplay.Decision {}) }
+        assert g.slots[AIR].id == 0 && g.slots[1].words[DOWNED] > 0 && g.slots[0].words[SCORE] == (if next { 0 } else { 5 })
+        // They get up at home, with what they won.
+        for _ in 0u32..90 { g.step(netplay.Decision {}) }
+        assert g.slots[1].words[DOWNED] == 0 && g.slots[1].words[HEALTH] == 100 && g.slots[1].words[X] == 9_300
+    }
+}
