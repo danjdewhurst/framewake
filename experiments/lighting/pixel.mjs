@@ -419,10 +419,11 @@ export function pixelPanel({canvas, overlay, host}) {
         // An edit takes the answer for good. The same settings can come back in another
         // quality, if the device cannot install the one that it had.
         edited() {
-            if (!result) return
-            result = undefined
-            before = edited = true
-            outline = false
+            if (result) {
+                result = undefined
+                before = edited = true
+                outline = false
+            }
             // Also if no frame follows.
             if (active) show()
         },
