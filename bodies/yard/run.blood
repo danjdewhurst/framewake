@@ -1,0 +1,210 @@
+namespace scrapyard
+
+pub const INTERVAL: u32 = 30
+/// One minute.
+pub const MAX_TICKS: u64 = 3600
+pub const MAX_BYTES: u64 = 8388608
+
+priv fn version() -> inspection.Version { inspection.Version { game: 0x59415244, build: 1, schema: 1, content: 1 } }
+
+pub fn limits(most: u64) -> recording.Limits {
+    let ticks = std.num.min(most, MAX_TICKS)
+    recording.Limits { ticks, data: 4*ticks+32768*(ticks/INTERVAL.to_u64()+1), facts: 64+8*ticks, fields: 12*(ticks+1) }
+}
+
+// One byte for each pressed control, in this order.
+fn buttons(input: Input, mut out: Vec<u8>) {
+    out.clear()
+    for (on, code) in [(input.up, 1u8), (input.down, 2), (input.fire, 3), (input.release, 4)] { if on { out.push(code) } }
+}
+
+fn controls(batch: [u8]) -> Option<Input> {
+    let out = Input {}
+    let last = 0u8
+    for b in batch {
+        if b <= last { return .None }
+        last = b
+        match b { 1 => out.up = true, 2 => out.down = true, 3 => out.fire = true, 4 => out.release = true, _ => return .None }
+    }
+    .Some(out)
+}
+
+priv fn hash(bytes: [u8]) -> u64 {
+    let n = 14695981039346656037u64
+    for b in bytes { n = (n^b.to_u64()).wrapping_mul(1099511628211) }
+    n
+}
+
+priv fn thousandths(x: i64) -> i32 { (x*1000/bodies.UNIT).to_i32() }
+
+// The checkpoint holds the whole game. The first two rows hold a 64-bit hash
+// of its state at every tick, so a comparison sees any contact, joint or
+// transform that differs.
+fn Yard.capture(mut y: Yard, save: bool) {
+    y.saved.clear()
+    y.saved.push_u64_le(y.origin)
+    y.saved.push_u64_le(y.serial)
+    y.saved.push_u32_le(y.items.len().to_u32())
+    for i in y.items {
+        y.saved.push(code(i.kind))
+        y.saved.push_u32_le(i.body.slot)
+        y.saved.push_u32_le(i.body.generation)
+        y.saved.push_u64_le(i.id.birth_run)
+        y.saved.push_u64_le(i.id.serial)
+    }
+    // What follows is the same in two runs that do the same. The identities
+    // above also name the run that made each ball.
+    let state = y.saved.len()
+    y.saved.push_u32_le(y.aim.to_u32())
+    y.saved.push_u32_le(y.wait)
+    y.saved.push_u32_le(y.shots)
+    y.saved.push(if y.rung { 1 } else { 0 })
+    y.world.write(mut y.saved)
+    y.rows.clear()
+    let first = y.items[0].id
+    let sum = hash(y.saved[state..])
+    for (field, value) in [(1u32, (sum & 0xffffffff).to_u32()), (2, (sum >> 32).to_u32()), (3, y.aim.to_u32()), (4, y.shots), (5, y.items.len().to_u32())] {
+        y.rows.push(inspection.Row { entity: first, field, value: .U32(value) })
+    }
+    for i in y.items {
+        if i.kind != .Barrel && i.kind != .Bell { continue }
+        let p = y.world.position(i.body) ?? bodies.Point {}
+        y.rows.push(inspection.Row { entity: i.id, field: 1, value: .I32(thousandths(p.x)) })
+        y.rows.push(inspection.Row { entity: i.id, field: 2, value: .I32(thousandths(p.y)) })
+    }
+    if !save { y.saved.clear() }
+}
+
+priv fn kinds() -> [Kind; 9] { [.Fixed, .Gate, .Plate, .Plank, .Crate, .Barrel, .Link, .Bell, .Ball] }
+priv fn code(k: Kind) -> u8 {
+    let n = 0u8
+    for other in kinds() { if other == k { break }; n += 1 }
+    n
+}
+
+priv fn restore(at: inspection.Stamp, seeds: [recording.Seed], bytes: [u8]) -> Option<Yard> {
+    if seeds.len() != 0 || at.boundary > MAX_TICKS { return .None }
+    let src = std.bytes.Reader.new(bytes)
+    let (origin, serial) = (src.u64_le()?, src.u64_le()?)
+    let count = src.u32_le()?.to_u64()
+    if origin == 0 || origin > at.run || count == 0 || count > BODIES { return .None }
+    let items: Vec<Item> = Vec.with_capacity(BODIES)
+    for i in 0u64..count {
+        let kind = src.u8()?.to_u64()
+        if kind >= 9 { return .None }
+        let body = bodies.Body { slot: src.u32_le()?, generation: src.u32_le()? }
+        let id = inspection.Entity { birth_run: src.u64_le()?, serial: src.u64_le()? }
+        if id.birth_run < origin || id.birth_run > at.run || id.serial == 0 || id.serial > serial ||
+            (i > 0 && id.serial <= items[i-1].id.serial) { return .None }
+        items.push(Item { kind: kinds()[kind], body, id })
+    }
+    let (aim, wait, shots, rung) = (src.u32_le()?, src.u32_le()?, src.u32_le()?, src.u8()?)
+    if aim > MAX_AIM.to_u32() || wait > RELOAD || rung > 1 { return .None }
+    let world = bodies.World.decode(src.take(src.remaining())?, BODIES, PAIRS)?
+    if world.tick() != at.boundary || world.len() != count { return .None }
+    for i in items { if world.position(i.body) is .None { return .None } }
+    for i in 0u64..items.len() { for k in 0u64..i { if items[i].body == items[k].body { return .None } } }
+    let y = empty(world, origin)
+    y.items = move items
+    y.serial = serial
+    y.aim = aim.to_i32()
+    y.wait = wait
+    y.shots = shots
+    y.rung = rung == 1
+    y.capture(true)
+    if at.boundary == 0 {
+        // Every run starts in the same yard.
+        let start = Yard.new(at.run)?
+        start.capture(true)
+        if start.saved != y.saved { return .None }
+        return .Some(move start)
+    }
+    .Some(move y)
+}
+
+fn Yard.observation(y: Yard) -> recording.Observation {
+    recording.Observation {
+        coverage: recording.Coverage { fields: true, events: y.observed }
+        facts: y.facts.view_of(), fields: y.rows.view_of(), snapshot: y.saved.view_of()
+    }
+}
+
+impl recording.Game for Yard {
+    fn load(at: inspection.Stamp, seeds: [recording.Seed], bytes: [u8]) -> Option<Self> { restore(at, seeds, bytes) }
+    fn advance(mut y: Self, at: inspection.Stamp, inputs: [u8], save: bool) -> bool {
+        let .Some(input) = controls(inputs) else { return false }
+        if at.boundary != y.tick()+1 || at.boundary > MAX_TICKS || !y.step(at.run, input) { return false }
+        y.capture(save)
+        true
+    }
+    fn observe(y: Self) -> recording.Observation { y.observation() }
+}
+
+/// An empty recording and the yard at its start.
+pub fn begin(run: u64, ticks: u64) -> Option<(Yard, recording.Run)> {
+    let y = Yard.new(run)?
+    y.capture(true)
+    let r = recording.Run.start(recording.Header { version: version(), run, interval: INTERVAL }, [], limits(ticks), y.observation())?
+    .Some((move y, move r))
+}
+
+/// Play one tick and record it. On refusal, such as a full recording, both
+/// stay at the tick before.
+pub fn Yard.play(mut y: Yard, mut r: recording.Run, input: Input) -> bool {
+    let batch: Vec<u8> = Vec.with_capacity(4)
+    buttons(input, mut batch)
+    let tick = y.tick()
+    if tick >= MAX_TICKS || tick != r.end() { return false }
+    let next = y.fork()
+    if !next.step(r.header().run, input) { return false }
+    next.capture((tick+1)%INTERVAL.to_u64() == 0)
+    if !r.record(tick, batch, next.observation()) { return false }
+    y = move next
+    true
+}
+
+/// Read a recording and replay all of it. Refuses one that leaves out the
+/// state of a tick or saves at other ticks than this game does, so two
+/// checked recordings always have the whole evidence for a comparison.
+pub fn verify(move r: recording.Run) -> Option<recording.Verified<Yard>> {
+    if r.header().interval != INTERVAL { return .None }
+    for i in 0u64..=r.end() { if !r.at(i)?.observed.coverage.fields { return .None } }
+    r.verify<Yard>(version()) { _ => false }
+}
+
+/// Keep the ticks up to a boundary and go on from there in a new run. The
+/// source does not change. `fresh` is larger than the number of any run that
+/// the caller keeps, so that no two bodies share an identity.
+pub fn branch(v: recording.Verified<Yard>, boundary: u64, ticks: u64, fresh: u64) -> Option<(Yard, recording.Run)> {
+    let p = v.seek(boundary)?
+    let r = p.fork(fresh, limits(ticks))?
+    .Some((p.into_game(), move r))
+}
+
+/// The first boundary where two checked recordings have another world, over
+/// the ticks that both have. The world is the cannon and every body, joint and
+/// contact, and not the names that each run gives to its bodies.
+pub fn first_difference(a: recording.Run, b: recording.Run) -> Option<u64> {
+    for i in 0u64..=std.num.min(a.end(), b.end()) {
+        let .Some(x) = a.at(i) else { return .Some(i) }
+        let .Some(y) = b.at(i) else { return .Some(i) }
+        let (left, right) = (x.observed.fields, y.observed.fields)
+        if left.len() != right.len() { return .Some(i) }
+        for k in 0u64..left.len() { if left[k].value != right[k].value { return .Some(i) } }
+    }
+    .None
+}
+
+/// The input of the demo at one tick. It knocks the tower over, drops the
+/// barrel on the seesaw and rings the bell.
+pub fn demo(tick: u64) -> Input {
+    Input { release: tick == 150, fire: tick == 45 || tick == 75 || tick == 105 || tick == 430 || tick == 480
+            up: tick >= 360 && tick < 367, down: tick < 21 }
+}
+pub const DEMO_TICKS: u64 = 720
+
+pub fn demo_run() -> Option<recording.Run> {
+    let (y, r) = begin(1, DEMO_TICKS)?
+    for t in 0u64..DEMO_TICKS { if !y.play(mut r, demo(t)) { return .None } }
+    .Some(move r)
+}

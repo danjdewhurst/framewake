@@ -1,0 +1,856 @@
+namespace bodies
+
+priv const DOWN: framewake.Vec2 = framewake.Vec2 { x: 0, y: 272 }
+
+priv fn v(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+
+priv fn empty(most: u64 = 64, pairs: u64 = 512, gravity: framewake.Vec2 = DOWN) -> World fails { std.Malformed } {
+    World.new(most, pairs, gravity) ?? fail std.Malformed { at: 0 }
+}
+
+priv fn add(mut w: World, s: Spec) -> Body { w.add(s) ?? Body { slot: 999, generation: 0 } }
+priv fn crate(mut w: World, x: i32, y: i32, size: i32 = 20) -> Body { add(mut w, Spec { shape: .Box { width: size, height: size }, at: v(x, y) }) }
+priv fn floor(mut w: World) -> Body { add(mut w, Spec { shape: .Box { width: 800, height: 40 }, at: v(0, 220), motion: .Fixed }) }
+priv fn place(w: World, b: Body) -> Point { w.position(b) ?? Point { x: -1, y: -1 } }
+priv fn going(w: World, b: Body) -> Point { w.velocity(b) ?? Point { x: -1, y: -1 } }
+priv fn pick(r: u64) -> i32 { (r%200).to_i32()-70 }
+priv fn run(mut w: World, ticks: u64) { for _ in 0u64..ticks { assert w.step() } }
+priv fn gap(w: World, j: Joint) -> i64 {
+    let a = w.anchors(j) ?? (Point {}, point(900, 900))
+    length(a.0.minus(a.1))
+}
+// A distance in thousandths of a unit.
+priv fn milli(x: i64) -> i64 { x*1000/UNIT }
+
+test "scaled products, roots and turns agree with exact results" {
+    for (a, b, s, want) in [(3i64, 5i64, 17i64, 0i64), (1i64 << 50, 1i64 << 20, 40, 1i64 << 30), (-(1i64 << 50), 1i64 << 20, 40, -(1i64 << 30))
+                            (65535, 65535, 17, 32767), (-65535, 65535, 17, -32767), (std.i64.MAX, 1i64 << 45, 30, std.i64.MAX >> 14)] { assert scale(a, b, s) == want }
+    let r = framewake.Random.new(403)
+    for _ in 0u32..2000 {
+        let a = (r.next() >> 28).to_i64()-(1i64 << 35)
+        let b = (r.next() >> 38).to_i64()-(1i64 << 25)
+        // 36 + 26 bits fit in one word, so that the plain product is exact.
+        let plain = (a*b+(1i64 << 19)) >> 20
+        assert (scale(a, b, 20)-plain).abs() <= 1
+        let n = (r.next() >> 3).to_i64()
+        let q = root(n)
+        assert q*q <= n && n-q*q <= 2*q
+        let d = degrees((n%360).to_i32())
+        assert (length(Point { x: d.x >> 4, y: d.y >> 4 })-(ONE >> 4)).abs() <= 2
+        let p = Point { x: a >> 6, y: b }
+        let back = unrotate(d, rotate(d, p)).minus(p)
+        assert back.x.abs() <= 8 && back.y.abs() <= 8
+    }
+    assert degrees(90) == Point { x: 0, y: ONE } && degrees(-90) == Point { x: 0, y: -ONE } && degrees(360) == Point { x: ONE }
+}
+
+test "shapes give their true mass and refuse outlines that are not convex" {
+    let square = [v(0, 0), v(20, 0), v(20, 10), v(0, 10)]
+    let back = [v(0, 10), v(20, 10), v(20, 0), v(0, 0)]
+    for corners in [square, back] {
+        let .Some(o) = Shape.Polygon { corners: corners.to_vec() }.outline() else { assert false; return }
+        assert o.area == 200 << 16 && (o.moment-((200i64*500) << 16)/12).abs() < 70000
+        assert o.corners[0].x.abs() == 10*UNIT && o.corners[0].y.abs() == 5*UNIT && o.core == 5*UNIT
+    }
+    let .Some(tri) = Shape.Polygon { corners: [v(0, 0), v(30, 0), v(0, 30)] }.outline() else { assert false; return }
+    assert tri.area == 450 << 16 && milli(tri.corners[0].x) == -10000
+    let refused: Vec<Vec<framewake.Vec2>> = [
+        [v(0, 0), v(10, 0)], [v(0, 0), v(10, 0), v(20, 0)], [v(0, 0), v(10, 0), v(2, 2), v(0, 10)]
+        [v(0, 0), v(10, 10), v(10, 0), v(0, 10)], [v(0, 0), v(10, 0), v(0, 2000)]
+    ]
+    for bad in refused { assert Shape.Polygon { corners: bad.clone() }.outline() is .None }
+    // A star goes round twice without a wrong bend.
+    assert Shape.Polygon { corners: [v(0, -100), v(59, 81), v(-95, -31), v(95, -31), v(-59, 81)] }.outline() is .None
+    let w = empty()?
+    for bad in [Shape.Circle { radius: 0 }, .Box { width: 1, height: 9 }, .Box { width: 400, height: 400 }] { assert w.add(Spec { shape: bad.clone(), at: v(0, 0) }) is .None }
+    for m in [Material { friction: -1 }, Material { bounce: 1001 }, Material { density: 0 }] {
+        assert w.add(Spec { shape: .Circle { radius: 4 }, at: v(0, 0), material: m }) is .None
+    }
+    assert w.len() == 0 && w.add(Spec { shape: .Box { width: 400, height: 400 }, at: v(0, 0), motion: .Fixed }) is .Some(_)
+}
+
+test "a dropped crate lands flat and a stack of ten stays where it settles" {
+    let w = empty()?
+    let _ = floor(mut w)
+    let one = crate(mut w, -200, 0)
+    run(mut w, 10)
+    // Four equal steps a tick add g*t*(t+1/4)/2.
+    assert milli(place(w, one).y) == 13939
+    run(mut w, 200)
+    assert place(w, one) == point(-200, 190) && w.spin(one) == .Some(0)
+    let stack = [crate(mut w, 0, 190-20*i) for i in 0i32..10]
+    run(mut w, 600)
+    let settled = [place(w, b) for b in stack]
+    run(mut w, 1800)
+    for i in 0u64..10 {
+        let p = place(w, stack[i])
+        assert p.x == 0 && milli((p.y-settled[i].y).abs()) < 5 && milli(p.y) < 190700-20000*i.to_i64() && milli(p.y) >= 190000-20000*i.to_i64()
+    }
+}
+
+test "friction holds a crate on a slope and lets a smooth one slide" {
+    for (friction, holds) in [(600i32, true), (200i32, false)] {
+        let w = empty()?
+        let m = Material { friction }
+        let _ = add(mut w, Spec { shape: .Box { width: 600, height: 20 }, at: v(0, 0), motion: .Fixed, angle: 20, material: m })
+        let b = add(mut w, Spec { shape: .Box { width: 20, height: 20 }, at: v(7, -19), angle: 20, material: m })
+        run(mut w, 30)
+        let start = place(w, b)
+        run(mut w, 60)
+        let moved = milli(place(w, b).x-start.x)
+        // Sliding gains g*(sin 20-0.2*cos 20) each tick.
+        if holds { assert moved.abs() < 50 } else { assert moved > 138000 && moved < 147000 }
+    }
+}
+
+test "a bounce keeps its share of the speed and a barrel rolls without slipping" {
+    let w = empty()?
+    let _ = floor(mut w)
+    let ball = add(mut w, Spec { shape: .Circle { radius: 10 }, at: v(0, 0), material: Material { bounce: 500 } })
+    let top = 200*UNIT
+    let fell = false
+    for _ in 0u32..160 {
+        assert w.step()
+        if going(w, ball).y < 0 { fell = true }
+        if fell { top = std.num.min(top, place(w, ball).y) }
+    }
+    // Half the speed reaches a quarter of the 190 units.
+    assert milli(top) > 138000 && milli(top) < 148000
+    assert w.remove(ball)
+    let barrel = add(mut w, Spec { shape: .Circle { radius: 10 }, at: v(-200, 190) })
+    assert w.set_motion(barrel, point(4, 0), 0)
+    run(mut w, 120)
+    let speed = going(w, barrel).x
+    // A solid disc keeps two thirds of its speed once it rolls.
+    assert (milli(speed)-2666).abs() < 30
+    assert milli((speed-((w.spin(barrel) ?? 0)/1024)*10).abs()) < 20
+}
+
+test "no shot passes through a thin wall at any tested angle, size or start" {
+    for shape in [Shape.Circle { radius: 1 }, .Box { width: 2, height: 2 }, .Box { width: 12, height: 2 }] {
+        for start in 0i32..24 {
+            for angle in [0i32, 30, 45, 77] {
+                let w = empty(8, 32, v(0, 0))?
+                let wall = add(mut w, Spec { shape: .Box { width: 2, height: 400 }, at: v(150, 0), motion: .Fixed, angle: angle/3 })
+                let shot = add(mut w, Spec { shape: shape.clone(), at: v(start*3-36, start), angle })
+                assert w.set_motion(shot, point(MAX_SPEED, 9), ONE/3)
+                let hit = false
+                for _ in 0u32..8 {
+                    assert w.step()
+                    hit = hit || (w.touches().any { t => t.a == wall && t.b == shot })
+                }
+                // Measure from the wall's own face.
+                let side = unrotate(degrees(angle/3), place(w, shot).minus(place(w, wall)))
+                assert hit && side.x < 0
+            }
+        }
+    }
+}
+
+test "a shot hands its momentum to a crate" {
+    let w = empty(8, 32, v(0, 0))?
+    let target = crate(mut w, 100, 0)
+    let shot = add(mut w, Spec { shape: .Box { width: 4, height: 4 }, at: v(0, 0) })
+    assert w.set_motion(shot, point(50, 0), 0)
+    run(mut w, 20)
+    // 16*50 = 416*1.923. A hard hit without bounce still parts a little.
+    assert milli(going(w, target).x) > 1920 && milli(going(w, target).x) < 2030
+    assert (milli(going(w, target).x)*400+milli(going(w, shot).x)*16-800000).abs() < 800
+}
+
+test "a hinge, a rope, a rod and a motor hold under load" {
+    let w = empty()?
+    let post = add(mut w, Spec { shape: .Box { width: 10, height: 10 }, at: v(0, -100), motion: .Fixed })
+    let bar = add(mut w, Spec { shape: .Box { width: 60, height: 8 }, at: v(30, -100) })
+    let .Some(hinge) = w.join(post, bar, .Hinge { at: v(0, -100) }) else { assert false; return }
+    // Ten links with a ball 50 times as heavy as each.
+    let chain: Vec<Joint> = []
+    let last = post
+    for i in 0i32..10 {
+        let link = add(mut w, Spec { shape: .Box { width: 12, height: 4 }, at: v(6+12*i+200, -100), filter: Filter { layer: 2, mask: 0 } })
+        let from = if i == 0 { add(mut w, Spec { shape: .Box { width: 4, height: 4 }, at: v(200, -100), motion: .Fixed }) } else { last }
+        let .Some(j) = w.join(from, link, .Hinge { at: v(200+12*i, -100) }) else { assert false; return }
+        chain.push(j)
+        last = link
+    }
+    let load = add(mut w, Spec { shape: .Circle { radius: 28 }, at: v(348, -100), filter: Filter { layer: 2, mask: 0 } })
+    let .Some(rod) = w.join(last, load, .Tie { a: v(320, -100), b: v(348, -100), least: 28, most: 28 }) else { assert false; return }
+    let bob = add(mut w, Spec { shape: .Circle { radius: 8 }, at: v(-40, -100) })
+    let .Some(rope) = w.join(post, bob, .Tie { a: v(0, -100), b: v(-40, -100), least: 0, most: 90 }) else { assert false; return }
+    let wheel = add(mut w, Spec { shape: .Circle { radius: 20 }, at: v(-300, 0) })
+    let hub = add(mut w, Spec { shape: .Box { width: 4, height: 4 }, at: v(-300, 0), motion: .Fixed })
+    let .Some(axle) = w.join(hub, wheel, .Hinge { at: v(-300, 0) }) else { assert false; return }
+    assert w.drive(axle, ONE/10, 20000) && !w.drive(rope, ONE, 1)
+    for t in 0u32..900 {
+        assert w.step()
+        assert milli(gap(w, hinge)) < 100
+        for j in chain { assert milli(gap(w, j)) < 2500 }
+        assert (milli(gap(w, rod))-28000).abs() < 1500 && milli(gap(w, rope)) < 90200
+        if t == 0 { assert milli(gap(w, rope)) < 41000 }
+    }
+    assert ((w.spin(wheel) ?? 0)-ONE/10).abs() < ONE/1000
+    // The bar swung and came back close to its start height.
+    assert w.cut(rope) && !w.cut(rope) && w.anchors(rope) is .None && w.joints().len() == 13
+}
+
+test "a falling weight lifts the other end of a seesaw" {
+    let w = empty()?
+    let base = add(mut w, Spec { shape: .Polygon { corners: [v(0, 0), v(15, 20), v(-15, 20)] }, at: v(0, 193), motion: .Fixed })
+    let _ = floor(mut w)
+    let plank = add(mut w, Spec { shape: .Box { width: 160, height: 6 }, at: v(0, 180) })
+    assert w.join(base, plank, .Hinge { at: v(0, 180) }) is .Some(_)
+    let light = add(mut w, Spec { shape: .Box { width: 12, height: 12 }, at: v(-70, 171) })
+    run(mut w, 120)
+    let rest = place(w, light).y
+    let _ = crate(mut w, 65, -100, 30)
+    let top = rest
+    for _ in 0u32..120 { assert w.step(); top = std.num.min(top, place(w, light).y) }
+    assert milli(rest-top) > 60000
+}
+
+// A busy scene: a pyramid, a seesaw, a rope and a shot.
+priv fn yard() -> World fails { std.Malformed } {
+    let w = empty()?
+    let base = floor(mut w)
+    for row in 0i32..5 { for i in 0i32..5-row { let _ = crate(mut w, 100+21*i+10*row, 190-20*row) } }
+    let plank = add(mut w, Spec { shape: .Box { width: 120, height: 6 }, at: v(-150, 170), angle: 8 })
+    let _ = w.join(base, plank, .Hinge { at: v(-150, 170) }, true)
+    for i in 0i32..4 { let _ = add(mut w, Spec { shape: .Circle { radius: 6+i }, at: v(-190+25*i, 100-20*i), material: Material { bounce: 300 } }) }
+    let ball = add(mut w, Spec { shape: .Circle { radius: 9 }, at: v(40, 20), material: Material { density: 4000 } })
+    let _ = w.join(base, ball, .Tie { a: v(40, 220), b: v(40, 20), least: 0, most: 230 })
+    move w
+}
+
+priv fn act(mut w: World, t: u64) {
+    if t == 90 {
+        if w.add(Spec { shape: .Circle { radius: 4 }, at: v(-300, 150), material: Material { density: 3000 } }) is .Some(b) { assert w.set_motion(b, point(60, -4), 0) }
+    }
+    if t == 150 { let b = w.bodies()[3]; assert w.remove(b) && !w.remove(b) && w.position(b) is .None }
+}
+
+test "every boundary can be saved, loaded, branched and stepped to the same future" {
+    let w = yard()?
+    let saves: Vec<Vec<u8>> = []
+    for t in 0u64..240 { saves.push(w.encode()); act(mut w, t); assert w.step() }
+    for t in 0u64..240 {
+        if t % 7 != 0 && !(t > 85 && t < 100) && t != 150 { continue }
+        let .Some(seek) = World.decode(saves[t], 64, 512) else { assert false; return }
+        assert seek.encode() == saves[t]
+        let branch = seek.fork()
+        assert branch.touches() == seek.touches() && branch.difference(seek) is .None
+        for k in t..std.num.min(t+30, 239) {
+            act(mut seek, k)
+            act(mut branch, k)
+            assert seek.step() && branch.step()
+            assert seek.encode() == saves[k+1] && branch.encode() == saves[k+1]
+        }
+        let other = branch.fork()
+        let b = branch.bodies()[5]
+        assert other.push(b, v(4000, -2000), place(other, b)) && other.step() && branch.step()
+        assert other.difference(branch) is .Some(_)
+    }
+}
+
+@timeout(ms: 120000)
+test "damaged and oversized files are refused and accepted ones are canonical" {
+    let w = yard()?
+    run(mut w, 100)
+    let good = w.encode()
+    assert World.decode(good, 63, 512) is .None && World.decode(good, 64, 511) is .None
+    for n in 0u64..good.len() { if n % 13 == 0 { assert World.decode(good[..n], 64, 512) is .None } }
+    let longer = good.clone()
+    longer.push(0)
+    assert World.decode(longer, 64, 512) is .None
+    let r = framewake.Random.new(77)
+    let kept = 0u32
+    for _ in 0u32..3000 {
+        let bad = good.clone()
+        let i = r.next()%bad.len()
+        bad[i] = (r.next() & 255).to_u8()
+        let .Some(w) = World.decode(bad, 64, 512) else { continue }
+        assert w.encode() == bad
+        kept += 1
+        // An odd but valid state steps or refuses. It never traps.
+        for _ in 0u32..4 { let _ = w.step() }
+    }
+    assert kept > 100
+    // Extreme numbers in every two neighbouring fields.
+    for x in [1i64 << 31, -(1i64 << 31), std.i64.MAX, std.i64.MIN, 1i64 << 44, 0] {
+        for i in 0u64..good.len()-16 {
+            let bad = good.clone()
+            for k in 0u64..16 { bad[i+k] = ((x >> (k%8*8).to_i64()) & 255).to_u8() }
+            let .Some(w) = World.decode(bad, 64, 512) else { continue }
+            let _ = w.step()
+        }
+    }
+}
+
+test "filters, joints and fixed pairs decide what can touch" {
+    let w = empty()?
+    let ground = floor(mut w)
+    let ghost = add(mut w, Spec { shape: .Circle { radius: 8 }, at: v(0, 180), filter: Filter { layer: 4, mask: 8 } })
+    let lift = add(mut w, Spec { shape: .Box { width: 60, height: 10 }, at: v(200, 150), motion: .Moving })
+    let rider = crate(mut w, 200, 135)
+    assert w.set_motion(lift, Point { y: -UNIT }, 0) && !w.set_motion(ground, Point {}, 0) && !w.push(lift, v(1, 1), Point {})
+    run(mut w, 60)
+    assert milli(place(w, ghost).y) > 250000 && place(w, lift) == point(200, 90)
+    assert (milli(place(w, rider).y)-75000).abs() < 200
+    let t = w.touches()
+    assert t[0].phase == .Stay
+    assert t.len == 1 && t[0].a == lift && t[0].b == rider && t[0].phase == .Stay && t[0].normal.y < 0 && t[0].impulse > 90 && t[0].impulse < 130
+    assert w.set_motion(rider, point(0, -9), 0) && w.step()
+    assert w.touches().len == 1 && w.touches()[0].phase == .End
+    assert w.step() && w.touches().is_empty()
+    assert w.join(ground, lift, .Hinge { at: v(0, 0) }) is .None && w.join(rider, rider, .Hinge { at: v(0, 0) }) is .None
+    assert w.join(ground, rider, .Hinge { at: v(0, 0) }) is .None
+    assert w.remove(rider) && w.join(ground, rider, .Hinge { at: v(200, 60) }) is .None
+}
+
+test "a full world or too many pairs refuses and changes nothing" {
+    let w = empty(6, 3)?
+    let list = [crate(mut w, 25*i, 0) for i in 0i32..6]
+    let before = w.encode()
+    assert w.add(Spec { shape: .Circle { radius: 3 }, at: v(0, 90) }) is .None && !w.step()
+    assert w.encode() == before && w.tick() == 0 && w.touches().is_empty()
+    assert w.remove(list[2]) && w.remove(list[3]) && w.step()
+    let fresh = crate(mut w, 0, 300)
+    assert fresh.slot == 2 && fresh.generation == 2 && place(w, list[2]) == Point { x: -1, y: -1 }
+    // A body that leaves the limits stops the tick before it.
+    assert w.set_motion(fresh, point(0, 64), 0)
+    let n = 0u32
+    while n < 400 && w.step() { n += 1 }
+    assert n > 200 && n < 300 && milli(place(w, fresh).y) < MAX_PLACE.to_i64()*1000
+    let edge = w.encode()
+    assert !w.step() && w.encode() == edge
+    assert World.new(0, 1, DOWN) is .None && World.new(2000, 1, DOWN) is .None && World.new(1, 1, v(0, 9000)) is .None
+}
+
+test "queries agree with the outlines and prefer the lower slot" {
+    let w = empty()?
+    let ball = add(mut w, Spec { shape: .Circle { radius: 10 }, at: v(0, 0) })
+    let tilted = add(mut w, Spec { shape: .Box { width: 40, height: 10 }, at: v(60, 0), angle: 45, filter: Filter { layer: 2 } })
+    let twin = add(mut w, Spec { shape: .Circle { radius: 10 }, at: v(0, 0) })
+    assert w.at(point(7, 7)) == [ball, twin] && w.at(point(8, 7)).is_empty() && w.at(point(70, 10)) == [tilted] && w.at(point(70, 0)).is_empty()
+    assert w.at(point(0, 0), 2).is_empty()
+    assert w.over(framewake.Solid { position: v(9, -2), size: v(4, 4) }) == [ball, twin] && w.over(framewake.Solid { position: v(8, 8), size: v(4, 4) }).is_empty()
+    let .Some(h) = w.ray(point(-50, 0), point(50, 0)) else { assert false; return }
+    assert h.body == ball && (h.part-ONE*4/10).abs() < 64 && w.at(h.at) == [ball, twin] && milli(h.at.x) == -10000 && (h.normal.x+ONE).abs() < 8
+    let .Some(t) = w.ray(point(60, -100), point(60, 100), 2) else { assert false; return }
+    assert t.body == tilted && (milli(t.at.y)+7071).abs() < 2 && t.normal.y < 0
+    let .Some(inside) = w.ray(point(1, 1), point(99, 1)) else { assert false; return }
+    assert inside.body == ball && inside.part == 0 && inside.normal == Point {}
+    assert w.ray(point(-50, 11), point(50, 11), 1) is .None && w.ray(point(-50, 0), point(-20, 0)) is .None && w.ray(point(0, 0), point(2000, 0)) is .None
+    // Every hit lies on an outline, and nothing before it is covered.
+    let r = framewake.Random.new(9)
+    for _ in 0u32..500 {
+        let (from, to) = (point(pick(r.next()), pick(r.next())), point(pick(r.next()), pick(r.next())))
+        let hit = w.ray(from, to)
+        if hit is .Some(h) { assert w.at(h.at).contains(h.body) }
+        for k in 0i64..=20 {
+            let p = between(from, to, k, 20)
+            let covered = !w.at(p).is_empty()
+            if hit is .Some(h) { if h.part > ONE*k/20+ONE/4096 { assert !covered } } else { assert !covered }
+        }
+    }
+}
+
+test "extreme masses, speeds and crowds never trap" {
+    let r = framewake.Random.new(5)
+    let ticks = 0u32
+    for round in 0u32..30 {
+        let w = World.new(40, 800, v(0, 4000)) ?? fail std.Malformed { at: 0 }
+        let _ = floor(mut w)
+        for _ in 0u32..30 {
+            let n = r.next()
+            let size = [2i32, 3, 9, 40, 250][n%5]
+            let shape: Shape = if n & 64 != 0 { .Circle { radius: std.num.min(size, 180) } } else { .Box { width: size, height: [2i32, 8, 30][(n >> 8)%3] } }
+            let m = Material { friction: 1000, bounce: 1000, density: [20i32, 1000, 50000][(n >> 12)%3] }
+            let .Some(b) = w.add(Spec { shape: move shape, at: v(((n >> 20)%300).to_i32()-150, ((n >> 32)%300).to_i32()-150), material: m, angle: (n%360).to_i32() }) else { continue }
+            assert w.set_motion(b, point(((n >> 40)%129).to_i32()-64, ((n >> 50)%129).to_i32()-64), ONE)
+        }
+        let list = w.bodies()
+        for i in 2u64..list.len() { if i % 4 == round.to_u64() % 4 { let p = place(w, list[i]).whole(); let _ = w.join(list[i-1], list[i], .Hinge { at: p }, true) } }
+        for _ in 0u32..40 { if !w.step() { break }; ticks += 1 }
+    }
+    assert ticks > 300
+}
+
+test "a warm tick allocates nothing" {
+    let w = yard()?
+    // Enough crates for a long list of pairs.
+    for i in 0i32..90 { let _ = crate(mut w, -390+21*(i%9), 190-20*(i/9)) }
+    run(mut w, 60)
+    let (heap, copies) = (std.perf.heap_allocs(), std.perf.buffer_copies())
+    run(mut w, 200)
+    assert std.perf.heap_allocs() == heap && std.perf.buffer_copies() == copies
+}
+
+test "pairs sort in place" {
+    let r = framewake.Random.new(3)
+    for n in 0u64..70 {
+        let keys = [r.next()%1000 for _ in 0u64..n]
+        let other = keys.clone()
+        arrange(mut keys)
+        other.sort()
+        assert keys == other
+    }
+}
+
+test "a hinge holds the lightest and the heaviest bodies" {
+    for (size, density) in [(2i32, 100i32), (20, 1000), (200, 1000), (200, 3200), (3, 100000)] {
+        let w = empty()?
+        let post = add(mut w, Spec { shape: .Box { width: 10, height: 10 }, at: v(0, 0), motion: .Fixed })
+        let heavy = add(mut w, Spec { shape: .Box { width: size, height: size }, at: v(0, 0), material: Material { density } })
+        let .Some(j) = w.join(post, heavy, .Hinge { at: v(0, 0) }) else { assert false; return }
+        run(mut w, 120)
+        assert gap(w, j) < UNIT/4 && length(place(w, heavy)) < UNIT/4
+    }
+}
+
+test "a motor that stops leaves no push behind" {
+    let w = empty()?
+    let post = add(mut w, Spec { shape: .Box { width: 10, height: 10 }, at: v(0, 0), motion: .Fixed })
+    let arm = add(mut w, Spec { shape: .Box { width: 80, height: 6 }, at: v(40, 0) })
+    let .Some(j) = w.join(post, arm, .Hinge { at: v(0, 0) }) else { assert false; return }
+    assert w.drive(j, -ONE/60, 1000000)
+    run(mut w, 30)
+    let free = w.fork()
+    assert w.drive(j, 0, 0) && free.drive(j, 0, 1) && free.drive(j, 0, 0)
+    for one in [w.encode(), free.encode()] {
+        let .Some(back) = World.decode(one, 64, 512) else { assert false; return }
+        assert back.encode() == one
+    }
+    // Gravity alone turns the arm now, as it does for one that had no motor.
+    let before = w.spin(arm) ?? 0
+    run(mut w, 1)
+    assert (w.spin(arm) ?? 0) > before
+}
+
+test "a new joint ends the contact between its bodies" {
+    let w = empty()?
+    let ground = floor(mut w)
+    let c = crate(mut w, 0, 190)
+    run(mut w, 60)
+    assert w.touches().len == 1 && w.touches()[0].phase == .Stay
+    assert w.join(ground, c, .Tie { a: v(0, 200), b: v(0, 190), least: 0, most: 200 }) is .Some(_)
+    assert w.step() && w.touches().len == 1 && w.touches()[0].phase == .End
+    let ended = World.decode(w.encode(), 64, 512) ?? fail std.Malformed { at: 0 }
+    for _ in 0u32..20 { assert w.step() && w.touches().is_empty() && ended.step() && ended.encode() == w.encode() }
+    assert place(w, c).y > point(0, 200).y
+}
+
+test "numbers outside the world are refused and never trap" {
+    let w = empty()?
+    let c = crate(mut w, 100, 100)
+    for x in [std.i64.MIN, std.i64.MAX] {
+        for p in [Point { x }, Point { y: x }, Point { x, y: x }] {
+            assert w.ray(p, Point {}) is .None && w.ray(Point {}, p) is .None && w.ray(p, p) is .None
+            assert w.at(p).is_empty() && !w.push(c, v(1, 1), p) && w.locate(c, p) is .None && w.set_motion(c, p, x)
+            let _ = p.whole()
+        }
+    }
+    for x in [std.i32.MIN, std.i32.MAX] {
+        assert World.new(1, 1, v(x, 0)) is .None && World.new(1, 1, v(0, x)) is .None
+        assert w.add(Spec { shape: .Circle { radius: 3 }, at: v(x, x) }) is .None && w.add(Spec { shape: .Box { width: x, height: x }, at: v(0, 0) }) is .None
+        assert w.over(framewake.Solid { position: v(x, x), size: v(x, x) }).is_empty() && w.over(framewake.Solid { position: v(x, x), size: v(1, 1) }).is_empty()
+        assert w.push(c, v(x, x), place(w, c)) && w.step()
+    }
+    assert Point { x: std.i64.MAX, y: std.i64.MIN }.whole() == v(std.i32.MAX, std.i32.MIN)
+}
+
+test "a small rectangle finds what it lies in" {
+    let w = empty()?
+    let c = crate(mut w, 100, 100)
+    assert w.over(framewake.Solid { position: v(100, 100), size: v(1, 1) }) == [c] && w.over(framewake.Solid { position: v(90, 99), size: v(20, 1) }) == [c]
+    assert w.over(framewake.Solid { position: v(111, 99), size: v(1, 1) }).is_empty() && w.over(framewake.Solid { position: v(100, 100), size: v(0, 1) }).is_empty()
+}
+
+test "a hinge holds a small body at the end of its reach" {
+    for (x, y) in [(0i32, 100i32), (128, 128), (-128, 128), (90, 3), (0, 128)] {
+        for shape in [Shape.Box { width: 2, height: 2 }, Shape.Circle { radius: 1 }, Shape.Box { width: 40, height: 2 }] {
+            let w = empty()?
+            let post = add(mut w, Spec { shape: .Box { width: 4, height: 4 }, at: v(0, 0), motion: .Fixed })
+            let bob = add(mut w, Spec { shape: shape.clone(), at: v(x, y) })
+            let .Some(j) = w.join(post, bob, .Hinge { at: v(0, 0) }) else { assert false; return }
+            for _ in 0u32..300 { assert w.step() && gap(w, j) < UNIT/4 }
+            let far = length(place(w, bob))
+            assert (far-length(point(x, y))).abs() < UNIT
+        }
+    }
+}
+
+test "a ray reaches a circle at its very end and not one step before" {
+    let w = empty()?
+    let ball = add(mut w, Spec { shape: .Circle { radius: 1 }, at: v(0, 0) })
+    for (from, to) in [(point(2, 1), point(1, 0)), (point(-2, 1), point(-1, 0)), (point(1, 2), point(0, 1)), (point(7, 0), point(1, 0)), (point(3, 5), point(0, 1))] {
+        let .Some(h) = w.ray(from, to) else { assert false; return }
+        assert h.body == ball && h.part <= ONE && h.part > ONE-4096
+        assert w.ray(from, between(from, to, 99, 100)) is .None
+    }
+}
+
+test "a world at the last tick refuses to go on" {
+    let w = empty()?
+    w.state.tick = LAST_TICK-1
+    assert w.step() && w.tick() == LAST_TICK
+    let bytes = w.encode()
+    assert World.decode(bytes, 64, 512) is .Some(_) && !w.step() && w.encode() == bytes
+}
+
+test "a ray that stops on a circle's edge meets it wherever it comes from" {
+    let w = empty(64, 512, v(0, 0))?
+    let ball = add(mut w, Spec { shape: .Circle { radius: 5 }, at: v(0, 0), motion: .Fixed })
+    let edge = point(3, 4)
+    for back in [v(-40000, 30002), v(-40000, 30000), v(-1, 1), v(-3, 2), v(400000, 1), v(-7, 90000), v(1, 0), v(4000001, -2999999)] {
+        let .Some(h) = w.ray(edge.plus(Point { x: back.x.to_i64(), y: back.y.to_i64() }), edge) else { assert false; return }
+        assert h.body == ball && h.part <= ONE && w.at(h.at) == [ball]
+    }
+}
+
+test "shapes that meet a ray at the same point tie to the lower slot" {
+    for circle_first in [true, false] {
+        let w = empty(64, 512, v(0, 0))?
+        let round = Spec { shape: .Circle { radius: 1 }, at: v(0, 0), motion: .Fixed }
+        let square = Spec { shape: .Box { width: 2, height: 2 }, at: v(0, 0), motion: .Fixed }
+        let first = add(mut w, if circle_first { round } else { square })
+        let _ = add(mut w, if circle_first { square } else { round })
+        for (from, to) in [(point(2, 1), point(0, -1)), (point(2, 1), point(1, 0)), (point(-3, 0), point(3, 0)), (point(0, 9), point(0, -5))] {
+            let .Some(h) = w.ray(from, to) else { assert false; return }
+            assert h.body == first && w.at(h.at).len() == 2
+        }
+    }
+}
+
+test "a spin never outruns what a tick can turn" {
+    for (shape, reach) in [(Shape.Box { width: 1024, height: 2 }, 512i64), (Shape.Circle { radius: 300 }, 300), (Shape.Box { width: 20, height: 20 }, 14)] {
+        let w = empty(64, 512, v(0, 0))?
+        let body = add(mut w, Spec { shape: shape.clone(), at: v(0, 0), motion: .Moving })
+        assert w.set_motion(body, Point {}, ONE)
+        let spin = w.spin(body) ?? 0
+        assert spin > 0 && spin <= ONE && (spin >> 10)*reach <= 64*(ONE >> 10)
+        run(mut w, 1)
+        // The sine of a small angle, to its third power.
+        let small = spin/1024
+        let sine = spin-(small*small/1024)*small/UNIT/6
+        let turn = w.facing(body) ?? Point {}
+        assert reach < 64 || (turn.y-sine).abs() < ONE/1000
+    }
+    // A rider near the middle of a long plank moves with the plank.
+    let w = empty(64, 512, v(0, 0))?
+    let plank = add(mut w, Spec { shape: .Box { width: 1024, height: 2 }, at: v(0, 0), motion: .Moving })
+    let rider = crate(mut w, 100, 11)
+    assert w.set_motion(plank, Point {}, ONE)
+    run(mut w, 1)
+    assert milli(going(w, rider).y) > 5000 && milli(going(w, rider).y) < 16000
+}
+
+test "drag takes its share of the speed once in every tick" {
+    for drag in [0i32, 1, 10, 500, 1000] { for fast in [1i32, 3, 20, 60] {
+        let w = empty(64, 512, v(0, 0))?
+        let body = add(mut w, Spec { shape: .Box { width: 20, height: 20 }, at: v(0, 0), drag })
+        assert w.set_motion(body, point(fast, -fast), ONE/8)
+        let (speed, spin) = ((fast*(1000-drag)).to_i64(), ONE/8*(1000-drag).to_i64()/1000)
+        run(mut w, 1)
+        assert (milli(going(w, body).x)-speed).abs() <= 1 && (milli(going(w, body).y)+speed).abs() <= 1
+        assert ((w.spin(body) ?? -ONE)-spin).abs() <= 4
+    } }
+}
+
+test "a ray through a shared corner meets the lower slot from any side" {
+    let shape = Shape.Box { width: 2, height: 2 }
+    for low_first in [true, false] {
+        let w = empty(64, 512, v(0, 0))?
+        let first = add(mut w, Spec { shape: shape.clone(), at: v(0, if low_first { 0 } else { 2 }), motion: .Fixed })
+        let second = add(mut w, Spec { shape: shape.clone(), at: v(0, if low_first { 2 } else { 0 }), motion: .Fixed })
+        for (from, to) in [(point(141, -139), point(-559, 561)), (point(3, -1), point(0, 2))] {
+            let .Some(h) = w.ray(from, to) else { assert false; return }
+            assert h.body == first
+        }
+        // Each box alone is met at its corner too.
+        assert w.remove(first)
+        let .Some(h) = w.ray(point(141, -139), point(-559, 561)) else { assert false; return }
+        assert h.body == second && milli(h.at.x-point(1, 1).x).abs() < 2 && milli(h.at.y-point(1, 1).y).abs() < 2
+    }
+    // Rays that only graze a corner, from many sides and distances.
+    let w = empty(64, 512, v(0, 0))?
+    let box = add(mut w, Spec { shape: shape.clone(), at: v(0, 0), motion: .Fixed })
+    let r = framewake.Random.new(77)
+    for _ in 0u32..4000 {
+        // Down and to the right past the corner (1, -1).
+        let way = v((1+r.next()%250).to_i32(), (1+r.next()%250).to_i32())
+        let (before, after) = ((1+r.next()%2).to_i32(), (1+r.next()%2).to_i32())
+        let .Some(h) = w.ray(point(1-way.x*before, -1-way.y*before), point(1+way.x*after, -1+way.y*after)) else { assert false; return }
+        assert h.body == box && milli(h.at.x-UNIT).abs() < 2 && milli(h.at.y+UNIT).abs() < 2
+    }
+}
+
+test "a flat landing bounces straight back up" {
+    for bounce in [250i32, 500, 800, 1000] { for speed in [2i32, 4, 7, 15, 23, 40, 64] { for (width, height) in [(16i32, 16i32), (40, 10), (8, 60), (2, 380), (3, 300)] {
+        let w = empty(64, 512, v(0, 0))?
+        let _ = add(mut w, Spec { shape: .Box { width: 800, height: 40 }, at: v(0, 220), motion: .Fixed, material: Material { friction: 0 } })
+        let body = add(mut w, Spec { shape: .Box { width, height }, at: v(0, 199-height/2), material: Material { friction: 0, bounce } })
+        assert w.set_motion(body, point(0, speed), 0)
+        run(mut w, 1)
+        let up = milli(-going(w, body).y)
+        let wanted = (speed*bounce).to_i64()
+        assert (up-wanted).abs() <= 2+wanted/100
+        assert (w.spin(body) ?? ONE).abs() < ONE/10000
+    } } }
+}
+
+// A box or a circle that the exact rules below can judge, in whole units.
+@derive(Copy)
+priv struct Plain { x: i64, y: i64, wide: i64, high: i64, round: i64 }
+
+priv fn plain(r: u64, round: bool) -> Plain {
+    if round { Plain { x: 0, y: 0, wide: 0, high: 0, round: 5*(1+(r%6).to_i64()) } }
+    else { Plain { x: 0, y: 0, wide: 1+(r%9).to_i64(), high: 1+((r >> 8)%9).to_i64(), round: 0 } }
+}
+
+priv fn Plain.spec(p: Plain, motion: Motion, bounce: i32 = 0) -> Spec {
+    let at = v(p.x.to_i32(), p.y.to_i32())
+    let material = Material { friction: 0, bounce }
+    if p.round != 0 { Spec { shape: .Circle { radius: p.round.to_i32() }, at, motion, material } }
+    else { Spec { shape: .Box { width: (2*p.wide).to_i32(), height: (2*p.high).to_i32() }, at, motion, material } }
+}
+
+// Move a shape so that the origin lies on its edge.
+priv fn Plain.touching(p: Plain, r: u64) -> Plain {
+    let (x, y) = if p.round != 0 {
+        let k = p.round/5
+        [(5*k, 0i64), (3*k, 4*k), (4*k, 3*k), (0, 5*k)][r%4]
+    } else { [(p.wide, p.high), (p.wide, 0i64), (0, p.high), (p.wide, p.high)][r%4] }
+    Plain { x: if r >> 4 & 1 == 0 { x } else { -x }, y: if r >> 5 & 1 == 0 { y } else { -y }, ..p }
+}
+
+// Whether a ray with this direction is outside until it reaches the origin.
+priv fn Plain.first(p: Plain, wx: i64, wy: i64) -> bool {
+    if p.round != 0 { return wx*p.x+wy*p.y >= 0 }
+    (p.x == p.wide && wx > 0) || (p.x == -p.wide && wx < 0) || (p.y == p.high && wy > 0) || (p.y == -p.high && wy < 0)
+}
+
+test "shapes that share a ray's first point go to the lowest slot" {
+    let r = framewake.Random.new(403)
+    let tried = 0u32
+    while tried < 4000 {
+        let (wx, wy) = ((r.next()%601).to_i64()-300, (r.next()%601).to_i64()-300)
+        if wx == 0 && wy == 0 { continue }
+        let w = empty(64, 512, v(0, 0))?
+        let count = 0u64
+        for _ in 0u32..4 {
+            let p = plain(r.next(), r.next()%2 == 0).touching(r.next())
+            if p.first(wx, wy) { count += 1; let _ = add(mut w, p.spec(.Fixed)) }
+        }
+        if count < 2 { continue }
+        tried += 1
+        let (before, after) = ((1+r.next()%2).to_i64(), (r.next()%2).to_i64())
+        let .Some(h) = w.ray(Point { x: -wx*UNIT*before, y: -wy*UNIT*before }, Point { x: wx*UNIT*after, y: wy*UNIT*after }) else { assert false; return }
+        assert h.body.slot == 0 && h.at.x.abs() <= 2 && h.at.y.abs() <= 2
+    }
+    assert tried == 4000
+}
+
+test "sloped sides that share a ray's first point go to the lowest slot" {
+    let w = empty(64, 512, v(0, 0))?
+    let first = add(mut w, Spec { shape: .Box { width: 2, height: 2 }, at: v(-1, 1), motion: .Fixed })
+    let _ = add(mut w, Spec { shape: .Polygon { corners: [v(203, -146), v(-197, 154), v(-203, 146), v(197, -154)] }, at: v(-3, -4), motion: .Fixed })
+    assert w.ray(point(79, -59), point(-158, 118)) is .Some(h) && h.body == first
+    // A side through the origin with any slope, and a ray that meets it there.
+    let r = framewake.Random.new(81)
+    let (tried, shallow) = (0u32, 0u32)
+    while tried < 4000 {
+        let w = empty(64, 512, v(0, 0))?
+        let (wx, wy) = ((r.next()%601).to_i64()-300, (r.next()%601).to_i64()-300)
+        for _ in 0u32..3 {
+            // The body lies to the left of the way from -(x, y) to (x, y).
+            // One in four runs nearly along the ray.
+            let (x, y) = if r.next()%4 == 0 { (wx.to_i32()*3/4+(r.next()%5).to_i32()-2, wy.to_i32()*3/4+(r.next()%5).to_i32()-2) } else { ((r.next()%501).to_i32()-250, (r.next()%501).to_i32()-250) }
+            let lean = wy*x.to_i64()-wx*y.to_i64()
+            // The ray must come from the right of it.
+            if lean <= 0 { continue }
+            let (bx, by) = (-y/16-x/32, x/16-y/32)
+            let shape = Shape.Polygon { corners: [v(-x, -y), v(x, y), v(x+bx, y+by), v(-x+bx, -y+by)] }
+            let centre = Spec { shape: shape.clone(), at: v(0, 0), motion: .Fixed }
+            let .Some(outline) = shape.outline() else { continue }
+            // Put the middle of its first side on the origin.
+            let .Some(b) = w.add(centre) else { continue }
+            let middle = Point { x: -(outline.corners[0].x+outline.corners[1].x)/2, y: -(outline.corners[0].y+outline.corners[1].y)/2 }
+            w.state.slots[b.slot.to_u64()].at = middle
+            if lean*lean*250000 < (wx*wx+wy*wy)*(x.to_i64()*x.to_i64()+y.to_i64()*y.to_i64()) { shallow += 1 }
+        }
+        if w.state.slots.len() < 2 { continue }
+        tried += 1
+        let .Some(h) = w.ray(Point { x: -wx*UNIT, y: -wy*UNIT }, Point { x: wx*UNIT, y: wy*UNIT }) else { assert false; return }
+        assert h.body.slot == 0 && h.at.x.abs() <= 16 && h.at.y.abs() <= 16
+    }
+    assert shallow > 100
+}
+
+// The least distance between two shapes while one moves past the other.
+priv fn clearance(a: Plain, b: Plain, x: i64, y: i64, vx: i64, vy: i64) -> i64 {
+    let least = std.i64.MAX
+    let (wide, high, round) = (a.wide+b.wide, a.high+b.high, a.round+b.round)
+    for k in 0i64..=2048 {
+        let dx = std.num.max((x+vx*k/2048).abs()-wide*UNIT, 0)
+        let dy = std.num.max((y+vy*k/2048).abs()-high*UNIT, 0)
+        least = std.num.min(least, root(dx*dx+dy*dy)-round*UNIT)
+    }
+    least
+}
+
+@timeout(ms: 120000)
+test "a fast body bounces off what it meets and nothing else" {
+    let r = framewake.Random.new(64)
+    let (hits, misses) = (0u32, 0u32)
+    while hits < 1500 || misses < 1500 {
+        let (a, b) = (plain(r.next(), r.next()%2 == 0), plain(r.next(), r.next()%2 == 0))
+        b.x = (r.next()%81).to_i64()-40
+        b.y = (r.next()%81).to_i64()-40
+        let (vx, vy) = ((r.next()%129).to_i64()-64, (r.next()%129).to_i64()-64)
+        let (x, y) = (b.x*UNIT, b.y*UNIT)
+        if clearance(a, b, x, y, 0, 0) < UNIT/8 { continue }
+        let least = clearance(a, b, x, y, vx*UNIT, vy*UNIT)
+        // Leave out what rounding decides.
+        if least > -UNIT/16 && least < UNIT/64 { continue }
+        let w = empty(64, 512, v(0, 0))?
+        let _ = add(mut w, a.spec(.Fixed))
+        let shot = add(mut w, b.spec(.Free, 1000))
+        let speed = point(vx.to_i32(), vy.to_i32())
+        assert w.set_motion(shot, speed, 0)
+        run(mut w, 1)
+        if least > 0 { misses += 1; assert w.touches().is_empty() && going(w, shot) == speed && w.spin(shot) == .Some(0i64) }
+        else { hits += 1; assert w.touches().len == 1 && going(w, shot) != speed }
+    }
+    assert hits >= 1500 && misses >= 1500
+}
+
+// Where the corners of a box or the middle of a circle are, in units.
+@derive(Copy)
+priv struct Spun { x: f64, y: f64, angle: f64 }
+// Each step turns a body by the angle whose tangent is its share.
+priv fn whole_turn(w: World, b: Body, steps: f64) -> f64 { ((w.spin(b) ?? 0).to_f64()/ONE.to_f64()/steps).atan() }
+// How far apart the sides of one box keep the other, below zero if they meet.
+priv fn beside(a: Plain, p: Spun, b: Plain, q: Spun) -> f64 {
+    let (c, s) = (p.angle.cos(), p.angle.sin())
+    let (dx, dy) = (q.x-p.x, q.y-p.y)
+    let (x, y) = ((c*dx+s*dy).abs(), (c*dy-s*dx).abs())
+    if b.round != 0 {
+        let (ox, oy) = (x-a.wide.to_f64(), y-a.high.to_f64())
+        let out = (std.num.max(ox,0.0)*std.num.max(ox,0.0)+std.num.max(oy,0.0)*std.num.max(oy,0.0)).sqrt()
+        return out+std.num.min(std.num.max(ox,oy),0.0)-b.round.to_f64()
+    }
+    let (u, v) = ((q.angle-p.angle).cos().abs(), (q.angle-p.angle).sin().abs())
+    std.num.max(x-a.wide.to_f64()-b.wide.to_f64()*u-b.high.to_f64()*v, y-a.high.to_f64()-b.wide.to_f64()*v-b.high.to_f64()*u)
+}
+
+@timeout(ms: 120000)
+test "a turning body meets what its corners reach and nothing else" {
+    // The end of this plank passes the ball by a fifth of a unit.
+    let w = empty(64, 512, v(0, 0))?
+    let plank = add(mut w, Spec { shape: .Box { width: 20, height: 2 }, at: v(0, 0), motion: .Moving, material: Material { friction: 0, bounce: 1000 } })
+    let ball = add(mut w, Spec { shape: .Circle { radius: 1 }, at: v(11, 2), material: Material { friction: 0, bounce: 1000 } })
+    assert w.set_motion(plank, Point {}, ONE)
+    for _ in 0u32..20 { run(mut w, 1); assert w.touches().is_empty() && going(w, ball) == Point {} && place(w, ball) == point(11, 2) }
+    let r = framewake.Random.new(12)
+    let (hits, misses, close) = (0u32, 0u32, 0u32)
+    while hits < 400 || misses < 400 || close < 60 {
+        let (a, b) = (plain(r.next(), false), plain(r.next(), r.next()%2 == 0))
+        a.wide *= 1+(r.next()%3).to_i64()
+        b.x = (r.next()%61).to_i64()-30
+        b.y = (r.next()%61).to_i64()-30
+        let w = empty(64, 512, v(0, 0))?
+        let first = add(mut w, a.spec(if r.next()%2 == 0 { .Moving } else { .Free }))
+        let shot = add(mut w, b.spec(.Free, 1000))
+        let speed = point((r.next()%33).to_i32()-16, (r.next()%33).to_i32()-16)
+        assert w.set_motion(first, Point {}, (r.next()%2049).to_i64()*(ONE/1024)-ONE)
+        assert w.set_motion(shot, speed, if b.round != 0 { 0 } else { (r.next()%2049).to_i64()*(ONE/1024)-ONE })
+        let steps = w.steps()
+        let (ta, tb) = (whole_turn(w, first, steps.to_f64()), whole_turn(w, shot, steps.to_f64()))
+        let (least, before, start) = (1e9f64, 1e9f64, 0.0f64)
+        for k in 0i64..=steps*128 {
+            let at = k.to_f64()/128.0
+            let p = Spun { x: 0.0, y: 0.0, angle: ta*at }
+            let q = Spun { x: b.x.to_f64()+speed.x.to_f64()/UNIT.to_f64()*at/steps.to_f64(), y: b.y.to_f64()+speed.y.to_f64()/UNIT.to_f64()*at/steps.to_f64(), angle: tb*at }
+            let far = if b.round != 0 { beside(a, p, b, q) } else { std.num.max(beside(a, p, b, q), beside(b, q, a, p)) }
+            if k == 0 { start = far }
+            least = std.num.min(least, far)
+            if k == (steps-1)*128 { before = least }
+        }
+        // Two corners that first meet in the last step count from the next tick on.
+        let late = before > -0.0625
+        // Leave out what begins together and what rounding decides.
+        if start < 0.125 || (least > -0.0625 && least < 0.015625) { continue }
+        let spin = w.spin(shot)
+        run(mut w, 1)
+        if least > 0.0 { misses += 1; if least < 0.25 { close += 1 }; assert w.touches().is_empty() && going(w, shot) == speed && w.spin(shot) == spin }
+        else { hits += 1; if late { run(mut w, 1) }; assert w.touches().len == 1 }
+    }
+}
+
+test "flat landings of any size leave every wall straight" {
+    let r = framewake.Random.new(5)
+    for _ in 0u32..600 {
+        let (long, short) = ((2+r.next()%190).to_i32()*2, (1+r.next()%20).to_i32()*2)
+        let (width, height) = if r.next()%2 == 0 { (long, short) } else { (short, long) }
+        let (bounce, speed) = ((r.next()%1001).to_i32(), (4+r.next()%61).to_i32())
+        let (wx, wy) = [(0i32, 1i32), (0, -1), (1, 0), (-1, 0)][r.next()%4]
+        let w = empty(64, 512, v(0, 0))?
+        let wall = if wx == 0 { Shape.Box { width: 800, height: 40 } } else { Shape.Box { width: 40, height: 800 } }
+        let _ = add(mut w, Spec { shape: move wall, at: v(wx*(21+width/2), wy*(21+height/2)), motion: .Fixed, material: Material { friction: 0 } })
+        let density = (100+r.next()%3000).to_i32()
+        let .Some(body) = w.add(Spec { shape: .Box { width, height }, at: v(0, 0), material: Material { friction: 0, bounce, density } }) else { continue }
+        assert w.set_motion(body, point(wx*speed, wy*speed), 0)
+        run(mut w, 1)
+        let back = milli(-going(w, body).x)*wx.to_i64()+milli(-going(w, body).y)*wy.to_i64()
+        let wanted = (speed*bounce).to_i64()
+        // A landing without bounce keeps a little of its speed.
+        assert back >= wanted-wanted/100-2 && back <= std.num.max(wanted+wanted/100, (speed*60).to_i64())+2
+        assert (w.spin(body) ?? ONE).abs() < ONE/10000
+    }
+}
+
+test "crashes keep their momentum and make no energy" {
+    let r = framewake.Random.new(8)
+    let kept = 0u32
+    while kept < 1000 {
+        let w = empty(64, 512, v(0, 0))?
+        let bounce = [0i32, 300, 1000][r.next()%3]
+        let friction = [0i32, 600][r.next()%2]
+        for side in [-1i32, 1] {
+            let size = (4+r.next()%20).to_i32()
+            let shape = match r.next()%3 { 0 => Shape.Circle { radius: size }, 1 => Shape.Box { width: 2*size, height: 2*(4+r.next()%20).to_i32() }, _ => Shape.Polygon { corners: [v(0, -size), v(size, size), v(-size, size)] } }
+            let b = add(mut w, Spec { shape: move shape, at: v(side*40, (r.next()%21).to_i32()-10), angle: (r.next()%360).to_i32(), material: Material { friction, bounce } })
+            assert w.set_motion(b, point(-side*(5+r.next()%12).to_i32(), (r.next()%11).to_i32()-5), (r.next()%64).to_i64()*ONE/256-ONE/8)
+        }
+        let (px, py, energy) = total(w)
+        let (capped, met) = (false, false)
+        for _ in 0u32..8 {
+            run(mut w, 1)
+            met = met || !w.touches().is_empty()
+            for s in w.state.slots { capped = capped || s.velocity.x.abs() == SPEED || s.velocity.y.abs() == SPEED || s.spin.abs() == s.outline.whirl() }
+        }
+        // A body at the fastest speed has lost what was above it. Two that never
+        // met show nothing.
+        if capped || !met { continue }
+        kept += 1
+        let (qx, qy, after) = total(w)
+        let size = px.abs()+py.abs()+energy*16+1000
+        assert (px-qx).abs() <= size/1000
+        assert (py-qy).abs() <= size/1000
+        assert after <= energy+energy/50+1000
+    }
+}
+
+// Momentum and energy, with mass in 1/256 units.
+priv fn total(w: World) -> (i64, i64, i64) {
+    let (x, y, energy) = (0i64, 0i64, 0i64)
+    for s in w.state.slots {
+        let (mass, inertia) = ((1i64 << 40)/s.light, (1i64 << 42)/s.loose)
+        let (vx, vy, spin) = (s.velocity.x >> 8, s.velocity.y >> 8, s.spin >> 18)
+        x += mass*vx
+        y += mass*vy
+        energy += (mass*((vx*vx+vy*vy) >> 8)) >> 17
+        energy += (inertia*((spin*spin) >> 8)) >> 9
+    }
+    (x, y, energy)
+}

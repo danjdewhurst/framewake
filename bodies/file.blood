@@ -1,0 +1,176 @@
+namespace bodies
+
+// Version 1 of the saved form. All numbers are little-endian. Masses and
+// outlines come from the shapes again, so a file cannot disagree with them.
+
+priv fn put(mut out: Vec<u8>, x: i64) { out.push_u64_le(x.to_u64()) }
+priv fn put_point(mut out: Vec<u8>, p: Point) { put(mut out, p.x); put(mut out, p.y) }
+priv fn get(mut src: std.bytes.Reader) -> Option<i64> { .Some(src.u64_le()?.to_i64()) }
+priv fn get_i32(mut src: std.bytes.Reader) -> Option<i32> { .Some(src.u32_le()?.to_i32()) }
+priv fn get_point(mut src: std.bytes.Reader) -> Option<Point> { .Some(Point { x: get(mut src)?, y: get(mut src)? }) }
+priv fn flag(mut src: std.bytes.Reader) -> Option<bool> { match src.u8()? { 0 => .Some(false), 1 => .Some(true), _ => .None } }
+
+/// Every value that a later tick depends on. Equal worlds give equal bytes.
+pub fn World.encode(w: World) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(128+160*w.state.slots.len()+120*w.state.bonds.len()+112*w.state.pairs.len())
+    w.write(mut out)
+    move out
+}
+
+/// Append the same bytes to a buffer that the caller keeps.
+pub fn World.write(w: World, mut out: Vec<u8>) {
+    out.push_bytes(b"FWBD")
+    out.push_u32_le(1)
+    out.push_u32_le(w.most.to_u32())
+    out.push_u32_le(w.most_pairs.to_u32())
+    out.push_u64_le(w.state.tick)
+    put_point(mut out, w.state.gravity)
+    out.push_u32_le(w.state.slots.len().to_u32())
+    for s in w.state.slots {
+        out.push_u32_le(s.generation)
+        out.push(if s.live { 1 } else { 0 })
+        if !s.live { continue }
+        out.push(match s.motion { .Fixed => 0, .Moving => 1, .Free => 2 })
+        match s.shape {
+            .Circle { radius } => { out.push(0); out.push_u32_le(radius.to_u32()) }
+            .Box { width, height } => { out.push(1); out.push_u32_le(width.to_u32()); out.push_u32_le(height.to_u32()) }
+            .Polygon { corners } => {
+                out.push(corners.len().to_u8())
+                for c in corners { out.push_u32_le(c.x.to_u32()); out.push_u32_le(c.y.to_u32()) }
+            }
+        }
+        for x in [s.material.friction, s.material.bounce, s.material.density, s.drag.to_i32()] { out.push_u32_le(x.to_u32()) }
+        out.push_u32_le(s.filter.layer)
+        out.push_u32_le(s.filter.mask)
+        for p in [s.at, s.facing, s.velocity] { put_point(mut out, p) }
+        put(mut out, s.spin)
+    }
+    out.push_u32_le(w.state.serial)
+    out.push_u32_le(w.state.bonds.len().to_u32())
+    for b in w.state.bonds {
+        for x in [b.serial, b.a, b.b] { out.push_u32_le(x) }
+        out.push(if b.tie { 1 } else { 0 })
+        out.push(if b.solid { 1 } else { 0 })
+        for p in [b.from, b.to, b.pull] { put_point(mut out, p) }
+        for x in [b.least, b.most, b.speed, b.torque, b.twist] { put(mut out, x) }
+    }
+    out.push_u32_le(w.state.pairs.len().to_u32())
+    for p in w.state.pairs {
+        for x in [p.a, p.b] { out.push_u32_le(x) }
+        out.push(p.count.to_u8())
+        out.push(if p.touched { 1 } else { 0 })
+        out.push(if p.before { 1 } else { 0 })
+        for s in [p.one, p.two] { out.push_u32_le(s.id); put(mut out, s.push); put(mut out, s.drag) }
+        put(mut out, p.impulse)
+        put_point(mut out, p.at)
+        put_point(mut out, p.normal)
+    }
+}
+
+priv fn get_shape(mut src: std.bytes.Reader) -> Option<Shape> {
+    let tag = src.u8()?
+    if tag == 0 { return .Some(.Circle { radius: get_i32(mut src)? }) }
+    if tag == 1 { return .Some(.Box { width: get_i32(mut src)?, height: get_i32(mut src)? }) }
+    if tag < 3 || tag > 8 { return .None }
+    let corners: Vec<framewake.Vec2> = Vec.with_capacity(tag.to_u64())
+    for _ in 0u8..tag { corners.push(framewake.Vec2 { x: get_i32(mut src)?, y: get_i32(mut src)? }) }
+    .Some(.Polygon { corners: move corners })
+}
+
+priv fn get_slot(mut src: std.bytes.Reader) -> Option<Slot> {
+    let generation = src.u32_le()?
+    if generation == 0 { return .None }
+    if !flag(mut src)? { return .Some(Slot { generation, outline: Shape.Circle { radius: 1 }.outline()? }) }
+    let motion: Motion = match src.u8()? { 0 => .Fixed, 1 => .Moving, 2 => .Free, _ => return .None }
+    let shape = get_shape(mut src)?
+    let material = Material { friction: get_i32(mut src)?, bounce: get_i32(mut src)?, density: get_i32(mut src)? }
+    let drag = get_i32(mut src)?
+    let filter = Filter { layer: src.u32_le()?, mask: src.u32_le()? }
+    let out = prepare(Spec { shape: move shape, at: framewake.Vec2 {}, motion, material, filter, drag })?
+    out.generation = generation
+    out.at = get_point(mut src)?
+    out.facing = get_point(mut src)?
+    out.velocity = get_point(mut src)?
+    out.spin = get(mut src)?
+    let q = out.facing
+    if !inside(out.at) || !within(q.x, ONE+16) || !within(q.y, ONE+16) || ((q.x*q.x+q.y*q.y-ONE*ONE).abs() >> 30) > 16 ||
+        !within(out.velocity.x, SPEED) || !within(out.velocity.y, SPEED) || !within(out.spin, out.outline.whirl()) ||
+        (motion == .Fixed && (out.velocity != Point {} || out.spin != 0)) { return .None }
+    .Some(move out)
+}
+
+priv fn World.get_bond(w: World, mut src: std.bytes.Reader) -> Option<Bond> {
+    let (serial, a, b) = (src.u32_le()?, src.u32_le()?, src.u32_le()?)
+    let (tie, solid) = (flag(mut src)?, flag(mut src)?)
+    let (from, to, pull) = (get_point(mut src)?, get_point(mut src)?, get_point(mut src)?)
+    let out = Bond {
+        serial, a, b, tie, solid, from, to, pull
+        least: get(mut src)?, most: get(mut src)?, speed: get(mut src)?, torque: get(mut src)?, twist: get(mut src)?
+    }
+    if serial == 0 || a == b || !w.lives(a) || !w.lives(b) { return .None }
+    if w.state.slots[a.to_u64()].light == 0 && w.state.slots[b.to_u64()].light == 0 { return .None }
+    for (r, slot) in [(from, a), (to, b)] {
+        // The corner of the square that `join` allows, turned.
+        let most = if w.state.slots[slot.to_u64()].light == 0 { 1449 } else { 182 }
+        if !within(r.x, most*UNIT) || !within(r.y, most*UNIT) { return .None }
+    }
+    let sizes = if tie { out.least >= 0 && out.most >= UNIT && out.most >= out.least && out.most <= 1024*UNIT && pull.x >= 0 && pull.y >= 0 && out.torque == 0 }
+                else { out.least == 0 && out.most == 0 }
+    if !sizes || !within(pull.x, MOST_PUSH) || !within(pull.y, MOST_PUSH) || !within(out.speed, SPIN) ||
+        out.torque < 0 || out.torque > 1i64 << 48 || !within(out.twist, out.torque) { return .None }
+    .Some(out)
+}
+
+priv fn World.lives(w: World, slot: u32) -> bool { slot.to_u64() < w.state.slots.len() && w.state.slots[slot.to_u64()].live }
+
+priv fn World.get_pair(w: World, mut src: std.bytes.Reader) -> Option<Pair> {
+    let (a, b, count) = (src.u32_le()?, src.u32_le()?, src.u8()?)
+    let (touched, before) = (flag(mut src)?, flag(mut src)?)
+    let one = Spot { id: src.u32_le()?, push: get(mut src)?, drag: get(mut src)? }
+    let two = Spot { id: src.u32_le()?, push: get(mut src)?, drag: get(mut src)? }
+    let impulse = get(mut src)?
+    let (at, normal) = (get_point(mut src)?, get_point(mut src)?)
+    if a >= b || count > 2 || !w.lives(a) || !w.lives(b) || impulse < 0 || impulse > 2*MAX_SPEED.to_i64()*MOST_PUSH ||
+        !within(at.x, 2*MAX_PLACE.to_i64()*UNIT) || !within(at.y, 2*MAX_PLACE.to_i64()*UNIT) ||
+        !within(normal.x, 2*ONE) || !within(normal.y, 2*ONE) { return .None }
+    for s in [one, two] { if s.push < 0 || s.push > MOST_PUSH || !within(s.drag, MOST_PUSH) { return .None } }
+    .Some(Pair { a, b, count: count.to_u32(), one, two, touched, before, impulse, at, normal })
+}
+
+/// Read a saved world. Returns none for an unknown version, an incomplete
+/// world, a number outside the limits or more bodies and pairs than the caller
+/// allows. There is no checksum: a changed number inside the limits passes.
+pub fn World.decode(bytes: [u8], most: u64, pairs: u64) -> Option<World> {
+    let src = std.bytes.Reader.new(bytes)
+    if src.take(4)? != b"FWBD" || src.u32_le()? != 1 { return .None }
+    let room = src.u32_le()?.to_u64()
+    let near = src.u32_le()?.to_u64()
+    if room > most || near > pairs { return .None }
+    let w = World.new(room, near, framewake.Vec2 {})?
+    w.state.tick = src.u64_le()?
+    w.state.gravity = get_point(mut src)?
+    if w.state.tick > LAST_TICK || !within(w.state.gravity.x, 4*UNIT) || !within(w.state.gravity.y, 4*UNIT) { return .None }
+    let slots = src.u32_le()?.to_u64()
+    if slots > room { return .None }
+    for _ in 0u64..slots { w.state.slots.push(get_slot(mut src)?) }
+    w.state.serial = src.u32_le()?
+    let bonds = src.u32_le()?.to_u64()
+    if bonds > room { return .None }
+    let last = 0u32
+    for _ in 0u64..bonds {
+        let b = w.get_bond(mut src)?
+        if b.serial <= last || b.serial > w.state.serial { return .None }
+        last = b.serial
+        w.state.bonds.push(b)
+    }
+    let count = src.u32_le()?.to_u64()
+    if count > near { return .None }
+    for i in 0u64..count {
+        let p = w.get_pair(mut src)?
+        if i > 0 && w.state.pairs[i-1].key() >= p.key() { return .None }
+        w.state.pairs.push(p)
+    }
+    if src.remaining() != 0 { return .None }
+    w.report()
+    .Some(move w)
+}

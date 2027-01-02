@@ -1,0 +1,92 @@
+namespace yardcli
+
+// Fixed scenes for a repeatable measurement. Each one is warm before the
+// first sample, so the numbers describe a tick and not the setup.
+priv const WARM: u32 = 240
+priv const TICKS: u64 = 1200
+
+priv fn v(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+
+priv fn room(most: u64, pairs: u64) -> Option<bodies.World> {
+    let w = bodies.World.new(most, pairs, v(0, 250))?
+    let _ = w.add(bodies.Spec { shape: .Box { width: 1000, height: 40 }, at: v(0, 20), motion: .Fixed })?
+    .Some(move w)
+}
+
+// A wall of crates, `side` rows high and wide.
+priv fn wall(side: i32) -> Option<bodies.World> {
+    let w = room(1024, 8192)?
+    for row in 0i32..side { for i in 0i32..side {
+        let _ = w.add(bodies.Spec { shape: .Box { width: 20, height: 20 }, at: v(21*i, -10-20*row) })?
+    } }
+    .Some(move w)
+}
+
+// Balls and crates that fall into a pit.
+priv fn pit(count: i32) -> Option<bodies.World> {
+    let w = room(1024, 8192)?
+    for side in [-1i32, 1] { let _ = w.add(bodies.Spec { shape: .Box { width: 20, height: 1000 }, at: v(side*210, -500), motion: .Fixed })? }
+    for i in 0i32..count {
+        let at = v((i%18)*22-187+(i/18%2)*4, -20-(i/18)*22)
+        let shape: bodies.Shape = if i%2 == 0 { .Circle { radius: 8 } } else { .Box { width: 16, height: 14 } }
+        let _ = w.add(bodies.Spec { shape: move shape, at, angle: i*7%90 })?
+    }
+    .Some(move w)
+}
+
+// A bridge of planks between two posts, with crates on it.
+priv fn bridge(planks: i32) -> Option<bodies.World> {
+    let w = room(1024, 8192)?
+    let left = w.add(bodies.Spec { shape: .Box { width: 10, height: 10 }, at: v(0, -400), motion: .Fixed })?
+    let right = w.add(bodies.Spec { shape: .Box { width: 10, height: 10 }, at: v(20*planks, -400), motion: .Fixed })?
+    let last = left
+    for i in 0i32..planks {
+        let p = w.add(bodies.Spec { shape: .Box { width: 18, height: 4 }, at: v(20*i+10, -400) })?
+        let _ = w.join(last, p, .Hinge { at: v(20*i, -400) })?
+        last = p
+    }
+    let _ = w.join(last, right, .Hinge { at: v(20*planks, -400) })?
+    for i in 1i32..planks/4 { let _ = w.add(bodies.Spec { shape: .Box { width: 14, height: 14 }, at: v(80*i, -412) })? }
+    .Some(move w)
+}
+
+priv fn line(name: str, count: str, move times: Vec<u64>, allocations: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    times.sort()
+    let n = times.len()
+    let (half, high, top) = (times[n/2], times[n*99/100], times[n-1])
+    say("$name: $count, ${n} ticks, median ${half/1000} us, p99 ${high/1000} us, max ${top/1000} us, $allocations allocations")?
+}
+
+priv fn scene(name: str, move made: Option<bodies.World>) needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let .Some(w) = made else { fail refuse("Cannot build $name.") }
+    for _ in 0u32..WARM { if !w.step() { fail refuse("$name stopped.") } }
+    let times = Vec.with_capacity(TICKS)
+    let before = std.perf.heap_allocs()
+    for _ in 0u64..TICKS {
+        let start = std.perf.now_ns()
+        if !w.step() { fail refuse("$name stopped.") }
+        times.push(std.perf.now_ns()-start)
+    }
+    let used = std.perf.heap_allocs()-before
+    line(name, "${w.len()} bodies, ${w.touches().len} touching pairs", move times, used)?
+}
+
+fn cost() needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    scene("wall of 25", wall(5))?
+    scene("wall of 100", wall(10))?
+    scene("pit of 200", pit(200))?
+    scene("pit of 1000", pit(1000))?
+    scene("bridge of 40", bridge(40))?
+    // The game with its recorder: input, physics, facts and a hash, and a
+    // checkpoint in every thirtieth tick.
+    let .Some((yard, run)) = scrapyard.begin(1, scrapyard.DEMO_TICKS) else { fail refuse("Cannot start the yard.") }
+    let times = Vec.with_capacity(scrapyard.DEMO_TICKS)
+    let before = std.perf.heap_allocs()
+    for t in 0u64..scrapyard.DEMO_TICKS {
+        let start = std.perf.now_ns()
+        if !yard.play(mut run, scrapyard.demo(t)) { fail refuse("The yard stopped.") }
+        times.push(std.perf.now_ns()-start)
+    }
+    let used = std.perf.heap_allocs()-before
+    line("recorded yard", "${yard.world().len()} bodies", move times, used)?
+}

@@ -1,0 +1,116 @@
+namespace bodies
+
+/// The largest polygon.
+pub const MAX_CORNERS: u64 = 8
+
+/// A solid outline in whole world units. Polygon corners can start anywhere
+/// and go round either way. The body's position is their centre of mass.
+@derive(Eq)
+pub enum Shape {
+    Circle { radius: i32 }
+    Box { width: i32, height: i32 }
+    Polygon { corners: Vec<framewake.Vec2> }
+}
+
+// Corners go round so that `across` of an edge's outward normal runs from its
+// first corner to its second. A circle has no corners.
+struct Outline {
+    count: u64 = 0
+    corners: [Point; 8]
+    normals: [Point; 8]
+    // A circle's radius, or 0.
+    round: i64 = 0
+    // From the centre to the furthest and the nearest edge.
+    reach: i64 = 0
+    core: i64 = 0
+    // Area in units and the second moment for a density of one. 16 places.
+    area: i64 = 0
+    moment: i64 = 0
+}
+
+// The fastest spin. No edge moves further in a tick than the fastest body.
+fn Outline.whirl(o: Outline) -> i64 { std.num.min(SPIN, (SPEED << 20)/(o.reach >> 10)) }
+
+priv fn blank() -> Outline { Outline { corners: [Point {}; 8], normals: [Point {}; 8] } }
+
+priv fn circle(radius: i64) -> Outline {
+    // Pi with 16 places.
+    let area = radius*radius*205887
+    Outline { round: radius*UNIT, reach: radius*UNIT, core: radius*UNIT, area, moment: area*radius*radius/2, ..blank() }
+}
+
+priv fn around(corners: [framewake.Vec2]) -> Option<Outline> {
+    let n = corners.len
+    if n < 3 || n > MAX_CORNERS { return .None }
+    for c in corners { if c.x < -1024 || c.x > 1024 || c.y < -1024 || c.y > 1024 { return .None } }
+    let turn = 0i64
+    let doubled = 0i64
+    let sum = Point {}
+    let second = 0i64
+    for i in 0u64..n {
+        let (a, b, c) = (corners[i], corners[(i+1)%n], corners[(i+2)%n])
+        let (ax, ay, bx, by) = (a.x.to_i64(), a.y.to_i64(), b.x.to_i64(), b.y.to_i64())
+        let bend = (bx-ax)*(c.y.to_i64()-by)-(by-ay)*(c.x.to_i64()-bx)
+        // A straight or reversed corner.
+        if bend == 0 || (turn != 0 && (bend > 0) != (turn > 0)) { return .None }
+        turn = bend
+        let part = ax*by-ay*bx
+        doubled += part
+        sum.x += part*(ax+bx)
+        sum.y += part*(ay+by)
+        second += part*(ax*ax+ax*bx+bx*bx+ay*ay+ay*by+by*by)
+    }
+    // One sign of bend also allows an outline that goes round twice.
+    if doubled == 0 || !once(corners) { return .None }
+    let centre = Point { x: sum.x*(UNIT/16)/(3*doubled)*16, y: sum.y*(UNIT/16)/(3*doubled)*16 }
+    let out = blank()
+    out.count = n
+    out.core = std.i64.MAX
+    for i in 0u64..n {
+        let c = corners[if doubled > 0 { i } else { n-1-i }]
+        out.corners[i] = point(c.x, c.y).minus(centre)
+        out.reach = std.num.max(out.reach, length(out.corners[i])+1)
+    }
+    for i in 0u64..n {
+        let along = direction(out.corners[(i+1)%n].minus(out.corners[i]))
+        out.normals[i] = Point { x: along.y, y: -along.x }
+        out.core = std.num.min(out.core, dot(out.normals[i], out.corners[i]))
+    }
+    let size = doubled.abs()
+    out.area = size*32768
+    let away = ((centre.x >> 4)*(centre.x >> 4)+(centre.y >> 4)*(centre.y >> 4)) >> 16
+    out.moment = second.abs()*16384/3-((size*away) >> 1)
+    .Some(move out)
+}
+
+priv fn once(corners: [framewake.Vec2]) -> bool {
+    // A convex outline changes its x direction exactly twice.
+    let changes = 0u32
+    let last = 0i32
+    for i in 0u64..corners.len*2 {
+        let by = corners[(i+1)%corners.len].x-corners[i%corners.len].x
+        if by == 0 { continue }
+        let way = if by > 0 { 1i32 } else { -1 }
+        if last != 0 && way != last && i < corners.len*2 { changes += 1 }
+        last = way
+    }
+    changes <= 4
+}
+
+/// The outline of a shape, or none for one that is empty, too large, not
+/// convex or has more than eight corners.
+fn rectangle(width: i32, height: i32) -> Option<Outline> {
+    if width < 1 || height < 1 || width > 1024 || height > 1024 { return .None }
+    around([framewake.Vec2 {}, framewake.Vec2 { x: width }, framewake.Vec2 { x: width, y: height }, framewake.Vec2 { y: height }])
+}
+
+fn Shape.outline(s: Shape) -> Option<Outline> {
+    match s {
+        .Circle { radius } => if radius < 1 || radius > 512 { .None } else { .Some(circle(radius.to_i64())) }
+        .Box { width, height } => {
+            if width < 2 || height < 2 { return .None }
+            rectangle(width, height)
+        }
+        .Polygon { corners } => around(corners)
+    }
+}

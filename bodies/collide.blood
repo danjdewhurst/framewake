@@ -1,0 +1,201 @@
+namespace bodies
+
+// A body's outline turned to its current angle, still around its own centre.
+struct Turned { corners: [Point; 8], normals: [Point; 8] }
+
+@derive(Copy)
+struct Hit { id: u32 = 0, at: Point = Point {}, gap: i64 = 0 }
+
+// Points are offsets from the centre of `a`. The normal runs from `a` to `b`.
+struct Meeting { count: u32 = 0, normal: Point = Point {}, one: Hit = Hit {}, two: Hit = Hit {} }
+
+// Look this far ahead for contacts. No body moves further in one step.
+const NEAR: i64 = 2*UNIT
+// Prefer the first body's edge unless the second is clearly better, so that
+// a resting pair keeps its contact points.
+const CLEARER: i64 = UNIT/64
+
+fn turn(o: Outline, facing: Point, mut out: Turned) {
+    for i in 0u64..o.count {
+        out.corners[i] = rotate(facing, o.corners[i])
+        out.normals[i] = rotate(facing, o.normals[i])
+    }
+}
+
+// The edge of `a` that keeps `b` furthest away.
+priv fn widest(a: Outline, ta: Turned, b: Outline, tb: Turned, d: Point) -> (u64, i64) {
+    let best = 0u64
+    let gap = std.i64.MIN
+    for i in 0u64..a.count {
+        let n = ta.normals[i]
+        let base = dot(n, d.minus(ta.corners[i]))
+        let least = std.i64.MAX
+        for k in 0u64..b.count { least = std.num.min(least, dot(n, tb.corners[k])) }
+        if base+least > gap { best = i; gap = base+least }
+        if gap > NEAR { break }
+    }
+    (best, gap)
+}
+
+priv fn between(a: Point, b: Point, part: i64, whole: i64) -> Point {
+    Point { x: a.x+(b.x-a.x)*part/whole, y: a.y+(b.y-a.y)*part/whole }
+}
+
+// Clip the facing edge of `b` to the sides of edge `i` of `a`.
+priv fn clip(a: Outline, ta: Turned, b: Outline, tb: Turned, d: Point, i: u64, swapped: bool, mut out: Meeting) {
+    let n = ta.normals[i]
+    let (v1, v2) = (ta.corners[i], ta.corners[(i+1)%a.count])
+    let k = 0u64
+    let least = std.i64.MAX
+    for j in 0u64..b.count { let s = dot(n, tb.normals[j]); if s < least { least = s; k = j } }
+    let far = (k+1)%b.count
+    // The facing edge runs the other way.
+    let (p, q) = (tb.corners[far].plus(d), tb.corners[k].plus(d))
+    let along = n.across()
+    let end = dot(along, v2.minus(v1))
+    let (sp, sq) = (dot(along, p.minus(v1)), dot(along, q.minus(v1)))
+    if sq < 0 || sp > end || sq <= sp { return }
+    let first = if sp < 0 { between(p, q, -sp, sq-sp) } else { p }
+    let last = if sq > end { between(p, q, end-sp, sq-sp) } else { q }
+    let edge = (i*8).to_u32()
+    for (at, corner, slot) in [(first, far, 0u32), (last, k, 1)] {
+        let gap = dot(n, at.minus(v1))
+        if gap > NEAR { continue }
+        // Halfway between the two surfaces.
+        let mid = Point { x: at.x-((n.x*(gap/2)) >> 30), y: at.y-((n.y*(gap/2)) >> 30) }
+        let hit = Hit { id: edge+corner.to_u32()+slot*64+(if swapped { 128 } else { 0 }), at: mid, gap }
+        if out.count == 0 { out.one = hit } else { out.two = hit }
+        out.count += 1
+    }
+}
+
+priv fn boxes(a: Outline, ta: Turned, b: Outline, tb: Turned, d: Point, mut out: Meeting) {
+    let (i, near) = widest(a, ta, b, tb, d)
+    if near > NEAR { return }
+    let back = d.negative()
+    let (k, other) = widest(b, tb, a, ta, back)
+    if other > NEAR { return }
+    if other > near+CLEARER {
+        clip(b, tb, a, ta, back, k, true, mut out)
+        out.normal = tb.normals[k].negative()
+        out.one.at = out.one.at.plus(d)
+        out.two.at = out.two.at.plus(d)
+    } else {
+        clip(a, ta, b, tb, d, i, false, mut out)
+        out.normal = ta.normals[i]
+    }
+}
+
+// A circle of radius `r` at offset `d` from a polygon.
+priv fn ball(a: Outline, ta: Turned, r: i64, d: Point, mut out: Meeting) {
+    let best = 0u64
+    let gap = std.i64.MIN
+    for i in 0u64..a.count {
+        let s = dot(ta.normals[i], d.minus(ta.corners[i]))
+        if s > gap { best = i; gap = s }
+        if gap > r+NEAR { return }
+    }
+    let n = ta.normals[best]
+    let (v1, v2) = (ta.corners[best], ta.corners[(best+1)%a.count])
+    if gap > 0 {
+        let along = n.across()
+        let before = dot(along, d.minus(v1))
+        let after = dot(along, v2.minus(d))
+        if before < 0 || after < 0 {
+            let corner = if before < 0 { v1 } else { v2 }
+            let away = d.minus(corner)
+            let far = length(away)
+            if far > r+NEAR { return }
+            if far > 0 { n = direction(away); gap = far }
+        }
+    }
+    let between = gap-r
+    let reach = gap-between/2
+    out.normal = n
+    out.one = Hit { id: 1, at: Point { x: d.x-((n.x*reach) >> 30), y: d.y-((n.y*reach) >> 30) }, gap: between }
+    out.count = 1
+}
+
+priv fn balls(ra: i64, rb: i64, d: Point, mut out: Meeting) {
+    let far = length(d)
+    if far > ra+rb+NEAR { return }
+    let n = direction(d)
+    let gap = far-ra-rb
+    let reach = ra+gap/2
+    out.normal = n
+    out.one = Hit { id: 1, at: Point { x: (n.x*reach) >> 30, y: (n.y*reach) >> 30 }, gap }
+    out.count = 1
+}
+
+// Whether two parted shapes can touch while `b` moves past `a` in a straight
+// line. `room` covers what turning adds.
+fn sweep(a: Outline, ta: Turned, b: Outline, tb: Turned, d: Point, way: Point, room: i64) -> bool {
+    if a.round != 0 && b.round != 0 { return length(closest(d, way)) <= a.round+b.round }
+    if b.round != 0 { return passes(a, ta, b.round+room, d, way) }
+    if a.round != 0 { return passes(b, tb, a.round+room, d.negative(), way.negative()) }
+    // Outlines without dents touch when no side of either keeps them apart.
+    let when = (0i64, ONE)
+    for i in 0u64..a.count { when = until(when, dot(ta.normals[i], d.minus(ta.corners[i]))+lowest(b, tb, ta.normals[i])-room, dot(ta.normals[i], way)) }
+    for i in 0u64..b.count { when = until(when, lowest(a, ta, tb.normals[i])-dot(tb.normals[i], d.plus(tb.corners[i]))-room, -dot(tb.normals[i], way)) }
+    when.0 <= when.1
+}
+
+priv fn lowest(o: Outline, t: Turned, n: Point) -> i64 {
+    let least = std.i64.MAX
+    for k in 0u64..o.count { least = std.num.min(least, dot(n, t.corners[k])) }
+    least
+}
+
+// Shorten a time to where a gap that changes by `rate` is closed.
+priv fn until(when: (i64, i64), gap: i64, rate: i64) -> (i64, i64) {
+    if rate == 0 { return if gap > 0 { (ONE, 0i64) } else { when } }
+    let at = limit((-gap << 30)/rate, 2*ONE)
+    if rate < 0 { (std.num.max(when.0, at), when.1) } else { (when.0, std.num.min(when.1, at)) }
+}
+
+// The point closest to zero on the way from `d` to `d+way`.
+fn closest(d: Point, way: Point) -> Point {
+    let (x, y) = (way.x >> 4, way.y >> 4)
+    let whole = x*x+y*y
+    if whole == 0 { return d }
+    let part = std.num.clamp(-((d.x >> 4)*x+(d.y >> 4)*y), 0, whole)
+    let share = (part << 20)/whole
+    Point { x: d.x+((way.x*share) >> 20), y: d.y+((way.y*share) >> 20) }
+}
+
+// Whether a circle on its way from `d` to `d+way` can touch a polygon.
+priv fn passes(o: Outline, t: Turned, r: i64, d: Point, way: Point) -> bool {
+    let (near, inner) = ((0i64, ONE), (0i64, ONE))
+    for i in 0u64..o.count {
+        let (gap, rate) = (dot(t.normals[i], d.minus(t.corners[i])), dot(t.normals[i], way))
+        near = until(near, gap-r, rate)
+        inner = until(inner, gap, rate)
+    }
+    if near.0 > near.1 { return false }
+    if inner.0 <= inner.1 { return true }
+    // Beside a side at either end, or past a corner on the way.
+    for i in 0u64..o.count {
+        let (v1, v2) = (t.corners[i], t.corners[(i+1)%o.count])
+        if length(closest(d.minus(v1), way)) <= r { return true }
+        let along = t.normals[i].across()
+        for p in [d, d.plus(way)] {
+            let gap = dot(t.normals[i], p.minus(v1))
+            if gap >= 0 && gap <= r && dot(along, p.minus(v1)) >= 0 && dot(along, v2.minus(p)) >= 0 { return true }
+        }
+    }
+    false
+}
+
+fn meet(a: Outline, ta: Turned, b: Outline, tb: Turned, d: Point) -> Meeting {
+    let out = Meeting {}
+    let most = a.reach+b.reach+NEAR
+    if d.x.abs() > most || d.y.abs() > most { return out }
+    if a.round != 0 && b.round != 0 { balls(a.round, b.round, d, mut out) }
+    else if b.round != 0 { ball(a, ta, b.round, d, mut out) }
+    else if a.round != 0 {
+        ball(b, tb, a.round, d.negative(), mut out)
+        out.normal = out.normal.negative()
+        out.one.at = out.one.at.plus(d)
+    } else { boxes(a, ta, b, tb, d, mut out) }
+    out
+}

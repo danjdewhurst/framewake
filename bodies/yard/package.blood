@@ -1,0 +1,8 @@
+Package {
+    name: "scrapyard"
+    deps: [
+        Dep { name: "bodies" }, Dep { name: "framewake" }, Dep { name: "draw" }
+        Dep { name: "recording" }, Dep { name: "inspection" }
+    ]
+    caps: []
+}

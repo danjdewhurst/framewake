@@ -24,6 +24,11 @@ Start with Sled, keep a failure as a test and export one offline page.
 parallax layers and seeded particles. Edit them in Studio, then turn every
 effect off and compare the two runs.
 
+## Knock down a tower of crates
+
+[Fire a cannon in the scrapyard](../bodies/README.md). Stop the recording at
+any tick, play on from there and find the first tick that differs.
+
 ## Find a slow tick
 
 [Capture 600 ticks of a flock](../traces/README.md) with a slow tick, a slow

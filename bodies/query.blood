@@ -1,0 +1,209 @@
+namespace bodies
+
+/// Where a ray first meets a body. `part` is how far along the ray, from 0 to
+/// `ONE`. `normal` points out of the body, or is zero when the
+/// ray starts inside.
+@derive(Copy, Eq, Show)
+pub struct RayHit { pub body: Body, pub part: i64, pub at: Point, pub normal: Point }
+
+// Rounding can move a point across an edge, so an edge has this thickness.
+priv const EDGE: i64 = 8
+// Two hits this close together are at the same distance.
+priv const SAME: i64 = 64
+
+/// The bodies that cover a point, in slot order. Edges count, and reach
+/// 1/131072 of a unit further, so that rounding loses no point on them. Only layers in `mask` count.
+pub fn World.at(w: World, p: Point, mask: u32 = 0xffffffff) -> Vec<Body> {
+    let out: Vec<Body> = []
+    if !inside(p) { return out }
+    for i in 0u64..w.state.slots.len() {
+        let s = w.state.slots[i]
+        if s.live && s.filter.layer & mask != 0 && s.holds(p.minus(s.at), EDGE) { out.push(w.handle(i)) }
+    }
+    out
+}
+
+// Whether a body covers the point at an offset from its centre, or misses it
+// by no more than `slack`.
+priv fn Slot.holds(s: Slot, d: Point, slack: i64) -> bool {
+    if d.x.abs() > s.outline.reach+slack || d.y.abs() > s.outline.reach+slack { return false }
+    if s.outline.round != 0 { let most = s.outline.round+slack; return d.x*d.x+d.y*d.y <= most*most }
+    let local = unrotate(s.facing, d)
+    for i in 0u64..s.outline.count {
+        if dot(s.outline.normals[i], local.minus(s.outline.corners[i])) > slack { return false }
+    }
+    true
+}
+
+/// The bodies whose outline meets a rectangle, in slot order. The rectangle is
+/// 1 to 1,024 units wide and high.
+pub fn World.over(w: World, area: framewake.Solid, mask: u32 = 0xffffffff) -> Vec<Body> {
+    let out: Vec<Body> = []
+    let (width, height) = (area.size.x, area.size.y)
+    let .Some(o) = rectangle(width, height) else { return out }
+    let middle = Point { x: area.position.x.to_i64()*UNIT+width.to_i64()*UNIT/2, y: area.position.y.to_i64()*UNIT+height.to_i64()*UNIT/2 }
+    if !inside(middle) { return out }
+    let flat = Turned { corners: o.corners, normals: o.normals }
+    for i in 0u64..w.state.slots.len() {
+        let s = w.state.slots[i]
+        if !s.live || s.filter.layer & mask == 0 { continue }
+        let shaped = Turned { corners: o.corners, normals: o.normals }
+        turn(s.outline, s.facing, mut shaped)
+        let m = meet(o, flat, s.outline, shaped, s.at.minus(middle))
+        if m.count > 0 && (m.one.gap <= 0 || (m.count > 1 && m.two.gap <= 0)) { out.push(w.handle(i)) }
+    }
+    out
+}
+
+/// The first body on the way from one point to another. Bodies within 1/16384
+/// of a unit of the first one count as equally far, and the lowest slot wins.
+/// The two points can be 1,024 units apart on each axis.
+pub fn World.ray(w: World, from: Point, to: Point, mask: u32 = 0xffffffff) -> Option<RayHit> {
+    if !inside(from) || !inside(to) { return .None }
+    let way = to.minus(from)
+    if way.x.abs() > 1024*UNIT || way.y.abs() > 1024*UNIT { return .None }
+    // Find how far the ray gets, and then who stands there first.
+    let most = -1i64
+    for i in 0u64..w.state.slots.len() {
+        if w.struck(i, from, way, mask) is .Some(part) && (most < 0 || part < most) { most = part }
+    }
+    if most < 0 { return .None }
+    most += ratio(SAME, length(way))
+    for i in 0u64..w.state.slots.len() {
+        let part = w.struck(i, from, way, mask) ?? continue
+        if part > most { continue }
+        let s = w.state.slots[i]
+        let at = from.plus(part_of(way, part))
+        let normal = if s.holds(from.minus(s.at), 0) { Point {} } else { s.out(at.minus(s.at), way) }
+        return .Some(RayHit { body: w.handle(i), part, at, normal })
+    }
+    .None
+}
+
+priv fn World.struck(w: World, i: u64, from: Point, way: Point, mask: u32) -> Option<i64> {
+    let s = w.state.slots[i]
+    if !s.live || s.filter.layer & mask == 0 { return .None }
+    // Skip a body that the ray cannot reach.
+    let d = from.minus(s.at)
+    let reach = s.outline.reach+EDGE
+    if (d.x > reach && d.x+way.x > reach) || (d.x < -reach && d.x+way.x < -reach) ||
+        (d.y > reach && d.y+way.y > reach) || (d.y < -reach && d.y+way.y < -reach) { return .None }
+    s.cast(d, way)
+}
+
+@inline
+priv fn part_of(way: Point, part: i64) -> Point { Point { x: scale(way.x, part, 30), y: scale(way.y, part, 30) } }
+
+// The part of the ray where it enters the shape.
+priv fn Slot.cast(s: Slot, d: Point, way: Point) -> Option<i64> {
+    if s.holds(d, 0) { .Some(0i64) } else if s.outline.round != 0 { ring(d, way, s.outline.round) } else { s.sides(d, way) }
+}
+
+// Clip the ray to each side of a polygon. Each side counts as a little
+// further out than it is, so that rounding loses no ray that only touches a
+// corner or runs along a side. The way in comes from the true sides.
+//
+// A ray nearly along a side meets it far from where a small error says. So
+// nothing is rounded to a position here. The sides themselves are whole units
+// long, and stand in for the normals. Offsets have 38 places.
+priv fn Slot.sides(s: Slot, d: Point, way: Point) -> Option<i64> {
+    let start = unrotate_fine(s.facing, d)
+    let along = unrotate_fine(s.facing, way)
+    let (enter, soon, late) = (0i64, 0i64, ONE)
+    for i in 0u64..s.outline.count {
+        let c = s.outline.corners[i]
+        let side = s.outline.corners[(i+1)%s.outline.count].minus(c)
+        let n = Point { x: side.y >> 20, y: -(side.x >> 20) }
+        let above = n.x*(start.x-(c.x << 18))+n.y*(start.y-(c.y << 18))
+        let fall = n.x*along.x+n.y*along.y
+        let slack = (EDGE/2*length(side)) >> 2
+        if fall == 0 { if above > slack { return .None }; continue }
+        let part = ratio(slack-above, fall)
+        if fall < 0 { enter = std.num.max(enter, ratio(-above, fall)); soon = std.num.max(soon, part) } else { late = std.num.min(late, part) }
+    }
+    if soon > late { return .None }
+    // A shallow side can put its way in too late for a corner.
+    enter = std.num.min(enter, ONE)
+    .Some(if s.holds(d.plus(part_of(way, enter)), EDGE) { enter } else { soon+(late-soon)/2 })
+}
+
+// Offsets stay under 2^32, so the sum fits.
+priv fn unrotate_fine(q: Point, p: Point) -> Point { Point { x: (q.x*p.x+q.y*p.y) >> 12, y: (q.x*p.y-q.y*p.x) >> 12 } }
+
+// The way into a circle, exact to one part. Every step before the closest
+// point comes nearer, so halve the way to it.
+priv fn ring(d: Point, way: Point, round: i64) -> Option<i64> {
+    let ahead = -(d.x*way.x+d.y*way.y)
+    if ahead < 0 { return .None }
+    let high = share_of(ahead, way.x*way.x+way.y*way.y)
+    // Rounding the closest part itself moves a tangent out by less than 2^10.
+    if !near(d, way, high, (round << 30)+1024) { return .None }
+    let most = round << 30
+    if !near(d, way, high, most) { return .Some(high) }
+    let low = 0i64
+    while high-low > 1 {
+        let part = (low+high)/2
+        if near(d, way, part, most) { high = part } else { low = part }
+    }
+    .Some(high)
+}
+
+// a/b to the nearest part, up to one. Long division keeps every digit of
+// numbers that leave no room for 30 more.
+priv fn share_of(a: i64, b: i64) -> i64 {
+    if a >= b { return ONE }
+    let (left, out) = (a, 0i64)
+    for _ in 0u32..30 {
+        left *= 2
+        out *= 2
+        if left >= b { left -= b; out += 1 }
+    }
+    if left*2 >= b { out+1 } else { out }
+}
+
+// Whether a point of the ray is no further than `most` from the centre. That
+// has 30 more places than a position.
+priv fn near(d: Point, way: Point, part: i64, most: i64) -> bool {
+    let (x, y) = ((d.x << 30)+way.x*part, (d.y << 30)+way.y*part)
+    if x.abs() > most || y.abs() > most { return false }
+    let (a, b) = (square(x), square(y))
+    let low = a.1.wrapping_add(b.1)
+    let high = a.0+b.0+(if low < a.1 { 1 } else { 0 })
+    let r = square(most)
+    high < r.0 || (high == r.0 && low <= r.1)
+}
+
+// The high and low halves of a square.
+priv fn square(x: i64) -> (u64, u64) {
+    let n = x.abs().to_u64()
+    let (h, l) = (n >> 32, n & 0xffffffff)
+    let (mid, low) = (h*l, l*l)
+    let sum = low.wrapping_add(mid << 33)
+    (h*h+(mid >> 31)+(if sum < low { 1 } else { 0 }), sum)
+}
+
+// The direction out of the edge that the ray came in through. That edge faces
+// the ray, unless the ray starts on an edge and leaves.
+priv fn Slot.out(s: Slot, p: Point, way: Point) -> Point {
+    if s.outline.round != 0 { return direction(p) }
+    let local = unrotate(s.facing, p)
+    let along = unrotate(s.facing, way)
+    let best: Option<(bool, i64, u64)> = .None
+    for i in 0u64..s.outline.count {
+        let n = s.outline.normals[i]
+        let faces = dot(n, along) < 0
+        let above = dot(n, local.minus(s.outline.corners[i]))
+        if best is .Some(b) && (if b.0 == faces { b.1 >= above } else { b.0 }) { continue }
+        best = .Some((faces, above, i))
+    }
+    if best is .Some(b) { rotate(s.facing, s.outline.normals[b.2]) } else { Point {} }
+}
+
+// a/b with 30 places, kept a little outside 0 to 1.
+priv fn ratio(a: i64, b: i64) -> i64 {
+    if b == 0 { return 0 }
+    let (x, y) = if b < 0 { (-a, -b) } else { (a, b) }
+    if x < 0 { return -1 }
+    if x/2 >= y { return 2*ONE }
+    if x >= y { ONE+share_of(x-y, y) } else { share_of(x, y) }
+}

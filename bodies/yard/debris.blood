@@ -1,0 +1,68 @@
+namespace scrapyard
+
+// Splinters for the eye only. They have their own world, their own random
+// numbers and no recording. Nothing here may change a Yard. A full world
+// drops new splinters and a seek removes them all.
+const SPLINTERS: u64 = 96
+
+@derive(Copy)
+struct Splinter { body: bodies.Body, until: u64, color: u32 }
+
+struct Debris {
+    world: bodies.World
+    bits: Vec<Splinter>
+    random: framewake.Random
+}
+
+priv const BITS: u32 = 2
+
+fn Debris.new() -> Option<Debris> {
+    let w = bodies.World.new(SPLINTERS+8, 512, v(0, 200))?
+    // Copy only what the splinters can land on.
+    let filter = bodies.Filter { layer: SOLID, mask: BITS }
+    for s in [bodies.Spec { shape: box(1000, 40), at: v(240, FLOOR+20), motion: .Fixed, filter }
+              bodies.Spec { shape: box(90, 6), at: v(100, 104), motion: .Fixed, angle: 10, filter }] { let _ = w.add(s)? }
+    .Some(Debris { world: move w, bits: Vec.with_capacity(SPLINTERS), random: framewake.Random.new(403) })
+}
+
+fn Debris.clear(mut d: Debris) {
+    for b in d.bits { let _ = d.world.remove(b.body) }
+    d.bits.clear()
+}
+
+// Read the yard after its tick. Hard hits throw splinters.
+fn Debris.step(mut d: Debris, y: Yard) {
+    for t in y.world.touches() {
+        if t.phase != .Start || t.impulse < 60 { continue }
+        let wood = y.find(t.a) is .Some(a) && a.kind == .Crate || y.find(t.b) is .Some(b) && b.kind == .Crate
+        let n = std.num.min(t.impulse/80+1, 6)
+        for _ in 0i64..n { d.throw(t.at, if wood { 0xe0a65c } else { 0xffe27a }) }
+    }
+    let _ = d.world.step()
+    let now = d.world.tick()
+    let i = 0u64
+    while i < d.bits.len() {
+        let gone = d.world.position(d.bits[i].body) is .Some(p) && p.y > 400*bodies.UNIT
+        if d.bits[i].until > now && !gone { i += 1; continue }
+        let _ = d.world.remove(d.bits[i].body)
+        let _ = d.bits.remove(i) ?? return
+    }
+}
+
+priv fn Debris.throw(mut d: Debris, at: bodies.Point, color: u32) {
+    if d.bits.len() == SPLINTERS { return }
+    let spec = bodies.Spec {
+        shape: box(3, 2), at: at.whole(), angle: d.pick(180), drag: 5
+        filter: bodies.Filter { layer: BITS, mask: SOLID }, material: bodies.Material { bounce: 300 }
+    }
+    let .Some(body) = d.world.add(spec) else { return }
+    let speed = bodies.Point { x: (d.pick(401)-200).to_i64()*bodies.UNIT/100, y: (-d.pick(400)).to_i64()*bodies.UNIT/100 }
+    let _ = d.world.set_motion(body, speed, (d.pick(401)-200).to_i64()*bodies.ONE/1000)
+    d.bits.push(Splinter { body, until: d.world.tick()+40+d.pick(50).to_u64(), color })
+}
+
+priv fn Debris.pick(mut d: Debris, below: u32) -> i32 { (d.random.below(below) ?? 0).to_i32() }
+
+fn Debris.paint(d: Debris, mut pixels: [u32]) {
+    for b in d.bits { polygon(mut pixels, d.world.corners(b.body), rgb(b.color)) }
+}

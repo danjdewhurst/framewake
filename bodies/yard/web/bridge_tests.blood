@@ -1,0 +1,45 @@
+namespace yardweb
+
+priv fn read(id: u64) -> [u32; 15] {
+    let out = [0u32; 15]
+    assert describe(id, mut out)
+    out
+}
+
+test "the page can play, watch, branch and trade through the bridge" {
+    let id = new()
+    assert id != 0 && read(id)[3] == 0 && read(id)[13] == 1
+    hold(id, 2, true)
+    hold(id, 2, false)
+    hold(id, 9, true)
+    for _ in 0u32..60 { assert advance(id, 17) }
+    // The short press fired once.
+    assert read(id)[11] == 1 && read(id)[3] == 61 && read(id)[4] == 61
+    assert watch(id) && seek(id, 20) && !seek(id, 62)
+    assert read(id)[3] == 20 && read(id)[5] == 1 && read(id)[6] == 0
+    roll(id, true)
+    assert advance(id, 17) && read(id)[6] == 1 && read(id)[3] == 21
+    assert take_over(id) && read(id)[4] == 21 && read(id)[8] == 62 && read(id)[9] == 0
+    hold(id, 3, true)
+    assert advance(id, 17)
+    let_go(id)
+    assert read(id)[13] == 0 && read(id)[9] == 23
+    assert trade(id) && read(id)[4] == 61 && read(id)[8] == 23 && !leave(id)
+}
+
+test "the bridge saves, refuses damage and leaves the pixels' size alone" {
+    let id = new()
+    for _ in 0u32..40 { let _ = advance(id, 17) }
+    let bytes = [0u8; 400000]
+    let n = save(id, mut bytes)
+    assert n > 1000 && save(id, mut bytes[..10]) == -1
+    let size = n.to_u64()
+    assert open(id, bytes[..size]) && !open(id, bytes[..size-1]) && read(id)[3] == 40
+    bytes[size/2] = bytes[size/2] ^ 1
+    assert !open(id, bytes[..size]) && read(id)[4] == 40
+    let pixels = Vec.filled(480u64*270, 0u32)
+    splinters(id, false)
+    assert paint(id, mut pixels) && !paint(id, mut pixels[1..]) && pixels[0] >> 24 == 255
+    let small = [0u32; 3]
+    assert !info(id, mut small)
+}
