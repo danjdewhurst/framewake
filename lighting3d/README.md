@@ -323,6 +323,25 @@ pixels unchanged at ticks 5, 9 and 13 in Standard and High. High exceeded
 16.67 ms on both software renderers. Physical GPU and touch performance
 remain unmeasured.
 
+A question about a pixel is not a frame. These are medians of six questions in
+High on the same hosts, in milliseconds. The first two columns are two pairs
+of frames, the whole picture and its triangle numbers, for the original and
+the trial. The last two are the draws that leave one input out. The trial
+differed from the original, so both sets were necessary. Reading one
+pixel after each of those draws is in the last column.
+
+| Game | Host | Draw 4 pictures | Read 4 pictures | More draws | Time for these |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Gantry | Linux | 103.6 | 1.6 | 20 | 574.7 |
+| Gantry | Chrome | 203.2 | 3.7 | 20 | 1,507.7 |
+| Skyhook | Linux | 75.8 | 1.6 | 18 | 338.8 |
+| Skyhook | Chrome | 110.2 | 3.4 | 18 | 785.0 |
+
+Ordinary frames do not pay for this. Linux builds with and without the
+inspector ran in alternating order. All 180 frames of each were equal, byte
+for byte. The medians were 30.5 and 30.0 ms in Gantry and 20.9 and 21.5 ms in
+Skyhook. The page grew from 614 to 727 KB.
+
 With shadows off and bloom at zero the original High implementation still
 drew both passes. At tick 0, skipping their geometry reduced uploaded bytes
 from 1,727,760 to 863,880 in Gantry and from 575,280 to 287,640 in Skyhook.
