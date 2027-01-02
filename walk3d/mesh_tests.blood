@@ -145,3 +145,34 @@ test "a level that cannot work is refused by name" {
         assert (try bake(l,w)) is .Err(_)
     }
 }
+
+test "the figures of a way are those of what it goes over" {
+    let l = floor()
+    // Up a slope of 40 percent to 80 cm, one step of 15 cm more, and a beam over it.
+    l.ramps.push(slope_of(2,8,0,0,16,32,32,.PositiveX))
+    l.boxes.push(block(3,16,0,0,24,32,32))
+    l.boxes.push(block(4,24,0,0,48,38,32))
+    l.boxes.push(block(5,30,118,0,32,130,32))
+    let m = baked(l)
+    let p = Planner.new()
+    let (a, b) = (m.spot(0,4,0), m.column(4*24+20).1-1)
+    let .Some(r) = p.plan(m,a.feet,b,0,[]) else { assert false }
+    let .Some(g) = m.gauge(a.feet,r.legs,108_000) else { assert false }
+    assert g == (Gauge { distance: 360_000, up: 38*900, slope: 40, step: 5_400, headroom: 80*900 })
+    let back: Vec<Leg> = [Leg { to: a.feet }]
+    let .Some(g) = m.gauge(m.cells[b.to_u64()].feet,back,60_000) else { assert false }
+    assert g.down == 38*900 && g.up == 0 && g.step == 5_400 && g.headroom == 60_000
+    // Another mesh may not have it.
+    l.boxes.push(block(6,30,0,0,32,80,32))
+    assert baked(l).gauge(a.feet,r.legs,1) is .None
+}
+
+test "a ferry needs all the room of its way, also over its deck" {
+    for (x, y0, y1, want) in [(40i32,0i32,40i32,""),(46,0,40,"Ferry 9 cannot go its way. Solid 2 is in it."),(44,150,160,"Somebody on ferry 9 would hit solid 2."),(44,176,180,"")] {
+        let l = floor()
+        l.ferries.push(Ferry { id: 9, bounds: block(9,42,0,20,46,4,24).bounds, way: at(9_000,90_000,0), wait: 60, ride: 90 })
+        l.boxes.push(block(2,x,y0,20,x+2,y1,24))
+        let why = match try bake(l,Walker {}) { .Ok(_) => "", .Err(e) => e.reason }
+        assert why == want
+    }
+}

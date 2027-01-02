@@ -32,9 +32,14 @@ priv fn Ferry.clock(f: Ferry, tick: u64) -> u64 { (tick%f.period()+f.phase.to_u6
 pub fn Ferry.offset(f: Ferry, tick: u64) -> controller3d.V3 {
     let (t, wait, ride) = (f.clock(tick), f.wait.to_u64(), f.ride.to_u64())
     let n = if t <= wait { 0u64 } else if t < wait+ride { t-wait } else if t <= 2*wait+ride { ride } else { f.period()-t }
-    let (n, r) = (n.to_i64(), ride.to_i64())
+    f.gone(n)
+}
+priv fn Ferry.gone(f: Ferry, tick: u64) -> controller3d.V3 {
+    let (n, r) = (tick.to_i64(), f.ride.to_i64())
     at((f.way.x.to_i64()*n/r).to_i32(),(f.way.y.to_i64()*n/r).to_i32(),(f.way.z.to_i64()*n/r).to_i32())
 }
+// The platform when it has gone this many ticks from its first stop.
+fn Ferry.part(f: Ferry, n: u64) -> controller3d.Bounds { moved(f.bounds,f.gone(n)) }
 /// The platform at the start of this tick, with its way until the next one.
 pub fn Ferry.body(f: Ferry, tick: u64) -> controller3d.Body {
     let (a, b) = (f.offset(tick), f.offset(tick+1))

@@ -71,7 +71,15 @@ pub fn bake(l: Level, w: Walker) -> Mesh fails { Invalid } {
 priv fn blank(l: Level, w: Walker) -> Mesh fails { Invalid } {
     let rooms: Vec<controller3d.Body> = []
     let g = ground(l,w)?
-    for f in l.ferries { rooms.push(f.room(w)) }
+    for f in l.ferries {
+        // Where it is at each tick of one ride, with somebody on it.
+        for t in 0u64..f.ride.to_u64()+1 {
+            let b = f.part(t)
+            if g.hit(b,[],[]) is .Some(id) { fail invalid("Ferry ${f.id} cannot go its way. Solid $id is in it.") }
+            if g.hit(w.body(top_of(b)),[],[]) is .Some(id) { fail invalid("Somebody on ferry ${f.id} would hit solid $id.") }
+        }
+        rooms.push(f.room(w))
+    }
     Mesh { ground: move g, ferries: l.ferries.clone(), cells: [], first: [0], links: [], docks: [], rooms: move rooms }
 }
 
@@ -167,7 +175,7 @@ priv fn Mesh.stands(mut m: Mesh, square: u32) {
             let knees = controller3d.Bounds { lo: at(body.lo.x,body.lo.y+w.step,body.lo.z), hi: body.hi }
             let thin = controller3d.Bounds { lo: body.lo, hi: at(body.hi.x,body.lo.y+1,body.hi.z) }
             verdict = if w.step < w.height && m.ground.hit(knees,[],[]) is .None { .None } else if m.ground.hit(thin,[],[]) is .Some(_) { .Some(.Tight) } else { .Some(.Low) }
-        } else if f.steep { verdict = .Some(.Steep) }
+        } else if f.slope > w.slope { verdict = .Some(.Steep) }
         else { for r in m.rooms { if meets(body,r.bounds) { verdict = .Some(.Swept) } } }
         if verdict is .Some(v) { found.push(Cell { feet: at(p.x,f.y,p.z), floor: f.id, verdict: v }) }
         if f.y <= from+1 { break }

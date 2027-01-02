@@ -49,7 +49,7 @@ pub enum Stop {
 pub struct Stopped { pub why: Stop }
 
 @derive(Copy)
-priv struct Solid { ramp: controller3d.Ramp, flat: bool, steep: bool }
+priv struct Solid { ramp: controller3d.Ramp, flat: bool, slope: i32 }
 
 /// The solids of a level, in an index by squares.
 pub struct Ground {
@@ -114,10 +114,11 @@ fn sound(b: controller3d.Bounds) -> bool {
     for (a, c) in [(b.lo.x,b.hi.x),(b.lo.y,b.hi.y),(b.lo.z,b.hi.z)] { if a >= c || a.to_i64() < -FAR || c.to_i64() > FAR { return false } }
     true
 }
-priv fn steep(r: controller3d.Ramp, slope: i32) -> bool {
+/// The slope of a ramp in percent, rounded up.
+pub fn percent(r: controller3d.Ramp) -> i32 {
     let b = r.bounds
     let run = match r.uphill { .PositiveX | .NegativeX => b.hi.x.to_i64()-b.lo.x.to_i64(), .PositiveZ | .NegativeZ => b.hi.z.to_i64()-b.lo.z.to_i64() }
-    (b.hi.y.to_i64()-b.lo.y.to_i64())*100 > run*slope.to_i64()
+    std.num.min(((b.hi.y.to_i64()-b.lo.y.to_i64())*100+run-1)/run,std.i32.MAX.to_i64()).to_i32()
 }
 
 fn ground(l: Level, w: Walker) -> Ground fails { Invalid } {
@@ -129,12 +130,12 @@ fn ground(l: Level, w: Walker) -> Ground fails { Invalid } {
     for b in l.boxes {
         if b.id == 0 || !sound(b.bounds) || b.delta != (controller3d.V3 {}) || b.trigger { fail invalid("Box ${b.id} needs an ID above zero and a size, and must be solid and still.") }
         if !ids.insert(b.id) { fail invalid("The ID ${b.id} comes twice.") }
-        solids.push(Solid { ramp: controller3d.Ramp { id: b.id, bounds: b.bounds, uphill: .PositiveX }, flat: true, steep: false })
+        solids.push(Solid { ramp: controller3d.Ramp { id: b.id, bounds: b.bounds, uphill: .PositiveX }, flat: true, slope: 0 })
     }
     for r in l.ramps {
         if r.id == 0 || !sound(r.bounds) { fail invalid("Ramp ${r.id} needs an ID above zero and a size.") }
         if !ids.insert(r.id) { fail invalid("The ID ${r.id} comes twice.") }
-        solids.push(Solid { ramp: r, flat: false, steep: steep(r,w.slope) })
+        solids.push(Solid { ramp: r, flat: false, slope: percent(r) })
     }
     for f in l.ferries {
         if f.id == 0 || !f.valid() { fail invalid("Ferry ${f.id} needs an ID above zero, a size and a possible way.") }
@@ -162,7 +163,7 @@ priv fn Solid.top(s: Solid, b: controller3d.Bounds) -> i32 { if s.flat { s.ramp.
 priv fn Solid.under(s: Solid, b: controller3d.Bounds) -> bool { let c = s.ramp.bounds; b.lo.x < c.hi.x && b.hi.x > c.lo.x && b.lo.z < c.hi.z && b.hi.z > c.lo.z }
 
 @derive(Copy)
-struct Floor { y: i32, id: u32, steep: bool }
+struct Floor { y: i32, id: u32, slope: i32 }
 
 // The highest floor under this body between two heights. The lowest ID wins a
 // tie, as in the controller.
@@ -176,13 +177,13 @@ fn Ground.stand(g: Ground, b: controller3d.Bounds, from: i32, to: i32, decks: [c
             if !s.under(b) { continue }
             let y = s.top(b)
             if y < from || y > to { continue }
-            if best is .None || (best is .Some(o) && (y > o.y || (y == o.y && s.ramp.id < o.id))) { best = .Some(Floor { y, id: s.ramp.id, steep: s.steep }) }
+            if best is .None || (best is .Some(o) && (y > o.y || (y == o.y && s.ramp.id < o.id))) { best = .Some(Floor { y, id: s.ramp.id, slope: s.slope }) }
         }
     } }
     for d in decks {
         let (y, c) = (d.bounds.hi.y, d.bounds)
         if y < from || y > to || b.lo.x >= c.hi.x || b.hi.x <= c.lo.x || b.lo.z >= c.hi.z || b.hi.z <= c.lo.z { continue }
-        if best is .None || (best is .Some(o) && (y > o.y || (y == o.y && d.id < o.id))) { best = .Some(Floor { y, id: d.id, steep: false }) }
+        if best is .None || (best is .Some(o) && (y > o.y || (y == o.y && d.id < o.id))) { best = .Some(Floor { y, id: d.id, slope: 0 }) }
     }
     best
 }
@@ -202,6 +203,21 @@ fn Ground.hit(g: Ground, b: controller3d.Bounds, decks: [controller3d.Body], wal
     if best == std.u32.MAX { .None } else { .Some(best) }
 }
 
+/// The room from the feet of somebody up to what is over them, or `most`.
+pub fn Ground.headroom(g: Ground, feet: controller3d.V3, most: i32) -> i32 {
+    let b = g.walker.body(feet)
+    let (p, out) = (g.area.patch(b), most)
+    for j in p.j0..p.j1+1 { for i in p.i0..p.i1+1 {
+        let k = (j*g.area.columns.to_i64()+i).to_u64()
+        for n in g.starts[k]..g.starts[k+1] {
+            let s = g.solids[g.near[n.to_u64()].to_u64()]
+            let room = s.ramp.bounds.lo.y.to_i64()-feet.y.to_i64()
+            if s.under(b) && room >= 0 && room < out.to_i64() && s.top(b) > feet.y { out = room.to_i32() }
+        }
+    } }
+    out
+}
+
 /// One stride from `feet` to (x, z). First up to the higher of both floors, then
 /// across, then down. All that room must be free. `decks` carry somebody and
 /// `walls` only stop them.
@@ -210,7 +226,7 @@ pub fn Ground.stride(g: Ground, feet: controller3d.V3, x: i32, z: i32, decks: [c
     let next = w.body(at(x,feet.y,z))
     if !g.area.holds(next) { fail Stopped { why: .Edge } }
     let floor = g.stand(next,feet.y-w.step,feet.y+w.step,decks) ?? fail Stopped { why: .Edge }
-    if floor.steep { fail Stopped { why: .Steep { id: floor.id } } }
+    if floor.slope > w.slope { fail Stopped { why: .Steep { id: floor.id } } }
     let y = high(feet.y,floor.y)
     let room = joined(w.body(at(feet.x,y,feet.z)),w.body(at(x,y,z)))
     if g.hit(room,decks,walls) is .Some(id) { fail Stopped { why: .Wall { id } } }

@@ -15,6 +15,40 @@ pub struct Route {
     pub ticks: u64
 }
 
+/// What a way asks of a walker. Compare it with the limits of yours. Slopes are
+/// in percent and all else in units.
+@derive(Copy, Eq)
+pub struct Gauge { pub distance: i64 = 0, pub up: i64 = 0, pub down: i64 = 0, pub slope: i32 = 0, pub step: i32 = 0, pub headroom: i32, pub rides: u32 = 0 }
+
+/// Go along a way stride by stride and keep the steepest slope, the highest step
+/// and the lowest ceiling. Headroom above `most` counts as `most`. Nothing if
+/// this mesh does not have that way.
+pub fn Mesh.gauge(m: Mesh, feet: controller3d.V3, legs: [Leg], most: i32) -> Option<Gauge> {
+    let (w, here) = (m.ground.walker, feet)
+    let g = Gauge { headroom: m.ground.headroom(feet,most) }
+    for leg in legs {
+        if leg.ferry != 0 { g.rides += 1; here = leg.to; g.headroom = low(g.headroom,m.ground.headroom(here,most)); continue }
+        let (from, n) = (here, w.strides(here,leg.to))
+        let before = m.ground.stand(w.body(here),here.y,here.y,[])?.slope
+        for k in 1i64..n+1 {
+            let (x, z) = along(from,leg.to,k,n)
+            let .Ok(next) = try m.ground.stride(here,x,z,[],m.rooms) else { return .None }
+            let floor = m.ground.stand(w.body(next),next.y,next.y,[])?
+            let rise = next.y-here.y
+            if rise > 0 { g.up += rise.to_i64() } else { g.down -= rise.to_i64() }
+            // A slope rises in each stride. Only what is more than that is a step.
+            if rise.abs().to_i64() > (high(before,floor.slope).to_i64()*w.stride.to_i64()+99)/100+2 { g.step = high(g.step,rise.abs()) }
+            before = floor.slope
+            g.slope = high(g.slope,floor.slope)
+            g.headroom = low(g.headroom,m.ground.headroom(next,most))
+            here = next
+        }
+        let (x, z) = (leg.to.x.to_i64()-from.x.to_i64(), leg.to.z.to_i64()-from.z.to_i64())
+        g.distance += root(x*x+z*z)
+    }
+    .Some(g)
+}
+
 const NEVER: u32 = 0xffffffff
 // A straight leg looks at most this many corners ahead.
 const AHEAD: u64 = 40
