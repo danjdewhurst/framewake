@@ -1,0 +1,220 @@
+namespace shoreview
+
+// The calls of the hosts. The host owns the window, the clock and the files.
+
+priv fn text(words: str, mut out: [u8]) {
+    if out.is_empty() { return }
+    let n = std.num.min(words.len(),out.len()-1)
+    for i in 0u64..n { out[i] = words.byte(i) }
+    out[n] = 0
+}
+priv fn reject(why: str, mut log: [u8]) -> bool { text(why,mut log); false }
+
+/// `budget` is the bytes of all packs at once, and zero the usual ones.
+@export("shore_open")
+pub fn open(level: [u8], take: [u8], width: u32, height: u32, budget: u32) -> u64 {
+    let b = BUDGET
+    if budget > 0 { b.bytes = budget.to_u64() }
+    let v = Viewer.new(level,take,effects3d.Size { width, height },b) ?? return 0
+    let .Ok(id) = std.hot.try_box_new(move v) else { return 0 }
+    id
+}
+@export("shore_install")
+pub fn install(id: u64, width: u32, height: u32, mut log: [u8]) -> bool needs { effects3d.GL } {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return reject("This level is closed.",mut log)
+    defer std.hot.box_put(id,move v)
+    if (try v.install(effects3d.Size { width, height })) is .Err(e) { return reject(e.message,mut log) }
+    true
+}
+@export("shore_resize")
+pub fn resize(id: u64, width: u32, height: u32, mut log: [u8]) -> bool needs { effects3d.GL } {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return reject("This level is closed.",mut log)
+    defer std.hot.box_put(id,move v)
+    if (try v.resize(effects3d.Size { width, height })) is .Err(e) { return reject(e.message,mut log) }
+    true
+}
+@export("shore_lost")
+pub fn lost(id: u64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.lost()
+}
+@export("shore_close")
+pub fn close(id: u64) -> bool needs { effects3d.GL } {
+    let v = std.hot.try_box_into_inner<Viewer>(id) ?? return false
+    v.close()
+}
+
+/// `options` has a bit each for batches, culling and levels. `pixels` is the
+/// error that a level may have, in thousandths of a pixel.
+@export("shore_look")
+pub fn look(id: u64, which: u32, yaw: f64, pitch: f64, options: u32, pixels: u32) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    let r = route(which) ?? return false
+    if !yaw.is_finite() || !pitch.is_finite() || options > 7 { return false }
+    v.route = r
+    v.yaw = yaw
+    v.pitch = pitch
+    v.options.batch = options&1 != 0
+    v.options.cull = options&2 != 0
+    v.options.levels = options&4 != 0
+    v.options.pixels = pixels.to_f64()/1000.0
+    true
+}
+@export("shore_seek")
+pub fn seek(id: u64, tick: u32) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.player.seek(tick.to_u64())
+}
+@export("shore_play")
+pub fn play(id: u64, tick: u32) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.player.play(tick.to_u64())
+}
+/// Do at most this many ticks towards the goal.
+@export("shore_run")
+pub fn run(id: u64, most: u32) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.player.run(most)
+}
+
+@export("shore_plan")
+pub fn plan(id: u64) -> bool needs { effects3d.GL } {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.plan()
+}
+/// The next region to read, or -1. The host gives back each of them once.
+@export("shore_ask")
+pub fn ask(id: u64) -> i32 {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return -1
+    defer std.hot.box_put(id,move v)
+    let i = v.player.ask() ?? return -1
+    i.to_i32()
+}
+/// Nothing in `pack` says that it could not be read. Returns 0 for a closed level,
+/// 1 if the region is here, 2 if nobody waits for it and 3 if it is damaged or
+/// the device has no room for it.
+@export("shore_give")
+pub fn give(id: u64, tile: u32, pack: [u8], mut log: [u8]) -> u32 needs { effects3d.GL } {
+    let .Some(v) = std.hot.try_box_take<Viewer>(id) else { text("This level is closed.",mut log); return 0 }
+    defer std.hot.box_put(id,move v)
+    match v.give(tile,pack) { .Shelved => 1, .Spare => 2, .Damaged => 3 }
+}
+/// Try the regions again that could not be read.
+@export("shore_retry")
+pub fn retry(id: u64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.player.shelf.retry()
+    true
+}
+
+/// The bytes that went to the device, or zero.
+@export("shore_draw")
+pub fn draw(id: u64, mut log: [u8]) -> u32 needs { effects3d.GL } {
+    let .Some(v) = std.hot.try_box_take<Viewer>(id) else { text("This level is closed.",mut log); return 0 }
+    defer std.hot.box_put(id,move v)
+    match try v.draw() { .Ok(bytes) => bytes.to_u32(), .Err(e) => { text(e.message,mut log); 0 } }
+}
+/// List a frame without a device.
+@export("shore_write")
+pub fn write(id: u64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.write()
+}
+
+/// Choose the thing under a place of the picture, or nothing. It stays chosen
+/// while its region is away.
+@export("shore_pick")
+pub fn pick(id: u64, x: f64, y: f64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.options.chosen = v.pick(x,y)
+    v.options.chosen is .Some(_)
+}
+
+pub const NUMBERS: u64 = 40
+/// 0 tick, 1 goal, 2 end, 3 waits, 4 tick of a difference or -1, 5 parcels, 6 regions
+/// here, 7 bytes of packs here and on their way, 8 on their way, 9 came, 10 went,
+/// 11 draws, 12 triangles, 13 copies, 14 left out, 15 holes, 16 regions seen, 17
+/// bytes sent, 18 awake, 19.. four regions in the order of waking, 23.. their
+/// ticks, 27 feet in centimetres, 30 eye, 33 chosen region or -1, 34 thing, 35 1
+/// if it is here, 36 its shape, 37 regions that cannot be read, 38 events so far.
+@export("shore_read")
+pub fn read(id: u64, mut out: [i32]) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    if out.len() != NUMBERS { return false }
+    for i in 0u64..NUMBERS { out[i] = 0 }
+    let (here, comes, broken) = (0i32, 0i32, 0i32)
+    for i in 0u32..v.player.map.regions() {
+        if v.player.shelf.has(i) { here += 1 }
+        if v.player.shelf.comes(i) { comes += 1 }
+        if v.player.shelf.broken(i) { broken += 1 }
+    }
+    let first = [
+        v.player.state.tick.to_i32(), v.player.goal().to_i32(), v.player.take.end().to_i32(), if v.player.waits() { 1i32 } else { 0 }
+        if v.player.fault() is .Some(t) { t.to_i32() } else { -1 }, v.player.state.parcels().to_i32(), here, v.player.shelf.bytes().to_i32(), comes, v.player.came.to_i32(), v.player.went.to_i32()
+        v.draws.to_i32(), v.counts.triangles.to_i32(), v.counts.things.to_i32(), v.counts.unseen.to_i32(), v.counts.missing.to_i32(), v.counts.regions.to_i32(), v.sent.to_i32(), v.player.state.awake.len().to_i32()
+    ]
+    for i in 0u64..19 { out[i] = first[i] }
+    for i in 0u64..v.player.state.awake.len() { out[19+i] = v.player.state.awake[i].tile.to_i32(); out[23+i] = v.player.state.awake[i].since.to_i32() }
+    let feet = v.player.place()
+    for (i, x) in [(27u64, feet.x), (28, feet.y), (29, feet.z)] { out[i] = (x*100.0).to_i32() }
+    if v.view_now() is .Some(c) { let e = c.eye(); for (i, x) in [(30u64, e.x), (31, e.y), (32, e.z)] { out[i] = (x*100.0).to_i32() } }
+    out[33] = -1
+    if v.options.chosen is .Some(a) {
+        out[33] = a.tile.to_i32()
+        out[34] = a.thing.to_i32()
+        if v.player.shelf.find(v.player.map,a) is .Here(t) { out[35] = 1; out[36] = t.kind.to_i32() }
+    }
+    out[37] = broken
+    out[38] = v.player.state.changes.to_i32()
+    true
+}
+/// One byte for each region: 1 it is here, 2 on its way, 4 awake, 8 it cannot be
+/// read.
+@export("shore_regions")
+pub fn regions(id: u64, mut out: [u8]) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    if out.len() != v.player.map.regions().to_u64() { return false }
+    for i in 0u32..v.player.map.regions() {
+        out[i.to_u64()] = (if v.player.shelf.has(i) { 1u8 } else { 0 })|(if v.player.shelf.comes(i) { 2u8 } else { 0 })|(if v.player.state.since(i) is .Some(_) { 4u8 } else { 0 })|(if v.player.shelf.broken(i) { 8u8 } else { 0 })
+    }
+    true
+}
+
+/// The game and the frame as two checksums.
+@export("shore_sums")
+pub fn sums(id: u64, mut out: [u64]) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    if out.len() != 2 { return false }
+    let words: Vec<u32> = []
+    let (game, frame) = v.sums(mut words)
+    out[0] = game
+    out[1] = frame
+    true
+}
+@export("shore_device_bytes")
+pub fn device_bytes(id: u64) -> u64 {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return 0
+    defer std.hot.box_put(id,move v)
+    v.device_bytes()
+}
+/// What this thread took from the heap: times, bytes, and copies of buffers.
+@export("shore_counters")
+pub fn counters(mut out: [u64]) -> bool {
+    if out.len() != 3 { return false }
+    out[0] = std.perf.heap_allocs()
+    out[1] = std.perf.heap_bytes()
+    out[2] = std.perf.buffer_copies()
+    true
+}

@@ -1,0 +1,154 @@
+namespace regions3d
+
+// What is loaded. The shelf decides what to ask for and what to let go. It never
+// loads by itself: the host reads a file whenever it likes and hands it over. A
+// game must not read the shelf to decide what happens in a tick. It can only
+// wait for a region that the tick needs.
+
+/// `bytes` is the most that the packs of all regions here and on their way weigh.
+/// `flight` is the most on their way at once. Regions within `near` metres of an
+/// eye are asked for, and go again beyond `far`.
+@derive(Copy, Eq)
+pub struct Budget { pub bytes: u64, pub flight: u32, pub near: f64, pub far: f64 }
+
+/// What became of a pack that arrived. `Spare` is for one that nobody waits for
+/// any more.
+@derive(Copy, Eq)
+pub enum Arrival { Shelved, Spare, Damaged }
+
+/// Attempts for a region whose pack is damaged, cannot be read or is refused.
+pub const TRIES: u32 = 3
+
+@derive(Copy)
+priv struct Wish { tile: u32, rank: i64 }
+
+pub struct Shelf {
+    priv budget: Budget
+    priv slots: Vec<Option<Region>>
+    priv asked: Vec<bool>
+    priv tries: Vec<u32>
+    priv wishes: Vec<Wish>
+    priv next: Vec<u32> = []
+    priv drops: Vec<u32> = []
+    priv bytes: u64 = 0
+    priv flight: u32 = 0
+}
+
+/// `must` is the most regions that one tick of the game can need. Nothing if the
+/// budget has no room for the heaviest of that many.
+pub fn Map.shelf(m: Map, budget: Budget, must: u32) -> Option<Shelf> {
+    if budget.flight == 0 || !(budget.near >= 0.0 && budget.near <= budget.far && budget.far <= 10_000.0) { return .None }
+    let (sizes, slots): (Vec<u32>, Vec<Option<Region>>) = ([], [])
+    for e in m.entries { sizes.push(e.bytes); slots.push(.None) }
+    sizes.sort()
+    let need = 0u64
+    for i in 0u64..std.num.min(must.to_u64(),sizes.len()) { need += sizes[sizes.len()-1-i].to_u64() }
+    if need > budget.bytes { return .None }
+    let n = m.entries.len()
+    .Some(Shelf { budget, slots: move slots, asked: Vec.filled(n,false), tries: Vec.filled(n,0u32), wishes: Vec.with_capacity(n) })
+}
+
+pub fn Shelf.at(s: Shelf, tile: u32) -> Option<view Region> {
+    if tile.to_u64() >= s.slots.len() { return .None }
+    if s.slots[tile.to_u64()] is .Some(g) { .Some(g) } else { .None }
+}
+pub fn Shelf.has(s: Shelf, tile: u32) -> bool { s.at(tile) is .Some(_) }
+/// It was asked for and has not arrived.
+pub fn Shelf.comes(s: Shelf, tile: u32) -> bool { tile.to_u64() < s.asked.len() && s.asked[tile.to_u64()] }
+/// Bytes of all packs here and on their way.
+pub fn Shelf.bytes(s: Shelf) -> u64 { s.bytes }
+pub fn Shelf.broken(s: Shelf, tile: u32) -> bool { !s.has(tile) && tile.to_u64() < s.tries.len() && s.tries[tile.to_u64()] >= TRIES }
+/// Try the regions again that could not be read.
+pub fn Shelf.retry(mut s: Shelf) { for i in 0u64..s.tries.len() { s.tries[i] = 0 } }
+
+/// Decide again what should be here. First comes what the game needs, in its own
+/// order, and then the nearest to any of the eyes, in metres. Call `ask` and
+/// `drop` after this. The same calls with the same arrivals decide the same.
+pub fn Shelf.plan(mut s: Shelf, m: Map, must: [u32], eyes: [camera3d.Vec3]) {
+    s.wishes.clear()
+    s.next.clear()
+    s.drops.clear()
+    let (near, far) = (s.budget.near*METRE, s.budget.far*METRE)
+    for i in 0u32..s.slots.len().to_u32() {
+        let rank = std.i64.MAX
+        for k in 0u64..must.len() { if must[k] == i { rank = k.to_i64()-must.len().to_i64(); break } }
+        if rank == std.i64.MAX { for e in eyes {
+            if e.x.abs() < 1e8 && e.z.abs() < 1e8 { rank = std.num.min(rank,m.away(i,(e.x*METRE).to_i64(),(e.z*METRE).to_i64())) }
+        } }
+        // Until a region is too far away, it stays if there is room.
+        let limit = if s.has(i) { far } else { near }
+        if rank.to_f64() <= limit*limit { s.wishes.push(Wish { tile: i, rank }) }
+        else if s.has(i) { s.drops.push(i) }
+    }
+    s.wishes.sort_by({ a, b => if a.rank == b.rank { a.tile.cmp(b.tile) } else { a.rank.cmp(b.rank) } })
+    // Those on their way keep their room. The rest get it in order.
+    // A needed region that has to wait for room holds back all after it. Else a
+    // camera that moves could fill the room again and again.
+    let (room, held) = (0u64, false)
+    for i in 0u64..s.asked.len() { if s.asked[i] { room += m.entries[i].bytes.to_u64() } }
+    for w in s.wishes {
+        let i = w.tile.to_u64()
+        if s.asked[i] || (!s.has(w.tile) && s.tries[i] >= TRIES) { continue }
+        let bytes = m.entries[i].bytes.to_u64()
+        if room+bytes > s.budget.bytes { if s.has(w.tile) { s.drops.push(w.tile) } else if w.rank < 0 { held = true }; continue }
+        if s.has(w.tile) { room += bytes }
+        else if !held { room += bytes; s.next.push(w.tile) }
+    }
+    s.next.reverse()
+}
+
+/// The next region to let go, with all that the host keeps for it.
+pub fn Shelf.drop(mut s: Shelf, m: Map) -> Option<Region> {
+    let i = s.drops.pop() ?? return .None
+    let out = std.mem.replace(mut s.slots[i.to_u64()],.None)
+    s.tries[i.to_u64()] = 0
+    s.bytes -= m.entries[i.to_u64()].bytes.to_u64()
+    out
+}
+
+/// The next region to read. Take all drops first, as they make the room.
+pub fn Shelf.ask(mut s: Shelf, m: Map) -> Option<u32> {
+    if !s.drops.is_empty() || s.flight >= s.budget.flight { return .None }
+    let i = s.next.pop() ?? return .None
+    s.asked[i.to_u64()] = true
+    s.flight += 1
+    s.bytes += m.entries[i.to_u64()].bytes.to_u64()
+    .Some(i)
+}
+
+/// Hand over what was read, or an empty list if it could not be. The order of
+/// arrivals changes only when a region is here.
+pub fn Shelf.arrive(mut s: Shelf, m: Map, tile: u32, pack: [u8]) -> Arrival {
+    let i = tile.to_u64()
+    if i >= s.asked.len() || !s.asked[i] { return .Spare }
+    s.asked[i] = false
+    s.flight -= 1
+    let .Some(g) = m.open(tile,pack) else {
+        s.tries[i] += 1
+        s.bytes -= m.entries[i].bytes.to_u64()
+        return .Damaged
+    }
+    // The host can still refuse it, so its failures count until it goes again.
+    s.slots[i] = .Some(move g)
+    .Shelved
+}
+
+/// Put a region back that the host could not take, such as when the device is full.
+/// It counts as a pack that could not be read.
+pub fn Shelf.refuse(mut s: Shelf, m: Map, tile: u32) -> bool {
+    if !s.has(tile) { return false }
+    let i = tile.to_u64()
+    s.slots[i] = .None
+    s.tries[i] += 1
+    s.bytes -= m.entries[i].bytes.to_u64()
+    true
+}
+
+/// Where a thing is. `Away` means that its region is not loaded now.
+@derive(Copy, Eq)
+pub enum Found { Here(Thing), Away, Never }
+pub fn Shelf.find(s: Shelf, m: Map, id: Id) -> Found {
+    if id.tile >= m.regions() || id.thing >= m.entries[id.tile.to_u64()].things { return .Never }
+    let .Some(g) = s.at(id.tile) else { return .Away }
+    .Here(g.things[id.thing.to_u64()])
+}

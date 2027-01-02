@@ -1,0 +1,248 @@
+namespace regions3d
+
+// The list of copies for one camera. It leaves out what the camera cannot see and
+// takes the fewest triangles that look the same. Equal shapes come together, so
+// that the device draws them at once. Nothing here changes the shelf or the game.
+
+/// Words for a copy: three rows of its matrix with the place relative to the eye,
+/// then its tint and a flag for the chosen one. `effects3d.ROW` is the same.
+pub const ROW: u64 = 16
+
+/// `pixels` is the most that a simpler level may be off on the screen, and
+/// `height` the height of the picture in pixels. Things beyond `sight` metres are
+/// left out. Switch the others off to compare.
+@derive(Copy)
+pub struct Options {
+    pub height: u32
+    pub pixels: f64 = 1.0
+    pub sight: f64 = 1e6
+    pub cull: bool = true
+    pub levels: bool = true
+    pub batch: bool = true
+    pub chosen: Option<Id> = .None
+}
+
+/// One draw. `mesh` is zero for the shapes of the map, or else the number of the
+/// region plus one for its ground.
+@derive(Copy, Eq)
+pub struct Group { pub mesh: u32, pub first: u32, pub count: u32, pub row: u32, pub rows: u32 }
+
+/// `missing` are regions that this camera would see, but that are not loaded.
+/// They are the holes in the picture.
+@derive(Copy, Eq)
+pub struct Counts { pub regions: u64, pub things: u64, pub triangles: u64, pub unseen: u64, pub missing: u64 }
+
+@derive(Copy)
+priv struct Plane { n: camera3d.Vec3, d: f64 }
+// A copy to draw, and the shape and level as one number.
+@derive(Copy)
+priv struct Mark { tile: u32, thing: u32, slot: u32 }
+
+/// Fixed storage. It is used again for every frame.
+pub struct Lister {
+    priv rows: Vec<f32>
+    priv used: u64 = 0
+    priv groups: Vec<Group>
+    priv marks: Vec<Mark>
+    priv starts: Vec<u32>
+    priv limit: u64
+}
+
+/// Room for this many copies at once, the ground of each region included.
+pub fn Map.lister(m: Map, copies: u64) -> Option<Lister> {
+    if copies == 0 || copies > 1_000_000 { return .None }
+    .Some(Lister { rows: Vec.filled(copies*ROW,0.0f32), groups: Vec.with_capacity(copies), marks: Vec.with_capacity(copies), starts: Vec.filled(m.kinds.len()*MAX_LEVELS+1,0u32), limit: copies })
+}
+pub fn Lister.rows(l: Lister) -> [f32] from { l } { l.rows[..l.used*ROW] }
+pub fn Lister.groups(l: Lister) -> [Group] from { l } { l.groups.view_of() }
+
+// Six planes around the picture, relative to the eye. A point is inside if it is
+// in front of all of them.
+priv fn planes(c: camera3d.Camera) -> [Plane; 6] {
+    let m = c.matrix()
+    let out = [Plane { n: camera3d.vec(0.0,0.0,0.0), d: 0.0 }; 6]
+    for i in 0u64..3 { for side in 0u64..2 {
+        let s = if side == 0 { 1.0 } else { -1.0 }
+        let n = camera3d.vec(m[3]+s*m[i],m[7]+s*m[4+i],m[11]+s*m[8+i])
+        let k = 1.0/n.dot(n).sqrt()
+        out[2*i+side] = Plane { n: n.mul(k), d: (m[15]+s*m[12+i])*k }
+    } }
+    out
+}
+// The device rounds to f32. A millimetre keeps what only touches the edge.
+const SLACK: f64 = 0.001
+priv fn sees(p: [Plane; 6], at: camera3d.Vec3, reach: f64) -> bool {
+    for a in p { if a.n.dot(at)+a.d < -reach-SLACK { return false } }
+    true
+}
+priv fn sees_box(p: [Plane; 6], at: camera3d.Vec3, half: camera3d.Vec3) -> bool {
+    for a in p { if a.n.dot(at)+a.d < -(a.n.x.abs()*half.x+a.n.y.abs()*half.y+a.n.z.abs()*half.z)-SLACK { return false } }
+    true
+}
+
+// How many metres of error are as large as the allowed pixels, at a ball.
+priv fn allowed(c: camera3d.Camera, o: Options, at: camera3d.Vec3, reach: f64) -> f64 {
+    let metre = c.scale()*o.height.to_f64()*0.5
+    if c.is_orthographic() { return o.pixels/metre }
+    let depth = c.forward().dot(at)-reach
+    if depth <= c.near() { return 0.0 }
+    // Towards the corners of the picture the same metre covers more pixels.
+    o.pixels*depth*depth/(metre*(at.dot(at).sqrt()+reach))
+}
+
+/// List all that this camera sees of the regions on the shelf. The order is the
+/// same for the same view and shelf: by shape, region and thing. Nothing if there
+/// is no room for so many copies. The lists are empty then.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Lister.write(mut l: Lister, m: Map, s: Shelf, c: camera3d.Camera, o: Options) -> Option<Counts> {
+    l.used = 0
+    l.groups.clear()
+    l.marks.clear()
+    if o.height == 0 || !(o.pixels >= 0.0) || l.starts.len() != m.kinds.len()*MAX_LEVELS+1 { return .None }
+    for i in 0u64..l.starts.len() { l.starts[i] = 0 }
+    let eye = c.eye()
+    let around = planes(c)
+    let out = Counts { regions: 0, things: 0, triangles: 0, unseen: 0, missing: 0 }
+    let half = m.side.to_f64()*0.5/METRE
+    let wide = half+m.margin.to_f64()/METRE
+    for i in 0u32..m.regions() {
+        let e = m.entries[i.to_u64()]
+        let (w, n) = m.corner(i)
+        let centre = camera3d.vec(w.to_f64()/METRE+half,0.0,n.to_f64()/METRE+half).sub(eye)
+        let middle = (e.low.to_f64()+e.high.to_f64())*0.5/METRE
+        let tall = (e.high.to_f64()-e.low.to_f64())*0.5/METRE
+        // The map has the box of every region, so this needs no file.
+        let seen = sees_box(around,centre.add(camera3d.vec(0.0,middle,0.0)),camera3d.vec(wide,tall,wide))
+        let .Some(g) = s.at(i) else {
+            // Its things can reach over the edge by the margin, so they can be
+            // in sight before the square is.
+            let (x, z) = (std.num.max(centre.x.abs()-wide,0.0), std.num.max(centre.z.abs()-wide,0.0))
+            if seen && x*x+z*z <= (o.sight+SLACK)*(o.sight+SLACK) { out.missing += 1 }
+            continue
+        }
+        if o.cull && !seen { out.unseen += e.things.to_u64()+1; continue }
+        out.regions += 1
+        // The ground has a mesh of its own, so it is a draw of its own.
+        let ball = centre.add(camera3d.vec(0.0,g.ground.middle,0.0))
+        // The things so far have their rows after the last ground.
+        if l.marks.len()+l.used >= l.limit { return l.nothing() }
+        let level = g.ground.levels[if o.levels { g.ground.level(1.0,allowed(c,o,ball,g.ground.reach)) } else { 0 }]
+        l.groups.push(Group { mesh: i+1, first: level.first, count: level.count, row: l.used.to_u32(), rows: 1 })
+        l.row(centre,1.0,0.0,1.0,0xffffff,false)
+        out.triangles += level.count.to_u64()/3
+        for k in 0u64..g.things.len() {
+            let t = g.things[k]
+            let kind = m.kinds[t.kind.to_u64()]
+            let size = t.size.to_f64()*0.001
+            let at = place(t,eye).add(camera3d.vec(0.0,kind.middle*size,0.0))
+            let reach = kind.reach*size
+            if (o.cull && !sees(around,at,reach)) || at.dot(at) > (o.sight+reach)*(o.sight+reach) { out.unseen += 1; continue }
+            let pick = if o.levels { kind.level(size,allowed(c,o,at,reach)) } else { 0 }
+            let slot = t.kind.to_u64()*MAX_LEVELS+pick
+            if l.marks.len()+l.used >= l.limit { return l.nothing() }
+            l.marks.push(Mark { tile: i, thing: k.to_u32(), slot: slot.to_u32() })
+            l.starts[slot] += 1
+            out.things += 1
+            out.triangles += kind.levels[pick].count.to_u64()/3
+        }
+    }
+    // Count, then place. That keeps the order within a shape.
+    let at = l.used.to_u32()
+    for i in 0u64..l.starts.len() {
+        let n = l.starts[i]
+        l.starts[i] = at
+        if n > 0 && o.batch {
+            let level = m.kinds[i/MAX_LEVELS].levels[i%MAX_LEVELS]
+            l.groups.push(Group { mesh: 0, first: level.first, count: level.count, row: at, rows: n })
+        }
+        at += n
+    }
+    let first = l.used
+    for k in 0u64..l.marks.len() {
+        let a = l.marks[k]
+        let .Some(g) = s.at(a.tile) else { return l.nothing() }
+        let t = g.things[a.thing.to_u64()]
+        let slot = a.slot.to_u64()
+        let row = if o.batch { l.starts[slot].to_u64() } else { first+k }
+        l.starts[slot] += 1
+        l.used = row
+        let (sin, cos) = (t.turn.to_f64()*TURN).sin_cos()
+        l.row(place(t,eye),t.size.to_f64()*0.001,sin,cos,t.tint,o.chosen == .Some(Id { tile: a.tile, thing: a.thing }))
+        if !o.batch {
+            let level = m.kinds[slot/MAX_LEVELS].levels[slot%MAX_LEVELS]
+            l.groups.push(Group { mesh: 0, first: level.first, count: level.count, row: row.to_u32(), rows: 1 })
+        }
+    }
+    l.used = first+l.marks.len()
+    .Some(out)
+}
+priv fn Lister.nothing(mut l: Lister) -> Option<Counts> { l.used = 0; l.groups.clear(); l.marks.clear(); .None }
+const TURN: f64 = 6.283185307179586/65536.0
+
+priv fn place(t: Thing, eye: camera3d.Vec3) -> camera3d.Vec3 { camera3d.vec(t.x.to_f64()/METRE,t.y.to_f64()/METRE,t.z.to_f64()/METRE).sub(eye) }
+
+priv fn Lister.row(mut l: Lister, at: camera3d.Vec3, size: f64, sin: f64, cos: f64, tint: u32, chosen: bool) {
+    let (c, s) = (cos*size, sin*size)
+    let k = l.used*ROW
+    let colour = geometry3d.rgb(tint)
+    for (i, x) in [(0u64, c), (1, 0.0), (2, s), (3, at.x), (4, 0.0), (5, size), (6, 0.0), (7, at.y), (8, -s), (9, 0.0), (10, c), (11, at.z), (12, colour.x), (13, colour.y), (14, colour.z), (15, if chosen { 1.0 } else { 0.0 })] { l.rows[k+i] = x.to_f32() }
+    l.used += 1
+}
+
+/// The thing that a ray meets first, and the distance in metres. It tests the
+/// triangles of the full level, so a view with simpler ones picks the same. The
+/// ground stops the ray.
+pub fn Map.pick(m: Map, s: Shelf, ray: camera3d.Ray) -> Option<(Id, f64)> {
+    let best = ray.length
+    let out = Option<(Id, f64)>.None
+    let half = m.side.to_f64()*0.5/METRE
+    for i in 0u32..m.regions() {
+        let .Some(g) = s.at(i) else { continue }
+        let (w, n) = m.corner(i)
+        let centre = camera3d.vec(w.to_f64()/METRE+half,0.0,n.to_f64()/METRE+half)
+        if near_ball(ray,centre.add(camera3d.vec(0.0,g.ground.middle,0.0)),g.ground.reach,best) {
+            if cross(g.words,g.indices,g.ground.levels[0],ray.origin.sub(centre),ray.direction,best) is .Some(d) { best = d; out = .None }
+        }
+        for k in 0u64..g.things.len() {
+            let t = g.things[k]
+            let kind = m.kinds[t.kind.to_u64()]
+            let size = t.size.to_f64()*0.001
+            let foot = camera3d.vec(t.x.to_f64()/METRE,t.y.to_f64()/METRE,t.z.to_f64()/METRE)
+            if !near_ball(ray,foot.add(camera3d.vec(0.0,kind.middle*size,0.0)),kind.reach*size,best) { continue }
+            // Turn the ray into the frame of the shape. Its length stays.
+            let (sin, cos) = (t.turn.to_f64()*TURN).sin_cos()
+            let a = ray.origin.sub(foot)
+            let b = ray.direction
+            let from = camera3d.vec(cos*a.x-sin*a.z,a.y,sin*a.x+cos*a.z).mul(1.0/size)
+            let way = camera3d.vec(cos*b.x-sin*b.z,b.y,sin*b.x+cos*b.z).mul(1.0/size)
+            if cross(m.words,m.indices,kind.levels[0],from,way,best) is .Some(d) { best = d; out = .Some((Id { tile: i, thing: k.to_u32() }, d)) }
+        }
+    }
+    out
+}
+priv fn near_ball(ray: camera3d.Ray, at: camera3d.Vec3, reach: f64, limit: f64) -> bool {
+    let to = at.sub(ray.origin)
+    let t = std.num.clamp(to.dot(ray.direction),0.0,limit)
+    let d = to.sub(ray.direction.mul(t))
+    d.dot(d) <= reach*reach
+}
+// The nearest triangle that the ray goes through before `limit`.
+priv fn cross(words: [f32], indices: [u32], level: Level, from: camera3d.Vec3, way: camera3d.Vec3, limit: f64) -> Option<f64> {
+    let out = Option<f64>.None
+    let best = limit
+    for t in 0u32..level.count/3 {
+        let i = level.first+3*t
+        let a = corner(words,indices,i)
+        let (x, y) = (corner(words,indices,i+1).sub(a), corner(words,indices,i+2).sub(a))
+        let p = way.cross(y)
+        let det = x.dot(p)
+        if det == 0.0 { continue }
+        let q = from.sub(a)
+        let u = q.dot(p)/det
+        let r = q.cross(x)
+        let v = way.dot(r)/det
+        let d = y.dot(r)/det
+        if u >= 0.0 && v >= 0.0 && u+v <= 1.0 && d >= 0.0 && d < best { best = d; out = .Some(d) }
+    }
+    out
+}

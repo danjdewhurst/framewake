@@ -1,0 +1,157 @@
+namespace longshore
+
+// The rules. A courier runs along a boardwalk, jumps over crates and gaps, and
+// takes ferries. A ferry starts when its region wakes, so the order and the ticks
+// of waking matter to the game. No rule reads the camera, and none asks whether a
+// region is loaded. A tick that needs a missing region does not happen yet.
+
+/// A region wakes within twelve metres of the courier, and sleeps beyond twenty.
+/// Squares have 48 metres, so at most four are awake at once.
+pub const REACH: regions3d.Reach = regions3d.Reach { on: 432_000, off: 720_000 }
+pub const MOST: u64 = 4
+pub const RULES: controller3d.Rules = controller3d.Rules {}
+
+@derive(Copy, Eq)
+pub struct Wake { pub tile: u32, pub since: u64 }
+
+/// Everything that a tick depends on, besides the level and the input. `awake`
+/// is in the order of waking. `taken` has one bit for each parcel of a region,
+/// and keeps it while the region sleeps or is unloaded.
+@derive(Eq)
+pub struct State {
+    pub tick: u64
+    pub body: controller3d.State
+    pub awake: Vec<Wake>
+    pub taken: Vec<u8>
+    pub changes: u32 = 0
+}
+
+pub fn State.new(feet: controller3d.V3, regions: u32) -> State {
+    let (h, w) = (64_800i32, 9_000i32)
+    State {
+        tick: 0
+        body: controller3d.State { bounds: controller3d.Bounds { lo: controller3d.V3 { x: feet.x-w, y: feet.y, z: feet.z-w }, hi: controller3d.V3 { x: feet.x+w, y: feet.y+h, z: feet.z+w } } }
+        awake: Vec.with_capacity(MOST), taken: Vec.filled(regions.to_u64(),0u8)
+    }
+}
+pub fn State.feet(s: State) -> controller3d.V3 {
+    let b = s.body.bounds
+    controller3d.V3 { x: b.lo.x+(b.hi.x-b.lo.x)/2, y: b.lo.y, z: b.lo.z+(b.hi.z-b.lo.z)/2 }
+}
+pub fn State.parcels(s: State) -> u32 { let n = 0u32; for t in s.taken { n += t.popcount().to_u32() }; n }
+/// When a region woke, if it is awake.
+pub fn State.since(s: State, tile: u32) -> Option<u64> { for w in s.awake { if w.tile == tile { return .Some(w.since) } }; .None }
+
+/// What happened to a region, and in the boundary before which tick.
+@derive(Copy, Eq)
+pub struct Event { pub tick: u64, pub tile: u32, pub on: bool }
+
+@derive(Copy, Eq)
+pub enum Step { Done, Waiting, Stuck }
+
+/// Storage for a step, and what the last one needed and did.
+pub struct Work {
+    priv tiles: Vec<u32>
+    priv changes: Vec<regions3d.Change>
+    priv next: Vec<Wake>
+    priv scene: Vec<controller3d.Body>
+}
+pub fn Work.new() -> Work { Work { tiles: Vec.with_capacity(16), changes: Vec.with_capacity(16), next: Vec.with_capacity(16), scene: Vec.with_capacity(32) } }
+/// Regions that the last step needed, in order. After `Waiting` at least one of
+/// them was missing.
+pub fn Work.tiles(w: Work) -> [u32] from { w } { w.tiles.view_of() }
+/// What woke and slept in the last step that was done.
+pub fn Work.changes(w: Work) -> [regions3d.Change] from { w } { w.changes.view_of() }
+
+// Solids farther than this cannot matter within one tick.
+priv const NEAR: i32 = 72_000
+priv fn near(a: controller3d.Bounds, b: controller3d.Bounds) -> bool {
+    a.lo.x-NEAR < b.hi.x && b.lo.x-NEAR < a.hi.x && a.lo.y-NEAR < b.hi.y && b.lo.y-NEAR < a.hi.y && a.lo.z-NEAR < b.hi.z && b.lo.z-NEAR < a.hi.z
+}
+
+/// Do one tick, or leave the state as it was.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn State.step(mut s: State, m: regions3d.Map, c: Courses, input: controller3d.Input, mut w: Work) -> Step {
+    w.tiles.clear()
+    w.next.clear()
+    w.scene.clear()
+    for a in s.awake { w.tiles.push(a.tile) }
+    let feet = s.feet()
+    if !m.changes(w.tiles,feet.x,feet.z,REACH,mut w.changes) { return .Stuck }
+    for a in s.awake { if !sleeps(w.changes,a.tile) { w.next.push(a) } }
+    for a in w.changes { if a.on { w.next.push(Wake { tile: a.tile, since: s.tick }) } }
+    if w.next.len() > MOST { return .Stuck }
+    w.tiles.clear()
+    for a in w.next { w.tiles.push(a.tile) }
+    for t in w.tiles { if c.at(t) is .None { return .Waiting } }
+    // Each solid keeps its number, so a contact means the same in any order.
+    for a in w.next {
+        let .Some(course) = c.at(a.tile) else { return .Waiting }
+        let id = a.tile*64+1
+        for i in 0u64..course.solids.len() {
+            let b = course.solids[i]
+            if near(b,s.body.bounds) {
+                if w.scene.len() >= 31 { return .Stuck }
+                w.scene.push(controller3d.Body { id: id+i.to_u32(), bounds: b })
+            }
+        }
+        if course.ferry is .Some(f) {
+            let age = s.tick-a.since
+            let (x, to) = (f.offset(age), f.offset(age+1))
+            let b = f.bounds.shift(controller3d.V3 { x }) ?? return .Stuck
+            if near(b,s.body.bounds) { w.scene.push(controller3d.Body { id: id+63, bounds: b, delta: controller3d.V3 { x: to-x } }) }
+        }
+    }
+    let row = controller3d.tick(s.body,RULES,input,w.scene) ?? return .Stuck
+    s.body = row.next
+    s.awake.clear()
+    for a in w.next { s.awake.push(a) }
+    s.changes += w.changes.len().to_u32()
+    let b = s.body.bounds
+    for a in w.next {
+        let .Some(course) = c.at(a.tile) else { return .Waiting }
+        for i in 0u64..course.parcels.len() {
+            let p = course.parcels[i]
+            if p.x > b.lo.x-12_000 && p.x < b.hi.x+12_000 && p.y > b.lo.y-12_000 && p.y < b.hi.y+12_000 && p.z > b.lo.z-12_000 && p.z < b.hi.z+12_000 { s.taken[a.tile.to_u64()] |= 1u8 << i.to_u8() }
+        }
+    }
+    s.tick += 1
+    .Done
+}
+priv fn sleeps(list: [regions3d.Change], tile: u32) -> bool { for a in list { if a.tile == tile && !a.on { return true } }; false }
+
+/// The state in whole words, for a recording and for a checksum.
+pub fn State.words(s: State, mut out: Vec<u32>) {
+    out.clear()
+    out.push(s.tick.to_u32())
+    out.push(s.changes)
+    let body = [0u32; 14]
+    let ok = s.body.save(mut body)
+    assert ok
+    for n in body { out.push(n) }
+    out.push(s.awake.len().to_u32())
+    for a in s.awake { out.push(a.tile); out.push(a.since.to_u32()) }
+    for i in 0u64..(s.taken.len()+3)/4 {
+        let n = 0u32
+        for k in 0u64..4 { if 4*i+k < s.taken.len() { n |= s.taken[4*i+k].to_u32() << (8*k.to_u32()) } }
+        out.push(n)
+    }
+}
+/// Read what `words` wrote. The solids are not needed, so this works before any
+/// region is loaded.
+pub fn State.read(mut s: State, d: [u32]) -> bool {
+    if d.len() < 17 || d[16].to_u64() > MOST { return false }
+    let n = d[16].to_u64()
+    if d.len() != 17+2*n+(s.taken.len()+3)/4 { return false }
+    for i in 0u64..n { if d[17+2*i].to_u64() >= s.taken.len() || d[18+2*i] > d[0] { return false } }
+    let .Some(body) = controller3d.State.restore(d[2..16],RULES.filter,[]) else { return false }
+    s.tick = d[0].to_u64()
+    s.changes = d[1]
+    s.body = body
+    s.awake.clear()
+    for i in 0u64..n { s.awake.push(Wake { tile: d[17+2*i], since: d[18+2*i].to_u64() }) }
+    for i in 0u64..s.taken.len() { s.taken[i] = ((d[17+2*n+i/4] >> (8*(i%4).to_u32()))&0xff).to_u8() }
+    true
+}
+pub fn mix(h: u64, n: u64) -> u64 { (h^n).wrapping_mul(0x100000001b3) }
+pub fn sum(words: [u32]) -> u64 { let h = 0xcbf29ce484222325u64; for n in words { h = mix(h,n.to_u64()) }; h }

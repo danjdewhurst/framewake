@@ -1,0 +1,448 @@
+namespace regions3d
+
+// A small level: four by three squares of eight metres. Its shapes are a box
+// with a second level that is half as high, and a flat square.
+priv const SIDE: i32 = 288_000
+
+priv fn box(mut words: Vec<f32>, mut indices: Vec<u32>, wide: f64, tall: f64) {
+    let base = (words.len()/geometry3d.STRIDE).to_u32()
+    for i in 0u32..8 {
+        let (x, y, z) = (if i&1 == 0 { -wide } else { wide }, if i&2 == 0 { 0.0 } else { tall }, if i&4 == 0 { -wide } else { wide })
+        for n in [x, y, z, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0] { words.push(n.to_f32()) }
+    }
+    for i in [0u32,2,1,1,2,3,4,5,6,5,7,6,0,4,2,2,4,6,1,3,5,3,7,5,0,1,4,1,5,4,2,6,3,3,6,7] { indices.push(base+i) }
+}
+priv fn flat(mut words: Vec<f32>, mut indices: Vec<u32>, half: f64) {
+    let base = (words.len()/geometry3d.STRIDE).to_u32()
+    for (x, z) in [(-half, -half), (half, -half), (-half, half), (half, half)] { for n in [x, 0.0, z, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0] { words.push(n.to_f32()) } }
+    for i in [0u32,2,1,1,2,3] { indices.push(base+i) }
+}
+priv fn level(seed: u64, things: u32) -> (Map, Vec<Region>, Vec<Vec<u8>>) {
+    let m = Map { side: SIDE, margin: 72_000, west: -576_000, north: -432_000, columns: 4, entries: Vec.filled(12,Entry { bytes: 0, sum: 0, things: 0, low: 0, high: 0 }), words: [], indices: [], kinds: [], extra: [7u8, 8] }
+    box(mut m.words,mut m.indices,0.5,2.0)
+    box(mut m.words,mut m.indices,0.5,1.0)
+    flat(mut m.words,mut m.indices,0.3)
+    let .Some(a) = measure(m.words,m.indices,[(0u32, 36u32), (36, 36)]) else { assert false }
+    let .Some(b) = measure(m.words,m.indices,[(72u32, 6u32)]) else { assert false }
+    m.kinds.push(move a)
+    m.kinds.push(move b)
+    let r = framewake.Random.new(seed)
+    let (regions, packs): (Vec<Region>, Vec<Vec<u8>>) = ([], [])
+    for i in 0u32..12 {
+        let (words, indices): (Vec<f32>, Vec<u32>) = ([], [])
+        flat(mut words,mut indices,4.0)
+        let .Some(ground) = measure(words,indices,[(0u32, 6u32)]) else { assert false }
+        let g = Region { number: i, things: [], words: move words, indices: move indices, ground: move ground, extra: [i.to_u8()] }
+        let (w, n) = m.corner(i)
+        for _ in 0u32..things+i {
+            g.things.push(Thing { kind: pick(mut r,0,1).to_u32(), x: w+pick(mut r,0,SIDE-1), y: pick(mut r,-18_000,71_999), z: n+pick(mut r,0,SIDE-1), turn: pick(mut r,0,65_535).to_u32(), size: pick(mut r,200,1199).to_u32(), tint: pick(mut r,0,0xffffff).to_u32() })
+        }
+        let .Some(e) = m.describe(g) else { assert false }
+        m.entries[i.to_u64()] = e
+        packs.push(g.encode())
+        regions.push(move g)
+    }
+    assert m.valid()
+    (move m, move regions, move packs)
+}
+priv fn full(m: Map, packs: [Vec<u8>]) -> Shelf {
+    let .Some(s) = m.shelf(Budget { bytes: PACK_LIMIT, flight: 99, near: 1000.0, far: 1000.0 },2) else { assert false }
+    s.plan(m,[],[camera3d.vec(0.0,0.0,0.0)])
+    while s.ask(m) is .Some(i) { assert s.arrive(m,i,packs[i.to_u64()]) == .Shelved }
+    s
+}
+priv fn camera(yaw: f64, pitch: f64, distance: f64, parallel: bool) -> camera3d.Camera {
+    let (at, pose) = (camera3d.vec(0.0,1.0,0.0), camera3d.Orbit { yaw, pitch, distance })
+    let .Some(c) = (if parallel { camera3d.orthographic(at,pose,camera3d.Orthographic { aspect: 1.5, half_height: 4.0, near: 0.1, far: 90.0 }) } else { camera3d.orbit(at,pose,camera3d.Perspective { aspect: 1.5, scale: 1.7, near: 0.1, far: 90.0 }) }) else { assert false }
+    c
+}
+
+test "a level knows how far its surface is from the full one" {
+    let (m, regions, _) = level(1,0)
+    // The top of the lower box is a metre below. Its sides are inside.
+    assert m.kinds[0].levels[0].error == 0.0 && (m.kinds[0].levels[1].error-1.0).abs() < 1e-6 && (m.kinds[0].middle-1.0).abs() < 1e-6
+    assert m.kinds[0].reach > 1.5f64.sqrt() && m.kinds[0].reach < 1.5f64.sqrt()+0.001
+    for (limit, want) in [(0.0f64, 0u64), (0.49, 0), (0.51, 1), (9.0, 1)] { assert m.kinds[0].level(0.5,limit) == want }
+    for bad in [(0u32, 35u32), (1, 36), (0, 99)] { assert measure(m.words,m.indices,[bad]) is .None }
+    // Levels must go from fine to coarse.
+    assert measure(m.words,m.indices,[(72u32, 6u32), (0, 36)]) is .None && measure(m.words,m.indices,[]) is .None && regions.len() == 12
+}
+
+test "each place has one region, and a shared edge belongs to the next one" {
+    let (m, _, _) = level(1,0)
+    for i in 0u32..12 {
+        let (w, n) = m.corner(i)
+        assert m.at(w,n) == .Some(i) && m.at(w+SIDE-1,n+SIDE-1) == .Some(i)
+        assert m.at(w+SIDE,n) == (if i%4 == 3 { .None } else { .Some(i+1) }) && m.at(w,n+SIDE) == (if i/4 == 2 { .None } else { .Some(i+4) })
+        assert m.at(w-1,n) == (if i%4 == 0 { .None } else { .Some(i-1) }) && m.at(w,n-1) == (if i/4 == 0 { .None } else { .Some(i-4) })
+        assert m.away(i,w.to_i64(),n.to_i64()) == 0 && m.away(i,w.to_i64()-3,n.to_i64()-4) == 25
+    }
+    assert m.at(std.i32.MIN,0) is .None && m.at(0,std.i32.MAX) is .None
+}
+
+test "a map as wide as it can be has no place where a distance does not fit" {
+    let (small, _, _) = level(1,0)
+    let m = Map { side: 36_000_000, margin: 0, west: -FAR, north: -18_000_000, columns: 100, entries: Vec.filled(100,small.entries[0]), words: small.words.clone(), indices: small.indices.clone(), kinds: [], extra: [] }
+    for k in small.kinds { m.kinds.push(Kind { levels: k.levels.clone(), middle: k.middle, reach: k.reach }) }
+    assert m.valid() && m.corner(99) == (1_764_000_000, -18_000_000)
+    assert m.at(FAR-1,0) == .Some(99) && m.at(-FAR,0) == .Some(0)
+    assert m.away(99,-FAR.to_i64(),0) == AFAR*AFAR && m.away(98,-FAR.to_i64(),0) == AFAR*AFAR && m.away(1,-FAR.to_i64(),0) == 36_000_000i64*36_000_000
+    let out: Vec<Change> = []
+    assert m.changes([99u32],-FAR,0,Reach { on: 10, off: 180_000_000 },mut out) && out == [Change { tile: 99, on: false }, Change { tile: 0, on: true }]
+    let .Some(s) = m.shelf(Budget { bytes: PACK_LIMIT, flight: 99, near: 10_000.0, far: 10_000.0 },1) else { assert false }
+    s.plan(m,[],[camera3d.vec(9e7,0.0,-9e7), camera3d.vec(-50_000.0,0.0,0.0)])
+    let first: Vec<u32> = []
+    while s.ask(m) is .Some(i) { first.push(i) }
+    assert first == [0u32, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+}
+
+test "regions wake and sleep in one order, and not twice at the edge" {
+    let (m, _, _) = level(1,0)
+    let reach = Reach { on: 100_000, off: 150_000 }
+    let r = framewake.Random.new(8)
+    let (awake, out): (Vec<u32>, Vec<Change>) = ([], [])
+    let (x, z) = (0i32, 0i32)
+    for _ in 0u32..3000 {
+        x = std.num.clamp(x+pick(mut r,-40_000,40_000),-900_000,900_000)
+        z = std.num.clamp(z+pick(mut r,-40_000,40_000),-700_000,700_000)
+        assert m.changes(awake,x,z,reach,mut out)
+        // The plain rule, told by all regions.
+        let (sleep, wake): (Vec<u32>, Vec<u32>) = ([], [])
+        for a in awake { if m.away(a,x.to_i64(),z.to_i64()) > 150_000*150_000 { sleep.push(a) } }
+        for i in 0u32..12 { if !listed(awake,i) && m.away(i,x.to_i64(),z.to_i64()) <= 100_000*100_000 { wake.push(i) } }
+        wake.sort_by({ a, b => if m.away(a,x.to_i64(),z.to_i64()) == m.away(b,x.to_i64(),z.to_i64()) { a.cmp(b) } else { m.away(a,x.to_i64(),z.to_i64()).cmp(m.away(b,x.to_i64(),z.to_i64())) } })
+        assert out.len() == sleep.len()+wake.len()
+        for i in 0u64..out.len() { assert out[i] == (if i < sleep.len() { Change { tile: sleep[i], on: false } } else { Change { tile: wake[i-sleep.len()], on: true } }) }
+        let next: Vec<u32> = []
+        for a in awake { if !listed(sleep,a) { next.push(a) } }
+        for a in wake { next.push(a) }
+        awake = move next
+        // At the same place there is nothing more to do.
+        assert m.changes(awake,x,z,reach,mut out) && out.is_empty()
+    }
+    // Four squares meet here, and all are as near.
+    assert m.changes([],0,-144_000,Reach { on: 0, off: 0 },mut out)
+    assert out == [Change { tile: 1, on: true }, Change { tile: 2, on: true }, Change { tile: 5, on: true }, Change { tile: 6, on: true }]
+    assert !m.changes([12u32],0,0,reach,mut out) && !m.changes([],0,0,Reach { on: 2, off: 1 },mut out)
+}
+priv fn pick(mut r: framewake.Random, lo: i32, hi: i32) -> i32 { lo+(r.below((hi-lo+1).to_u32()) ?? 0).to_i32() }
+
+test "packs come back the same, and a damaged or foreign one does not" {
+    let (m, regions, packs) = level(2,3)
+    let d = m.encode()
+    let .Some(again) = Map.decode(d) else { assert false }
+    assert again.encode() == d && again.entries == m.entries && again.extra == [7u8, 8] && again.kinds[0].levels == m.kinds[0].levels
+    for i in 0u64..d.len() { let x = d.clone(); x[i] ^= 32; assert Map.decode(x) is .None && Map.decode(d[..i]) is .None }
+    for i in 0u32..12 {
+        let pack = packs[i.to_u64()].clone()
+        let .Some(g) = m.open(i,pack) else { assert false }
+        assert g.things == regions[i.to_u64()].things && g.extra == [i.to_u8()] && g.encode() == pack
+        assert m.open((i+1)%12,pack) is .None && m.open(12,pack) is .None
+    }
+    let pack = packs[3].clone()
+    for i in 0u64..pack.len() { let x = pack.clone(); x[i] ^= 1; assert m.open(3,x) is .None && m.open(3,pack[..i]) is .None }
+    // A pack of another build has a good checksum of its own.
+    let (_, _, others) = level(3,3)
+    assert m.open(3,others[3]) is .None
+}
+
+test "a region that does not fit its square or its box is refused" {
+    let (m, _, packs) = level(2,3)
+    for bad in 0u32..11 {
+        let .Some(g) = m.open(0,packs[0]) else { assert false }
+        let (w, n) = m.corner(0)
+        match bad {
+            0 => g.things[0].kind = 2
+            1 => g.things[0].x = w-1
+            2 => g.things[0].z = n+SIDE
+            3 => g.things[0].size = 0
+            4 => g.things[0].tint = 0x1000000
+            5 => g.things[0].y = 1_000_000
+            6 => g.words[0] = 99.0
+            7 => g.indices[0] = 4
+            // Triangles outside the ball, where a view would not look for them.
+            8 => g.ground.reach = 1.0
+            9 => g.ground.middle = 3.0
+            _ => g.words[1] = 50.0
+        }
+        // Only the map is changed to take the file, as a wrong tool would do.
+        let d = g.encode()
+        let (next, kept) = (m.entries[0], m.entries[0])
+        next.bytes = d.len().to_u32()
+        let .Some(sum) = tail(d) else { assert false }
+        next.sum = sum
+        m.entries[0] = next
+        assert m.open(0,d) is .None
+        m.entries[0] = kept
+        assert m.open(0,packs[0]) is .Some(_)
+    }
+}
+
+test "the shelf stays under its budget for any order of arrivals" {
+    let (m, regions, packs) = level(4,20)
+    let heavy = m.entries[11].bytes.to_u64()
+    let budget = Budget { bytes: 4*heavy, flight: 2, near: 9.0, far: 13.0 }
+    for seed in 0u64..12 {
+        let .Some(s) = m.shelf(budget,2) else { assert false }
+        let r = framewake.Random.new(seed)
+        let (way, late): (Vec<u32>, u64) = ([], 0)
+        for turn in 0i32..600 {
+            let eye = camera3d.vec((turn.to_f64()*0.05).sin()*18.0,2.0,(turn.to_f64()*0.031).cos()*14.0)
+            let must = [pick(mut r,0,11).to_u32(), pick(mut r,0,11).to_u32()]
+            s.plan(m,must,[eye])
+            while s.drop(m) is .Some(g) { assert !s.has(g.number) }
+            while s.ask(m) is .Some(i) { assert !s.has(i) && !listed(way,i); way.push(i) }
+            // What the game needs never goes to make room for a view.
+            let held = 0u64
+            for i in 0u32..12 { if s.has(i) || listed(way,i) { held += m.entries[i.to_u64()].bytes.to_u64() } }
+            assert s.bytes() == held && held <= budget.bytes && way.len() <= 2
+            if !way.is_empty() && pick(mut r,0,2) == 0 {
+                let i = way.remove(pick(mut r,0,way.len().to_i32()-1).to_u64())?
+                if pick(mut r,0,9) == 0 { assert s.arrive(m,i,[]) == .Damaged && !s.has(i); s.retry(); late += 1 }
+                else { assert s.arrive(m,i,packs[i.to_u64()]) == .Shelved && s.arrive(m,i,packs[i.to_u64()]) == .Spare }
+            }
+            for i in 0u32..12 { for k in 0u32..regions[i.to_u64()].things.len().to_u32() {
+                // A name means the same thing before, between and after loads.
+                assert s.find(m,Id { tile: i, thing: k }) == (if s.has(i) { .Here(regions[i.to_u64()].things[k.to_u64()]) } else { .Away })
+            } }
+        }
+        assert late > 0
+        // In the end the needed ones are here, whatever came before.
+        for _ in 0u32..30 {
+            s.plan(m,[0u32,11],[camera3d.vec(0.0,0.0,0.0)])
+            while s.drop(m) is .Some(_) {}
+            while s.ask(m) is .Some(i) { way.push(i) }
+            if way.is_empty() { break }
+            assert s.arrive(m,way[0],packs[way[0].to_u64()]) == .Shelved
+            let _ = way.remove(0)?
+        }
+        assert way.is_empty() && s.has(0) && s.has(11)
+    }
+    assert m.shelf(Budget { bytes: heavy, ..budget },2) is .None && m.shelf(Budget { flight: 0, ..budget },1) is .None && m.shelf(Budget { near: 14.0, ..budget },1) is .None
+}
+
+test "a camera that moves never keeps a needed region out" {
+    let (m, _, packs) = level(4,2)
+    // Room for two small regions, or for the heaviest and not even a small one.
+    let most = m.entries[11].bytes.to_u64()+m.entries[0].bytes.to_u64()-1
+    let .Some(s) = m.shelf(Budget { bytes: most, flight: 2, near: 0.5, far: 0.5 },1) else { assert false }
+    let (way, needed): (Vec<u32>, Vec<u32>) = ([], [11])
+    for turn in 0u32..12 {
+        // The eye goes from region to region. One pack comes in each turn.
+        let (w, n) = m.corner(turn%3)
+        let eye = camera3d.vec((w+SIDE).to_f64()/METRE,0.0,(n+SIDE/2).to_f64()/METRE)
+        s.plan(m,needed[if turn < 2 { 1u64 } else { 0 }..],[eye])
+        while s.drop(m) is .Some(_) {}
+        while s.ask(m) is .Some(i) { way.push(i) }
+        assert s.bytes() <= most
+        if turn == 0 { assert way.len() == 2 }
+        if turn == 0 || way.is_empty() { continue }
+        let i = way.remove(0)?
+        assert s.arrive(m,i,packs[i.to_u64()]) == .Shelved
+        if i == 11 { assert turn <= 4; return }
+    }
+    assert false
+}
+
+test "a broken region is asked for three times and then again on demand" {
+    let (m, _, packs) = level(4,2)
+    let .Some(s) = m.shelf(Budget { bytes: PACK_LIMIT, flight: 12, near: 0.0, far: 0.0 },1) else { assert false }
+    for turn in 0u32..5 {
+        s.plan(m,[5u32],[])
+        assert s.broken(5) == (turn >= TRIES) && (s.ask(m) == .Some(5)) == (turn < TRIES)
+        if turn < TRIES { assert s.arrive(m,5,packs[4]) == .Damaged }
+        assert s.bytes() == 0
+    }
+    // One that the host cannot take is a failure too, also between others.
+    for way in [[false, false, false], [true, false, false], [false, true, false], [true, true, false]] {
+        s.retry()
+        for damaged in way {
+            s.plan(m,[5u32],[])
+            assert !s.broken(5) && s.ask(m) == .Some(5)
+            if damaged { assert s.arrive(m,5,packs[4]) == .Damaged } else { assert s.arrive(m,5,packs[5]) == .Shelved && s.refuse(m,5) && !s.refuse(m,5) }
+            assert !s.has(5) && s.bytes() == 0
+        }
+        s.plan(m,[5u32],[])
+        assert s.broken(5) && s.ask(m) is .None
+    }
+    // Two failures are forgotten once it was here and went.
+    s.retry()
+    for turn in 0u32..3 {
+        s.plan(m,[5u32],[])
+        assert s.ask(m) == .Some(5) && s.arrive(m,5,if turn < 2 { packs[4] } else { packs[5] }) == (if turn < 2 { .Damaged } else { .Shelved })
+    }
+    assert s.has(5) && !s.broken(5) && s.bytes() == m.entries[5].bytes.to_u64()
+    s.plan(m,[],[])
+    assert s.drop(m) is .Some(_) && s.tries[5] == 0
+    assert s.find(m,Id { tile: 5, thing: 99 }) == .Never && s.find(m,Id { tile: 12, thing: 0 }) == .Never && s.find(m,Id { tile: 6, thing: 0 }) == .Away
+}
+
+priv fn line(rows: [f32], n: u64, p: camera3d.Vec3) -> f64 { rows[n].to_f64()*p.x+rows[n+1].to_f64()*p.y+rows[n+2].to_f64()*p.z+rows[n+3].to_f64() }
+// Every corner of a copy, from the list that goes to the device.
+priv fn corners(m: Map, rows: [f32], g: Group, k: u32) -> Vec<camera3d.Vec3> {
+    let at = (g.row+k).to_u64()*ROW
+    let out: Vec<camera3d.Vec3> = []
+    for i in g.first..g.first+g.count {
+        let p = corner(m.words,m.indices,i)
+        out.push(camera3d.vec(line(rows,at,p),line(rows,at+4,p),line(rows,at+8,p)))
+    }
+    out
+}
+
+priv fn inside(c: camera3d.Camera, p: camera3d.Vec3) -> bool {
+    let m = c.matrix()
+    let out = [0.0f64; 4]
+    for n in 0u64..4 { out[n] = m[n]*p.x+m[4+n]*p.y+m[8+n]*p.z+m[12+n] }
+    out[3] > 0.0 && out[0].abs() <= out[3] && out[1].abs() <= out[3] && out[2].abs() <= out[3]
+}
+
+test "nothing that the camera sees is left out, at the edges of view and region too" {
+    let (m, _, packs) = level(5,60)
+    let s = full(m,packs)
+    let .Some(all) = m.lister(2000) else { assert false }
+    let .Some(some) = m.lister(2000) else { assert false }
+    let (gone, seen) = (0u64, 0u64)
+    for turn in 0u32..90 {
+        let c = camera(turn.to_f64()*0.21,0.1+(turn%7).to_f64()*0.1,2.0+(turn%11).to_f64(),turn%3 == 0)
+        let o = Options { height: 720, levels: false, batch: false }
+        let .Some(a) = all.write(m,s,c,Options { cull: false, ..o }) else { assert false }
+        let .Some(b) = some.write(m,s,c,o) else { assert false }
+        assert a.unseen == 0 && a.regions == 12 && b.things+b.unseen+b.regions == a.things+12
+        // Both lists have the same order, so the short one is in the long one.
+        let k = 0u64
+        for g in all.groups() {
+            if g.mesh != 0 { continue }
+            while k < some.groups().len() && some.groups()[k].mesh != 0 { k += 1 }
+            let here = k < some.groups().len() && some.groups()[k].first == g.first && some.rows()[some.groups()[k].row.to_u64()*ROW..][..ROW] == all.rows()[g.row.to_u64()*ROW..][..ROW]
+            if here { k += 1; seen += 1; continue }
+            gone += 1
+            for p in corners(m,all.rows(),g,0) { assert !inside(c,p) }
+        }
+        assert k == some.groups().len()
+    }
+    assert gone > 1000 && seen > 1000
+}
+
+test "a region that is not loaded is missing if one of its things would be seen" {
+    let (m, regions, packs) = level(8,0)
+    // One box on the west edge of region 6, and 2 metres of it over the edge.
+    let g = regions[6]
+    let (w, n) = m.corner(6)
+    g.things = [Thing { kind: 0, x: w, y: 0, z: n+SIDE/2, turn: 0, size: 1000, tint: 0xffffff }]
+    let .Some(e) = m.describe(g) else { assert false }
+    m.entries[6] = e
+    packs[6] = g.encode()
+    assert m.valid()
+    let s = full(m,packs)
+    let .Some(l) = m.lister(100) else { assert false }
+    let (middle, edge) = ((n+SIDE/2).to_f64()/METRE, w.to_f64()/METRE)
+    let (near, hidden) = (0u32, 0u32)
+    for step in 0u32..60 {
+        // Go away from the box, a quarter of a metre each time, and look at it.
+        let eye = camera3d.vec(edge-1.0-step.to_f64()*0.25,1.0,middle)
+        let .Some(c) = camera3d.orbit(camera3d.vec(eye.x+1.0,1.0,middle),camera3d.Orbit { yaw: 0.0, pitch: 0.0, distance: 1.0 },camera3d.Perspective { aspect: 1.5, scale: 1.7, near: 0.1, far: 90.0 }) else { assert false }
+        assert (c.eye().x-eye.x).abs() < 1e-9
+        let o = Options { height: 720, sight: 10.0 }
+        let .Some(whole) = l.write(m,s,c,o) else { assert false }
+        assert whole.missing == 0
+        let thing = false
+        for a in l.marks { if a.tile == 6 { thing = true } }
+        let held = std.mem.replace(mut s.slots[6],.None)
+        let .Some(without) = l.write(m,s,c,o) else { assert false }
+        s.slots[6] = move held
+        if thing { assert without.missing == 1; near += 1 } else { hidden += if without.missing == 0 { 1 } else { 0 } }
+    }
+    // The square itself is further away than 10 metres for some of them.
+    assert near > 37 && hidden > 0
+}
+
+test "a simpler level is never further off on the screen than allowed" {
+    let (m, _, packs) = level(6,80)
+    let s = full(m,packs)
+    let .Some(l) = m.lister(2000) else { assert false }
+    let simple = 0u64
+    for turn in 0u32..60 {
+        let c = camera(turn.to_f64()*0.31,0.2+(turn%5).to_f64()*0.1,3.0+(turn%9).to_f64()*6.0,turn%3 == 0)
+        for pixels in [1.0f64, 4.0, 20.0] {
+            assert l.write(m,s,c,Options { height: 720, pixels }) is .Some(_)
+            for g in l.groups() {
+                if g.mesh != 0 || g.first != 36 { continue }
+                simple += g.rows.to_u64()
+                for k in 0u32..g.rows {
+                    // The low box, and the full one at the same place.
+                    let (low, high) = (corners(m,l.rows(),g,k), corners(m,l.rows(),Group { first: 0, ..g },k))
+                    for i in 0u64..36 {
+                        let (.Some(a), .Some(b)) = (c.project(low[i].add(c.eye())), c.project(high[i].add(c.eye()))) else { assert false }
+                        let (x, y) = ((a.x-b.x)*720.0*1.5*0.5, (a.y-b.y)*720.0*0.5)
+                        assert x*x+y*y <= pixels*pixels*1.0001
+                    }
+                }
+            }
+        }
+    }
+    assert simple > 300
+}
+
+test "one draw for each shape and level has the same copies as one for each thing" {
+    let (m, _, packs) = level(7,50)
+    let s = full(m,packs)
+    let .Some(one) = m.lister(2000) else { assert false }
+    let .Some(many) = m.lister(2000) else { assert false }
+    for turn in 0u32..20 {
+        let c = camera(turn.to_f64()*0.4,0.5,20.0,false)
+        let o = Options { height: 400, pixels: 6.0, chosen: .Some(Id { tile: 5, thing: 3 }) }
+        let (a, b) = (one.write(m,s,c,o), many.write(m,s,c,Options { batch: false, ..o }))
+        assert a == b && a is .Some(_) && one.groups().len() <= 15 && many.groups().len() > 100
+        let used = Vec.filled(one.rows().len()/ROW,false)
+        for g in many.groups() {
+            let mine = many.rows()[g.row.to_u64()*ROW..][..ROW]
+            let hit = false
+            for h in one.groups() {
+                if h.mesh != g.mesh || h.first != g.first || h.count != g.count { continue }
+                for k in h.row..h.row+h.rows { if !hit && !used[k.to_u64()] && one.rows()[k.to_u64()*ROW..][..ROW] == mine { used[k.to_u64()] = true; hit = true } }
+            }
+            assert hit
+        }
+        for u in used { assert u }
+    }
+    // Too little room gives nothing and not a part, wherever it runs out.
+    let c = camera(0.4,0.5,20.0,false)
+    for batch in [true, false] {
+        let o = Options { height: 400, batch }
+        let .Some(all) = one.write(m,s,c,o) else { assert false }
+        let need = all.things+all.regions
+        for room in 1u64..need+2 {
+            let .Some(l) = m.lister(room) else { assert false }
+            let got = l.write(m,s,c,o)
+            assert got == (if room < need { .None } else { .Some(all) }) && l.rows().len() == (if room < need { 0 } else { need*ROW })
+            assert !l.groups().is_empty() == (room >= need)
+        }
+    }
+    let .Some(small) = m.lister(100) else { assert false }
+    assert small.write(m,s,camera(0.0,0.5,20.0,false),Options { height: 400, cull: false }) is .None && small.rows().is_empty() && small.groups().is_empty()
+    assert small.write(m,s,camera(0.0,0.5,20.0,false),Options { height: 0 }) is .None && m.lister(0) is .None
+}
+
+test "a pick finds the nearest thing by its full shape and names it" {
+    let (m, _, packs) = level(9,0)
+    let .Some(g) = m.open(5,packs[5]) else { assert false }
+    let (w, n) = m.corner(5)
+    g.things.clear()
+    for (x, z) in [(144_000i32, 144_000i32), (144_000, 72_000), (20_000, 20_000)] { g.things.push(Thing { kind: 0, x: w+x, y: 0, z: n+z, turn: 8192 }) }
+    m.entries[5] = m.describe(g) ?? { assert false }
+    let all = packs.clone()
+    all[5] = g.encode()
+    let s = full(m,all)
+    let at = camera3d.vec((w+144_000).to_f64()/METRE,1.5,(n+144_000).to_f64()/METRE)
+    let ray = camera3d.Ray { origin: at.add(camera3d.vec(0.0,0.0,6.0)), direction: camera3d.vec(0.0,0.0,-1.0), length: 50.0 }
+    let .Some((id, far)) = m.pick(s,ray) else { assert false }
+    // A turn by an eighth puts an edge of the box in front.
+    assert id == Id { tile: 5, thing: 0 } && (far-(6.0-0.5f64.sqrt())).abs() < 0.001
+    assert m.pick(s,camera3d.Ray { length: 5.0, ..ray }) is .None
+    let .Some((next, _)) = m.pick(s,camera3d.Ray { origin: at.sub(camera3d.vec(0.0,0.0,1.0)), ..ray }) else { assert false }
+    assert next == Id { tile: 5, thing: 1 }
+    // Above them there is nothing, and below the ground stops the ray.
+    assert m.pick(s,camera3d.Ray { origin: at.add(camera3d.vec(0.0,1.0,6.0)), ..ray }) is .None
+    let below = camera3d.Ray { origin: at.add(camera3d.vec(0.0,-9.0,0.0)), direction: camera3d.vec(0.0,1.0,0.0), length: 50.0 }
+    assert m.pick(s,below) is .None && m.pick(s,camera3d.Ray { origin: at.add(camera3d.vec(0.0,9.0,0.0)), direction: camera3d.vec(0.0,-1.0,0.0), ..ray }) is .Some(top) && top.0.thing == 0
+}

@@ -16,11 +16,12 @@ pub enum Texture { Image(u32), Colour(u32), Depth(u32) }
 
 /// A stream is a geometry3d camera header followed by writer triangles.
 /// A mesh is a checked MeshView with optional indices and all six fields.
+/// Copies have the first four fields from a kept mesh, and a row for each copy.
 @derive(Copy, Eq)
-pub enum Layout { Stream, Mesh }
+pub enum Layout { Stream, Mesh, Copies }
 
 @derive(Copy, Eq, Show)
-pub enum Field { Position, Normal, Colour, Custom, UV, Tag }
+pub enum Field { Position, Normal, Colour, Custom, UV, Tag, Row(u32) }
 
 @derive(Eq)
 pub struct Attribute { name: str, field: Field }
@@ -111,8 +112,11 @@ priv fn Draw.validate(d: Draw, pass: u64, images: u64) fails { Error } {
         if !identifier(a.name) {
             fail Error { message: "${d.name} has an invalid attribute name '${a.name}'" }
         }
-        if d.layout == .Stream && (a.field == .UV || a.field == .Tag) {
+        if d.layout != .Mesh && (a.field == .UV || a.field == .Tag) {
             fail Error { message: "${d.name}.${a.name} needs a mesh for ${a.field}" }
+        }
+        if a.field is .Row(n) {
+            if d.layout != .Copies || n > 3 { fail Error { message: "${d.name}.${a.name} needs copies and a row number from 0 to 3" } }
         }
         for j in 0u64..i {
             if d.attributes[j].name == a.name {

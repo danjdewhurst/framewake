@@ -1,0 +1,206 @@
+namespace regions3d
+
+// The files of a level: one for the map, and one for each region. All numbers are
+// little-endian. The map holds a checksum of each region, so a region of another
+// build is refused.
+
+const MAP_MAGIC: u32 = 0x50414d46
+const REGION_MAGIC: u32 = 0x47455246
+pub const PACK_LIMIT: u64 = 33_554_432
+
+/// A copy of a shape of the map. `turn` is in 65,536 parts of a circle around the
+/// upright axis, and `size` in thousandths.
+@derive(Copy, Eq)
+pub struct Thing { pub kind: u32, pub x: i32, pub y: i32, pub z: i32, pub turn: u32 = 0, pub size: u32 = 1000, pub tint: u32 = 0xffffff }
+
+/// All of one square. Its ground is a mesh of its own around the centre of the
+/// square at height zero, in metres.
+pub struct Region {
+    pub number: u32
+    pub things: Vec<Thing>
+    pub words: Vec<f32>
+    pub indices: Vec<u32>
+    pub ground: Kind
+    /// For the game, such as what is solid.
+    pub extra: Vec<u8>
+}
+
+priv struct Out { d: std.bytes.Bytes }
+priv fn Out.num(mut o: Out, n: u32) { o.d.push_u32_le(n) }
+priv fn Out.int(mut o: Out, n: i32) { o.d.push_u32_le(n.cast_unsigned()) }
+priv fn Out.wide(mut o: Out, n: f64) { o.d.push_u64_le(n.to_bits()) }
+priv fn Out.mesh(mut o: Out, words: [f32], indices: [u32]) {
+    o.num((words.len()/geometry3d.STRIDE).to_u32())
+    for x in words { o.num(x.to_bits()) }
+    o.num(indices.len().to_u32())
+    for i in indices { o.num(i) }
+}
+priv fn Out.kind(mut o: Out, k: Kind) {
+    o.num(k.levels.len().to_u32())
+    for l in k.levels { o.num(l.first); o.num(l.count); o.wide(l.error) }
+    o.wide(k.middle)
+    o.wide(k.reach)
+}
+priv fn Out.end(move o: Out, extra: [u8]) -> Vec<u8> {
+    o.num(extra.len().to_u32())
+    o.d.push_bytes(extra)
+    o.num(std.hash.crc32(o.d.view_of()))
+    let Out { d } = move o
+    d.into_vec()
+}
+
+// A cursor that turns bad instead of reading past the end.
+@derive(Copy)
+priv struct In { at: u64, end: u64, bad: bool = false }
+priv fn In.take(mut r: In, n: u64) -> u64 {
+    if r.bad || n > r.end-r.at { r.bad = true; return 0 }
+    let at = r.at
+    r.at += n
+    at
+}
+priv fn In.num(mut r: In, d: [u8]) -> u32 { let at = r.take(4); if r.bad { 0 } else { std.bytes.load_u32_le(d,at) } }
+priv fn In.int(mut r: In, d: [u8]) -> i32 { r.num(d).cast_signed() }
+priv fn In.wide(mut r: In, d: [u8]) -> f64 { let at = r.take(8); if r.bad { 0.0 } else { std.f64.from_bits(std.bytes.load_u64_le(d,at)) } }
+priv fn In.count(mut r: In, d: [u8], size: u64, most: u64) -> u64 {
+    let n = r.num(d).to_u64()
+    if n > most || n*size > r.end-r.at { r.bad = true; return 0 }
+    n
+}
+priv fn In.mesh(mut r: In, d: [u8]) -> (Vec<f32>, Vec<u32>) {
+    let n = r.count(d,4*geometry3d.STRIDE,1 << 20)*geometry3d.STRIDE
+    let words: Vec<f32> = Vec.with_capacity(n)
+    for _ in 0u64..n { words.push(std.f32.from_bits(r.num(d))) }
+    let m = r.count(d,4,1 << 22)
+    let indices: Vec<u32> = Vec.with_capacity(m)
+    for _ in 0u64..m { indices.push(r.num(d)) }
+    (move words, move indices)
+}
+priv fn In.kind(mut r: In, d: [u8]) -> Kind {
+    let k = Kind { levels: [], middle: 0.0, reach: 0.0 }
+    for _ in 0u64..r.count(d,16,MAX_LEVELS) { k.levels.push(Level { first: r.num(d), count: r.num(d), error: r.wide(d) }) }
+    k.middle = r.wide(d)
+    k.reach = r.wide(d)
+    k
+}
+priv fn In.rest(mut r: In, d: [u8]) -> Vec<u8> {
+    let n = r.count(d,1,PACK_LIMIT)
+    let at = r.take(n)
+    if r.at != r.end { r.bad = true }
+    if r.bad { [] } else { d[at..at+n].to_vec() }
+}
+fn tail(d: [u8]) -> Option<u32> { if d.len() < 4 { .None } else { .Some(std.bytes.load_u32_le(d,d.len()-4)) } }
+priv fn start(d: [u8], magic: u32) -> Option<In> {
+    if d.len() < 16 || d.len() > PACK_LIMIT || std.bytes.load_u32_le(d,0) != magic || std.bytes.load_u32_le(d,4) != 1 ||
+       tail(d) != .Some(std.hash.crc32(d[..d.len()-4])) { return .None }
+    .Some(In { at: 8, end: d.len()-4 })
+}
+
+pub fn Map.encode(m: Map) -> Vec<u8> {
+    let o = Out { d: std.bytes.Bytes.new() }
+    o.num(MAP_MAGIC)
+    o.num(1)
+    for n in [m.side, m.margin, m.west, m.north] { o.int(n) }
+    o.num(m.columns)
+    o.num(m.entries.len().to_u32())
+    for e in m.entries { o.num(e.bytes); o.num(e.sum); o.num(e.things); o.int(e.low); o.int(e.high) }
+    o.mesh(m.words,m.indices)
+    o.num(m.kinds.len().to_u32())
+    for k in m.kinds { o.kind(k) }
+    (move o).end(m.extra)
+}
+
+/// Read the map of a level. Nothing for a file that is damaged or does not hold
+/// together.
+pub fn Map.decode(d: [u8]) -> Option<Map> {
+    let r = start(d,MAP_MAGIC)?
+    let m = Map { side: r.int(d), margin: r.int(d), west: r.int(d), north: r.int(d), columns: r.num(d), entries: [], words: [], indices: [], kinds: [], extra: [] }
+    for _ in 0u64..r.count(d,20,MAX_REGIONS) { m.entries.push(Entry { bytes: r.num(d), sum: r.num(d), things: r.num(d), low: r.int(d), high: r.int(d) }) }
+    let (words, indices) = r.mesh(d)
+    m.words = move words
+    m.indices = move indices
+    for _ in 0u64..r.count(d,20,256) { m.kinds.push(r.kind(d)) }
+    m.extra = r.rest(d)
+    if r.bad || !m.valid() { return .None }
+    .Some(m)
+}
+
+pub fn Region.encode(g: Region) -> Vec<u8> {
+    let o = Out { d: std.bytes.Bytes.new() }
+    o.num(REGION_MAGIC)
+    o.num(1)
+    o.num(g.number)
+    o.num(g.things.len().to_u32())
+    for t in g.things { o.num(t.kind); o.int(t.x); o.int(t.y); o.int(t.z); o.num(t.turn|(t.size << 16)); o.num(t.tint) }
+    o.mesh(g.words,g.indices)
+    o.kind(g.ground)
+    (move o).end(g.extra)
+}
+
+/// Read a region that this map describes. Nothing if it is damaged, from another
+/// build, or if something in it stands outside its square.
+pub fn Map.open(m: Map, number: u32, d: [u8]) -> Option<Region> {
+    if number >= m.regions() { return .None }
+    let e = m.entries[number.to_u64()]
+    // A CRC over a pack and its own CRC is the same for all packs. Compare the
+    // one inside, which `start` checks.
+    if d.len() != e.bytes.to_u64() || tail(d) != .Some(e.sum) { return .None }
+    let r = start(d,REGION_MAGIC)?
+    if r.num(d) != number { return .None }
+    let g = Region { number, things: [], words: [], indices: [], ground: Kind { levels: [], middle: 0.0, reach: 0.0 }, extra: [] }
+    let n = r.count(d,24,MAX_THINGS)
+    g.things = Vec.with_capacity(n)
+    for _ in 0u64..n {
+        let (kind, x, y, z, pose, tint) = (r.num(d), r.int(d), r.int(d), r.int(d), r.num(d), r.num(d))
+        g.things.push(Thing { kind, x, y, z, turn: pose&0xffff, size: pose >> 16, tint })
+    }
+    let (words, indices) = r.mesh(d)
+    g.words = move words
+    g.indices = move indices
+    g.ground = r.kind(d)
+    g.extra = r.rest(d)
+    if r.bad || !m.holds(g) { return .None }
+    .Some(g)
+}
+
+/// What the map would say of a region. A tool uses it to write the map.
+pub fn Map.describe(m: Map, g: Region) -> Option<Entry> {
+    let (low, high) = (g.ground.middle-g.ground.reach, g.ground.middle+g.ground.reach)
+    for t in g.things {
+        if t.kind.to_u64() >= m.kinds.len() { return .None }
+        let k = m.kinds[t.kind.to_u64()]
+        let size = t.size.to_f64()*0.001
+        let middle = t.y.to_f64()/METRE+k.middle*size
+        low = std.num.min(low,middle-k.reach*size)
+        high = std.num.max(high,middle+k.reach*size)
+    }
+    let d = g.encode()
+    .Some(Entry { bytes: d.len().to_u32(), sum: tail(d)?, things: g.things.len().to_u32(), low: (low*METRE).floor().to_i32(), high: (high*METRE).ceil().to_i32() })
+}
+
+priv fn Entry.covers(e: Entry, middle: f64, reach: f64) -> bool { (middle-reach)*METRE >= e.low.to_f64()-1.0 && (middle+reach)*METRE <= e.high.to_f64()+1.0 }
+
+// The box of a region must cover all that is in it, or a view could drop
+// something that it should show.
+priv fn Map.holds(m: Map, g: Region) -> bool {
+    let e = m.entries[g.number.to_u64()]
+    if g.things.len() != e.things.to_u64() || !mesh_valid(g.words,g.indices) || !g.ground.valid(g.indices.len()) || !g.ground.covers(g.words,g.indices) { return false }
+    let (w, n) = m.corner(g.number)
+    let (half, margin) = (m.side.to_f64()*0.5/METRE, m.margin.to_f64()/METRE)
+    for i in 0u64..g.words.len()/geometry3d.STRIDE {
+        let at = i*geometry3d.STRIDE
+        if g.words[at].abs().to_f64() > half+margin || g.words[at+2].abs().to_f64() > half+margin { return false }
+    }
+    if !e.covers(g.ground.middle,g.ground.reach) { return false }
+    for t in g.things {
+        if t.kind.to_u64() >= m.kinds.len() || t.size == 0 || t.tint > 0xffffff || m.at(t.x,t.z) != .Some(g.number) { return false }
+        let k = m.kinds[t.kind.to_u64()]
+        let size = t.size.to_f64()*0.001
+        let reach = k.reach*size
+        if !e.covers(t.y.to_f64()/METRE+k.middle*size,reach) { return false }
+        for (at, from) in [(t.x, w), (t.z, n)] {
+            let p = (at-from).to_f64()/METRE-half
+            if p.abs()+reach > half+margin+1e-6 { return false }
+        }
+    }
+    true
+}

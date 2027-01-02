@@ -1,0 +1,102 @@
+namespace effects3d
+
+// Meshes that stay on the device, and many copies of them in one draw.
+
+/// Words for one copy: four vec4s that the shader reads as `.Row(0)` to
+/// `.Row(3)`. The game gives them their meaning.
+pub const ROW: u64 = 16
+
+/// A mesh on the device. It belongs to one renderer and is dead after
+/// `discard`, `lost` or `close`, even if its slot is used again.
+@derive(Copy, Eq)
+pub struct Kept { priv owner: u64, priv slot: u32, priv birth: u64 }
+
+/// Draw `count` indices from `first`, once for each of `rows` rows from `row`.
+@derive(Copy)
+pub struct Run { mesh: Kept, first: u32, count: u32, row: u32, rows: u32 }
+
+/// The camera header of a stream, the rows of all copies, and the draws.
+@derive(Copy)
+pub struct Copies { view: [f32], rows: [f32], runs: [Run] }
+
+/// Vertex and index buffer. Birth zero is an empty slot. Every renderer counts
+/// its births from zero, so the owner tells their meshes apart.
+@derive(Copy)
+struct Stock { owner: u64 = 0, birth: u64 = 0, objects: [u32; 2] = [0u32; 2], indices: u32 = 0, bytes: u64 = 0 }
+
+fn find(stocks: [Stock], k: Kept) -> Option<u64> {
+    let i = k.slot.to_u64()
+    if i < stocks.len() && k.birth != 0 && stocks[i].birth == k.birth && stocks[i].owner == k.owner { .Some(i) } else { .None }
+}
+
+fn Copies.check(c: Copies, name: str, stocks: [Stock]) fails { Error } {
+    if c.view.len() != geometry3d.HEADER || c.rows.len()%ROW != 0 || c.rows.len() > 0x1fffffff || !finite(c.view) || !finite(c.rows) {
+        fail Error { message: "$name needs a finite camera header and complete rows" }
+    }
+    let rows = c.rows.len()/ROW
+    for i in 0u64..c.runs.len() {
+        let r = c.runs[i]
+        let .Some(at) = find(stocks,r.mesh) else { fail Error { message: "$name run $i has a mesh that is not on this device" } }
+        if r.count == 0 || r.count%3 != 0 || r.first%3 != 0 || r.first.to_u64()+r.count.to_u64() > stocks[at].indices.to_u64() ||
+           r.rows == 0 || r.row.to_u64()+r.rows.to_u64() > rows {
+            fail Error { message: "$name run $i is outside its mesh or rows" }
+        }
+    }
+}
+
+fn Copies.submit(c: Copies, p: Program, stocks: [Stock]) -> u64 needs { GL } {
+    if c.runs.is_empty() { return 0 }
+    GL.rows(p.objects,c.rows)
+    let last = Option<u64>.None
+    for r in c.runs {
+        let .Some(i) = find(stocks,r.mesh) else { assert false }
+        GL.copies(stocks[i].objects,p.objects,p.fields,last != .Some(i),[r.first,r.count,r.row,r.rows])
+        last = .Some(i)
+    }
+    c.rows.len()*4
+}
+
+// These stay here because only this file can make a handle.
+priv fn fits(e: Effect, stocks: [Stock], runs: [Run], rows: [f32], head: [f32]) -> bool {
+    (try e.check_frame([Batch { geometry: .Copies(Copies { view: head, rows, runs }) }],0,stocks)) is .Ok(_)
+}
+priv fn problem(layout: Layout, field: Field) -> str {
+    let d = Draw { name: "Trees", layout, vertex: "v", fragment: "f", attributes: [Attribute { name: "a", field }] }
+    let e = Effect { passes: [Pass { output: .Screen, draws: [move d] }] }
+    match try e.validate() { .Ok(_) => "", .Err(p) => p.message }
+}
+
+test "every run of copies has a mesh of this device, whole triangles and its own rows" {
+    let d = Draw {
+        name: "Trees", layout: .Copies, vertex: "v", fragment: "f"
+        attributes: [Attribute { name: "position", field: .Position }, Attribute { name: "east", field: .Row(0) }, Attribute { name: "tint", field: .Row(3) }]
+        uniforms: [Uniform { name: "uVP", binding: .Projection }]
+    }
+    let e = Effect { passes: [Pass { output: .Screen, draws: [move d] }] }
+    e.validate()?
+    let stocks = [Stock { owner: 3, birth: 7, indices: 12, bytes: 1 }, Stock {}]
+    let view_words = [0.0f32; 32]
+    let rows = [0.5f32; 48]
+    let mesh = Kept { owner: 3, slot: 0, birth: 7 }
+    let good = Run { mesh, first: 6, count: 6, row: 1, rows: 2 }
+    assert fits(e,stocks,[good,Run { mesh, first: 0, count: 12, row: 0, rows: 3 }],rows,view_words)
+    assert fits(e,stocks,[],[],view_words)
+    assert !fits(e,stocks,[good],rows[..47],view_words)
+    assert !fits(e,stocks,[good],rows,view_words[..31])
+    for bad in [
+        // A gap in the list, another life of the slot, one that never was, and
+        // the same place in another renderer.
+        Run { mesh: Kept { owner: 0, slot: 1, birth: 0 }, ..good }, Run { mesh: Kept { owner: 3, slot: 0, birth: 6 }, ..good }, Run { mesh: Kept { owner: 3, slot: 9, birth: 7 }, ..good }, Run { mesh: Kept { owner: 4, slot: 0, birth: 7 }, ..good }
+        Run { first: 5, ..good }, Run { count: 5, ..good }, Run { count: 0, ..good }, Run { count: 9, ..good }, Run { first: std.u32.MAX-2, ..good }
+        Run { rows: 0, ..good }, Run { rows: 3, ..good }, Run { row: std.u32.MAX, ..good }
+    ] { assert !fits(e,stocks,[good,bad],rows,view_words) }
+    rows[20] = std.f32.NAN
+    assert !fits(e,stocks,[good],rows,view_words)
+}
+
+test "rows belong to copies only, and a mesh to keep has no second coordinates" {
+    assert problem(.Copies,.Row(3)) == "" && problem(.Copies,.Custom) == ""
+    assert problem(.Copies,.Row(4)).contains("0 to 3")
+    for l in [Layout.Mesh,Layout.Stream] { assert problem(l,.Row(0)).contains("needs copies") }
+    for f in [Field.UV,Field.Tag] { assert problem(.Copies,f).contains("needs a mesh") }
+}

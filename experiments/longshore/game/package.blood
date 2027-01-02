@@ -1,0 +1,5 @@
+Package {
+    name: "longshore"
+    deps: [Dep { name: "regions3d" }, Dep { name: "controller3d" }, Dep { name: "camera3d" }]
+    caps: []
+}

@@ -1,0 +1,244 @@
+namespace shoreview
+
+// The level on a screen. It keeps the mesh of each loaded region on the device,
+// lists what the camera sees and draws it. The player decides what is loaded.
+
+/// Packs that are loaded or on their way weigh at most this. The whole level has
+/// 2.6 MB. A region comes when it is within `near` metres of the camera.
+// Things in sight can stand beyond a corner of their square, by the margin of six
+// metres on both sides. That is 178.5 metres. The camera also moves a little
+// between the plan and the picture.
+pub const BUDGET: regions3d.Budget = regions3d.Budget { bytes: 1_310_720, flight: 6, near: 182.0, far: 212.0 }
+const COPIES: u64 = 30_000
+const MOVERS: u64 = 768
+
+pub struct Viewer {
+    player: longshore.Player
+    size: effects3d.Size
+    options: regions3d.Options
+    route: Route = .Follow
+    yaw: f64 = 0.0
+    pitch: f64 = 0.0
+    counts: regions3d.Counts = regions3d.Counts { regions: 0, things: 0, triangles: 0, unseen: 0, missing: 0 }
+    draws: u64 = 0
+    sent: u64 = 0
+    priv lister: regions3d.Lister
+    priv movers: Vec<f32>
+    priv used: u64 = 0
+    priv runs: Vec<effects3d.Run>
+    priv others: Vec<effects3d.Run>
+    priv head: Vec<f32>
+    priv sky: geometry3d.Mesh
+    priv sky_key: geometry3d.MeshHandle
+    priv shapes: Option<effects3d.Kept> = .None
+    priv sea: Option<effects3d.Kept> = .None
+    priv grounds: Vec<Option<effects3d.Kept>>
+    priv renderer: Option<effects3d.Renderer> = .None
+    /// The renderer has a context. Some meshes can still be missing.
+    priv live: bool = false
+}
+
+pub fn Viewer.new(level: [u8], take: [u8], size: effects3d.Size, budget: regions3d.Budget) -> Option<Viewer> {
+    let player = longshore.Player.new(level,take,budget)?
+    let lister = player.map.lister(COPIES)?
+    let sky = geometry3d.Mesh.new(1,3,0)?
+    let sky_key = sky.publish([corner(-1.0,-1.0), corner(3.0,-1.0), corner(-1.0,3.0)],[])?
+    let grounds: Vec<Option<effects3d.Kept>> = []
+    for _ in 0u32..player.map.regions() { grounds.push(.None) }
+    .Some(Viewer {
+        player: move player, size, options: regions3d.Options { height: size.height, sight: SIGHT }, lister: move lister
+        movers: Vec.filled(MOVERS*regions3d.ROW,0.0f32), runs: Vec.with_capacity(COPIES), others: Vec.with_capacity(MOVERS), head: Vec.filled(geometry3d.HEADER,0.0f32)
+        sky: move sky, sky_key, grounds: move grounds
+    })
+}
+
+priv fn corner(x: f64, y: f64) -> geometry3d.Vertex { geometry3d.Vertex { position: camera3d.vec(x,y,1.0) } }
+
+fn Viewer.view_now(v: Viewer) -> Option<camera3d.Camera> {
+    camera(v.route,v.player.place(),v.player.state.tick.to_f64(),v.yaw,v.pitch,v.size.width.to_f64()/v.size.height.to_f64())
+}
+
+/// Decide what to load for the camera of now, and let the rest go.
+pub fn Viewer.plan(mut v: Viewer) -> bool needs { effects3d.GL } {
+    let c = v.view_now() ?? return false
+    v.player.plan([c.eye()])
+    while v.player.drop() is .Some(i) { v.forget(i) }
+    true
+}
+priv fn Viewer.forget(mut v: Viewer, tile: u32) needs { effects3d.GL } {
+    if v.grounds[tile.to_u64()] is .Some(k) { if v.renderer is .Some(r) { let _ = r.discard(k) } }
+    v.grounds[tile.to_u64()] = .None
+}
+/// Take what was read of a region. A full device is the same as a pack that
+/// could not be read. The region goes back, and is asked for again.
+pub fn Viewer.give(mut v: Viewer, tile: u32, pack: [u8]) -> regions3d.Arrival needs { effects3d.GL } {
+    let what = v.player.give(tile,pack)
+    if what == .Shelved && (try v.upload(tile)) is .Err(_) { v.player.refuse(tile); return .Damaged }
+    what
+}
+priv fn Viewer.upload(mut v: Viewer, tile: u32) needs { effects3d.GL } fails { effects3d.Error } {
+    let .Some(r) = v.renderer else { return }
+    if v.grounds[tile.to_u64()] is .Some(_) { return }
+    let .Some(g) = v.player.shelf.at(tile) else { return }
+    v.grounds[tile.to_u64()] = .Some(r.keep(g.words,g.indices)?)
+}
+
+/// Get the device ready, also after it was lost. If this fails, call it again. It
+/// goes on with what is not there yet.
+pub fn Viewer.install(mut v: Viewer, size: effects3d.Size) needs { effects3d.GL } fails { effects3d.Error } {
+    if v.renderer is .Some(r) { if v.live { r.resize(size)? } else { r.restore(size)? } } else { v.renderer = .Some(effects3d.Renderer.open(effect(),size)?) }
+    v.live = true
+    v.sized(size)
+    let .Some(r) = v.renderer else { return }
+    if v.shapes is .None { v.shapes = .Some(r.keep(v.player.map.words,v.player.map.indices)?) }
+    if v.sea is .None {
+        let (words, indices) = sea()
+        v.sea = .Some(r.keep(words,indices)?)
+    }
+    for i in 0u32..v.player.map.regions() { v.upload(i)? }
+}
+pub fn Viewer.resize(mut v: Viewer, size: effects3d.Size) needs { effects3d.GL } fails { effects3d.Error } {
+    if v.renderer is .Some(r) { r.resize(size)? }
+    v.sized(size)
+}
+priv fn Viewer.sized(mut v: Viewer, size: effects3d.Size) { v.size = size; v.options.height = size.height }
+
+// The sea is flat. Small squares near the eye keep the rounding of the device
+// small where waves meet the land.
+priv fn spread(i: u32) -> f64 { let t = i.to_f64()/12.0-1.0; t*t.abs()*2.0*SIGHT }
+priv fn sea() -> (Vec<f32>, Vec<u32>) {
+    let (words, indices): (Vec<f32>, Vec<u32>) = ([], [])
+    let n = 24u32
+    for r in 0u32..n+1 { for c in 0u32..n+1 {
+        for x in [spread(c), 0.0, spread(r), 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 2.0] { words.push(x.to_f32()) }
+    } }
+    for r in 0u32..n { for c in 0u32..n {
+        let a = r*(n+1)+c
+        for i in [a, a+n+1, a+n+2, a, a+n+2, a+1] { indices.push(i) }
+    } }
+    (move words, move indices)
+}
+
+/// List all for a frame. This needs no device and changes nothing of the game.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Viewer.write(mut v: Viewer) -> bool {
+    let c = v.view_now() ?? return false
+    let .Some(n) = v.lister.write(v.player.map,v.player.shelf,c,v.options) else { return false }
+    v.counts = n
+    if !geometry3d.write_view(mut v.head,c,geometry3d.Uniforms { time: v.player.state.tick.to_f64()/60.0 }) { return false }
+    v.used = list(v.player,c.eye(),mut v.movers) ?? return false
+    true
+}
+
+/// Bytes that went to the device.
+pub fn Viewer.draw(mut v: Viewer) -> u64 needs { effects3d.GL } fails { effects3d.Error } {
+    let (.Some(r), .Some(shapes), .Some(sea)) = (v.renderer, v.shapes, v.sea) else { fail effects3d.Error { message: "The device is not ready." } }
+    if !v.write() { fail effects3d.Error { message: "There is no picture from here." } }
+    v.runs.clear()
+    for g in v.lister.groups() {
+        let mesh = if g.mesh == 0 { shapes } else {
+            let .Some(k) = v.grounds[g.mesh.to_u64()-1] else { fail effects3d.Error { message: "Region ${g.mesh-1} has no mesh on the device." } }
+            k
+        }
+        v.runs.push(effects3d.Run { mesh, first: g.first, count: g.count, row: g.row, rows: g.rows })
+    }
+    // The sea is the last row. It lets what is below it through.
+    v.others.clear()
+    for i in 0u64..v.used {
+        if i+1 == v.used { v.others.push(effects3d.Run { mesh: sea, first: 0, count: SEA, row: i.to_u32(), rows: 1 }) }
+        else {
+            let level = v.player.map.kinds[v.movers[i*regions3d.ROW+15].to_u64()].levels[0]
+            v.others.push(effects3d.Run { mesh: shapes, first: level.first, count: level.count, row: i.to_u32(), rows: 1 })
+            v.movers[i*regions3d.ROW+15] = 0.0
+        }
+    }
+    let .Some(sky) = v.sky.view(v.sky_key) else { fail effects3d.Error { message: "The sky is gone." } }
+    let h = v.head.view_of()
+    let wide = [effects3d.Argument { name: "ahead", value: .Vector([h[24], h[25], h[26], h[27]]) }, effects3d.Argument { name: "right", value: .Vector([h[28], h[29], h[30], h[31]]) }]
+    let haze = [effects3d.Argument { name: "eye", value: .Vector([h[16], h[17], h[18], h[19]]) }, effects3d.Argument { name: "sight", value: .Float(SIGHT.to_f32()) }]
+    v.sent = r.draw([
+        effects3d.Batch { geometry: .Mesh(sky), arguments: wide }
+        effects3d.Batch { geometry: .Copies(effects3d.Copies { view: h, rows: v.lister.rows(), runs: v.runs }), arguments: haze }
+        effects3d.Batch { geometry: .Copies(effects3d.Copies { view: h, rows: v.movers[..v.used*regions3d.ROW], runs: v.others }), arguments: haze }
+    ])?
+    v.draws = (v.runs.len()+v.others.len()+1)
+    v.sent
+}
+const SEA: u32 = 3456
+
+// What moves or changes, from the state of the game. The fourth number of the
+// tint holds the shape until `draw` reads it.
+priv fn list(p: longshore.Player, eye: camera3d.Vec3, mut rows: [f32]) -> Option<u64> {
+    let used = 0u64
+    let tick = p.state.tick
+    let (way, pace) = p.gait()
+    let (sin, cos) = (way.to_f64()*0.7853981633974483).sin_cos()
+    let air = p.state.body.velocity.y != 0
+    let run = if air { 0.9 } else { 0.75*pace*(p.stride()*2.6).sin() }
+    let hip = p.place().add(camera3d.vec(0.0,0.64+(if air { 0.0 } else { 0.05*pace*(p.stride()*5.2).cos().abs() }),0.0))
+    place(mut rows,mut used,longshore.TORSO,hip.sub(eye),(sin, cos),-0.12*pace,0xffffff)
+    for side in [-1.0f64, 1.0] { place(mut rows,mut used,longshore.LEG,hip.add(camera3d.vec(-sin*0.1*side,0.0,cos*0.1*side)).sub(eye),(sin, cos),run*side,0xffffff) }
+    for i in 0u32..p.map.regions() {
+        let .Some(course) = p.course(i) else { continue }
+        if course.ferry is .Some(f) {
+            let x = if p.state.since(i) is .Some(s) { f.offset(tick-s) } else { 0 }
+            let at = camera3d.vec(middle(f.bounds.lo.x,f.bounds.hi.x)+x.to_f64()/regions3d.METRE,f.bounds.hi.y.to_f64()/regions3d.METRE,middle(f.bounds.lo.z,f.bounds.hi.z))
+            place(mut rows,mut used,longshore.FERRY,at.sub(eye),(0.0, 1.0),0.0,0xffffff)
+        }
+        for k in 0u64..course.parcels.len() {
+            if p.state.taken[i.to_u64()] >> k.to_u8()&1 == 1 { continue }
+            let a = course.parcels[k]
+            let at = camera3d.vec(a.x.to_f64()/regions3d.METRE,a.y.to_f64()/regions3d.METRE+0.07*(tick.to_f64()*0.06+k.to_f64()).sin(),a.z.to_f64()/regions3d.METRE)
+            if at.sub(eye).dot(at.sub(eye)) > SIGHT*SIGHT { continue }
+            // Keep room for the sea.
+            if used+1 >= MOVERS { return .None }
+            place(mut rows,mut used,longshore.PARCEL,at.sub(eye),(tick.to_f64()*0.03).sin_cos(),0.0,0xffffff)
+        }
+    }
+    place(mut rows,mut used,0,camera3d.vec(0.0,-eye.y,0.0),(0.0, 1.0),0.0,0xffffff)
+    .Some(used)
+}
+priv fn middle(a: i32, b: i32) -> f64 { (a.to_f64()+b.to_f64())*0.5/regions3d.METRE }
+// Lean forward around the side axis, and then turn around the upright one.
+priv fn place(mut rows: [f32], mut used: u64, kind: u32, at: camera3d.Vec3, turn: (f64, f64), lean: f64, tint: u32) {
+    let (s, c) = turn
+    let (p, q) = lean.sin_cos()
+    let t = geometry3d.rgb(tint)
+    let k = used*regions3d.ROW
+    for (i, x) in [(0u64, c*q), (1, -c*p), (2, -s), (3, at.x), (4, p), (5, q), (6, 0.0), (7, at.y), (8, s*q), (9, -s*p), (10, c), (11, at.z), (12, t.x), (13, t.y), (14, t.z), (15, kind.to_f64())] { rows[k+i] = x.to_f32() }
+    used += 1
+}
+
+/// The thing under a place of the picture, with zero at the top left.
+pub fn Viewer.pick(v: Viewer, x: f64, y: f64) -> Option<regions3d.Id> {
+    let c = v.view_now()?
+    let ray = c.pick(x,y,v.size.width.to_i32(),v.size.height.to_i32())?
+    let (id, _) = v.player.map.pick(v.player.shelf,ray)?
+    .Some(id)
+}
+
+pub fn Viewer.lost(mut v: Viewer) -> bool {
+    v.live = false
+    v.shapes = .None
+    v.sea = .None
+    for i in 0u64..v.grounds.len() { v.grounds[i] = .None }
+    if v.renderer is .Some(r) { (try r.lost()) is .Ok(_) } else { true }
+}
+pub fn Viewer.close(v: Viewer) -> bool needs { effects3d.GL } { if v.renderer is .Some(r) { r.close() } else { true } }
+
+/// Bytes on the device, without what its driver adds.
+pub fn Viewer.device_bytes(v: Viewer) -> u64 {
+    let r = v.renderer ?? return 0
+    (r.kept_bytes() ?? 0)+(r.texture_bytes() ?? 0)
+}
+
+/// A checksum of the game, and one of everything that a frame would draw.
+pub fn Viewer.sums(v: Viewer, mut words: Vec<u32>) -> (u64, u64) {
+    v.player.state.words(mut words)
+    let (game, h) = (longshore.sum(words), 0xcbf29ce484222325u64)
+    for x in v.lister.rows() { h = longshore.mix(h,x.to_bits().to_u64()) }
+    for g in v.lister.groups() { for n in [g.mesh, g.first, g.count, g.row, g.rows] { h = longshore.mix(h,n.to_u64()) } }
+    for x in v.movers[..v.used*regions3d.ROW] { h = longshore.mix(h,x.to_bits().to_u64()) }
+    for x in v.head { h = longshore.mix(h,x.to_bits().to_u64()) }
+    (game, h)
+}

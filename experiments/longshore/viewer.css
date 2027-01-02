@@ -1,0 +1,77 @@
+:root { color-scheme: light; --back: #eef1ef; --plate: #fdfdfb; --line: #d3dad6; --ink: #1b2b2e; --soft: #55686a; --sea: #1f6f7c; --flag: #c8442f; --number: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace }
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; background: var(--back); color: var(--ink); font: 15px/1.45 system-ui, sans-serif }
+/* In a low window the map stays in sight under the picture. */
+main { width: min(1420px,94%,max(1020px,calc((100vh - 405px)*16/9 + 306px))); margin: auto }
+button, input, select { font: inherit; color: inherit; touch-action: manipulation }
+button { min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--plate); cursor: pointer; font-size: 14px; font-weight: 560; white-space: nowrap }
+button:hover { background: #f1f5f3 }
+button:disabled { opacity: .4; pointer-events: none }
+:focus-visible { outline: 2px solid var(--sea); outline-offset: 2px }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 0 }
+h1 { margin: 0 auto 0 0; font-size: 23px; letter-spacing: -.5px }
+h1 span { color: var(--soft); font-size: 14px; font-weight: 500; letter-spacing: 0; margin-left: 8px }
+h2 { margin: 0; font-size: 15px }
+.choice { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--plate) }
+.choice button { border-color: transparent; background: transparent; color: var(--soft); min-height: 36px; flex: 1 }
+.choice button:hover { background: #eaf0ed }
+.choice [aria-pressed=true] { background: var(--sea); color: #fff }
+.choice [aria-pressed=true]:hover { background: var(--sea) }
+.work { display: grid; grid-template-columns: minmax(0,1fr) 290px; gap: 16px; align-items: start }
+.player, .panel { background: var(--plate); border: 1px solid var(--line); border-radius: 12px; min-width: 0 }
+.stage { position: relative }
+#view { display: block; width: 100%; aspect-ratio: 16/9; border-radius: 11px 11px 0 0; background: #c6d5da; cursor: grab; touch-action: pan-y }
+#view:active { cursor: grabbing }
+#wait { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); padding: 7px 14px; border-radius: 99px; background: #1b2b2eeb; color: #fff; font-size: 14px; white-space: nowrap }
+#notice { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 6%; text-align: center; background: #eef1eff0; border-radius: inherit; overflow-wrap: anywhere }
+.transport { display: flex; align-items: center; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line) }
+.transport button { width: 42px; padding: 0; display: grid; place-items: center; flex: none }
+.transport svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round }
+#play { background: var(--sea); border-color: var(--sea); color: #fff; border-radius: 50% }
+#play svg { fill: currentColor; stroke-width: 1 }
+#play[aria-label=Play] .wait, #play[aria-label=Pause] .go { display: none }
+.transport label { min-width: 148px; text-align: right; white-space: nowrap; color: var(--soft); font-variant-numeric: tabular-nums }
+#tape { flex: 1; min-width: 0; margin: 0 10px; height: 40px; accent-color: var(--sea) }
+output, dd { color: var(--ink); font: 600 14px var(--number) }
+.chart { padding: 14px }
+#map { display: block; width: 100%; aspect-ratio: 24/4.3 }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 8px 0 0; padding: 0; list-style: none; color: var(--soft); font-size: 13px }
+.legend li::before { content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 7px; border-radius: 3px; vertical-align: -1px; border: 1px solid #0002 }
+.here::before { background: #a9cfd0 }
+.comes::before { background: repeating-linear-gradient(45deg,#a9cfd0 0 2px,#fff 2px 5px) }
+.awake::before { background: #f0b64c }
+.legend .eye::before { background: none; border: 2px solid var(--ink); border-radius: 50% }
+.side { display: grid; gap: 12px }
+.panel { display: grid; gap: 10px; padding: 14px 16px }
+.panel p { margin: 0; font-size: 14px; color: var(--soft); overflow-wrap: anywhere }
+.check { display: grid; grid-template-columns: 22px 1fr; align-items: center; min-height: 28px; font-size: 14px; cursor: pointer }
+.check input { width: 18px; height: 18px; margin: 0; accent-color: var(--sea) }
+.field { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 12px; font-size: 14px }
+select { width: 100%; min-height: 38px; padding: 0 8px; border: 1px solid #b9c4bf; border-radius: 7px; background: #fff; font-size: 14px }
+meter { width: 100%; height: 12px }
+meter::-webkit-meter-bar { height: 8px; border: 0; border-radius: 9px; background: #dde5e1 }
+meter::-webkit-meter-optimum-value { border-radius: 9px; background: var(--sea) }
+meter::-moz-meter-bar { background: var(--sea) }
+dl { display: grid; gap: 4px; margin: 0 }
+dl div { display: flex; justify-content: space-between; gap: 10px }
+dt { color: var(--soft); font-size: 14px }
+dd { margin: 0; text-align: right }
+#holes.some, #record.wrong { color: var(--flag) }
+#awake { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; min-height: 46px }
+#awake li { flex: 1; max-width: 25%; padding: 4px 8px; border-radius: 7px; background: #fbe7c0; font: 600 14px var(--number); color: #4a3407 }
+#awake small { display: block; font: 12px var(--number); color: #6b5222 }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin: 14px 2px 24px; color: var(--soft); font-size: 13px }
+kbd { font: 12px var(--number); border: 1px solid var(--line); border-radius: 4px; padding: 2px 5px; margin-left: 12px; background: var(--plate) }
+kbd + kbd { margin-left: 2px }
+@media (max-width: 980px) { .work { grid-template-columns: minmax(0,1fr) } .side { grid-template-columns: repeat(auto-fit,minmax(250px,1fr)) } }
+@media (max-width: 560px) {
+    main { width: calc(100% - 20px) }
+    header .choice { flex: 1 1 100% }
+    .choice button { padding: 0 6px }
+    .transport { flex-wrap: wrap; padding: 10px 12px }
+    #tape { order: -1; flex: 1 1 100%; margin: 0 }
+    .transport label { margin-left: auto; min-width: 0 }
+    .chart { padding: 10px }
+    footer span:last-child { display: none }
+}

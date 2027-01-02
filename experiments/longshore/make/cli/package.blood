@@ -1,0 +1,5 @@
+Package {
+    name: "shorecli"
+    deps: [Dep { name: "shoremake" }]
+    caps: [.Env, .Fs, .Stdio]
+}

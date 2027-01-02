@@ -1,0 +1,7 @@
+Package {
+    name: "regions3d"
+    version: "0.1.0"
+    deps: [Dep { name: "camera3d" }, Dep { name: "geometry3d" }]
+    test_deps: [Dep { name: "framewake" }]
+    caps: []
+}

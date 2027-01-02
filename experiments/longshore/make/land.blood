@@ -1,0 +1,204 @@
+namespace shoremake
+
+// The coast: hills in the north, a boardwalk in the middle and the sea in the
+// south. Every region is made alone, from its number. Heights depend on the place
+// only, so the edges of neighbours meet.
+
+pub const COLUMNS: u32 = 24
+pub const ROWS: u32 = 4
+pub const SIDE: f64 = 48.0
+pub const DECK: f64 = 1.6
+const WEST: f64 = -576.0
+const NORTH: f64 = -96.0
+const CELLS: u32 = 16
+/// Where the boardwalk runs in each column. It changes along the edges of regions.
+const LINE: [f64; 24] = [-5.0, -5.0, 4.0, 4.0, 1.0, 1.0, -5.0, -5.0, -2.0, 4.0, 4.0, 1.0, 1.0, -5.0, -5.0, 1.0, 1.0, 4.0, 4.0, 4.0, -2.0, -2.0, 1.0, 1.0]
+
+fn is_ferry(c: u32) -> bool { c == 5 || c == 11 || c == 18 }
+fn is_gap(c: u32) -> bool { c == 2 || c == 8 || c == 15 || c == 21 }
+fn has_crate(c: u32) -> bool { c == 1 || c == 3 || c == 7 || c == 10 || c == 13 || c == 16 || c == 20 || c == 22 }
+fn middle(c: u32) -> f64 { WEST+SIDE*(c.to_f64()+0.5) }
+
+priv fn smooth(x: f64) -> f64 { let t = std.num.clamp(x,0.0,1.0); t*t*(3.0-2.0*t) }
+priv fn lattice(x: i64, z: i64) -> f64 {
+    let h = (x.cast_unsigned().wrapping_mul(0x9e3779b97f4a7c15)^z.cast_unsigned().wrapping_mul(0xc2b2ae3d27d4eb4f)).wrapping_mul(0xd6e8feb86659fd93)
+    ((h^(h >> 32))&0xffff).to_f64()/65535.0
+}
+priv fn noise(x: f64, z: f64) -> f64 {
+    let (a, b) = (x.floor(), z.floor())
+    let (i, k, u, w) = (a.to_i64(), b.to_i64(), smooth(x-a), smooth(z-b))
+    (lattice(i,k)*(1.0-u)+lattice(i+1,k)*u)*(1.0-w)+(lattice(i,k+1)*(1.0-u)+lattice(i+1,k+1)*u)*w
+}
+/// The height of the ground in metres. The sea is at zero.
+pub fn land(x: f64, z: f64) -> f64 {
+    let rough = noise(x/17.0,z/17.0)*0.7+noise(x/7.0+40.0,z/7.0)*0.3
+    let hills = smooth((-z-14.0)/80.0)
+    let h = 1.1+hills*11.0+(rough-0.45)*(0.5+hills*7.0)-5.2*smooth((z-3.0)/60.0)
+    // The boardwalk stays clear of the ground.
+    h = std.num.min(h,1.2+std.num.max(0.0,-z-10.0)*0.4)
+    for c in [5u32, 11, 18] {
+        let t = smooth(1.35-(x-middle(c)).abs()/9.0)
+        h = h*(1.0-t)-2.0*t
+    }
+    h
+}
+
+priv fn ground(west: f64, north: f64) -> Option<(Vec<f32>, Vec<u32>, regions3d.Kind)> {
+    let m = Mesh {}
+    let n = CELLS+1
+    let step = SIDE/CELLS.to_f64()
+    for r in 0u32..n { for c in 0u32..n {
+        let (x, z) = (west+c.to_f64()*step, north+r.to_f64()*step)
+        let p = v(x-west-SIDE*0.5,land(x,z),z-north-SIDE*0.5)
+        let up = v(land(x-1.0,z)-land(x+1.0,z),2.0,land(x,z-1.0)-land(x,z+1.0)).unit()
+        let _ = m.corner(p,up,soil(p.y,up.y,x,z),0.0)
+    } }
+    // An edge goes down a little, and so hides the joint with a neighbour that
+    // is drawn with fewer triangles.
+    let rim: Vec<(u32, u32)> = []
+    for i in 0u32..CELLS { rim.push((i, 0)) }
+    for i in 0u32..CELLS { rim.push((CELLS, i)) }
+    for i in 0u32..CELLS { rim.push((CELLS-i, CELLS)) }
+    for i in 0u32..CELLS { rim.push((0, CELLS-i)) }
+    for (c, r) in rim {
+        let (x, z) = (west+c.to_f64()*step, north+r.to_f64()*step)
+        let y = land(x,z)
+        let _ = m.corner(v(x-west-SIDE*0.5,y-1.0,z-north-SIDE*0.5),v(0.0,1.0,0.0),soil(y,1.0,x,z),0.0)
+    }
+    let ranges: Vec<(u32, u32)> = []
+    for jump in [1u32, 2, 4] {
+        let first = m.indices.len().to_u32()
+        for r in 0u32..CELLS/jump { for c in 0u32..CELLS/jump {
+            let (a, b) = (jump*(r*n+c), jump*((r+1)*n+c))
+            for i in [a, b, b+jump, a, b+jump, a+jump] { m.indices.push(i) }
+        } }
+        let around = rim.len().to_u32()
+        for i in 0u32..around/jump {
+            let (k, l) = (i*jump, (i+1)*jump%around)
+            let ((c, r), (d, s)) = (rim[k.to_u64()], rim[l.to_u64()])
+            let (a, b) = (r*n+c, s*n+d)
+            for j in [a, b, n*n+k, b, n*n+l, n*n+k] { m.indices.push(j) }
+        }
+        ranges.push((first, m.indices.len().to_u32()-first))
+    }
+    let kind = regions3d.measure(m.words,m.indices,ranges)?
+    let Mesh { words, indices } = move m
+    .Some((move words, move indices, move kind))
+}
+priv fn blend(a: camera3d.Vec3, b: camera3d.Vec3, t: f64) -> camera3d.Vec3 { a.add(b.sub(a).mul(std.num.clamp(t,0.0,1.0))) }
+priv fn soil(y: f64, up: f64, x: f64, z: f64) -> camera3d.Vec3 {
+    let wet = geometry3d.rgb(0x8f8266)
+    let shore = if y < -0.4 { blend(wet,geometry3d.rgb(0x4d6f6b),(-0.4-y)/2.0) } else { blend(wet,geometry3d.rgb(0xdcc796),(y+0.4)/0.9) }
+    let grass = blend(geometry3d.rgb(0x7f9a58),geometry3d.rgb(0x4f7a4b),(y-2.5)/6.0)
+    let green = blend(shore,grass,smooth((y-1.15+0.5*(noise(x/3.0,z/3.0)-0.5))/0.7))
+    blend(green,geometry3d.rgb(0x8d8272),smooth((0.86-up)/0.16)).mul(0.93+0.14*noise(x/2.1,z/2.1))
+}
+
+fn grid(x: f64) -> i32 { (x*regions3d.METRE).round().to_i32() }
+fn spot(x: f64, y: f64, z: f64) -> controller3d.V3 { controller3d.V3 { x: grid(x), y: grid(y), z: grid(z) } }
+fn block(x: f64, y: f64, z: f64, w: f64, h: f64, d: f64) -> controller3d.Bounds { controller3d.Bounds { lo: spot(x-w*0.5,y,z-d*0.5), hi: spot(x+w*0.5,y+h,z+d*0.5) } }
+
+// A chance that is the same each time.
+@derive(Copy)
+priv struct Luck { r: framewake.Random }
+priv fn Luck.part(mut l: Luck) -> f64 { (l.r.below(1_000_000) ?? 0).to_f64()/1_000_000.0 }
+priv fn Luck.within(mut l: Luck, a: f64, b: f64) -> f64 { a+(b-a)*l.part() }
+
+priv struct Plot { west: f64, north: f64, things: Vec<regions3d.Thing> = [], course: longshore.Course = longshore.Course {} }
+priv fn Plot.owns(p: Plot, x: f64, z: f64) -> bool { x >= p.west && x < p.west+SIDE && z >= p.north && z < p.north+SIDE }
+priv fn Plot.put(mut p: Plot, kind: u32, x: f64, y: f64, z: f64, turn: f64 = 0.0, size: f64 = 1.0, tint: u32 = 0xffffff) {
+    if p.owns(x,z) { p.things.push(regions3d.Thing { kind, x: grid(x), y: grid(y), z: grid(z), turn: (turn*65536.0).floor().to_u32()&0xffff, size: (size*1000.0).round().to_u32(), tint }) }
+}
+priv fn Plot.solid(mut p: Plot, b: controller3d.Bounds) {
+    let (x, z) = ((b.lo.x.to_f64()+b.hi.x.to_f64())*0.5/regions3d.METRE, (b.lo.z.to_f64()+b.hi.z.to_f64())*0.5/regions3d.METRE)
+    if p.owns(x,z) { p.course.solids.push(b) }
+}
+
+// The boardwalk of one column, and the piece that joins it to the one before.
+priv fn Plot.walk(mut p: Plot, c: u32) {
+    let (x0, mid, z) = (WEST+SIDE*c.to_f64(), middle(c), LINE[c.to_u64()])
+    for k in 0u32..16 {
+        let dx = -22.5+3.0*k.to_f64()
+        if (is_ferry(c) && dx.abs() < 6.0) || (is_gap(c) && (dx-7.5).abs() < 1.5) { continue }
+        p.put(PLANKS,mid+dx,DECK,z)
+        if k%2 == 0 { for s in [-1.3f64, 1.3] { p.put(POST,mid+dx,DECK,z+s) } }
+    }
+    let ends: Vec<(f64, f64)> = []
+    if is_ferry(c) { ends.push((-25.5,-6.0)); ends.push((6.0,25.5)) }
+    else if is_gap(c) { ends.push((-25.5,6.0)); ends.push((9.0,25.5)) }
+    else { ends.push((-25.5,25.5)) }
+    for (a, b) in ends { p.solid(block(mid+(a+b)*0.5,DECK-0.3,z,b-a,0.3,3.0)) }
+    if c > 0 && LINE[c.to_u64()-1] != z {
+        let (a, b) = (std.num.min(z,LINE[c.to_u64()-1]), std.num.max(z,LINE[c.to_u64()-1]))
+        p.solid(block(x0,DECK-0.3,(a+b)*0.5,3.0,0.3,b-a+3.0))
+        // A little lower, where these lie under the ends of the two walks.
+        let at = a
+        while at < b+0.1 { p.put(PLANKS,x0,DECK-0.02,at,0.25); at += 3.0 }
+    }
+    if c == 0 || c+1 == COLUMNS { p.put(PLANKS,if c == 0 { x0 } else { x0+SIDE-0.01 },DECK-0.02,z) }
+    if has_crate(c) { for s in [-1.0f64, 0.0, 1.0] { p.put(CRATE,mid-9.0,DECK,z+s) }; p.solid(block(mid-9.0,DECK,z,0.9,0.6,3.0)) }
+    if is_ferry(c) && p.owns(mid,z) {
+        p.course.ferry = .Some(longshore.Ferry { bounds: block(mid-4.0,DECK-0.25,z,4.0,0.25,3.0), span: grid(8.0), hold: 75, cross: 120 })
+    }
+    for dx in [-18.0f64, 12.0] { p.put(LAMP,mid+dx,DECK,z-1.42) }
+    for (i, dx) in [(0u32, -14.0f64), (1, -9.0), (2, 2.0), (3, 7.5), (4, 17.0)] {
+        // Above a crate or a gap a parcel hangs higher, in the middle of the jump.
+        let up = (i == 1 && has_crate(c)) || (i == 3 && is_gap(c))
+        if (i+c)%2 == 1 && !up || (is_ferry(c) && dx.abs() < 8.0) || !p.owns(mid+dx,z) { continue }
+        p.course.parcels.push(spot(mid+dx,DECK+(if up { 1.7 } else { 0.7 }),z))
+    }
+}
+
+pub fn square(m: regions3d.Map, number: u32) -> Option<regions3d.Region> {
+    let (c, r) = (number%COLUMNS, number/COLUMNS)
+    let p = Plot { west: WEST+SIDE*c.to_f64(), north: NORTH+SIDE*r.to_f64() }
+    for k in [c, c+1] { if k < COLUMNS { p.walk(k) } }
+    if c > 0 { p.walk(c-1) }
+    let luck = Luck { r: framewake.Random.new(977+number.to_u64()) }
+    let trunk = [0xffffffu32, 0xe9f2dd, 0xdfe9ff, 0xfff0d8]
+    for _ in 0u32..260 {
+        let (x, z) = (luck.within(p.west,p.west+SIDE), luck.within(p.north,p.north+SIDE))
+        let (turn, size, what) = (luck.part(), luck.part(), luck.part())
+        let y = land(x,z)
+        let free = z < -10.0 || z > 9.0
+        let level = (land(x+1.0,z)-land(x-1.0,z)).abs() < 1.6
+        if z < -16.0 && y > 1.8 && what < 0.2+0.25*smooth((-z-20.0)/50.0) && level { p.put(PINE,x,y,z,turn,0.7+0.55*size,trunk[(what*977.0).to_u64()%4]) }
+        else if what > 0.95 && free { p.put(ROCK,x,y,z,turn,0.35+1.1*size*size,if y < 0.1 { 0x6f7b78 } else { 0x9c958a }) }
+        else if y > 1.0 && free { p.put(GRASS,x,y,z,turn,0.8+0.9*size) }
+    }
+    let warm = [0xc4584au32, 0x4f8087, 0xd9a24c, 0x6a7f5a]
+    if r == 1 {
+        for dx in [9.0f64, 31.0] {
+            let (x, z) = (p.west+dx+luck.within(-3.0,3.0), luck.within(-26.0,-20.0))
+            if !is_ferry(c) || (x-middle(c)).abs() > 14.0 { p.put(HUT,x,land(x,z)+0.6,z,luck.within(-0.06,0.06)+1.0,luck.within(0.9,1.15),warm[(luck.part()*4.0).to_u64()%4]) }
+        }
+    }
+    if r == 3 { for _ in 0u32..3 {
+        let (x, z) = (luck.within(p.west+3.0,p.west+45.0), luck.within(p.north+2.0,p.north+40.0))
+        p.put(BOAT,x,0.05,z,luck.part(),luck.within(0.9,1.5),warm[(luck.part()*4.0).to_u64()%4])
+    } }
+    let (words, indices, kind) = ground(p.west,p.north)?
+    let Plot { things, course, .. } = move p
+    .Some(regions3d.Region { number, things: move things, words: move words, indices: move indices, ground: move kind, extra: course.encode() })
+}
+
+/// The whole level: its map and the pack of each region.
+pub fn level() -> Option<(regions3d.Map, Vec<Vec<u8>>)> {
+    let (words, indices, kinds) = shapes()?
+    let m = regions3d.Map {
+        side: grid(SIDE), margin: grid(6.0), west: grid(WEST), north: grid(NORTH), columns: COLUMNS
+        entries: Vec.filled((COLUMNS*ROWS).to_u64(),regions3d.Entry { bytes: 0, sum: 0, things: 0, low: 0, high: 0 })
+        words: move words, indices: move indices, kinds: move kinds, extra: []
+    }
+    let packs: Vec<Vec<u8>> = []
+    for i in 0u32..COLUMNS*ROWS {
+        let g = square(m,i)?
+        m.entries[i.to_u64()] = m.describe(g)?
+        let pack = g.encode()
+        // Read each one back, as the game will do.
+        if m.open(i,pack) is .None || longshore.Course.decode(g.extra) is .None { return .None }
+        packs.push(move pack)
+    }
+    if !m.valid() { return .None }
+    .Some((move m, move packs))
+}

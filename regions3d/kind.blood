@@ -1,0 +1,120 @@
+namespace regions3d
+
+// A shape with several levels of detail. Level zero is the full one. Each other
+// level knows how far its surface is from that, so the choice needs no tuning.
+
+pub const MAX_LEVELS: u64 = 4
+
+/// Triangles of a mesh: `count` indices from `first`. `error` is in metres.
+@derive(Copy, Eq)
+pub struct Level { pub first: u32, pub count: u32, pub error: f64 = 0.0 }
+
+/// Everything of all levels is within `reach` of (0, middle, 0), in metres. That
+/// point does not move when the shape turns around its upright axis.
+pub struct Kind { pub levels: Vec<Level>, pub middle: f64, pub reach: f64 }
+
+fn Kind.valid(k: Kind, indices: u64) -> bool {
+    if k.levels.is_empty() || k.levels.len() > MAX_LEVELS || !(k.middle.abs() <= 1000.0) || !(k.reach > 0.0 && k.reach <= 1000.0) || k.levels[0].error != 0.0 { return false }
+    for i in 0u64..k.levels.len() {
+        let l = k.levels[i]
+        if l.count == 0 || l.count%3 != 0 || l.first%3 != 0 || l.first.to_u64()+l.count.to_u64() > indices || !(l.error >= 0.0 && l.error <= 1000.0) { return false }
+        if i > 0 && (l.error < k.levels[i-1].error || l.count > k.levels[i-1].count) { return false }
+    }
+    true
+}
+
+/// Whether the shape is as large as it says. A view drops what is outside the
+/// ball, so a ball that is too small would hide something.
+fn Kind.covers(k: Kind, words: [f32], indices: [u32]) -> bool {
+    for l in k.levels { for i in l.first..l.first+l.count {
+        let p = corner(words,indices,i).sub(camera3d.vec(0.0,k.middle,0.0))
+        if !(p.dot(p) <= k.reach*k.reach) { return false }
+    } }
+    true
+}
+
+/// The last level whose error is at most `limit` metres for a shape of this size.
+fn Kind.level(k: Kind, size: f64, limit: f64) -> u64 {
+    let i = k.levels.len()-1
+    while i > 0 && k.levels[i].error*size > limit { i -= 1 }
+    i
+}
+
+/// Measure the levels of a shape, for a tool that makes packs. The ranges are
+/// (first, count), the full one first. Nothing for a range that does not fit, or
+/// for a level that has more triangles or a smaller error than the one before.
+pub fn measure(words: [f32], indices: [u32], ranges: [(u32, u32)]) -> Option<Kind> {
+    if words.len()%geometry3d.STRIDE != 0 || ranges.is_empty() { return .None }
+    for i in indices { if (i.to_u64()+1)*geometry3d.STRIDE > words.len() { return .None } }
+    let k = Kind { levels: [], middle: 0.0, reach: 1.0 }
+    let (low, high, wide) = (std.f64.INFINITY, -std.f64.INFINITY, 0.0f64)
+    for (first, count) in ranges {
+        k.levels.push(Level { first, count })
+        if count%3 != 0 || first.to_u64()+count.to_u64() > indices.len() { return .None }
+        for i in first..first+count {
+            let p = corner(words,indices,i)
+            low = std.num.min(low,p.y)
+            high = std.num.max(high,p.y)
+        }
+    }
+    k.middle = (low+high)*0.5
+    for l in k.levels { for i in l.first..l.first+l.count {
+        let p = corner(words,indices,i).sub(camera3d.vec(0.0,k.middle,0.0))
+        wide = std.num.max(wide,p.dot(p).sqrt())
+    } }
+    // The corners are f32, and a turn rounds again. A little more hides nothing.
+    k.reach = wide*1.0001+0.0001
+    for i in 1u64..k.levels.len() {
+        k.levels[i].error = std.num.max(gap(words,indices,k.levels[0],k.levels[i]),gap(words,indices,k.levels[i],k.levels[0]))
+    }
+    if !k.valid(indices.len()) { return .None }
+    .Some(k)
+}
+
+fn corner(words: [f32], indices: [u32], i: u32) -> camera3d.Vec3 {
+    let at = indices[i.to_u64()].to_u64()*geometry3d.STRIDE
+    camera3d.vec(words[at].to_f64(),words[at+1].to_f64(),words[at+2].to_f64())
+}
+
+// The farthest that a place on one surface is from the other one. The places are
+// the corners, the middles of edges and the centres of triangles.
+priv fn gap(words: [f32], indices: [u32], from: Level, to: Level) -> f64 {
+    let most = 0.0f64
+    for t in 0u32..from.count/3 {
+        let at = from.first+3*t
+        let (a, b, c) = (corner(words,indices,at), corner(words,indices,at+1), corner(words,indices,at+2))
+        for p in [a, b, c, a.add(b).mul(0.5), b.add(c).mul(0.5), c.add(a).mul(0.5), a.add(b).add(c).mul(1.0/3.0)] {
+            let least = std.f64.INFINITY
+            for u in 0u32..to.count/3 {
+                let n = to.first+3*u
+                let d = p.sub(nearest(p,corner(words,indices,n),corner(words,indices,n+1),corner(words,indices,n+2)))
+                least = std.num.min(least,d.dot(d))
+                if least <= most*most { break }
+            }
+            most = std.num.max(most,least.sqrt())
+        }
+    }
+    most
+}
+
+// The place on a triangle that is nearest to a point, by the region of the
+// triangle plane that the point is over.
+priv fn nearest(p: camera3d.Vec3, a: camera3d.Vec3, b: camera3d.Vec3, c: camera3d.Vec3) -> camera3d.Vec3 {
+    let (ab, ac, ap) = (b.sub(a), c.sub(a), p.sub(a))
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap))
+    if d1 <= 0.0 && d2 <= 0.0 { return a }
+    let bp = p.sub(b)
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp))
+    if d3 >= 0.0 && d4 <= d3 { return b }
+    let vc = d1*d4-d3*d2
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 { return a.add(ab.mul(d1/(d1-d3))) }
+    let cp = p.sub(c)
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp))
+    if d6 >= 0.0 && d5 <= d6 { return c }
+    let vb = d5*d2-d1*d6
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 { return a.add(ac.mul(d2/(d2-d6))) }
+    let va = d3*d6-d5*d4
+    if va <= 0.0 && d4-d3 >= 0.0 && d5-d6 >= 0.0 { return b.add(c.sub(b).mul((d4-d3)/((d4-d3)+(d5-d6)))) }
+    let whole = 1.0/(va+vb+vc)
+    a.add(ab.mul(vb*whole)).add(ac.mul(vc*whole))
+}

@@ -168,6 +168,37 @@ export function webGL(gl, memory) {
             if (ni) gl.drawElements(gl.TRIANGLES,ni,gl.UNSIGNED_INT,0)
             else gl.drawArrays(gl.TRIANGLES,0,vertices)
         },
+        fwfx_keep(words,count,indices,ni,ptr) {
+            const stock = new Uint32Array(memory().buffer,ptr>>>0,2)
+            stock[0] = keep(gl.createBuffer())
+            stock[1] = keep(gl.createBuffer())
+            if (!stock[0] || !stock[1]) return 0
+            // WebGL fixes the kind of a buffer at its first use. Bind the
+            // indices without a program, which would take them as its own.
+            gl.bindVertexArray(null)
+            gl.bindBuffer(gl.ARRAY_BUFFER,objects.get(stock[0]))
+            gl.bufferData(gl.ARRAY_BUFFER,bytes(words,count*4),gl.STATIC_DRAW)
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,objects.get(stock[1]))
+            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,bytes(indices,ni*4),gl.STATIC_DRAW)
+            return 1
+        },
+        fwfx_discard(ptr) { for (const id of new Uint32Array(memory().buffer,ptr>>>0,2)) drop("Buffer",id) },
+        fwfx_rows(ptr,n,words,count) { upload(gl.ARRAY_BUFFER,ids(ptr)[2],words,count*4) },
+        fwfx_copies(ptr,ns,program,n,list,nf,fresh,run) {
+            const stock = new Uint32Array(memory().buffer,ptr>>>0,2), fields = new Int32Array(memory().buffer,list>>>0,nf)
+            const [first,count,at,rows] = new Uint32Array(memory().buffer,run>>>0,4)
+            for (const row of fresh ? [0,1] : [1]) {
+                gl.bindBuffer(gl.ARRAY_BUFFER,objects.get(row ? ids(program)[2] : stock[0]))
+                for (let i=0;i<nf;i+=4) {
+                    if (fields[i+3] !== row) continue
+                    gl.enableVertexAttribArray(fields[i])
+                    gl.vertexAttribPointer(fields[i],fields[i+1],gl.FLOAT,false,row ? 64 : 40,fields[i+2]+(row ? at*64 : 0))
+                    gl.vertexAttribDivisor(fields[i],row)
+                }
+            }
+            if (fresh) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,objects.get(stock[1]))
+            gl.drawElementsInstanced(gl.TRIANGLES,count,gl.UNSIGNED_INT,first*4,rows)
+        },
         fwfx_redraw(vertices) { gl.drawArrays(gl.TRIANGLES,0,vertices) },
         fwfx_error() { return gl.getError() }
     }

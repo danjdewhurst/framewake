@@ -1,0 +1,81 @@
+namespace longshore
+
+// What the game needs of a region: what is solid, the ferry and the parcels. It
+// travels in the free bytes of the pack of that region.
+
+pub const METRE: i32 = 36_000
+
+/// A ferry goes `span` along X and comes back. It waits `hold` ticks at both ends
+/// and takes `cross` ticks between them. Its time starts when its region wakes.
+@derive(Copy, Eq)
+pub struct Ferry { pub bounds: controller3d.Bounds, pub span: i32, pub hold: u32, pub cross: u32 }
+
+/// How far the ferry is at this age of its region.
+pub fn Ferry.offset(f: Ferry, age: u64) -> i32 {
+    let (hold, cross) = (f.hold.to_u64(), f.cross.to_u64())
+    let t = age%(2*(hold+cross))
+    let way = if t <= hold { 0u64 } else if t < hold+cross { t-hold } else if t <= 2*hold+cross { cross } else { 2*(hold+cross)-t }
+    (f.span.to_i64()*way.to_i64()/cross.to_i64()).to_i32()
+}
+
+pub struct Course {
+    pub solids: Vec<controller3d.Bounds> = []
+    pub ferry: Option<Ferry> = .None
+    /// The middle of each parcel. There are at most eight in a region.
+    pub parcels: Vec<controller3d.V3> = []
+}
+const SOLIDS: u64 = 60
+
+priv fn put(mut out: std.bytes.Bytes, v: controller3d.V3) { for n in [v.x, v.y, v.z] { out.push_u32_le(n.cast_unsigned()) } }
+pub fn Course.encode(c: Course) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for n in [c.solids.len(), if c.ferry is .Some(_) { 1u64 } else { 0 }, c.parcels.len()] { out.push_u32_le(n.to_u32()) }
+    for s in c.solids { put(mut out,s.lo); put(mut out,s.hi) }
+    if c.ferry is .Some(f) { put(mut out,f.bounds.lo); put(mut out,f.bounds.hi); out.push_u32_le(f.span.cast_unsigned()); out.push_u32_le(f.hold); out.push_u32_le(f.cross) }
+    for p in c.parcels { put(mut out,p) }
+    out.into_vec()
+}
+
+priv fn int(d: [u8], at: u64) -> i32 { std.bytes.load_u32_le(d,4*at).cast_signed() }
+priv fn point(d: [u8], at: u64) -> controller3d.V3 { controller3d.V3 { x: int(d,at), y: int(d,at+1), z: int(d,at+2) } }
+priv fn bounds(d: [u8], at: u64) -> controller3d.Bounds { controller3d.Bounds { lo: point(d,at), hi: point(d,at+3) } }
+pub fn Course.decode(d: [u8]) -> Option<Course> {
+    if d.len() < 12 || d.len()%4 != 0 { return .None }
+    let (solids, ferries, parcels) = (std.bytes.load_u32_le(d,0).to_u64(), std.bytes.load_u32_le(d,4).to_u64(), std.bytes.load_u32_le(d,8).to_u64())
+    if solids > SOLIDS || ferries > 1 || parcels > 8 || d.len() != 4*(3+6*solids+9*ferries+3*parcels) { return .None }
+    let c = Course {}
+    for i in 0u64..solids { c.solids.push(bounds(d,3+6*i)) }
+    let at = 3+6*solids
+    if ferries == 1 {
+        let f = Ferry { bounds: bounds(d,at), span: int(d,at+6), hold: int(d,at+7).cast_unsigned(), cross: int(d,at+8).cast_unsigned() }
+        if f.span <= 0 || f.hold > 6000 || f.cross == 0 || f.cross > 6000 { return .None }
+        c.ferry = .Some(f)
+    }
+    for i in 0u64..parcels { c.parcels.push(point(d,at+9*ferries+3*i)) }
+    .Some(c)
+}
+
+/// The courses of the regions that are loaded, by number.
+pub struct Courses { priv list: Vec<Option<Course>> }
+pub fn Courses.new(regions: u32) -> Courses {
+    let list: Vec<Option<Course>> = []
+    for _ in 0u32..regions { list.push(.None) }
+    Courses { list: move list }
+}
+pub fn Courses.set(mut c: Courses, tile: u32, move course: Option<Course>) -> bool {
+    if tile.to_u64() >= c.list.len() { return false }
+    c.list[tile.to_u64()] = move course
+    true
+}
+pub fn Courses.at(c: Courses, tile: u32) -> Option<view Course> {
+    if tile.to_u64() >= c.list.len() { return .None }
+    if c.list[tile.to_u64()] is .Some(x) { .Some(x) } else { .None }
+}
+
+// Shapes that move or change. The viewer places them itself, and the tool makes
+// them. The shapes of things that stand still come after these.
+pub const PARCEL: u32 = 0
+pub const FERRY: u32 = 1
+pub const TORSO: u32 = 2
+pub const LEG: u32 = 3
+pub const MOVING: u32 = 4

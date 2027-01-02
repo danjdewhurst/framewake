@@ -89,6 +89,8 @@ struct Session {
     size: Size
     lost: bool = false
     captured: u64 = 0
+    stocks: Vec<Stock> = []
+    births: u64 = 0
 }
 
 /// Copies share the same lifetime. Closing one retires all copies.
@@ -151,9 +153,9 @@ pub fn Renderer.draw(r: Renderer, batches: [Batch]) -> u64 needs { GL } fails { 
     let s = r.take()?
     defer std.hot.box_put(r.token,move s)
     s.ready()?
-    s.effect.check_frame(batches)?
+    s.effect.check_frame(batches,0,s.stocks)?
     s.captured = 0
-    s.bank.submit(s.effect,0,batches)?
+    s.bank.submit(s.effect,0,batches,s.stocks)?
 }
 
 /// Capture one stream from multiple viewpoints. Each prefix pass must
@@ -179,8 +181,56 @@ pub fn Renderer.draw_after(r: Renderer, count: u64, batches: [Batch]) -> u64 nee
     defer std.hot.box_put(r.token,move s)
     s.ready()?
     if count != s.captured { fail Error { message: "Capture the first $count passes before drawing" } }
-    s.effect.check_frame(batches,count)?
-    s.bank.submit(s.effect,count,batches)?
+    s.effect.check_frame(batches,count,s.stocks)?
+    s.bank.submit(s.effect,count,batches,s.stocks)?
+}
+
+/// Put an indexed mesh on the device and leave it there, so that `.Copies`
+/// sends only rows. It has the ten words of a geometry3d vertex: position, normal,
+/// colour and a custom float. The caller decides how many to keep and can then
+/// free its own copy.
+pub fn Renderer.keep(r: Renderer, words: [f32], indices: [u32]) -> Kept needs { GL } fails { Error } {
+    let corners = words.len()/geometry3d.STRIDE
+    let n = indices.len()
+    if corners == 0 || words.len()%geometry3d.STRIDE != 0 || n == 0 || n%3 != 0 || words.len() > 0x1fffffff || n > 0x1fffffff || !finite(words) {
+        fail Error { message: "A mesh to keep needs finite vertices and complete indexed triangles" }
+    }
+    for i in indices { if i.to_u64() >= corners { fail Error { message: "A mesh to keep has index $i for $corners vertices" } } }
+    let s = r.take()?
+    defer std.hot.box_put(r.token,move s)
+    s.ready()?
+    let objects = [0u32; 2]
+    let ok = GL.keep(words,indices,mut objects)
+    let code = GL.error()
+    if !ok || code != 0 {
+        GL.discard(objects)
+        fail Error { message: "The device has no room for ${(words.len()+n)*4} bytes of mesh${device_error(code)}" }
+    }
+    let slot = s.stocks.len()
+    for i in 0u64..s.stocks.len() { if s.stocks[i].birth == 0 { slot = i; break } }
+    if slot == s.stocks.len() { s.stocks.push(Stock {}) }
+    s.births += 1
+    s.stocks[slot] = Stock { owner: r.token, birth: s.births, objects, indices: n.to_u32(), bytes: (words.len()+n)*4 }
+    Kept { owner: r.token, slot: slot.to_u32(), birth: s.births }
+}
+
+/// Free a kept mesh. False if it is not there any more.
+pub fn Renderer.discard(r: Renderer, mesh: Kept) -> bool needs { GL } {
+    let .Ok(s) = try r.take() else { return false }
+    defer std.hot.box_put(r.token,move s)
+    let i = find(s.stocks,mesh) ?? return false
+    GL.discard(s.stocks[i].objects)
+    s.stocks[i] = Stock {}
+    true
+}
+
+/// Count the bytes of all kept meshes.
+pub fn Renderer.kept_bytes(r: Renderer) -> u64 fails { Error } {
+    let s = r.take()?
+    defer std.hot.box_put(r.token,move s)
+    let bytes = 0u64
+    for k in s.stocks { bytes += k.bytes }
+    bytes
 }
 
 /// Call after the old context has been lost. Never delete its names in
@@ -188,6 +238,7 @@ pub fn Renderer.draw_after(r: Renderer, count: u64, batches: [Batch]) -> u64 nee
 pub fn Renderer.lost(r: Renderer) fails { Error } {
     let s = r.take()?
     s.bank = Bank {}
+    for i in 0u64..s.stocks.len() { s.stocks[i] = Stock {} }
     s.lost = true
     s.captured = 0
     std.hot.box_put(r.token,move s)
@@ -216,5 +267,6 @@ pub fn Renderer.texture_bytes(r: Renderer) -> u64 fails { Error } {
 pub fn Renderer.close(r: Renderer) -> bool needs { GL } {
     let .Some(s) = std.hot.try_box_into_inner<Session>(r.token) else { return false }
     s.bank.release()
+    for k in s.stocks { if k.birth != 0 { GL.discard(k.objects) } }
     true
 }
