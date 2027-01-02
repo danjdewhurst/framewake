@@ -13,23 +13,24 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+#define SOL_API __attribute__((visibility("default")))
 enum { SOL_HEAD = 4, SOL_BODY = 15, SOL_TOUCH = 7, SOL_HIT = 6, SOL_BODIES = 128, SOL_TOUCHES = 512, SOL_HITS = 64,
        SOL_ROOM = SOL_HEAD + SOL_BODY * SOL_BODIES + SOL_TOUCH * SOL_TOUCHES + SOL_HIT * SOL_HITS };
 // The name and version, and what it was built with.
-const char *sol_name(void);
+SOL_API const char *sol_name(void);
 // Without workers everything runs on the calling thread.
-void *sol_open(int workers);
-void sol_close(void *world);
+SOL_API void *sol_open(int workers);
+SOL_API void sol_close(void *world);
 // Do the commands, go on by one tick and write what came out. With `build` only
 // bodies and joints come and go, and no time passes. Less than zero is a command
 // that is not possible, or too little room. Throw the world away then.
-int sol_tick(void *world, const uint32_t *commands, int count, int build, uint32_t *out, int room);
+SOL_API int sol_tick(void *world, const uint32_t *commands, int count, int build, uint32_t *out, int room);
 // The state of a world that has exactly the same bodies and joints. Only the same
 // build of the same solver can read it. Both return bytes, or less than zero.
-int sol_save(void *world, uint8_t *out, int room);
-int sol_load(void *world, const uint8_t *bytes, int count);
+SOL_API int sol_save(void *world, uint8_t *out, int room);
+SOL_API int sol_load(void *world, const uint8_t *bytes, int count);
 // How often the solver asked for memory since the last call, if it can tell.
-int sol_asked(void);
+SOL_API int sol_asked(void);
 #ifdef __cplusplus
 }
 #endif

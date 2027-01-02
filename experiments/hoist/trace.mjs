@@ -176,24 +176,27 @@ function compare(t) {
         const words = [8+kind,7,layer,mask,exclude,...at.map(v=>float(v/M)),...(kind<2 ? way.map(v=>float(v/M)) : []),...(kind ? half.map(v=>float(v/M)) : [])]
         const r = solver.tick(Uint32Array.from(words),false), from = 4+15*r[0]+7*r[1]
         assert(solver.load(saved))
-        // Only what both have: no ropes, ball, wedge, door, load or upper beam.
-        const both = id => id>=20 && id !== 22 && id<70
+        // The fixed boxes of the yard and the crates. A barrel is round for the solver.
+        const both = id => id>=20 && id !== 22 && id<60
         const theirs = new Map(), ours = new Map(), ids = v => v.filter((_,i)=>!(i%2)).filter(both)
         for (let i=0;i<r[2];i++) { const id = r[from+6*i+1]; if (both(id) && !theirs.has(id)) theirs.set(id,number(r,from+6*i+2)) }
         const mine = game(0)
         for (let i=0;i<mine.length;i+=2) if (both(mine[i])) ours.set(mine[i],mine[i+1]/1e6)
         const wide = new Set(ids(game(kind ? 540 : 0))), thin = new Set(ids(game(kind ? -540 : 0)))
         for (const id of new Set([...theirs.keys(),...ours.keys()])) {
-            // A bare touch of 15 mm can go either way.
-            if (theirs.has(id) !== ours.has(id)) { if (t === 190 && kind && (wide.has(id) && !thin.has(id))) questions[t][1]++; else questions[t][2]++; continue }
-            if (t === 190 && kind<2 && Math.abs(theirs.get(id)-ours.get(id))*Math.hypot(...way)>.02*M) { questions[t][2]++; continue }
-            questions[t][0]++
+            if (theirs.has(id) && ours.has(id)) {
+                // Both know the same way to it, within two centimetres.
+                if (t === 190 && kind<2) assert(Math.abs(theirs.get(id)-ours.get(id))*Math.hypot(...way)<.02*M,`${kind} ${id} ${theirs.get(id)} ${ours.get(id)}`)
+                questions[t][0]++
+            } else if (t === 190 ? kind && wide.has(id) && !thin.has(id) : ours.has(id)) questions[t][1]++ // A bare touch of 15 mm can go either way.
+            else { assert(t === 620,`${kind} ${id} at ${t}`); questions[t][2]++ }
         }
     }
 }
 {
-    let n = 0
     const z = await play(solver,t=>{ if (questions[t]) compare(t) })
     same(run(z,0),first,"the recording with questions")
 }
-console.log(questions)
+const [flat,pile] = [questions[190],questions[620]]
+assert(flat[0]>500 && flat[1]<20 && flat[2] === 0 && pile[0]>300 && pile[1]<10,String([flat,pile]))
+console.log(`With all boxes flat both collisions gave the same ${flat[0]} hits. ${flat[1]} more were a bare touch. In the pile the solver hits ${pile[2]} times what is not solid for the person, and ${pile[1]} times it is the other way round.`)
