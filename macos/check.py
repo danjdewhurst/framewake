@@ -7,8 +7,10 @@ permissions. Do not touch the Mac meanwhile. The folder gets a report, pictures 
 """
 
 import json
+import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -109,7 +111,7 @@ def main():
     events("key code 35")
     until(lambda: "Paused" in game.title(), "P does not pause")
     events("key code 35")
-    # The process stands still, as on a Mac that is too busy.
+    until(lambda: "Paused" not in game.title(), "P does not go on")
     time.sleep(0.5)
     events(f"key code {ESCAPE}")
     text, error = game.end()
@@ -121,6 +123,21 @@ def main():
     assert len(inputs) / 60 < wall - 3, "The time in the Finder counted"
     text, error = App(app, out, "replayed", "--replay", out / "played.json").end()
     report["replayed"] = text.strip()
+
+    # A Mac that is too busy for the game. It makes up for the time afterwards and loses no tick.
+    game = App(app, out, "halted", "--record")
+    until(lambda: "Crossing |" in game.title(), "No window")
+    game.front()
+    began, process = time.monotonic(), int(events('get unix id of process "Crossing"'))
+    os.kill(process, signal.SIGSTOP)
+    time.sleep(3)
+    os.kill(process, signal.SIGCONT)
+    time.sleep(3)
+    events(f"key code {ESCAPE}")
+    wall = time.monotonic() - began
+    text, error = game.end()
+    report["halted"] = {"ticks": len(json.loads(text)["inputs"]), "seconds": round(wall, 2)}
+    assert report["halted"]["ticks"] / 60 > wall - 0.5, report["halted"]
 
     # The pad of SDL: put in, pressed and pulled out.
     done = run(tools / "beacon-bay", "--smoke")

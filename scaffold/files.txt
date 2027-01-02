@@ -1,5 +1,6 @@
 LICENSE vendor/LICENSE
 desktop/host.blood vendor/desktop/host.blood
+desktop/library.blood vendor/desktop/library.blood
 desktop/package.blood vendor/desktop/package.blood
 desktop/sdl.blood vendor/desktop/sdl.blood
 desktop/session.blood vendor/desktop/session.blood

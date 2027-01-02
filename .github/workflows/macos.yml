@@ -1,0 +1,103 @@
+name: macOS kit
+# Hosted Macs are scarce. This runs for changes to the player and the kit, and by hand.
+on:
+  push:
+    branches: [probe/platforms]
+  pull_request:
+    paths: [macos/**, desktop/**, player/**, .github/workflows/macos.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-kit-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux results
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Write what the recordings give
+        env:
+          BLOOD_OFFLINE: "1"
+        run: |
+          bash .github/install-blood.sh
+          export PATH="$RUNNER_TEMP/blood:$PATH"
+          mkdir "$RUNNER_TEMP/tools"
+          blood build wake.main --release -o "$RUNNER_TEMP/tools/wake"
+          blood build headless.main --release -o "$RUNNER_TEMP/tools/firefly-headless"
+          bash macos/evidence.sh "$RUNNER_TEMP/tools" "$RUNNER_TEMP/linux"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux
+          path: ${{ runner.temp }}/linux
+  macos:
+    name: macOS player
+    needs: linux
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Blood and the SDL2 framework
+        run: |
+          get() {
+            curl -fsSL --retry 3 --proto '=https' "$1" -o "$RUNNER_TEMP/$2"
+            echo "$3  $RUNNER_TEMP/$2" | shasum -a 256 -c -
+          }
+          get https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-macos-arm64.tar.gz blood.tgz d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+          get https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.dmg sdl.dmg 4a7ac31640d70214e848f994be8a12849c0f97918a7e6c2e27a40036166d1a7f
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/blood.tgz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/sdl" "$RUNNER_TEMP/sdl.dmg"
+      - name: Build
+        run: bash macos/build.sh "$RUNNER_TEMP/sdl/SDL2.framework" "$RUNNER_TEMP/kit"
+      - name: Test on this Mac
+        env:
+          BLOOD_OFFLINE: "1"
+        run: |
+          cp "$RUNNER_TEMP/kit/tools/libSDL2-2.0.0.dylib" /opt/homebrew/lib/
+          blood test --engine native engine sound crossing desktop player bayplay
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: linux
+          path: ${{ runner.temp }}/linux
+      - name: Compare with Linux, byte by byte
+        run: |
+          bash macos/evidence.sh "$RUNNER_TEMP/kit/tools" "$RUNNER_TEMP/macos"
+          diff -r "$RUNNER_TEMP/linux" "$RUNNER_TEMP/macos"
+          ls -l "$RUNNER_TEMP/macos"
+      - name: A new project
+        run: |
+          cd "$RUNNER_TEMP"
+          kit/tools/framewake new "First Game"
+          cd "First Game"
+          blood check
+          blood test --engine native
+          blood run headless.main --release -- --demo > ../first.json
+          cmp ../first.json ../linux/firefly.json
+      - name: Modes
+        continue-on-error: true
+        run: |
+          cat > "$RUNNER_TEMP/m.swift" <<'S'
+          import CoreGraphics
+          let d = CGMainDisplayID(), o = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
+          for m in CGDisplayCopyAllDisplayModes(d,o) as! [CGDisplayMode] { print(m.width,m.height,m.pixelWidth,m.pixelHeight,m.refreshRate) }
+          S
+          swift "$RUNNER_TEMP/m.swift" | sort -u | head -60
+      - name: Play
+        run: python3 -IB macos/check.py "$RUNNER_TEMP/kit" "$RUNNER_TEMP/report"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: macos
+          path: |
+            ${{ runner.temp }}/report
+            ${{ runner.temp }}/macos

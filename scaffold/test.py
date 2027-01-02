@@ -433,6 +433,7 @@ printf '%s\\n' "$@"
             files = {p: p.read_bytes() for p in partial.rglob("*") if p.is_file()}
             self.assertEqual(files, {
                 partial / "vendor/desktop/host.blood": (desktop / "host.blood").read_bytes(),
+                partial / "vendor/desktop/library.blood": (desktop / "library.blood").read_bytes(),
                 partial / "vendor/desktop/package.blood": (desktop / "package.blood").read_bytes(),
                 partial / "vendor/desktop/sdl.blood": (desktop / "sdl.blood").read_bytes(),
                 partial / "vendor/desktop/session.blood": session[:limit],

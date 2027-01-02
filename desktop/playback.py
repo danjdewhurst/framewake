@@ -17,7 +17,7 @@ PACKAGES = ["engine", "sound", "desktop", "draw", "assets", "starter/game", "sta
             "starter/play", "starter/headless", "windpost/game", "windpost/scene",
             "windpost/player", "windpost/headless",
             "crossing", "player", "tools", "inspection", "recording", "studio/session",
-            "studio/projects", "studio/levels", "minimal/game", "minimal/scene", "minimal/recording"]
+            "studio/projects", "studio/levels", "births", "view2d", "view2d/fernway", "minimal/game", "minimal/scene", "minimal/recording"]
 BLOCK = 3200
 
 

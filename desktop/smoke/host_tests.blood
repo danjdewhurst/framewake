@@ -185,7 +185,7 @@ test "SDL2 lifetimes, events, software scaling and buffered audio" {
     assert std.mem.size_of<AudioSpec>() == 32 && std.mem.align_of<AudioSpec>() == 8
     provide { std.Unsafe } {
         provide { std.sys.SystemStdio, SDL, Inspect, Probe } {
-            let lib = SDL.load(c"libSDL2-2.0.so.0", 2)
+            let lib = library()
             assert lib != 0
             defer { let _ = SDL.unload(lib) }
             let set = symbol(lib, c"SDL_setenv")

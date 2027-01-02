@@ -104,7 +104,7 @@ priv extern service TestEnv {
 test "SDL2 routes the virtual controller, simultaneous contacts, focus and tap edges to a complete voyage" {
     provide { std.Unsafe } {
         provide { std.sys.SystemStdio, desktop.Live, Controllers, Virtual, TestEnv } {
-            let lib = desktop.SDL.load(c"libSDL2-2.0.so.0", 2)
+            let lib = desktop.library()
             assert lib != 0
             defer { let _ = desktop.SDL.unload(lib) }
             let set = desktop.SDL.symbol(lib, c"SDL_setenv")
