@@ -82,13 +82,13 @@ when the picture is in memory, so it has all of the drawing.
 
 | Follow camera | Draws | Triangles | Linux sent | Linux read back | Chrome sent | Chrome read back |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All three | 50 | 55,228 | 6.7 (8.9) ms | 17.1 (20.4) ms | 1.0 (2.1) ms | 35.4 (47.1) ms |
-| No batches | 1,604 | 55,228 | 7.6 (9.3) ms | 18.5 (21.2) ms | 3.1 (4.1) ms | 37.7 (49.2) ms |
-| No culling | 71 | 235,832 | 13.3 (15.8) ms | 23.9 (28.9) ms | 1.3 (1.8) ms | 57.3 (67.3) ms |
-| No levels | 41 | 131,581 | 14.4 (17.6) ms | 29.0 (35.3) ms | 0.9 (1.4) ms | 43.5 (60.4) ms |
-| None | 3,472 | 320,072 | 24.2 (27.8) ms | 38.1 (43.4) ms | 5.1 (7.6) ms | 75.5 (95.2) ms |
+| All three | 50 | 55,378 | 6.6 (8.2) ms | 17.3 (20.3) ms | 1.1 (3.2) ms | 41.4 (53.5) ms |
+| No batches | 1,604 | 55,378 | 7.6 (8.9) ms | 18.7 (21.6) ms | 3.6 (4.9) ms | 44.2 (52.3) ms |
+| No culling | 71 | 236,142 | 13.5 (14.9) ms | 24.4 (27.2) ms | 1.4 (2.3) ms | 65.2 (80.4) ms |
+| No levels | 41 | 131,756 | 14.5 (16.1) ms | 29.2 (32.0) ms | 1.0 (1.6) ms | 52.6 (65.4) ms |
+| None | 3,472 | 320,974 | 24.7 (27.7) ms | 38.1 (41.5) ms | 6.5 (9.2) ms | 86.7 (106.6) ms |
 
-To list a frame takes 0.14 ms of this on Linux and 0.2 ms in Chrome. After
+To list a frame takes 0.13 ms of this on Linux and 0.2 ms in Chrome. After
 the warm-up, a frame takes nothing from the heap of the calling thread.
 
 **What you can see of it.** The check compares 64 views from four cameras
@@ -101,14 +101,13 @@ along the whole run with each saving off.
   view and 18 % in the worst. At most 0.8 % change by more than 24 of 255 in
   any colour.
 
-**A cold start** loads 16 regions and draws the first picture. It takes 20 ms
-on Linux, and 18 of them are the picture. In Chrome it takes 203 ms the first
-time and 146 ms in the median after that. The files were in the cache of the
-system, so this leaves out the disk. One more region costs about 0.02 ms on
-Linux and 0.15 ms in Chrome.
+**A cold start** loads 16 regions and draws the first picture. It takes 21 ms
+on Linux, and 19 of them are the picture. In Chrome it takes about 140 ms. The files were in the cache of the
+system, so this leaves out the disk. One more region costs about 0.03 ms on
+Linux and 0.2 ms in Chrome.
 
-**Memory** at tick 3000: the packs have 0.94 MB, the meshes on the device
-1.06 MB and the whole Wasm memory 6.6 MB. The whole level has 2.57 MB. The
+**Memory** at tick 3000: the packs have 0.97 MB, the meshes on the device
+1.08 MB and the whole Wasm memory 6.8 MB. The whole level has 2.57 MB. The
 Linux program has 160 MB in all, mostly of the software driver.
 
 ## Check it
