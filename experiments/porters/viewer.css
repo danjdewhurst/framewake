@@ -66,9 +66,10 @@ pre{position:absolute;z-index:3;right:12px;bottom:calc(100% + 10px);width:min(90
  main:has(#fit:not([hidden])) canvas{height:40%}main:has(#fit:not([hidden])) .readout{display:none}
  #fit{top:auto;height:60%;width:100%;border-left:0;border-top:1px solid var(--line);padding:9px 11px;gap:6px}
 }
+@media(max-height:600px){#log{display:none}}
 @media(max-height:480px){
  header,footer{padding-block:4px;flex-wrap:nowrap}input[type=range],output,details{order:0}input[type=range]{flex:1 1 60px}
- #log{display:none}.readout{top:6px;padding:6px 10px}h1{font-size:14px;margin-bottom:2px}
+ .readout{top:6px;padding:6px 10px}h1{font-size:14px;margin-bottom:2px}
  .pad{bottom:7px;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}.pad .pair{width:220px}
  main:has(#fit:not([hidden])) .readout{display:none}
  #fit{top:0;height:auto;width:min(372px,100%);padding:6px 12px;gap:4px}

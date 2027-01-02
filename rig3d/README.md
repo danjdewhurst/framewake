@@ -7,7 +7,8 @@ Try the [Lamplighter street](../experiments/lamplighter/README.md) first. It
 plays on Linux and in a browser. Its page also shows each clip on its own, the
 weights and the marks. [Towpath](../experiments/towpath/README.md) plays the same
 clips on a second rig, and puts feet on a hill and a hand on a moving handle.
-This package is experimental. Equipment is not part of it.
+[Porters](../experiments/porters/README.md) gives both characters things to carry.
+This package is experimental.
 
 ## Import the example
 
@@ -217,6 +218,70 @@ let left = figure.reach(character,leg,ankle,1.0,.Stand { up }) ?? return .None
 
 None of this takes heap memory. Linux and WebAssembly get the same bits.
 
+## Give a character things to carry
+
+A socket is a named place on a joint, such as a hand or a back. An item has a grip,
+the point that goes there. Both are text files, so you can change them without
+Blender. Look at them in [Porters](../experiments/porters/README.md#move-a-socket).
+
+```json
+{"project": 720, "id": 9100, "sockets": [
+  {"id": 1, "name": "left hand", "joint": "hand.L", "takes": "tool", "y": 0.05, "pitch": 180}
+]}
+```
+
+```json
+{"kinds": [
+  {"id": 1, "name": "Storm lamp", "class": "tool"},
+  {"id": 3, "name": "Basket", "class": "load", "z": 0.11, "sockets": [
+    {"id": 1, "name": "hook", "takes": "tool", "x": 0.265, "y": 0.12}
+  ]}
+]}
+```
+
+- **`id`** is what a save keeps. Never give a number to something else.
+- **`takes`** is the class of item that fits. An item can have sockets of its own.
+- **`x`, `y`, `z`** are metres. **`yaw`, `pitch`, `roll`** are degrees about Y, X and
+  Z, each on the new axes.
+
+```blood
+let racks: Vec<rig3d.Rack> = []
+racks.push(character.rack(rig3d.read_outfit(sockets)?)?)
+let goods = rig3d.read_wares(items)?.goods()?
+let gear = rig3d.Gear.new(16)
+let lamp = gear.add(goods,racks,1,.Worn { who: 0, socket: 1 })?
+let basket = gear.add(goods,racks,3,.Free { x: 0, y: 0, z: 0 })?
+gear.move_to(goods,racks,lamp,.Hung { on: basket, socket: 1 })?
+```
+
+- `Gear` says who has what. It has only whole numbers, and belongs to the state of
+  your game. Keep one for each tick, or work it out again from the inputs.
+- A `Place` is a socket of a character, a socket of another item, or `.Free` with
+  three numbers of your own. A socket has one item at most.
+- `move_to` and `exchange` change all or nothing. They return a `Change` with both
+  places for your log. `exchange` swaps two items in one step.
+- They refuse a wrong class, a socket that is taken, an item that would hang on
+  itself, and a chain of more than four items. The gear stays as it was.
+- An `Item` has a slot and a generation. The name of an item that is gone never
+  names the next one in its slot.
+- `words` and `from_words` are for a save. Words that are damaged, or that do not
+  fit these files, give nothing.
+
+For the picture, after `show` and `reach`:
+
+```blood
+let hand = figure.socket(racks[0],1) ?? return .None
+let at = goods.held(kind,hand) ?? return .None
+```
+
+- `socket` is where a socket is in the pose of now. A joint with a size does not
+  make an item larger.
+- `held` is where an item is at a socket, and `hook` is where a socket of that item
+  is. `Joined.mix` goes from one place to another by the short way, as from a peg
+  to a hand.
+- When a character or a file comes again, make a new rack and ask `gear.check`. A
+  joint that is missing refuses the rack by name. Keep the old ones then.
+
 ## Limits
 
 | Part | Most |
@@ -228,6 +293,8 @@ None of this takes heap memory. Linux and WebAssembly get the same bits.
 | Clips, and ticks for each | 64, 3,600 |
 | Marks for each clip, and for walking and running | 32, 4 |
 | Numbers of all clips | 4,194,304 |
+| Sockets of a character or an item | 32 |
+| Kinds of items, and items at once | 256, 4,096 |
 
 The skin is mixed on the CPU. Turns take the short way between two clips and are
 not at an even speed in between. A skin of this kind gets thinner at a joint that

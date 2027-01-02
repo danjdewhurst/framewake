@@ -109,6 +109,8 @@ Keep the scene runnable without either host.
   street, lights lamps from clip marks and retries a leap from any tick.
 - [Towpath](towpath/README.md) gives those clips to a second rig. Turn the
   correction of feet and hands off and on at any tick of a walk over two hills.
+- [Porters](porters/README.md) gives both of them tools and loads. Swap what two
+  hands hold, go back before the swap and move a socket while the game runs.
 - [Cinders](cinders/README.md) puts one particle effect over Gantry and
   Skyhook. Seek around a landing, try the other take and fill the pool.
 - [Longshore](longshore/README.md) runs a courier along 1.1 km of coast
