@@ -13,6 +13,8 @@ async function start() {
         const wrong = view.play()
         if (wrong.length) throw Error(wrong.map(w => w.text).join(" "))
         score = view.score()
+        // A new try owes nothing to the last one.
+        clock = ticker()
         pads.clear()
         canvas.focus({preventScroll:true})
     }

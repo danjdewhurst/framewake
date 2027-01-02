@@ -535,6 +535,15 @@ def export(page, root):
     alone.wait_for_function("() => Number(document.body.dataset.tick) > 40")
     alone.keyboard.up("ArrowUp")
     assert "of 3 beacons" in alone.inner_text("#score") and not errors and not calls, (errors, calls)
+    # A long stop, and then a new try. It has only its own time.
+    tick, most = alone.evaluate('''async () => {
+        for (const from = performance.now(); performance.now()-from < 3000;);
+        document.getElementById("again").click()
+        const from = performance.now()
+        for (let n = 0; n < 8; n++) await new Promise(requestAnimationFrame)
+        return [Number(document.body.dataset.tick),(performance.now()-from)*.06+1]
+    }''')
+    assert 0 < tick <= most, (tick, most)
     held = alone.evaluate("JSON.parse(document.getElementById('data').textContent).text")
     assert held == (root / "check/causeway.scene3d.json").read_text()
     context.close()

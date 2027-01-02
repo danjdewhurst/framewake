@@ -77,6 +77,8 @@ pub fn plant(mut e: layout3d.Editor, x: f64, z: f64) fails { layout3d.Refusal } 
   just the difference. What the tool does not touch stays as it was.
   A size never goes against the change. If the nearest step is larger and you
   make a thing smaller, it keeps its size.
+  A number that the tool did not change keeps all its digits, so a copy does
+  not get a change that nobody made.
 - `Parent` can keep the place in the world or the numbers.
 - `Share` makes a scene of a branch and leaves a copy in its place. All
   looks the same after it.

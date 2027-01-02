@@ -56,7 +56,14 @@ fn Turn.part(q: Turn, a: Axis) -> f64 {
 // A matrix gives a value back with a last digit that is not the same. Such a
 // value did not change.
 priv fn kept(was: f64, now: f64) -> f64 { if (was-now).abs() <= 2e-6*std.num.max(was.abs(),1.0) { was } else { now } }
-priv fn settled(was: scene3d.Vector, now: scene3d.Vector) -> scene3d.Vector { vector(kept(was.x,now.x),kept(was.y,now.y),kept(was.z,now.z)) }
+// The new values in whole microns. One that did not change keeps all its digits,
+// or a copy would have a change that nobody made.
+priv fn settled(was: scene3d.Vector, now: scene3d.Vector) -> scene3d.Vector {
+    let m = micron(now)
+    vector(if kept(was.x,now.x) == was.x { was.x } else { m.x },if kept(was.y,now.y) == was.y { was.y } else { m.y },if kept(was.z,now.z) == was.z { was.z } else { m.z })
+}
+// A place can be far away, so here only less than one micron is no change.
+priv fn stays(was: f64, now: f64, rounded: f64) -> f64 { if (was-now).abs() < 6e-7 { was } else { rounded } }
 // One for the same turn, also with other signs or not quite of length one.
 priv fn Turn.meets(a: Turn, b: Turn) -> f64 {
     let size = (a.x*a.x+a.y*a.y+a.z*a.z+a.w*a.w)*(b.x*b.x+b.y*b.y+b.z*b.z+b.w*b.w)
@@ -192,7 +199,8 @@ priv fn shifted(stage: Stage, path: [u32], world: bool, by: Delta, step: f64) ->
                 let from = vector(own.x.dot(p.at),own.y.dot(p.at),own.z.dot(p.at))
                 p.at = own.direction(vector(land(from.x,v.x,step),land(from.y,v.y,step),land(from.z,v.z,step)))
             }
-            p.at = micron(p.at)
+            let (was,m) = (stage.pieces[i].place.at,micron(p.at))
+            p.at = vector(stays(was.x,p.at.x,m.x),stays(was.y,p.at.y,m.y),stays(was.z,p.at.z,m.z))
         }
         .Turn { axis, degrees } => {
             if !(degrees.abs() <= 36000.0) { fail .Number }
@@ -216,7 +224,7 @@ priv fn shifted(stage: Stage, path: [u32], world: bool, by: Delta, step: f64) ->
         .Size(k) => {
             for v in [k.x,k.y,k.z] { if !(v.abs() >= 1e-6 && v.abs() <= 1e6) { fail .Number } }
             if !world {
-                p.size = vector(stretch(p.size.x,k.x,step),stretch(p.size.y,k.y,step),stretch(p.size.z,k.z,step))
+                p.size = settled(p.size,vector(stretch(p.size.x,k.x,step),stretch(p.size.y,k.y,step),stretch(p.size.z,k.z,step)))
             } else {
                 let .Some(back) = holder.inverse() else { fail .Number }
                 let want = scene3d.Affine {
@@ -229,7 +237,6 @@ priv fn shifted(stage: Stage, path: [u32], world: bool, by: Delta, step: f64) ->
                 p.turn = next.turn
                 p.size = settled(p.size,next.size)
             }
-            p.size = micron(p.size)
         }
     }
     if !p.valid() { fail .Number }

@@ -81,6 +81,27 @@ test "a step of size never goes against the change" {
     }
 }
 
+test "a tool that changes nothing leaves no change in a copy, whatever the digits" {
+    let (size,at) = (vector(0.16666667,0.25,0.25),vector(0.123456789,0.3333333333,-0.0000004))
+    for world in [true,false] {
+        let e = open()
+        assert e.acts(.Open { scene: 20 }) is .None && e.does(.Set(Change { path: [22], size: .Some(size), at: .Some(at) })) is .None && e.acts(.Open { scene: 1 }) is .None
+        let revision = e.revision()
+        for (k,step) in [(1.0f64,0.0f64),(1.0,0.25),(0.9,0.25)] { assert e.does(shift([4,22],world,.Size(vector(k,k,k)),step)) == .Some(.Nothing) }
+        for step in [0.0f64,0.5] { assert e.does(shift([4,22],world,.Move(vector(0.0,0.0,0.0)),step)) == .Some(.Nothing) }
+        assert e.change([4,22]) is .None && e.revision() == revision
+        // The copy still follows its source.
+        assert e.acts(.Open { scene: 20 }) is .None && e.does(.Set(Change { path: [22], size: .Some(vector(0.7,0.7000001,0.7)) })) is .None && e.acts(.Open { scene: 1 }) is .None
+        assert e.place([4,22]).size == vector(0.7,0.7000001,0.7) && e.place([4,22]).at == at
+        // What the tool changes is in whole microns, and the others are exact.
+        assert e.does(shift([4,22],world,.Move(vector(0.0,0.1000004,0.0)),0.0)) is .None
+        let p = e.place([4,22]).at
+        assert p.x == at.x && p.z == at.z && p.y == 0.433334
+        assert e.does(shift([4,22],world,.Size(vector(1.0,2.0,1.0)),0.0)) is .None
+        assert e.place([4,22]).size == vector(0.7,1.4,0.7)
+    }
+}
+
 test "a tool on a mirrored part of a copy leaves the other values to the source" {
     for (size,tool) in [(vector(1.0,-1.0,1.0),0u32),(vector(1.0,1.0,-1.0),0),(vector(-1.0,-1.0,1.0),0),(vector(1.0,-1.0,1.0),1),(vector(-1.0,-1.0,-1.0),1)] {
         let e = open()
