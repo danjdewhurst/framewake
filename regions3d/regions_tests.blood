@@ -340,7 +340,8 @@ test "a region that is not loaded is missing if one of its things would be seen"
     for step in 0u32..60 {
         // Go away from the box, a quarter of a metre each time, and look at it.
         let eye = camera3d.vec(edge-1.0-step.to_f64()*0.25,1.0,middle)
-        let .Some(c) = camera3d.orbit(camera3d.vec(eye.x+1.0,1.0,middle),camera3d.Orbit { yaw: std.f64.PI, pitch: 0.0, distance: 1.0 },camera3d.Perspective { aspect: 1.5, scale: 1.7, near: 0.1, far: 90.0 }) else { assert false }
+        let .Some(c) = camera3d.orbit(camera3d.vec(eye.x+1.0,1.0,middle),camera3d.Orbit { yaw: 0.0, pitch: 0.0, distance: 1.0 },camera3d.Perspective { aspect: 1.5, scale: 1.7, near: 0.1, far: 90.0 }) else { assert false }
+        assert (c.eye().x-eye.x).abs() < 1e-9
         let o = Options { height: 720, sight: 10.0 }
         let .Some(whole) = l.write(m,s,c,o) else { assert false }
         assert whole.missing == 0
