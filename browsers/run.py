@@ -28,10 +28,24 @@ class Site:
     """A web server with one game in it, as the guide says to make it."""
 
     def __init__(self, folder):
+        site = self
+
         class Quiet(SimpleHTTPRequestHandler):
             def log_message(self, *_):
                 pass
-        self.folder, self.age = folder, time.time()
+
+            def do_GET(self):
+                if site.instead is None or self.path != "/game.html":
+                    return super().do_GET()
+                status, body = site.instead
+                self.send_response(status)
+                if status == 302:
+                    self.send_header("Location", "/")
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        self.folder, self.age, self.instead = folder, time.time(), None
         shutil.copytree(ROOT / "browsers/app", folder)
         shutil.copy(TARGET / "check.html", folder / "game.html")
         for name in ("crossing.html", "pocket.html"):
@@ -107,17 +121,70 @@ def newer(browser, site):
         if page.evaluate(marked):
             break
     assert page.evaluate(marked), (browser.name, "no new version")
-    # A server that answers with an error takes nothing away.
-    (site.folder / "game.html").unlink()
-    for _ in range(3):
-        browser.go(site.url + "/game.html")
-        assert page.evaluate(marked), (browser.name, "an error replaced the game")
+    # A server that has something else there takes nothing away.
+    page_now = (site.folder / "game.html").read_bytes()
+    for other in ((404, b"Not found"), (302, b""), (200, b""), (200, b"<!doctype html><html><body>Sign in</body></html>"), (200, page_now[:-900])):
+        site.instead = other
+        for _ in range(3):
+            browser.go(site.url + "/game.html")
+            assert page.evaluate(marked), (browser.name, "another page replaced the game", other[0], len(other[1]))
+    site.instead = None
+    report = json.loads(page.locator("#report").inner_text())
+    assert report["delivery"] == "kept" and report["network"], report
     site.put(old)
     for _ in range(40):
         browser.go(site.url + "/game.html")
         if not page.evaluate(marked):
             return
     raise AssertionError((browser.name, "the first version did not come back"))
+
+
+def wrong(browser, url):
+    """What a player does not do gives no result, and a game that does not start gives a report."""
+    page = browser.page
+    browser.go(url)
+    none = "n => !document.querySelector(`[data-step=${n}]`).dataset.result"
+    browser.step("keys")
+    page.keyboard.down("ArrowRight")
+    browser.until("() => document.querySelector('#news').textContent.startsWith('It runs')")
+    page.keyboard.up("ArrowRight")
+    page.wait_for_timeout(600)
+    assert page.evaluate(none, "keys"), (browser.name, "no jump, and still a result")
+    # On into the water, and then a jump at the start of the next try.
+    page.keyboard.down("ArrowRight")
+    browser.until("() => document.querySelector('#news').textContent.startsWith('Try again')")
+    page.keyboard.up("ArrowRight")
+    page.keyboard.press("Space")
+    page.wait_for_timeout(900)
+    assert page.evaluate(none, "keys"), (browser.name, "two tries made one result")
+    browser.step("focus")
+    page.wait_for_timeout(400)
+    page.evaluate("dispatchEvent(new Event('blur'))")
+    page.wait_for_timeout(1200)
+    page.evaluate("dispatchEvent(new Event('focus'))")
+    page.wait_for_timeout(900)
+    assert page.evaluate(none, "focus"), (browser.name, "nothing was held, and still a result")
+    browser.step("file")
+    page.set_input_files("#file", {"name": "old.json", "mimeType": "application/json", "buffer": page.evaluate("atob(document.querySelector('#recording').textContent)").encode()})
+    page.wait_for_timeout(300)
+    assert page.evaluate(none, "file"), (browser.name, "an old file, and still a result")
+    # Another game at this address has a save with the name that the check had.
+    page.evaluate("localStorage.setItem('framewake.progress.check.0','00')")
+    page.click("#again")
+
+
+def broken(browser, work, url):
+    """A browser that cannot start the game still makes a report."""
+    page = browser.page
+    source = (TARGET / "check.html").read_text()
+    at = source.index('id="engine"')
+    (work / "site/broken.html").write_text(source[:at] + source[at:].replace("AGFzbQ", "AGFzbR", 1))
+    browser.go(url)
+    with page.expect_download() as got:
+        page.click("#save")
+    report = json.loads(Path(got.value.path()).read_bytes())
+    assert report["steps"]["start"]["result"] == "fail" and list(report["steps"]) == ["start"], report
+    browser.errors.clear()
 
 
 def drive(browser, work, url):
@@ -162,7 +229,7 @@ def drive(browser, work, url):
     page.set_viewport_size({"width": 1000, "height": 700})
     browser.step("focus")
     page.keyboard.down("ArrowRight")
-    page.wait_for_timeout(200)
+    page.wait_for_timeout(500)
     page.evaluate("dispatchEvent(new Event('blur'))")
     page.wait_for_timeout(1200)
     page.evaluate("dispatchEvent(new Event('focus'))")
@@ -186,6 +253,8 @@ def drive(browser, work, url):
     browser.again()
     browser.go(url)
     browser.result("saves")
+    left = browser.page.evaluate("Object.keys(localStorage).filter(k => k.startsWith('framewake.progress.'))")
+    assert left in ([], ["framewake.progress.check.0"]), (browser.name, left)
     return json.loads(browser.page.locator("#report").inner_text())
 
 
@@ -230,11 +299,19 @@ def main():
                     try:
                         base = (work / "site").as_uri() if delivery == "file" else site.url
                         if delivery == "kept":
+                            # It says that the game is there only when it is.
+                            site.instead = 200, b"<!doctype html><html><body>Sign in</body></html>"
+                            browser.page.goto(base + "/")
+                            browser.until("() => document.querySelector('#state').textContent.startsWith('The game was not saved')")
+                            site.instead = None
                             browser.page.goto(base + "/")
                             browser.until("() => document.querySelector('#state').textContent.startsWith('The game is on')")
                             newer(browser, site)
                             browser.again()
                             site.stop()
+                        if delivery == "file":
+                            broken(browser, work, base + "/broken.html")
+                            wrong(browser, base + "/game.html")
                         report = drive(browser, work, base + "/game.html")
                         assert report["delivery"] == delivery and not browser.errors, (report, browser.errors)
                         # WebKit does not tell the page that a script drives it.

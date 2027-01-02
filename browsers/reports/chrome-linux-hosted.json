@@ -1,10 +1,11 @@
 {
  "version": 1,
- "build": "6cf71814faf6",
+ "build": "bac4786d09f5",
  "delivery": "hosted",
  "network": true,
  "installed": false,
  "device": "Ubuntu 26.04 on x86-64, without a screen",
+ "protocol": "http:",
  "agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
  "full": {
   "brands": [
@@ -65,8 +66,8 @@
  "steps": {
   "start": {
    "result": "pass",
-   "note": "WebAssembly started in 39 ms.",
-   "ms": 39
+   "note": "WebAssembly started in 62 ms.",
+   "ms": 62
   },
   "same": {
    "result": "pass",
@@ -80,11 +81,11 @@
   },
   "touch": {
    "result": "pass",
-   "note": "Two fingers at the same time."
+   "note": "It ran and jumped with two fingers."
   },
   "keys": {
    "result": "pass",
-   "note": "Two keys at the same time."
+   "note": "It ran and jumped with two keys."
   },
   "turn": {
    "result": "pass",
@@ -104,7 +105,7 @@
   },
   "file": {
    "result": "pass",
-   "note": "1204 bytes, out and in again."
+   "note": "1168 bytes, out and in again."
   },
   "saves": {
    "result": "pass",

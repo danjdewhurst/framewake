@@ -40,6 +40,7 @@ priv fn text(doc: std.json.Value, key: str) -> str fails { Problem } {
     (value.as_str_view() ?? fail Problem { message: "has no text in $key" }).clone()
 }
 priv fn yes(doc: std.json.Value, key: str) -> bool { if doc.get_view(key) is .Some(v) { v.as_bool() ?? false } else { false } }
+priv fn has(doc: std.json.Value, key: str) -> bool { if doc.get_view(key) is .Some(v) { v.as_bool() is .Some(_) } else { false } }
 priv fn count(doc: std.json.Value, key: str) -> u64 { if doc.get_view(key) is .Some(v) { (v.as_f64() ?? 0.0).to_u64() } else { 0 } }
 // What goes into a table: no marks of Markdown or HTML.
 priv fn plain(s: str) -> str {
@@ -67,6 +68,21 @@ priv fn version(doc: std.json.Value, agent: str) -> str {
     for mark in ["Firefox/", "Edg/", "Chrome/", "Version/"] { if after(agent,mark) is .Some(v) { return v } }
     "unknown"
 }
+// Many browsers say that they are Chrome or Safari, and also who they are.
+priv fn another(doc: std.json.Value, target: str, agent: str) -> bool {
+    for mark in ["SamsungBrowser", "OPR/", "OPT/", "Vivaldi", "YaBrowser", "UCBrowser", "DuckDuckGo", "Ddg/", "CriOS", "FxiOS", "EdgiOS", "Brave", "; wv)"] {
+        if agent.contains(mark) { return true }
+    }
+    let .Some(full) = doc.get_view("full") else { return false }
+    let .Some(list) = full.get_view("fullVersionList") else { return false }
+    let want = if target.starts_with("edge") { "Microsoft Edge" } else { "Google Chrome" }
+    let i = 0u64
+    while list.at_view(i) is .Some(one) {
+        if (text(one,"brand") ?? "") == want { return false }
+        i += 1
+    }
+    true
+}
 priv fn fits(target: str, agent: str, fingers: u64) -> bool {
     let (chrome, edge, fox) = (agent.contains("Chrome/"), agent.contains("Edg"), agent.contains("Firefox/"))
     let browser = if target.starts_with("chrome") { chrome && !edge } else if target.starts_with("edge") { edge } else if target.starts_with("firefox") { fox } else { agent.contains("Version/") && !chrome && !fox }
@@ -88,7 +104,8 @@ pub fn read(name: str, data: [u8]) -> Report fails { Problem } {
     for t in targets() { if name == "${t.id}-$delivery" { target = t.id.clone() } }
     if target.is_empty() { fail Problem { message: "needs a name such as chrome-android-$delivery.json" } }
     if build.len() != 12 || plain(build) != build { fail Problem { message: "has no build" } }
-    if !fits(target,agent,count(doc,"touch")) { fail Problem { message: "is from another browser or system: ${plain(agent)}" } }
+    if delivery == "kept" && (!has(doc,"network") || yes(doc,"network")) { fail Problem { message: "was made with a network, or nobody knows" } }
+    if another(doc,target,agent) || !fits(target,agent,count(doc,"touch")) { fail Problem { message: "is from another browser or system: ${plain(agent)}" } }
     let script = yes(doc,"script")
     if script && !target.ends_with("linux") { fail Problem { message: "is from a script, and this one needs a person" } }
     if !script && target == "webkit-linux" { fail Problem { message: "is from no browser that people use" } }
@@ -115,25 +132,27 @@ pub fn Report.verdict(r: Report) -> str {
     let all = steps().len()
     if !r.fails.is_empty() { return "Fails: ${std.text.join(r.fails,", ")}" }
     if r.script { return "Script only: ${r.done.len()} of $all, and ${r.simulated.len()} simulated" }
-    // A phone has no keys, and many computers have no touch screen.
+    // A phone has no keys, and many computers have no touch screen. One of the two has to be there.
     let missing = r.open.len()+r.part.len()+r.simulated.len()
-    for word in r.none { if word != "touch" && word != "keyboard" { missing += 1 } }
+    let inputs = 0u64
+    for word in r.none { if word == "touch" || word == "keyboard" { inputs += 1 } else { missing += 1 } }
+    if inputs == 2 { missing += 1 }
     if missing == 0 { "Works" } else { "In part: ${r.done.len()} of $all" }
 }
 priv fn words(list: [str]) -> str { if list.is_empty() { "–" } else { let all = list.to_vec(); std.text.join(all,", ") } }
 
 pub fn tables(reports: [Report]) -> str {
-    let out = "| Browser | Version |"
+    let out = "| Browser |"
     for (_, name) in deliveries() { out.push(" $name |") }
-    out.push("\n| --- | --- | --- | --- | --- |\n")
+    out.push("\n| --- | --- | --- | --- |\n")
     for t in targets() {
-        let (version, cells) = ("–", "")
+        let cells = ""
         for (id, _) in deliveries() {
             let cell = "Not tried"
-            for r in reports { if r.target == t.id && r.delivery == id { cell = r.verdict(); version = r.browser.clone() } }
+            for r in reports { if r.target == t.id && r.delivery == id { cell = "${r.browser}: ${r.verdict()}" } }
             cells.push(" $cell |")
         }
-        out.push("| ${t.name} | $version |$cells\n")
+        out.push("| ${t.name} |$cells\n")
     }
     out.push("\n### What each report says\n\n| Report | Device | Ticks equal to native | Done | Simulated | In part | Fails | Not possible | Not tried |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
     for t in targets() { for (id, name) in deliveries() { for r in reports {

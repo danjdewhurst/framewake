@@ -5,13 +5,20 @@ const el = id => document.getElementById(id)
 const wait = ms => new Promise(done => setTimeout(done,ms))
 const late = (work, ms) => Promise.race([work,wait(ms).then(() => { throw Error("There was no answer in "+ms/1000+" seconds.") })])
 
-// Where the page came from. A page that a service worker kept can start without a network.
+// Where the page came from. Only the service worker knows if it gave the page that it kept. Without
+// its answer nobody knows, and a report says so. `network` is null if the server was too slow to tell.
 async function origin() {
     const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches
     // Android opens a local file with an address that starts with content:.
     if (!location.protocol.startsWith("http")) return {delivery:"file",installed}
-    const network = await late(fetch("./?probe="+Date.now(),{cache:"no-store"}),3000).then(r => r.ok,() => false)
-    return {delivery:network ? "hosted" : navigator.serviceWorker?.controller ? "kept" : "hosted",network,installed}
+    const network = await Promise.race([fetch("./?probe="+Date.now(),{cache:"no-store"}).then(r => r.ok,() => false),wait(3000).then(() => null)])
+    const worker = navigator.serviceWorker?.controller
+    const kept = worker ? await late(new Promise(done => {
+        const {port1,port2} = new MessageChannel()
+        port1.onmessage = e => done(e.data)
+        worker.postMessage("kept?",[port2])
+    }),3000).catch(() => null) : false
+    return {delivery:kept === null ? "unknown" : kept ? "kept" : "hosted",network,installed}
 }
 async function facts() {
     const gl = document.createElement("canvas").getContext("webgl2")
@@ -23,25 +30,39 @@ async function facts() {
     gl?.getExtension("WEBGL_lose_context")?.loseContext()
     // Chromium no longer puts the true version and the device in its user agent.
     const more = await navigator.userAgentData?.getHighEntropyValues?.(["fullVersionList","platformVersion","model"]).catch(() => null)
-    return {agent:navigator.userAgent, full:more ?? null, script:!!navigator.webdriver, secure:isSecureContext,
+    return {protocol:location.protocol, agent:navigator.userAgent, full:more ?? null, script:!!navigator.webdriver, secure:isSecureContext,
         screen:[innerWidth,innerHeight,devicePixelRatio], touch:navigator.maxTouchPoints, has}
 }
 
 async function check() {
     const build = "@@BUILD@@", begin = performance.now()
-    const engine = await createEngine(unpack64(el("engine").textContent)), started = performance.now()-begin
-    const {instance:{exports:slot}} = await WebAssembly.instantiate(unpack64(el("saves").textContent))
-    slot.__wasm_call_ctors()
-    const doc = engine.open(unpack64(el("recording").textContent)), native = JSON.parse(el("native").textContent), W = native.width
     const place = await origin(), about = await facts()
-    const KEY = "framewake.check."+build+"."+place.delivery
-    let state = {steps:{},device:""}, keeps = true
-    try { state = {...state,...JSON.parse(localStorage.getItem(KEY))} } catch { keeps = false }
+    // The report comes first. A browser that does not start the game has one too.
+    let engine, slot, doc, native, W, started, broken
+    try {
+        engine = await createEngine(unpack64(el("engine").textContent))
+        started = performance.now()-begin
+        doc = engine.open(unpack64(el("recording").textContent))
+        native = JSON.parse(el("native").textContent)
+        W = native.width
+    } catch (error) { engine = undefined; broken = String(error?.message ?? error) }
+    try {
+        slot = (await WebAssembly.instantiate(unpack64(el("saves").textContent))).instance.exports
+        slot.__wasm_call_ctors()
+    } catch { slot = undefined }
+
+    // What another version of the browser did, or the page outside of its app, says nothing about this one.
+    const KEY = "framewake.check."+build+"."+place.delivery, who = JSON.stringify([about.agent,about.full?.fullVersionList,place.installed,place.network])
+    let state = {who,steps:{},device:""}, keeps = true
+    try {
+        const old = JSON.parse(localStorage.getItem(KEY))
+        if (old) state = old.who === who ? {...state,...old} : {...state,device:old.device,slot:old.slot}
+    } catch { keeps = false }
 
     const names = {pass:"Works",fail:"Fails",part:"In part",none:"Not possible here"}
     // The step that waits for the player, and what it listens to: the events of the page, and what the game does.
     let active, hooks = {}, cues = []
-    const player = createPlayback(engine,el("view"),why => { player.draw(); hooks[why]?.(); if (why === "end") hooks.frame?.() },
+    const player = engine && createPlayback(engine,el("view"),why => { player.draw(); hooks[why]?.(); if (why === "end") hooks.frame?.() },
         error => news(error.message),(run,tick,status) => { cues.push(status) })
     const at = () => player.run.at(player.tick)
     function live() {
@@ -60,11 +81,11 @@ async function check() {
         keep()
         const after = next()
         answers(after ? [["Next: "+after.name,() => open(after)]] : [])
-        news(names[result]+". "+note+(after ? "" : " All steps have a result. Save the report."))
+        news(names[result]+". "+note+(after ? "" : engine ? " All steps have a result. Save the report." : " Save the report."))
     }
     function leave() {
         hooks = {}
-        player.pause()
+        player?.pause()
         for (const b of el("answers").children) b.disabled = true
     }
     function answers(list) {
@@ -78,23 +99,29 @@ async function check() {
     }
     const no = [["It does not work",() => done("fail","The player said so.")],["Not possible here",() => done("none")]]
 
-    // Hold one button, press the other, let go. `source` is a finger or a key.
+    // Hold one button, press the other, let go. `source` is a finger or a key. The game has to run and
+    // then jump while both are down, and all of it in one try.
     function controls(source) {
         const downs = new Map()
-        let from, hold = false, both = false
-        hooks.down = (id, mask, kind) => { if (kind !== source) return; downs.set(id,mask); if (mask === 2) from = at()[0]; if (mask === 4) both ||= hold && [...downs.values()].includes(2) }
+        let from, tick, hold, jumped
+        const fresh = () => { from = undefined; tick = player.tick; hold = jumped = false }
+        const down = mask => [...downs.values()].includes(mask)
+        hooks.down = (id, mask, kind) => { if (kind !== source) return; downs.set(id,mask); if (mask === 2) from = at()[0] }
         hooks.up = id => downs.delete(id)
-        hooks.end = () => { from = undefined; live() }
+        hooks.end = () => { live(); fresh(); news("Try again.") }
         hooks.frame = () => {
-            const held = [...downs.values()].includes(2), [x] = at()
-            if (held && from !== undefined && x-from > 20) { if (!hold) news("It runs. Hold on and jump."); hold = true }
-            if (both && !downs.size && at()[2] === 0 && at()[4]) done("pass",source === "touch" ? "Two fingers at the same time." : "Two keys at the same time.")
+            if (down(2) && from !== undefined && at()[0]-from > 20 && !hold) { hold = true; news("It runs. Hold on and jump.") }
+            // A picture can be more than one tick after the last one.
+            for (let i = tick+1; i <= player.tick; i++) if (hold && down(2) && player.run.at(i)[5]) jumped = true
+            tick = player.tick
+            if (jumped && !downs.size && at()[2] === 0 && at()[4]) done("pass",source === "touch" ? "It ran and jumped with two fingers." : "It ran and jumped with two keys.")
         }
         live()
+        fresh()
     }
     const wasm = {
         id:"start", name:"The game starts", how:"This step needs nothing from you.",
-        go() { done("pass",`WebAssembly started in ${started.toFixed(0)} ms.`,{ms:Math.round(started)}) }
+        go() { if (!engine) done("fail",broken); else done("pass",`WebAssembly started in ${started.toFixed(0)} ms.`,{ms:Math.round(started)}) }
     }
     const same = {
         id:"same", name:"Each tick comes out as on Linux", how:"The page plays a recording, and then the same buttons live. It compares each tick with native Blood.",
@@ -132,17 +159,20 @@ async function check() {
     const turn = {
         id:"turn", name:"Turn the screen", how:"Turn the device to its side. On a computer, make the window higher than it is wide, or the other way.",
         go() {
-            const wide = innerWidth > innerHeight, run = (live(),player.run)
+            const wide = innerWidth > innerHeight
+            live()
+            const run = player.run
             let timer
-            hooks.end = live
             hooks.resize = () => {
                 clearTimeout(timer)
                 if (innerWidth > innerHeight === wide) return
+                const tick = player.tick
                 timer = setTimeout(() => {
                     if (active !== "turn" || !hooks.resize) return
                     const box = el("view").getBoundingClientRect(), over = document.documentElement.scrollWidth-innerWidth
                     if (over > 0 || box.width > innerWidth || box.height > innerHeight) done("fail",`The game does not fit in ${innerWidth} × ${innerHeight}.`)
-                    else if (player.run !== run && !player.tick) done("fail","The run started again.")
+                    else if (player.run !== run || player.tick < tick) done("fail","The run started again.")
+                    else if (!player.playing || player.tick === tick) done("fail","The run stopped.")
                     else done("pass",`From ${wide ? "wide to high" : "high to wide"}, and the run went on.`)
                 },400)
             }
@@ -152,11 +182,17 @@ async function check() {
     const focus = {
         id:"focus", name:"Another window in front", how:"Hold → or the right arrow key. While it runs, go to another window, or pull down the notifications. The page has to stay on the screen. Come back after two seconds.",
         go() {
-            let tick, when, real
+            let tick, when, real, idle = false
             hooks.end = () => { if (tick === undefined) live() }
-            hooks.blur = e => { if (!document.hidden && tick === undefined) { tick = player.tick; when = performance.now(); real = e.isTrusted } }
+            hooks.blur = e => {
+                if (document.hidden || tick !== undefined) return
+                // Without a button that is held there is nothing to let go of.
+                idle = player.tick < 15 || player.run.at(player.tick)[0]-player.run.at(player.tick-15)[0] < 6
+                if (!idle) { tick = player.tick; when = performance.now(); real = e.isTrusted }
+            }
             hooks.hidden = () => { if (tick !== undefined) { tick = undefined; live(); news("The page was hidden. That is the next step.") } }
             hooks.focus = async () => {
+                if (idle) { idle = false; live(); news("It did not run. Hold the button while you go."); return }
                 if (tick === undefined) return
                 if (performance.now()-when < 1000) { tick = undefined; if (!player.playing) player.resume(); news("That was too short."); return }
                 if (player.playing || player.tick !== tick) { done("fail","The game went on."); return }
@@ -203,10 +239,13 @@ async function check() {
     const slots_ = {
         id:"saves", name:"Progress stays", how:"The page saves progress. Then close the browser and open this page again, or press the button.",
         go() {
+            if (!slot) { done("fail","The part that saves did not start."); return }
+            forget()
+            // A new name each time, so a save of a game at the same address stays as it is.
+            state.slot = "check-"+Date.now().toString(36)
             const game = slot.slot_reset(), progress = slots(slot,game)
-            try { for (const i of [0,1]) localStorage.removeItem("framewake.progress.check."+i) } catch {}
             slot.slot_play(game)
-            const good = progress.create("check")
+            const good = progress.create(state.slot)
             slot.slot_drop_session(game)
             if (!good) { done("fail","The browser did not take it."); return }
             state.saving = true
@@ -215,11 +254,18 @@ async function check() {
             answers([["Load the page again",() => { location.hash = "saves"; location.reload() }],...no])
         }
     }
+    // Only what this check saved.
+    function forget() {
+        if (state.slot) try { for (const i of [0,1]) localStorage.removeItem(`framewake.progress.${state.slot}.${i}`) } catch {}
+        delete state.slot
+    }
     function loaded() {
-        const game = slot.slot_reset()
         active = "saves"
-        const good = slots(slot,game).load("check") === "loaded" && slot.slot_status(game) === 1
+        if (!slot) { state.saving = false; done("fail","The part that saves did not start."); return }
+        const game = slot.slot_reset()
+        const good = slots(slot,game).load(state.slot ?? "") === "loaded" && slot.slot_status(game) === 1
         slot.slot_drop_session(game)
+        forget()
         let tab = false
         try { tab = sessionStorage.getItem("framewake.check") === "here" } catch {}
         state.saving = false
@@ -229,14 +275,23 @@ async function check() {
     const recording = {
         id:"file", name:"Save and open a recording", how:"Save the recording to a file. Then open that file.",
         go() {
-            const text = new TextDecoder().decode(engine.save(doc))
-            answers([["Save the recording",() => { download(text,"application/json","framewake-check-run.json"); news("Now open it.") }],["Open the file",() => el("file").click()],...no])
+            // Another recording each time: a part of the one from the build, and then any buttons. So a file
+            // from before is another one.
+            const any = crypto.getRandomValues(new Uint8Array(24)), length = 200+any[0]%100
+            const own = {...doc,inputs:[...doc.inputs.slice(0,length),...any.map(n => n&7)]}
+            const text = new TextDecoder().decode(engine.save(own)), first = engine.run(own), rows = native.rows
+            let saved = false
+            answers([["Save the recording",() => { saved = true; download(text,"application/json","framewake-check-run.json"); news("Now open it.") }],["Open the file",() => el("file").click()],...no])
             hooks.file = async file => {
                 try {
                     const bytes = new Uint8Array(await file.arrayBuffer())
-                    if (new TextDecoder().decode(bytes) !== text) throw Error("This is another file, or it changed.")
-                    const run = engine.run(engine.open(bytes)), rows = native.rows
-                    for (let i = 0; i <= run.end; i++) if (run.at(i).some((v,k) => v !== rows[i*W+k])) throw Error(`Tick ${i} is another one.`)
+                    if (!saved || new TextDecoder().decode(bytes) !== text) throw Error("This is another file, or it changed. Save the recording first.")
+                    const run = engine.run(engine.open(bytes))
+                    if (run.end !== first.end) throw Error("It has another length.")
+                    for (let i = 0; i <= run.end; i++) {
+                        const same = i <= length ? (v, k) => v === rows[i*W+k] : (v, k) => v === first.at(i)[k]
+                        if (!run.at(i).every(same)) throw Error(`Tick ${i} is another one.`)
+                    }
                     done("pass",`${bytes.length} bytes, out and in again.`)
                 } catch (error) { news(error.message) }
             }
@@ -258,12 +313,14 @@ async function check() {
             b.dataset.result = r?.result ?? ""
             if (s.id === active) b.setAttribute("aria-current","step")
             b.append(name,word,note)
+            b.disabled = !engine && s !== wasm
             b.onclick = () => { open(s); el("game").scrollIntoView() }
             li.append(b)
             return li
         }))
         el("report").textContent = JSON.stringify(report(),null,2)
-        const where = {file:"from a file",hosted:"from a server",kept:"kept on this device, without a network"}[place.delivery]
+        const where = place.delivery === "kept" ? "kept on this device, "+(place.network === false ? "without a network" : "but with a network. Turn it off and load again")
+            : {file:"from a file",hosted:"from a server",unknown:"nobody knows from where. Load it again"}[place.delivery]
         el("where").textContent = `${where}${place.installed ? ", as an app" : ""} · build ${build}`
     }
     function open(step) {
@@ -276,7 +333,7 @@ async function check() {
         render()
         step.go()
     }
-    function next() { return steps.find(s => !state.steps[s.id]) }
+    function next() { return engine && steps.find(s => !state.steps[s.id]) }
 
     // The player code listens too. These only watch.
     for (const b of el("pad").children) if (b.dataset.mask) {
@@ -284,7 +341,7 @@ async function check() {
         for (const type of ["pointerup","pointercancel"]) b.addEventListener(type,e => hooks.up?.(e.pointerId))
     }
     const codes = {ArrowRight:2,KeyD:2,Space:4,ArrowUp:4,KeyW:4}
-    bindGameKeys(player,el("pad"),() => false)
+    if (player) bindGameKeys(player,el("pad"),() => false)
     window.addEventListener("keydown",e => { if (codes[e.code] && !e.repeat) hooks.down?.(e.code,codes[e.code],"key") })
     window.addEventListener("keyup",e => hooks.up?.(e.code))
     window.addEventListener("resize",() => hooks.resize?.())
@@ -296,15 +353,15 @@ async function check() {
     el("device").oninput = e => { state.device = e.target.value; keep() }
     el("save").onclick = () => download(JSON.stringify(report(),null,2)+"\n","application/json",`framewake-check-${place.delivery}.json`)
     el("copy").onclick = () => navigator.clipboard.writeText(JSON.stringify(report(),null,2)).then(() => news("Copied."),() => news("This browser does not copy. Save the report."))
-    el("again").onclick = () => { state = {steps:{},device:state.device}; keep(); open(wasm); open(same); open(next()) }
+    el("again").onclick = () => { forget(); state = {who,steps:{},device:state.device}; keep(); open(wasm); if (engine) { open(same); open(next()) } }
 
-    player.load(engine.run(doc))
+    player?.load(engine.run(doc))
     if (state.saving || location.hash === "#saves") { loaded(); render() }
     if (!state.steps.start) open(wasm)
-    if (!state.steps.same) open(same)
+    if (!state.steps.same && engine) open(same)
     const first = next()
     if (first && !state.saving && active !== "saves") open(first)
-    else { el("title").textContent = first ? "Choose the next step" : "All steps have a result"; el("how").textContent = first ? "" : "Save the report." }
+    else if (engine) { el("title").textContent = first ? "Choose the next step" : "All steps have a result"; el("how").textContent = first ? "" : "Save the report." }
     render()
     document.documentElement.dataset.ready = ""
 }

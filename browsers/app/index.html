@@ -23,9 +23,22 @@ p { margin: 0; max-width: 34em; color: #c5c6d1 }
 <p>To open it like an app, choose “Add to Home Screen” or “Install” in the menu of the browser.</p>
 <script>
 const say = text => { document.getElementById("state").textContent = text }
+// Ready only when the game is really there.
+async function keep() {
+    const registration = await navigator.serviceWorker.register("sw.js")
+    const worker = registration.installing ?? registration.waiting ?? registration.active
+    await new Promise((done,no) => {
+        const look = () => {
+            if (worker.state === "activated") done()
+            if (worker.state === "redundant") no(Error("a file is missing, or the server sent another page."))
+        }
+        worker.addEventListener("statechange",look)
+        look()
+    })
+    if (!await caches.match(new URL("game.html",location.href).href)) throw Error("the browser did not keep it.")
+}
 if (!navigator.serviceWorker) say("This browser does not keep the game. It needs the network each time.")
-else navigator.serviceWorker.register("sw.js").then(() => navigator.serviceWorker.ready)
-    .then(() => say("The game is on this device. It starts without a network."),error => say("The game was not saved: "+error.message))
+else keep().then(() => say("The game is on this device. It starts without a network."),error => say("The game was not saved: "+error.message))
 </script>
 </body>
 </html>
