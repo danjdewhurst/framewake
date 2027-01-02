@@ -308,6 +308,23 @@ test "a stride from the side of a slope has its step and its slope" {
         let .Some(g) = m.gauge(from,[Leg { to }],90_000) else { assert false }
         assert g.step == 900 && g.slope == 50 && g.up == up && g.down == down
     }
+    // Who stays there stands on that slope too.
+    assert m.gauge(a,[],90_000) is .Some(g) && g.slope == 50 && g.step == 0 && m.gauge(b,[],90_000) is .Some(g) && g.slope == 0
+}
+
+test "no way begins on ground that is too steep, or on none" {
+    let l = Level { area: Area { west: 0, north: 0, cell: 18_000, columns: 2, rows: 2 }, boxes: [block(1,0,0,2,4,11,4)] }
+    l.ramps.push(slope_of(2,0,0,0,4,20,2,.PositiveX))
+    let (a, b) = (at(9_000,9_000,9_000), at(9_000,9_900,27_000))
+    for (slope, can) in [(50i32,true),(49,false)] {
+        let .Ok(m) = try bake(l,Walker { slope }) else { assert false }
+        let (p, .Some(goal)) = (Planner.new(), m.nearest(b)) else { assert false }
+        // The first stride ends on flat ground in both cases.
+        assert (try m.ground.walk(a,b,[],[])) is .Ok(_)
+        assert p.plan(m,a,goal,0,[]).is_some() == can && m.gauge(a,[Leg { to: b }],90_000).is_some() == can && m.gauge(a,[],90_000).is_some() == can
+        assert p.plan(m,at(9_000,9_001,9_000),goal,0,[]) is .None && m.gauge(at(9_000,9_001,9_000),[],90_000) is .None
+        assert p.plan(m,b,goal,0,[]) is .Some(_)
+    }
 }
 
 test "a door over a lip shuts the way between two cells" {

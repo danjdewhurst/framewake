@@ -200,6 +200,11 @@ fn Ground.stand(g: Ground, b: controller3d.Bounds, from: i32, to: i32, decks: [c
     }
     best
 }
+// The floor on which a way can begin. A stride looks only at where it ends.
+fn Ground.begin(g: Ground, feet: controller3d.V3) -> Option<Floor> {
+    let f = g.stand(g.walker.body(feet),feet.y,feet.y,[])?
+    if f.slope > g.walker.slope { .None } else { .Some(f) }
+}
 // What is in this room: the solid with the lowest ID, or nothing.
 fn Ground.hit(g: Ground, b: controller3d.Bounds, decks: [controller3d.Body], walls: [controller3d.Body]) -> Option<u32> {
     let best = Option<u32>.None

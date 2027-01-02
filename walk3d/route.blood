@@ -25,12 +25,13 @@ pub struct Gauge { pub distance: i64 = 0, pub up: i64 = 0, pub down: i64 = 0, pu
 priv fn apart(a: controller3d.V3, b: controller3d.V3) -> i64 { let (x, z) = (b.x.to_i64()-a.x.to_i64(), b.z.to_i64()-a.z.to_i64()); root(x*x+z*z) }
 /// Go along a way stride by stride and keep the steepest slope, the highest step
 /// and the lowest ceiling. The place where it starts and the strides to a ferry and off it count too. Headroom
-/// above `most` counts as `most`. Nothing if this mesh does not have that way.
+/// above `most` counts as `most`. Nothing if this mesh does not have that way, or if
+/// nobody can stand where it starts.
 pub fn Mesh.gauge(m: Mesh, feet: controller3d.V3, legs: [Leg], most: i32) -> Option<Gauge> {
     let _ = m.ground.area.square(feet.x,feet.z)?
     if feet.y.to_i64() < -FAR || feet.y.to_i64() > FAR { return .None }
     let here = feet
-    let g = Gauge { headroom: m.ground.headroom(feet,most) }
+    let g = Gauge { slope: m.ground.begin(feet)?.slope, headroom: m.ground.headroom(feet,most) }
     for leg in legs {
         if leg.ferry == 0 { m.paced(mut g,here,leg.to,[],m.rooms,most)?; here = leg.to; continue }
         let n = m.ferry(leg.ferry)?
@@ -51,7 +52,6 @@ pub fn Mesh.gauge(m: Mesh, feet: controller3d.V3, legs: [Leg], most: i32) -> Opt
 priv fn Mesh.paced(m: Mesh, mut g: Gauge, from: controller3d.V3, to: controller3d.V3, decks: [controller3d.Body], walls: [controller3d.Body], most: i32) -> Option<()> {
     let (w, here) = (m.ground.walker, from)
     let n = w.strides(from,to)
-    g.slope = high(g.slope,m.ground.stand(w.body(here),here.y,here.y,decks)?.slope)
     for k in 1i64..n+1 {
         let (x, z) = along(from,to,k,n)
         let .Ok(next) = try m.ground.stride(here,x,z,decks,walls) else { return .None }
@@ -159,13 +159,15 @@ priv fn Planner.start(p: Planner, m: Mesh, feet: controller3d.V3, walls: [contro
 }
 
 /// The quickest way from a place to a cell, if one starts at this tick. `walls`
-/// are what is in the way now, such as a door that is shut.
+/// are what is in the way now, such as a door that is shut. There is no way from
+/// where nobody can stand.
 pub fn Planner.plan(mut p: Planner, m: Mesh, feet: controller3d.V3, goal: u32, tick: u64, walls: [controller3d.Body]) -> Option<Route> {
     p.planned(m,feet,goal,tick,m.ground.walker.met(walls))
 }
 // The same for walls that all count.
 fn Planner.planned(mut p: Planner, m: Mesh, feet: controller3d.V3, goal: u32, tick: u64, met: [controller3d.Body]) -> Option<Route> {
     if goal.to_u64() >= m.cells.len() || m.cells[goal.to_u64()].verdict != .Open { return .None }
+    let _ = m.ground.begin(feet)?
     p.ready(m,met)
     if p.shut[goal.to_u64()] { return .None }
     let solid = all(m.rooms,met)
