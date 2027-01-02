@@ -169,6 +169,40 @@ html:has(#projectDesk[open]) { overflow: hidden }
     box-shadow: 0 8px 26px #0004; pointer-events: none;
 }
 #deskNotice.error { color: #ffd2ca; background: #3a2530; border-color: #8c5351 }
+/* Tools that somebody chose: the list, and what an editor tool adds to the inspector. */
+#deskToolbox .sectionTitle { justify-content: space-between }
+#deskToolbox button { font-size: 12px; padding-inline: 9px }
+#deskToolList { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px }
+#deskToolList li { border: 1px solid var(--line); border-radius: 8px; padding: 10px 11px; background: var(--well); min-width: 0 }
+.toolHead { display: flex; align-items: baseline; gap: 7px; min-width: 0 }
+.toolHead strong, .toolHead h4 { color: var(--ink); margin: 0; overflow-wrap: anywhere }
+.toolHead > span { color: var(--muted); font: 12px var(--mono) }
+.toolHead .pill { margin-left: auto; font: 11px system-ui, sans-serif; color: var(--mint); background: #203738 }
+[data-state=off] .pill, [data-state=starting] .pill { color: var(--soft); background: var(--raised) }
+[data-state=stopped] .pill, #projectDesk .toolWhy { color: var(--accent) }
+[data-state=stopped] .pill { background: #34252e }
+#deskToolList details { margin: 5px 0 8px; font-size: 12px; color: var(--muted) }
+#deskToolList summary { cursor: pointer; padding-block: 3px }
+#deskToolList pre { white-space: pre-wrap; max-height: 150px; overflow: auto; font: 11px/1.5 var(--mono); color: var(--soft) }
+#deskToolList .bar { flex-wrap: wrap; gap: 6px }
+#projectDesk #deskSafe { color: var(--mint); margin-bottom: 9px }
+.toolResult { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 9px; display: grid; gap: 8px }
+.toolResult canvas { width: 100%; height: 64px; background: var(--panel); border-radius: 6px }
+#deskTool { display: grid; gap: 12px }
+#deskTool:has(section) { margin-top: 12px }
+#deskTool section { display: grid; gap: 8px; min-width: 0 }
+#deskTool .toolHead { justify-content: space-between }
+#deskTool .bar { flex-wrap: wrap; gap: 6px }
+#deskTool .bar button { font-size: 12px; padding-inline: 9px }
+.toolMap { position: relative; width: 100%; background: var(--well); border: 1px solid var(--edge); border-radius: 6px; touch-action: none; cursor: crosshair }
+.toolMap svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; border-radius: 6px }
+.toolMap rect { fill: #3a4258 }
+.toolMap circle { fill: #7c87a3 }
+.toolMap rect.own { fill: #2c5d58 }
+#projectDesk .toolMap button {
+    position: absolute; width: 20px; height: 20px; min-height: 0; margin: -10px 0 0 -10px; padding: 0; border-radius: 50%;
+    border: 3px solid var(--mint); background: #102725; cursor: grab; touch-action: none;
+}
 @media (min-width: 1001px) and (max-width: 1180px) {
     #deskLayout { grid-template-columns: 182px minmax(0, 1fr) 270px; padding-inline: 12px }
     .deskPanel { padding-inline: 12px }
@@ -206,6 +240,7 @@ html:has(#projectDesk[open]) { overflow: hidden }
     #deskInput { order: 5 }
     #deskCompare { order: 6 }
     #deskFiles { order: 7 }
+    #deskToolbox { order: 8 }
     #deskNodes button { min-height: 40px }
     #deskNodes summary { padding-block: 10px }
     #deskButtons { grid-template-columns: repeat(auto-fit, minmax(58px, 1fr)) }
@@ -268,7 +303,7 @@ html:has(#projectDesk[open]) { overflow: hidden }
     #deskMonitor { grid-area: 1 / 1 / 7; align-self: start; position: sticky; top: 4px }
     #deskScreen { max-width: min(100%, calc((100dvh - 175px)*16 / 9)); margin-inline: auto }
     #deskJump { display: flex }
-    #deskPause, #deskTree, #deskInspector, #deskInput, #deskCompare, #deskFiles { grid-area: auto / 2; padding: 10px }
+    #deskPause, #deskTree, #deskInspector, #deskInput, #deskCompare, #deskFiles, #deskToolbox { grid-area: auto / 2; padding: 10px }
     #deskPause > .bar { flex-wrap: wrap }
     #deskPause label { flex-basis: 100% }
     #deskPause > .bar { gap: 6px }

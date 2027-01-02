@@ -1,0 +1,5 @@
+Package {
+    name: "desk"
+    deps: [Dep { name: "inspection" }, Dep { name: "draw" }, Dep { name: "sound" }]
+    caps: []
+}

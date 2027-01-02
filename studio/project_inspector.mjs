@@ -14,9 +14,9 @@ function valueLabel(value) {
     return String(valueOfRow(value))
 }
 
-function projectInspector(send, pause) {
+function projectInspector(send, pause, tools) {
     const root = el("deskValues"), form = el("deskEdit"), fields = el("deskFields")
-    let selected, readings, drafts
+    let selected, readings, drafts, current
     function dirty() {
         let changed = false
         for (const {input, original, type} of drafts) {
@@ -25,9 +25,33 @@ function projectInspector(send, pause) {
             changed ||= edited
         }
         el("deskApply").disabled = el("deskReset").disabled = !changed
+        tools.changed()
     }
+    const draftOf = ({input, type}) => type === "Bool" ? input.checked : input.valueAsNumber
+    // What a tool may know and do: the values in the form, and how to put others there.
+    tools.attach({
+        question() {
+            if (!current || !drafts.length || drafts.some(draft => Number.isNaN(draftOf(draft)))) return null
+            const {state, scene} = current, subjects = scene.groups.flatMap(group => group.subjects)
+            const rows = state.rows.filter(row => !row.value.Asset).map(row => {
+                const draft = entityKey(row.entity) === entityKey(selected.id) && drafts.find(item => item.field.id === row.field)
+                return draft ? {...row, value: {[draft.type]: {0: draftOf(draft)}}} : row
+            })
+            return {game: scene.game, width: scene.width, height: scene.height, entity: selected.id, subjects, rows}
+        },
+        values: ids => ids.map(id => draftOf(drafts.find(draft => draft.field.id === id))),
+        fill(values) {
+            for (const [id, value] of values) {
+                const {input, type} = drafts.find(draft => draft.field.id === id)
+                if (type === "Bool") input.checked = value
+                else input.value = value
+            }
+            dirty()
+        }
+    })
     function populate(subject, state, scene) {
         selected = subject
+        current = {state, scene}
         el("deskEntity").textContent = subject.name
         el("deskKey").textContent = "ID " + entityKey(subject.id)
         root.replaceChildren()
@@ -91,7 +115,8 @@ function projectInspector(send, pause) {
     }
     form.oninput = dirty
     form.onfocusin = pause
-    form.onreset = () => queueMicrotask(dirty)
+    // The browser puts the old values back only after this event, and after its microtasks.
+    form.onreset = () => setTimeout(dirty)
     form.onsubmit = event => {
         event.preventDefault()
         const rows = []

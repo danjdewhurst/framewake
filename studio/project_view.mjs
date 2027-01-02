@@ -4,7 +4,21 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
     const explain = el("deskExplain"), explanation = el("deskExplanation")
     const sessions = new Map(), subjects = new Map(), nodes = new Map()
     const failures = new WeakMap()
-    const inspector = projectInspector(send, pause)
+    let speaker
+    // One clip at a time. It is for the ear only and is no part of a run.
+    async function sound(samples) {
+        speaker ??= {device: new AudioContext()}
+        const {device} = speaker, clip = device.createBuffer(1, samples.length, 48000), voice = device.createBufferSource()
+        speaker.voice?.stop()
+        clip.copyToChannel(samples, 0)
+        voice.buffer = clip
+        voice.connect(device.destination)
+        speaker.voice = voice
+        await device.resume()
+        if (speaker.voice === voice) voice.start()
+    }
+    const tools = setupTools({pause, tell, sound})
+    const inspector = projectInspector(send, pause, tools)
     const loop = createFrameLoop(animate, pause)
     let engine, project, context, image, playing = false, opening, timer, fileCount = 0
     function tell(text, error = false) {
@@ -372,6 +386,7 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
     // A module is a program. Run one only when the person chose a .wasm file.
     // A recording or report is always read as data, whatever bytes it holds.
     const isModule = name => /\.wasm$/i.test(name)
+    const isTool = name => /\.fwtool$/i.test(name)
     async function importGame(data, ready) {
         const install = await engine.install(data)
         // A newer file, a live take or another view wins over this check.
@@ -406,6 +421,7 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
             else display(picker.value)
             previousTitle = title
             desk.showModal()
+            tools.begin()
             el("deskScrub").focus({preventScroll: true})
         } catch (error) { if (current()) failed(error) }
     }
@@ -428,26 +444,33 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
     desk.onclose = () => {
         if (desk.open) return
         pause()
+        speaker?.voice?.stop()
         document.title = previousTitle
         if (document.activeElement === document.body) el("projectMenu").focus()
     }
-    on("deskOpen", () => {
+    const ask = accept => {
         pause()
         el("deskFile").value = ""
+        el("deskFile").accept = accept
         el("deskFile").click()
-    })
+    }
+    const everything = el("deskFile").accept
+    on("deskOpen", () => ask(everything))
+    on("deskAddTool", () => ask(".fwtool"))
     el("deskFile").onchange = async event => {
         const item = event.target.files[0]
         if (!item) return
         // A later file selection, project switch or close supersedes
         // this read. A stale result must not open a tab or raise an error.
-        const current = beginOpen()
+        // A tool changes none of these, so it does not take part.
+        const current = isTool(item.name) ? () => true : beginOpen()
         try {
-            const limit = isModule(item.name) ? GAME_MODULE_LIMIT : PROJECT_FILE_LIMIT
+            const limit = isModule(item.name) ? GAME_MODULE_LIMIT : isTool(item.name) ? TOOL_FILE_LIMIT : PROJECT_FILE_LIMIT
             if (item.size > limit) throw new Error("Choose a file up to " + limit / 1048576 + " MiB.")
             const data = new Uint8Array(await item.arrayBuffer())
             if (!desk.open || !current()) return
-            if (isModule(item.name)) await importGame(data, () => desk.open && current())
+            if (isTool(item.name)) await tools.add(data)
+            else if (isModule(item.name)) await importGame(data, () => desk.open && current())
             else importFile(data, item.name)
         } catch (error) {
             if (desk.open && current()) failed(error)

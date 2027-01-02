@@ -56,6 +56,9 @@ accepted dimensions. The pending buttons and any redo entries survive.
 
 ![After, Crossing with jump grace removed at boundary 28](../docs/studio-projects-crossing.png)
 
+To place a thing on a map, or to make a sound fit for a game, [add a tool](../extensions/TOOLS.md)
+under **Tools**. A tool fills in the same form, and it can come from your own project.
+
 **Compare runs** separates authored settings, played inputs, events and
 observed field values. A rule can differ from spawn even when motion still
 agrees. In the grace experiment, choose **First event change**. The trial

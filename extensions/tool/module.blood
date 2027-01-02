@@ -1,0 +1,58 @@
+namespace extend
+
+// What the module of a tool may have: a memory and the functions that Studio calls. With no
+// imports it cannot reach anything outside of its own memory.
+
+priv fn number(data: [u8], mut at: u64) -> Option<u64> {
+    let (value, shift) = (0u64, 0u64)
+    while at < data.len() && shift < 35 {
+        let b = data[at].to_u64()
+        at += 1
+        value |= (b & 127) << shift
+        if b < 128 { return if value > 0xffffffff { .None } else { .Some(value) } }
+        shift += 7
+    }
+    .None
+}
+priv fn names(body: [u8], imports: bool) -> Option<Vec<str>> {
+    let (at, out): (u64, Vec<str>) = (0, [])
+    let count = number(body,mut at)?
+    if count > 10_000 { return .None }
+    for _ in 0u64..count {
+        let parts = if imports { 2u64 } else { 1 }
+        let text = ""
+        for k in 0u64..parts {
+            let n = number(body,mut at)?
+            if n > 1_000 || n > body.len()-at { return .None }
+            text.push("${if k == 0 { "" } else { "." }}${std.text.from_utf8_slice(body[at..at+n]) ?? return .None}")
+            at += n
+        }
+        // An import says which memory or table it is. The name of the first is enough here.
+        if imports { return .Some([text]) }
+        if at >= body.len() { return .None }
+        let kind = body[at]
+        at += 1
+        let _ = number(body,mut at)?
+        if kind == 0 || kind == 2 { out.push(move text) }
+    }
+    .Some(move out)
+}
+fn check_module(name: str, kind: str, data: [u8]) fails { Problem } {
+    let broken = Problem { message: "The module of $name is not a whole WebAssembly file" }
+    if data.len() < 8 || data[..8] != b"\x00asm\x01\x00\x00\x00" { fail broken }
+    let (at, has): (u64, Vec<str>) = (8, [])
+    while at < data.len() {
+        let section = data[at]
+        at += 1
+        let .Some(n) = number(data,mut at) else { fail broken }
+        if n > data.len()-at { fail broken }
+        if section == 2 || section == 7 {
+            let .Some(list) = names(data[at..at+n],section == 2) else { fail broken }
+            if section == 7 { has = move list } else if !list.is_empty() { fail Problem { message: "$name needs ${list[0]} from outside. A tool has only what is in its own module" } }
+        }
+        at += n
+    }
+    for want in ["memory", "__wasm_call_ctors", "blood_alloc", "tool_contract", "tool_hello", if kind == "editor" { "tool_panel" } else { "tool_convert" }] {
+        if !has.contains(want) { fail Problem { message: "The module of $name has no $want" } }
+    }
+}

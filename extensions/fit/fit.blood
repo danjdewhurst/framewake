@@ -1,0 +1,117 @@
+namespace fit
+
+// An importer: a sound from a recorder or another program becomes the one kind that the
+// games read, which is mono PCM16 at 48 kHz. All of it is in whole numbers, so each machine
+// makes the same file.
+
+@derive(Copy)
+pub struct Fit {}
+const RATE: i64 = 48_000
+const SLOWEST: i64 = 4_000
+const FASTEST: i64 = 192_000
+const MOST_CHANNELS: u64 = 8
+
+priv fn no(message: str) -> desk.Refused { desk.Refused { message: message.clone() } }
+priv fn le(bytes: [u8], at: u64, count: u64) -> u64 { let n = 0u64; for i in 0u64..count { n += bytes[at+i].to_u64() << (i*8) }; n }
+priv fn tag(bytes: [u8], at: u64, name: str) -> bool { for i in 0u64..4 { if bytes[at+i] != name.byte(i) { return false } }; true }
+
+@derive(Copy)
+priv struct Shape { rate: i64, channels: u64, width: u64 }
+priv fn shape(body: [u8]) -> Shape fails { desk.Refused } {
+    if body.len() < 16 { fail no("The format part of this sound is damaged.") }
+    let (kind, channels, rate, bits) = (le(body,0,2), le(body,2,2), le(body,4,4).to_i64(), le(body,14,2))
+    // The long form has the real kind in the first two bytes of a longer name.
+    if kind == 0xfffe { if body.len() < 40 { fail no("The format part of this sound is damaged.") }; kind = le(body,24,2) }
+    if kind != 1 { fail no("This tool reads PCM only. Save the sound as PCM with 8, 16, 24 or 32 bits.") }
+    if channels == 0 || channels > MOST_CHANNELS { fail no("A sound can have 1 to $MOST_CHANNELS channels.") }
+    if rate < SLOWEST || rate > FASTEST { fail no("The rate must be from $SLOWEST to $FASTEST Hz.") }
+    if bits != 8 && bits != 16 && bits != 24 && bits != 32 { fail no("This tool reads PCM only. Save the sound as PCM with 8, 16, 24 or 32 bits.") }
+    if le(body,12,2) != channels*bits/8 { fail no("The format part of this sound is damaged.") }
+    Shape { rate, channels, width: bits/8 }
+}
+// One sample with 24 bits. A byte alone has no sign in this format, and all others have one.
+priv fn sample(bytes: [u8], at: u64, width: u64) -> i64 {
+    let n = le(bytes,at,width).to_i64()
+    if width == 1 { return (n-128) << 16 }
+    let half = 1i64 << (width*8-1).to_i64()
+    if n >= half { n -= half*2 }
+    match width { 2 => n << 8, 3 => n, _ => n >> 8 }
+}
+priv fn round(sum: i64, by: i64) -> i64 { if sum >= 0 { (sum+by/2)/by } else { -((by/2-sum)/by) } }
+
+pub struct Sound { pub samples: Vec<i16>, pub rate: i64, pub channels: u64, pub bits: u64 }
+/// Read a sound and mix its channels in equal parts. Each new sample is the mean of the old
+/// ones near it, with more weight for those that are nearer.
+pub fn read(bytes: [u8], most: u64) -> Sound fails { desk.Refused } {
+    if bytes.len() < 12 || !tag(bytes,0,"RIFF") || !tag(bytes,8,"WAVE") { fail no("This is not a WAV file.") }
+    let (form, start, size): (Option<Shape>, u64, u64) = (.None, 0, 0)
+    let at = 12u64
+    while bytes.len()-at >= 8 {
+        let (body, n) = (at+8, le(bytes,at+4,4))
+        if n > bytes.len()-body { fail no("The file ends before the sound does. Copy it again.") }
+        if tag(bytes,at,"fmt ") && form.is_none() { form = .Some(shape(bytes[body..body+n])?) }
+        if tag(bytes,at,"data") { start = body; size = n; break }
+        at = std.num.min(body+n+n%2,bytes.len())
+    }
+    let .Some(f) = form else { fail no("This file does not say what its sound is like.") }
+    let each = f.channels*f.width
+    let frames = size/each
+    if frames == 0 || size%each != 0 { fail no("There is no whole sound in this file.") }
+    let count = (frames.to_i64()*RATE+f.rate-1)/f.rate
+    if count.to_u64() > most { fail no("The sound is too long. It can have $most samples at 48 kHz.") }
+    let mono: Vec<i64> = Vec.with_capacity(frames)
+    for i in 0u64..frames {
+        let sum = 0i64
+        for c in 0u64..f.channels { sum += sample(bytes,start+i*each+c*f.width,f.width) }
+        mono.push(round(sum,f.channels.to_i64()))
+    }
+    let wide = std.num.max(RATE,f.rate)
+    let out: Vec<i16> = Vec.with_capacity(count.to_u64())
+    for i in 0i64..count {
+        let centre = i*f.rate
+        let (sum, weight) = (0i64, 0i64)
+        let first = std.num.max(0i64,(centre-wide)/RATE)
+        let last = std.num.min(frames.to_i64()-1,(centre+wide)/RATE)
+        for k in first..last+1 {
+            let w = wide-std.num.max(k*RATE-centre,centre-k*RATE)
+            if w > 0 { sum += mono[k.to_u64()]*w; weight += w }
+        }
+        out.push(std.num.clamp(round(sum,weight*256),-32768i64,32767).to_i16())
+    }
+    Sound { samples: move out, rate: f.rate, channels: f.channels, bits: f.width*8 }
+}
+// A name for the asset project: small letters, digits and hyphens.
+priv fn stem(name: str) -> str {
+    let out = ""
+    for i in 0u64..name.len()-4 {
+        let c = name.byte(i)
+        if std.text.is_ascii_alnum(c) { out.push_byte(if c >= 'A' && c <= 'Z' { c+32 } else { c }) } else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+        if out.len() >= 60 { break }
+    }
+    if out.ends_with("-") { out = out[..out.len()-1].clone() }
+    if out.is_empty() { "sound" } else { out }
+}
+
+impl desk.Importer for Fit {
+    fn about() -> desk.About { desk.About { name: "fit", version: "1.0.0", contract: 1, kind: "importer" } }
+    fn reads() -> Vec<str> { [".wav"] }
+    fn make(name: str, bytes: [u8]) -> desk.Made fails { desk.Refused } {
+        let s = read(bytes,desk.MOST_BYTES/2-22)?
+        let .Some(file) = sound.mono_wav(s.samples) else { fail no("There is no whole sound in this file.") }
+        let many = if s.channels == 1 { "1 channel" } else { "${s.channels} channels" }
+        desk.Made { name: "${stem(name)}-48k.wav", bytes: move file, text: "From ${s.rate} Hz, $many and ${s.bits} bits to ${s.samples.len()} samples at 48000 Hz." }
+    }
+}
+
+@export("tool_contract")
+pub fn contract() -> u32 { desk.CONTRACT }
+@export("tool_hello")
+pub fn hello(mut out: [u8]) -> i32 { desk.put(std.bytes.of_str(desk.hello(desk.Importer.about<Fit>(),desk.Importer.reads<Fit>())),mut out) }
+/// The name of the file is in the first bytes, and the file comes after it.
+@export("tool_convert")
+pub fn convert(named: u32, data: [u8], mut out: [u8]) -> i32 {
+    let n = named.to_u64()
+    if n == 0 || n > 255 || n > data.len() { return -1 }
+    let .Ok(name) = try std.text.from_utf8_slice(data[..n]) else { return -1 }
+    desk.put(desk.reply<Fit>(name,data[n..]),mut out)
+}

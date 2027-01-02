@@ -1,0 +1,140 @@
+namespace desk
+
+// A tool for Studio is a Blood package that is built into its own module. Studio asks it one
+// question at a time and waits for the answer. A tool cannot reach the page, a file, the
+// network or the game. It can only offer values, and the game still checks each of them.
+
+/// Change this with any rule in this file, so that Studio refuses older tools.
+pub const CONTRACT: u32 = 1
+pub const MOST_MARKS: u64 = 256
+pub const MOST_CHOICES: u64 = 16
+/// The largest file that an importer gets, and the largest that it may make.
+pub const MOST_BYTES: u64 = 8_388_608
+
+/// What a tool says about itself. It must be the same as in its `extension.json`.
+@derive(Eq, std.Json)
+pub struct About { pub name: str, pub version: str, pub contract: u32, pub kind: str }
+
+/// An entity with its fields and their values, as the form shows them now.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Ask {
+    pub game: str, pub width: i32, pub height: i32
+    /// The one that is selected. It is in `subjects` too.
+    pub entity: inspection.Entity
+    pub subjects: Vec<inspection.Subject>
+    pub rows: Vec<inspection.Row>
+}
+pub fn Ask.subject(a: Ask) -> Option<view inspection.Subject> {
+    for i in 0u64..a.subjects.len() { if a.subjects[i].id == a.entity { return .Some(a.subjects[i]) } }
+    .None
+}
+pub fn Ask.number(a: Ask, entity: inspection.Entity, field: u32) -> Option<i32> {
+    for r in a.rows { if r.entity == entity && r.field == field { return match r.value { .I32(n) => .Some(n), .U32(n) => if n <= 2147483647 { .Some(n.to_i32()) } else { .None }, _ => .None } } }
+    .None
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Mark { pub x: i32, pub y: i32, pub width: i32, pub height: i32, pub here: bool }
+/// Two fields of the selected entity as one point on a map. The numbers are in the unit of
+/// the fields. Y goes down, as it does in the games.
+@derive(Eq, std.Json)
+pub struct Map {
+    pub name: str, pub x: u32, pub y: u32
+    pub left: i32, pub top: i32, pub width: i32, pub height: i32
+    pub marks: Vec<Mark>
+}
+/// A button that fills in some fields of the selected entity.
+@derive(Eq, std.Json)
+pub struct Choice { pub name: str, pub rows: Vec<inspection.Row> }
+@derive(Eq, std.Json)
+pub struct Panel { pub title: str, pub text: str, pub map: Option<Map>, pub choices: Vec<Choice> }
+
+pub trait Editor {
+    fn about() -> About
+    /// None when the tool has nothing to offer for this entity. The form is there either way.
+    fn panel(a: Ask) -> Option<Panel> from {}
+}
+
+/// A file that the asset tool can read, and what was done to make it.
+pub struct Made { pub name: str, pub bytes: Vec<u8>, pub text: str }
+/// Why there is no file. It is for a person.
+pub struct Refused { pub message: str }
+pub trait Importer {
+    fn about() -> About
+    /// The ends of the names that it can read, such as ".wav".
+    fn reads() -> Vec<str>
+    fn make(name: str, bytes: [u8]) -> Made fails { Refused }
+}
+
+/// Answer the question of Studio. Zero bytes mean that the tool has nothing to offer, and
+/// None that the question or the answer breaks the rules in this file.
+pub fn panel<E: Editor>(question: [u8]) -> Option<str> {
+    let .Ok(a) = try std.json.decode_bytes<Ask>(question) else { return .None }
+    let .Some(subject) = a.subject() else { return .None }
+    let .Some(p) = E.panel(a) else { return .Some("") }
+    if !p.fits(subject) { return .None }
+    .Some(std.json.encode(p))
+}
+priv fn may(s: inspection.Subject, field: u32) -> bool { if s.field(field) is .Some(f) { f.editable && (f.kind is .I32 { .. } || f.kind is .U32 { .. }) } else { false } }
+/// Studio checks the same again, as it does not trust a module.
+pub fn Panel.fits(p: Panel, s: inspection.Subject) -> bool {
+    if p.title.trim().is_empty() || p.title.len() > 80 || p.text.len() > 400 || p.choices.len() > MOST_CHOICES { return false }
+    if p.map is .Some(m) {
+        if m.name.trim().is_empty() || m.name.len() > 80 || m.x == m.y || !may(s,m.x) || !may(s,m.y) { return false }
+        if m.width < 1 || m.height < 1 || m.width > 65536 || m.height > 65536 || m.marks.len() > MOST_MARKS { return false }
+        for k in m.marks { if k.width < 0 || k.height < 0 { return false } }
+    }
+    for c in p.choices {
+        if c.name.trim().is_empty() || c.name.len() > 80 || c.rows.is_empty() || c.rows.len() > 16 { return false }
+        for r in c.rows {
+            let .Some(f) = s.field(r.field) else { return false }
+            if r.entity != s.id || !f.editable || f.kind.check(r.value) is .Some(_) { return false }
+        }
+    }
+    true
+}
+
+/// A name that is safe in each file system and in an asset project.
+pub fn file_name_ok(name: str) -> bool {
+    if name.is_empty() || name.len() > 80 || name.byte(0) == '.' || name.byte(name.len()-1) == '.' { return false }
+    for i in 0u64..name.len() { let c = name.byte(i); if !std.text.is_ascii_alnum(c) && c != '-' && c != '_' && c != '.' { return false } }
+    true
+}
+/// Convert a file, and look at the result as the asset tool will. An importer that makes
+/// something else is broken, and nobody gets its file.
+pub fn convert<I: Importer>(name: str, bytes: [u8]) -> Made fails { Refused } {
+    if bytes.is_empty() || bytes.len() > MOST_BYTES { fail Refused { message: "The file must have 1 to $MOST_BYTES bytes." } }
+    let known = false
+    for end in I.reads() { if std.text.ascii_lower_str(name).ends_with(end) { known = true } }
+    if !known { fail Refused { message: "This tool reads ${std.text.join(I.reads(),", ")}." } }
+    let made = I.make(name,bytes)?
+    let broken = Refused { message: "The tool made a file that no game can read." }
+    if made.bytes.len() > MOST_BYTES || made.text.len() > 400 || !file_name_ok(made.name) { fail broken }
+    let ok = if made.name.ends_with(".wav") { sound.decode_wav(made.bytes,MOST_BYTES / 2) is .Some(_) }
+             else if made.name.ends_with(".png") { draw.decode_png(made.bytes,4_194_304) is .Some(_) } else { false }
+    if !ok { fail broken }
+    made
+}
+
+@derive(std.Json)
+pub struct Reply { pub ok: bool, pub name: str, pub text: str, pub size: u64 }
+/// The answer for Studio: the length of a reply in four bytes, the reply, and then the file.
+pub fn reply<I: Importer>(name: str, bytes: [u8]) -> Vec<u8> {
+    let (say, file): (Reply, Vec<u8>) = try { let m = convert<I>(name,bytes)?; (Reply { ok: true, name: m.name.clone(), text: m.text.clone(), size: m.bytes.len() }, m.bytes.clone()) }
+        catch { Refused { message } => (Reply { ok: false, name: "", text: message, size: 0 }, []) }
+    let head = std.bytes.of_str(std.json.encode(say))
+    let out = std.bytes.Bytes.with_capacity(head.len()+file.len()+4)
+    out.push_u32_le(head.len().to_u32())
+    out.push_bytes(head)
+    out.push_bytes(file)
+    out.into_vec()
+}
+/// What Studio asks first: the tool, and for an importer the names that it reads.
+pub fn hello(a: About, reads: Vec<str>) -> str { "{\"about\":${std.json.encode(a)},\"reads\":${std.json.encode(reads)}}" }
+/// Put an answer into the memory of Studio. It is -1 if there is no room.
+pub fn put(data: [u8], mut out: [u8]) -> i32 {
+    if data.len() > out.len() { return -1 }
+    for i in 0u64..data.len() { out[i] = data[i] }
+    data.len().to_i32()
+}
