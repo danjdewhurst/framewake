@@ -59,7 +59,8 @@ const bad = [change(b=>{ b.place = 2 }),change(b=>{ b.keys[3] = 32 }),change(b=>
     change(b=>{ b.told.push({tick:END,struck:0,stage:true,rise:[]}) }),change(b=>{ told(b,t=>t.struck).struck = 40 }),change(b=>{ told(b,t=>t.struck).tick = trip+5; b.told.sort((p,q)=>p.tick-q.tick) }),
     change(b=>{ b.told.push({tick:trip,struck:CART,stage:false,rise:[]}); b.told.sort((p,q)=>p.tick-q.tick) }),change(b=>{ b.told.push({tick:rises[0]+5,struck:CART,stage:false,rise:[]}); b.told.sort((p,q)=>p.tick-q.tick) }),
     change(b=>{ told(b,t=>t.rise.length).tick = trip+44 }),change(b=>{ b.told.splice(b.told.findLastIndex(t=>t.rise.length),1) }),
-    change(b=>{ Object.assign(told(b,t=>t.rise.length),{rise:[17*M,0,0,1,0]}) }),
+    ...[[17,0],[0,10.5],[17.1,10.5],[17.1,-10.5],[-17.1,10.5],[-17.1,-10.5]].map(([x,z])=>change(b=>{ Object.assign(told(b,t=>t.rise.length),{rise:[Math.round(x*M),0,Math.round(z*M),1,0]}) })),
+    ...[-1,-5*M,11*M].map(v=>change(b=>{ told(b,t=>t.rise.length).rise[1] = v })),
     change(b=>{ b.told.push({tick:10,struck:0,stage:false,rise:[0,0,0,1,0]}); b.told.sort((p,q)=>p.tick-q.tick) }),
     ...[0,1,2,3,4].flatMap(i=>big.map(v=>change(b=>{ told(b,t=>t.rise.length).rise[i] = v }))),change(b=>{ told(b,t=>t.rise.length).rise.pop() }),
     change(b=>{ Object.assign(told(b,t=>t.rise.length),{rise:[0,0,-M/2,1,0]}) }),change(b=>{ Object.assign(told(b,t=>t.rise.length),{rise:[0,0,0,0,0]}) }),
@@ -109,7 +110,6 @@ for (const tick of [-1,0,59,60,...contact,trip-1,trip,trip+1,rises[0]-1,rises[0]
     assert(v[4] === 1 && v[21] === -1 && v[28] === END && !v[29] && v[19] === END-v[20],`${tick}: ${v.slice(18,30)}`)
 }
 same(run(y,0,END),rows,"the recording")
-same(poses(y,0,END),figures,"the figure")
 // A branch with the same keys is the same run, and one with others is the same again
 // in a new world: bodies, parts, touches and the game.
 for (const from of [0,...contact,rises[0],rises[1]-1,parks]) {

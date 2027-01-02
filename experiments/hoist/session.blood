@@ -344,7 +344,7 @@ priv fn File.valid(f: File, place: Place) -> bool {
     for t in f.told {
         if t.tick <= last || t.tick.to_u64() > f.keys.len() || (t.struck != 0 && t.struck != CART) || (!t.rise.is_empty() && t.rise.len() != 5) { return false }
         last = t.tick
-        for i in 0u64..t.rise.len() { let v = t.rise[i]; let most = if i < 3 { 20*UNIT } else { 1 }; if v < -most || v > most { return false } }
+        for i in 0u64..t.rise.len() { let v = t.rise[i]; let most = if i == 1 { 10*UNIT } else if i < 3 { 20*UNIT } else { 1 }; if v < -most || v > most || i == 1 && v < 0 { return false } }
         if t.rise.len() == 5 && t.rise[3] == 0 && t.rise[4] == 0 { return false }
     }
     true

@@ -137,8 +137,8 @@ has no test.
 - **Wheels** see only the fixed track. No wheel stands on a crate or a can.
 - **The cart carries nobody.** Who stands on it falls off when it starts. A person who is
   hit by a cart slower than 1.2 m/s stays on their feet, and it goes through them.
-- **The fence** has no end above for the person, so they stay on the track. They cannot
-  stand on it. The solver knows only the fence that you see.
+- **The fence** has no end above for the person, and none past its corners, so they stay
+  on the track. They cannot stand on it, and nobody gets up behind it. The solver knows only the fence that you see.
 - **Without a solver** the cart is drawn at its box when it is solid. It looks along X
   then, as its box does not say which end is the front.
 - **The parts of one person** go through each other. An arm can lie inside a leg.

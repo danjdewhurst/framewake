@@ -36,11 +36,13 @@ fn track_walls() -> Vec<Part> {
     }
     out
 }
-// Nobody leaves the track. For the person the fence goes on, up and away from it. The
-// cart is too heavy to fly.
+// Nobody leaves the track. For the person the fence goes on, up and away from it, and
+// past its corners. The cart is too heavy to fly.
 fn fenced(id: u32, b: controller3d.Bounds) -> controller3d.Bounds {
     let out = b
     if id > FIXED && id <= FIXED+4 { out.hi.y = 20*UNIT }
+    if id == FIXED+1 || id == FIXED+2 { out.lo.z = -30*UNIT; out.hi.z = 30*UNIT }
+    if id == FIXED+3 || id == FIXED+4 { out.lo.x = -30*UNIT; out.hi.x = 30*UNIT }
     if id == FIXED+1 { out.hi.x = 30*UNIT }
     if id == FIXED+2 { out.lo.x = -30*UNIT }
     if id == FIXED+3 { out.lo.z = -30*UNIT }
