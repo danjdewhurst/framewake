@@ -174,6 +174,8 @@ cubes("ids-cube-right.fbx", {"Right": "Cube"})
 cubes("ids-cube-late.fbx", {"Late": "Cube", "Left": "Cube.001"})
 cubes("ids-cube-joined.fbx", {"Left": "Cube", "Right": "Cube"})
 cubes("ids-cube-taken.fbx", {"Late": "Sphere", "Left": "Cube"}, [2, None])
+cubes("ids-cube-merged.fbx", {"Left": "Cube", "Right": "Cube"}, [1])
+cubes("ids-cube-two-ids.fbx", {"Left": "Cube", "Right": "Cube.001"}, [1, 2])
 cubes("ids-cube-given.fbx", {"Left": "Cube", "Right": "Cube.001"}, [2, 1])
 start("lamplighter")
 coat = bpy.data.materials["Coat"]

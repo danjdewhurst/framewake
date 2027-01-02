@@ -294,6 +294,9 @@ os.replace = replace"""
     cubes("cube-late", Late=3, Left=1)
     step("cube-joined", "Left and Right have one mesh now, and had others before")
     step("cube-given", "has the fw_id 2, and facts-cube.ids.json says something else")
+    step("cube-merged", "Left and Right have one mesh now, and had others before")
+    cubes("cube-two-ids", Left=1, Right=2)
+    step("cube-merged", "Left and Right have one mesh now, and had others before")
     print("Meshes with one name kept their numbers when others came and went.")
 
     # An FBX file often has JPEG in it, or a PNG with a list of colours or with lines out of order.

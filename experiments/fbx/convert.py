@@ -35,7 +35,7 @@ try:
     ids = {} if was is None else json.loads(was)
 except (OSError, ValueError) as error:
     stop(error)
-before = json.dumps(ids, sort_keys=True)
+start = json.dumps(ids, sort_keys=True)
 if type(ids) is not dict or was is not None and not ids:
     stop(f"{book.name} has no numbers in it. Get the one back that was there.")
 odd = facts.keys() - {"project", "id", "source", "licence", "credit", "scale", "clips", "materials"}
@@ -85,12 +85,19 @@ def number(kind, things, users=None):
             shared.append(name)
             for old in [n for n in known if base(n) == name]:
                 gone.append(known.pop(old))
+
+    def before(mesh):
+        """The number that the objects of a mesh had for theirs, if the name does not say it."""
+        had = {of[o] for o in users(mesh) if o in of}
+        if len(had) > 1:
+            stop(f"{' and '.join(users(mesh))} have one mesh now, and had others before. Give each of the {kind} its own name in the source.")
+        return had
     for thing in sorted((t for t in things if "fw_id" in t), key=lambda t: t.name):
         mine, name = thing["fw_id"], thing.name
         if type(mine) is not int or not 1 <= mine <= MOST:
             stop(f"{name} has the fw_id {mine}. It has to be a whole number from 1 to {MOST}.")
         if base(name) in shared:
-            had = {of[o] for o in users(thing) if o in of}
+            had = before(thing)
             if mine not in given and had and had != {mine}:
                 stop(f"{name} of {' and '.join(users(thing))} has the fw_id {mine}, and {book.name} says something else. Change one of them.")
         elif known.get(name, mine) != mine:
@@ -112,9 +119,7 @@ def number(kind, things, users=None):
     for thing in sorted((t for t in things if "fw_id" not in t), key=lambda t: (users(t) if users else [], t.name)):
         name = thing.name
         if base(name) in shared:
-            found = {of[o] for o in users(thing) if o in of}
-            if len(found) > 1:
-                stop(f"{' and '.join(users(thing))} have one mesh now, and had others before. Give each of the {kind} its own name in the source.")
+            found = before(thing)
             mine = found.pop() if found else None
         else:
             mine = known.get(name)
@@ -317,7 +322,7 @@ with tempfile.TemporaryDirectory(prefix=".convert-", dir=out.parent) as new, tem
         old_book.write_bytes(was)
     # The book goes first. If this stops between the two, it has numbers that nothing uses yet. To
     # go back needs no room on the disk, because both versions are there.
-    changed = before != json.dumps(ids, sort_keys=True)
+    changed = start != json.dumps(ids, sort_keys=True)
     if changed:
         os.replace(new_book, book)
     try:
