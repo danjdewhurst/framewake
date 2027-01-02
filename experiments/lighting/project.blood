@@ -3,10 +3,10 @@ namespace relight
 // X and Z are offsets on the first moving platform, in centimetres.
 // Keep trial scenery outside collision state and the game's recording.
 @derive(Copy, Eq, std.Json)
-struct Crate { x: i32, z: i32, height: u32, cast: bool, show: bool }
+pub struct Crate { x: i32, z: i32, height: u32, cast: bool, show: bool }
 
 @derive(Eq, std.Json)
-struct Project {
+pub struct Project {
     format: u32 = 1
     game: u32
     rig: lighting3d.Rig
@@ -27,7 +27,7 @@ fn Project.decode(game: u32, bytes: [u8]) -> Option<Project> {
     .Some(move p)
 }
 
-fn defaults(game: u32) -> Option<Project> {
+pub fn defaults(game: u32) -> Option<Project> {
     if game > 1 { return .None }
     let yard = game == 0
     let deck = lighting3d.Surface {
@@ -61,7 +61,7 @@ fn defaults(game: u32) -> Option<Project> {
 
 // Tangent-space normals for repeatable enamel seams and a ribbed finish.
 // The same byte values feed the native and web textures.
-fn normals(ribs: bool) -> effects3d.Image {
+pub fn normals(ribs: bool) -> effects3d.Image {
     let pixels: Vec<u8> = Vec.with_capacity(64*64*4)
     for y in 0u64..64 {
         for x in 0u64..64 {

@@ -255,7 +255,6 @@ async function start() {
         revision++
         try {
             effective = session.apply(file)
-            inspector.edited()
             const current = session.read()
             if (undo) record.history.pop()
             else if (record.file !== current) {
@@ -263,6 +262,8 @@ async function start() {
                 if (record.history.length > 50) record.history.shift()
             }
             record.file = current
+            // The panel compares with these settings, also if no frame follows.
+            inspector.edited()
             draw(record.tick)
             status(note)
         } catch (e) { report(e.message,true) }

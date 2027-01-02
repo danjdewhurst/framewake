@@ -1,0 +1,13 @@
+Package {
+    name: "twin"
+    deps: [
+        Dep { name: "relight", allow_ffi: true },
+        Dep { name: "lighting3d", allow_ffi: true },
+        Dep { name: "effects3d", allow_ffi: true },
+        Dep { name: "controller3d" }, Dep { name: "geometry3d" },
+        Dep { name: "gantry" }, Dep { name: "gantryart" },
+        Dep { name: "skyhook" }
+    ]
+    caps: []
+    ffi: Ffi { symbols: ["twin_*"] }
+}

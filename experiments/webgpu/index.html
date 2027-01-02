@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Backends · Framewake</title>
+<style>@@STYLE@@</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="31" height="31" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <path d="M3 19V4h15M29 13v15H14" stroke="currentColor" stroke-width="3"/>
+      <path d="M9 23V10h14l-4 4h-6v3h4l-4 4v2Z" fill="currentColor"/>
+    </svg>
+    <strong>Framewake</strong><span class="slash">/</span><h1>Backends</h1>
+  </div>
+  <nav aria-label="What to draw">
+    <label>Game <select id="game"><option value="0">Gantry</option><option value="1">Skyhook</option></select></label>
+    <label>Quality <select id="tier"><option value="3">High</option><option value="2">Standard</option><option value="1">Direct</option></select></label>
+    <label>Backend <select id="backend"><option>WebGL 2</option><option>WebGPU</option></select></label>
+  </nav>
+</header>
+<main>
+  <section id="stage" aria-label="Live game">
+    <div id="view"></div>
+    <div class="row">
+      <button id="play" class="primary">Play</button>
+      <button id="step">One tick</button>
+      <button id="restart">Restart</button>
+      <button id="lose">Lose the device</button>
+    </div>
+    <p id="notice" role="status">Opening the game…</p>
+  </section>
+  <aside>
+    <h2>Device</h2>
+    <dl>
+      <dt>Backend</dt><dd id="name">–</dd>
+      <dt>Adapter</dt><dd id="adapter">–</dd>
+      <dt>Features</dt><dd id="features">–</dd>
+      <dt>Startup</dt><dd id="startup">–</dd>
+      <dt>Triangles</dt><dd id="triangles">–</dd>
+      <dt>Memory</dt><dd id="bytes">–</dd>
+    </dl>
+    <h2>Simulation</h2>
+    <dl>
+      <dt>Tick</dt><dd><span id="now">0</span> of 240</dd>
+      <dt>Actor</dt><dd id="actor">–</dd>
+      <dt>State</dt><dd id="digest">–</dd>
+    </dl>
+  </aside>
+  <section id="compare" aria-label="Comparison">
+    <div class="row">
+      <h2>Compare</h2><span id="progress" role="status">Draw 13 recorded ticks on both backends.</span>
+      <button id="measure" class="primary">Compare both</button>
+    </div>
+    <div id="result" hidden>
+      <div class="table"><table><thead><tr><td></td><th scope="col">WebGL 2</th><th scope="col">WebGPU</th></tr></thead><tbody id="rows"></tbody></table></div>
+      <div class="pictures">
+        <figure><canvas id="left" width="800" height="450"></canvas><figcaption>WebGL 2, tick 120</figcaption></figure>
+        <figure><canvas id="right" width="800" height="450"></canvas><figcaption>WebGPU, tick 120</figcaption></figure>
+        <figure><canvas id="apart" width="800" height="450"></canvas><figcaption>Difference × 16</figcaption></figure>
+      </div>
+      <p id="parity"></p>
+      <button id="save">Save these results</button>
+    </div>
+  </section>
+</main>
+<footer><span>Offline · A change of device does not touch the game.</span>
+  <details><summary>Licences</summary><pre>@@LICENSE@@</pre></details></footer>
+<script type="module">
+@@SCRIPT@@
+</script>
+</body>
+</html>

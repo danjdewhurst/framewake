@@ -6,6 +6,11 @@ Gantry player and command-line tools. Minimum hardware, sustained 1080p
 performance and compatibility across future releases remain unverified.
 The [2D release checklist](../docs/stability.md) is independent.
 
+WebGL 2 is the only browser backend. [WebGPU was tried](webgpu/README.md#the-decision)
+with the same games. It gave the same pictures and no gain on a machine
+without a graphics card. Save a comparison from that page on real cards
+before you open the question again.
+
 ## Try a project
 
 - [Studio 3D](studio3d/README.md) edits one Relay station. Compare a missed

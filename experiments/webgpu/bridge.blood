@@ -1,0 +1,131 @@
+namespace twin
+
+// The page draws the first four seconds of each game.
+const LAST: u64 = 240
+const SIZE: effects3d.Size = effects3d.Size { width: 800, height: 450 }
+
+struct Twin {
+    recipe: relight.Project
+    recorded: relight.Route
+    live: Live
+    words: Vec<f32>
+    corners: u64 = 0
+    device: Option<effects3d.Renderer> = .None
+    quality: lighting3d.Quality = .Direct
+}
+
+priv fn message(reason: str, mut log: [u8]) -> u32 {
+    if log.len() != 0 {
+        let n = std.num.min(log.len()-1,reason.len())
+        for i in 0u64..n { log[i] = reason.byte(i) }
+        log[n] = 0
+    }
+    0
+}
+
+@export("twin_open")
+pub fn open(game: u32) -> u64 {
+    let recipe = relight.defaults(game) ?? return 0
+    let recorded = relight.Route.new(game) ?? return 0
+    let live = Live.new(game) ?? return 0
+    let t = Twin { recipe: move recipe, recorded: move recorded, live: move live
+                   words: Vec.filled(gantryart.WORDS+4320,0.0f32) }
+    let .Ok(id) = std.hot.try_box_new(move t) else { return 0 }
+    id
+}
+
+/// Advance the live game by one tick. This needs no device.
+@export("twin_step")
+pub fn step(id: u64) -> bool {
+    let t = std.hot.try_box_take<Twin>(id) ?? return false
+    defer std.hot.box_put(id,move t)
+    t.live.step()
+}
+
+/// Tick, actor, the CRC-32 of the state in two halves, and whether the game ended.
+@export("twin_state")
+pub fn state(id: u64, mut out: [i32]) -> bool {
+    let t = std.hot.try_box_take<Twin>(id) ?? return false
+    defer std.hot.box_put(id,move t)
+    if out.len() != 8 { return false }
+    let values = t.live.state()
+    for i in 0u64..8 { out[i] = values[i] }
+    true
+}
+
+/// Install a quality on the current device. `wgsl` picks the language of the
+/// shaders. A lower quality is a fault here, because both must draw the same.
+@export("twin_load")
+pub fn load(id: u64, quality: u32, wgsl: bool, mut log: [u8]) -> u32 needs { effects3d.GL } {
+    let t = std.hot.try_box_take<Twin>(id) ?? return message("Closed game",mut log)
+    defer std.hot.box_put(id,move t)
+    let q: lighting3d.Quality = match quality { 1 => .Direct, 2 => .Standard, 3 => .High, _ => return message("Unknown quality",mut log) }
+    let e = lighting3d.effect(q,relight.normals(false),relight.normals(true))
+    if wgsl && !translate(mut e,q) { return message("A shader has no WGSL text",mut log) }
+    if t.device is .Some(r) {
+        if (try r.replace(move e)) is .Err(err) { return message(err.message,mut log) }
+    } else {
+        match try effects3d.Renderer.open(move e,SIZE) {
+            .Ok(r) => t.device = .Some(r),
+            .Err(err) => return message(err.message,mut log)
+        }
+    }
+    t.quality = q
+    quality
+}
+
+/// Draw the live game, or a boundary of the recording if `tick` is not negative.
+@export("twin_draw")
+pub fn draw(id: u64, tick: i32, mut facts: [i32], mut log: [u8]) -> u32 needs { effects3d.GL } {
+    let t = std.hot.try_box_take<Twin>(id) ?? return message("Closed game",mut log)
+    defer std.hot.box_put(id,move t)
+    let r = t.device ?? return message("Open a device first",mut log)
+    if facts.len() != 8 { return message("Expected eight frame facts",mut log) }
+    let at = tick.to_i64()
+    let view: Option<relight.Frame> = .None
+    if tick >= 0 {
+        view = t.recorded.frame(t.recipe,at.to_u64(),800.0/450.0,mut t.words,mut geometry3d.Ledger.off())
+    } else {
+        at = t.live.tick().to_i64()
+        view = t.live.route.frame(t.recipe,at.to_u64(),800.0/450.0,mut t.words,mut geometry3d.Ledger.off())
+    }
+    let .Some(f) = view else { return message("Cannot draw that boundary",mut log) }
+    let stream = t.words[..32+10*f.count]
+    let sent = match try lighting3d.draw(r,t.quality,t.recipe.rig,stream,f.anchor,at.to_u64()) {
+        .Ok(n) => n, .Err(err) => return message(err.message,mut log)
+    }
+    t.corners = f.count
+    facts[0] = at.to_i32()
+    for i in 0u64..3 { facts[i+1] = f.actor[i] }
+    facts[4] = match t.quality { .Direct => 1, .Standard => 2, .High => 3 }
+    facts[5] = f.count.to_i32()
+    facts[6] = (r.texture_bytes() ?? 0).to_i32()
+    sent.to_u32()
+}
+
+/// The CRC-32 of all vertices and of the camera in the last frame.
+@export("twin_content")
+pub fn content(id: u64) -> u32 {
+    let t = std.hot.try_box_take<Twin>(id) ?? return 0
+    defer std.hot.box_put(id,move t)
+    let bytes = std.bytes.Bytes.new()
+    for n in t.words[..32+10*t.corners] { bytes.push_u32_le(n.to_bits()) }
+    std.hash.crc32(bytes.view_of())
+}
+
+@export("twin_lost")
+pub fn lost(id: u64) -> bool needs { effects3d.GL } {
+    let t = std.hot.try_box_take<Twin>(id) ?? return false
+    defer std.hot.box_put(id,move t)
+    let r = t.device ?? return true
+    if (try r.lost()) is .Err(_) { return false }
+    t.device = .None
+    r.close()
+}
+
+@export("twin_close")
+pub fn close(id: u64) -> bool needs { effects3d.GL } {
+    let t = std.hot.try_box_into_inner<Twin>(id) ?? return false
+    let r = t.device ?? return true
+    r.close()
+}

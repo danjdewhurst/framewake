@@ -27,9 +27,14 @@ test "nobody gets up on or behind the fence, and not at its corners" {
         assert g.floor([],controller3d.V3 { x: x*159*UNIT/10, y: 0, z: z*94*UNIT/10 },UNIT) is .Some(y) && y == 0
         // Hips right over a corner. The feet go inside.
         let words: Vec<u32> = []
-        for k in 0u32..2 { let w = rested((x*166).to_f64()/10.0,0.8,(z*100).to_f64()/10.0,1.0); w[0] = LIMB+k; for v in w { words.push(v) } }
+        for k in 0u32..2 {
+            let w = rested(0.0,0.0,0.0,1.0)
+            w[0] = LIMB+k
+            for (at, v) in [(1u64,(x*166).to_f32()/10.0),(2,0.8f32),(3,(z*100).to_f32()/10.0)] { w[at] = v.to_bits() }
+            for v in w { words.push(v) }
+        }
         let over = Result { bodies: words, touches: [], hits: [], awake: 0 }
-        assert g.rises([],over) is .Some((p, _, _)) && p.x.abs() < 163*UNIT/10 && p.z.abs() < 98*UNIT/10
+        assert g.rises([],over) is .Some((p, _, _)) && p.x*x < 163*UNIT/10 && p.x*x > 150*UNIT/10 && p.z*z < 98*UNIT/10 && p.z*z > 85*UNIT/10
     }
 }
 

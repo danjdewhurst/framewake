@@ -1,0 +1,311 @@
+namespace twin
+
+// WGSL twins of the lighting3d shaders. The pass graph, the bindings and all
+// values stay in lighting3d. Only the text of a shader differs by backend.
+// The driver supplies `clip`, which turns a GL position into a WebGPU one.
+
+/// Replace the GLSL of each draw. Names and bindings stay, so effects3d checks
+/// both languages against the same contract.
+fn translate(mut e: effects3d.Effect, q: lighting3d.Quality) -> bool {
+    for i in 0u64..e.passes.len() {
+        for j in 0u64..e.passes[i].draws.len() {
+            let code = wgsl(e.passes[i].draws[j].name,q)
+            if code == "" { return false }
+            // One WGSL module holds both stages.
+            e.passes[i].draws[j].vertex = code.clone()
+            e.passes[i].draws[j].fragment = move code
+        }
+    }
+    true
+}
+
+priv fn arguments(fields: [str]) -> str {
+    let text = "struct Args {\n"
+    for f in fields {
+        let kind = match f { "projector" | "uVP" => "mat4x4f", "uData" => "array<vec4f,4>", _ => "vec4f" }
+        text.push("    $f: $kind,\n")
+    }
+    text.push("}\n@group(0) @binding(0) var<uniform> args: Args;\n@group(0) @binding(1) var near: sampler;\n")
+    move text
+}
+
+priv fn textures(names: [str]) -> str {
+    let text = ""
+    for i in 0u64..names.len {
+        let kind = if names[i] == "shadowMap" { "texture_depth_2d" } else { "texture_2d<f32>" }
+        text.push("@group(0) @binding(${i+2}) var ${names[i]}: $kind;\n")
+    }
+    move text
+}
+
+fn wgsl(name: str, q: lighting3d.Quality) -> str {
+    let high = q == .High
+    match name {
+        "Key shadow" => {
+            let code = arguments(["projector","keyDelta"])
+            code.push(SHADOW)
+            move code
+        },
+        "Lighting" => {
+            let fields: Vec<str> = ["uVP","uData","projector","keyDelta","fillDelta","keyLight","fillLight",
+                                    "ground","sky","deck","paint","deckMap","paintMap"]
+            let maps: Vec<str> = ["firstNormal","secondNormal"]
+            let shadows = q != .Direct
+            if shadows { maps.push("shadowMap") } else { fields.push("control") }
+            let code = arguments(fields)
+            code.push(textures(maps))
+            if !shadows { code.push(TRANSFER) }
+            code.push(LIT)
+            code.push(if shadows { FILTERED } else { OPEN })
+            code.push(SURFACE)
+            code.push(if shadows { "    return vec4f(result/(1.0+result),1.0);\n}\n" }
+                      else { "    return vec4f(displayRGB(result,args.control),1.0);\n}\n" })
+            move code
+        },
+        "Bright regions" => {
+            // This draw has no numbers. Its block would be an empty struct.
+            let code = "@group(0) @binding(1) var near: sampler;\n"
+            code.push(textures(["image"]))
+            code.push(TRIANGLE)
+            code.push(BRIGHT)
+            move code
+        },
+        "Display" => {
+            let code = arguments(["control"])
+            let maps: Vec<str> = ["image"]
+            if high { maps.push("bright") }
+            code.push(textures(maps))
+            code.push(TRIANGLE)
+            code.push(TRANSFER)
+            code.push(EDGE)
+            if high { code.push(BLOOM) }
+            code.push(FINISH)
+            if high { code.push("    if (args.control.w > 0.0) { result += args.control.w*bloom(in.uv); }\n") }
+            code.push("    return vec4f(displayRGB(result,args.control),1.0);\n}\n")
+            move code
+        },
+        _ => ""
+    }
+}
+
+const SHADOW: str = r#"
+@vertex fn vertex(@location(0) point: vec3f, @location(1) tag: f32) -> @builtin(position) vec4f {
+    if (tag == 1.0 || tag >= 8.0) { return clip(vec4f(2.0,2.0,2.0,1.0)); }
+    return clip(args.projector*vec4f(point+args.keyDelta.xyz,1.0));
+}
+@fragment fn fragment() -> @location(0) vec4f { return vec4f(1.0); }
+"#
+
+const TRANSFER: str = r#"
+fn displayRGB(light: vec3f, control: vec4f) -> vec3f {
+    let x = light*control.x;
+    let linearRGB = select(x/(1.0+x),vec3f(1.0)-exp(-x),control.y > 0.5);
+    return mix(12.92*linearRGB,1.055*pow(linearRGB,vec3f(1.0/2.4))-0.055,
+               step(vec3f(0.0031308),linearRGB));
+}
+"#
+
+const LIT: str = r#"
+struct Corner {
+    @builtin(position) position: vec4f,
+    @location(0) ray: vec3f,
+    @location(1) axis: vec3f,
+    @location(2) albedo: vec3f,
+    @location(3) world: vec3f,
+    @location(4) projected: vec4f,
+    @location(5) @interpolate(flat,either) surface: i32,
+}
+@vertex fn vertex(@location(0) position: vec3f, @location(1) normal: vec3f,
+                  @location(2) colour: vec3f, @location(3) material: f32) -> Corner {
+    var out: Corner;
+    out.surface = i32(material) & 7;
+    out.albedo = colour;
+    out.axis = normal;
+    out.world = position+args.uData[0].xyz;
+    out.projected = args.projector*vec4f(position+args.keyDelta.xyz,1.0);
+    if (out.surface == 1) {
+        let right = args.uData[3].xyz;
+        let forward = args.uData[2].xyz;
+        out.ray = forward+(right*position.x*args.uData[3].w+cross(right,forward)*position.y)/args.uData[2].w;
+        out.position = clip(vec4f(position.xy,0.99999,1.0));
+    } else {
+        out.ray = position;
+        out.position = clip(args.uVP*vec4f(position,1.0));
+    }
+    return out;
+}
+fn unitOrUp(v: vec3f) -> vec3f {
+    let d = dot(v,v);
+    if (d > 1e-10) { return v*inverseSqrt(d); }
+    return vec3f(0.0,1.0,0.0);
+}
+fn environment(direction: vec3f) -> vec3f {
+    return mix(args.ground.rgb,args.sky.rgb,smoothstep(-0.8,0.8,direction.y));
+}
+fn mapped(n: vec3f, selection: f32, strength: f32, world: vec3f) -> vec3f {
+    if (selection < 0.5 || strength == 0.0) { return n; }
+    let t = normalize(cross(select(vec3f(0.0,0.0,1.0),vec3f(0.0,1.0,0.0),abs(n.y) < 0.95),n));
+    let b = cross(n,t);
+    let uv = fract(vec2f(dot(t,world),dot(b,world))*0.5);
+    var sampleN: vec3f;
+    if (selection < 1.5) { sampleN = textureSampleLevel(firstNormal,near,uv,0.0).xyz; }
+    else { sampleN = textureSampleLevel(secondNormal,near,uv,0.0).xyz; }
+    let d = sampleN*2.0-1.0;
+    return unitOrUp(n*max(d.z,0.01)+(d.x*t+d.y*b)*strength);
+}
+fn illuminate(base: vec3f, n: vec3f, v: vec3f, delta: vec3f, lamp: vec4f, metal: f32, rough: f32) -> vec3f {
+    let l = unitOrUp(delta);
+    let nl = max(dot(n,l),0.0);
+    if (nl <= 0.0 || lamp.w == 0.0) { return vec3f(0.0); }
+    let h = unitOrUp(l+v);
+    let nv = max(dot(n,v),0.001);
+    let nh = clamp(dot(n,h),0.0,1.0);
+    let lh = clamp(dot(l,h),0.0,1.0);
+    let a = rough*rough;
+    let a2 = a*a;
+    let q = nh*nh*(a2-1.0)+1.0;
+    let d = a2/(3.14159265*q*q);
+    let visible = 0.5/(nl*sqrt(nv*nv*(1.0-a2)+a2)+nv*sqrt(nl*nl*(1.0-a2)+a2));
+    let f0 = mix(vec3f(0.04),base,metal);
+    let f = f0+(1.0-f0)*pow(1.0-lh,5.0);
+    let response = (1.0-f)*base*((1.0-metal)/3.14159265)+f*(d*visible);
+    return response*lamp.rgb*(nl*lamp.w/max(dot(delta,delta),0.25));
+}
+"#
+
+const OPEN: str = r#"
+fn slope(projected: vec4f) -> vec3f { return vec3f(0.0); }
+fn visibility(projected: vec4f, plane: vec3f) -> f32 {
+    if (projected.w <= 0.0) { return 0.0; }
+    let p = projected.xyz/projected.w;
+    if (abs(p.z) >= 1.0) { return 0.0; }
+    return 1.0-smoothstep(0.56,0.96,dot(p.xy,p.xy));
+}
+"#
+
+const FILTERED: str = r#"
+fn slope(projected: vec4f) -> vec3f {
+    let dx = dpdx(projected);
+    let dy = dpdy(projected);
+    return cross(dx.xyz*projected.w-projected.xyz*dx.w,dy.xyz*projected.w-projected.xyz*dy.w);
+}
+fn visibility(projected: vec4f, plane: vec3f) -> f32 {
+    if (projected.w <= 0.0) { return 0.0; }
+    let p = projected.xyz/projected.w;
+    if (abs(p.z) >= 1.0) { return 0.0; }
+    let cone = 1.0-smoothstep(0.56,0.96,dot(p.xy,p.xy));
+    if (cone == 0.0 || args.keyDelta.w < 0.5) { return cone; }
+    let uv = p*0.5+0.5;
+    let size = vec2i(textureDimensions(shadowMap));
+    let centre = vec2i(uv.xy*vec2f(size));
+    var tilt = vec2f(0.0);
+    if (abs(plane.z) > 1e-12) { tilt = -plane.xy/plane.z; }
+    var lit = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let cell = clamp(centre+vec2i(x,y),vec2i(0),size-vec2i(1));
+            let offset = (vec2f(cell)+0.5)/vec2f(size)-uv.xy;
+            let receiver = uv.z+dot(tilt,offset);
+            lit += step(receiver-0.000012,textureLoad(shadowMap,cell,0));
+        }
+    }
+    return cone*lit/9.0;
+}
+"#
+
+const SURFACE: str = r#"
+@fragment fn fragment(in: Corner) -> @location(0) vec4f {
+    let plane = slope(in.projected);
+    let v = unitOrUp(-in.ray);
+    var result: vec3f;
+    if (in.surface == 1) {
+        result = mix(args.ground.rgb,args.sky.rgb,smoothstep(-0.35,0.4,-v.y));
+        result += 0.15*exp(-abs(v.y)*12.0);
+    } else {
+        var tint = args.paint;
+        var map = args.paintMap;
+        if (in.surface == 3) { tint = args.deck; map = args.deckMap; }
+        if (in.surface != 3 && in.surface != 4) {
+            tint = vec4f(in.albedo,select(0.0,3.8,in.surface == 2));
+            map = vec4f(0.05,0.65,0.0,0.0);
+        }
+        let base = clamp(tint.rgb,vec3f(0.0),vec3f(1.0));
+        let n = mapped(unitOrUp(in.axis),map.z,map.w,in.world);
+        let spot = -args.keyDelta.xyz-in.ray;
+        let fill = -args.fillDelta.xyz-in.ray;
+        let metal = map.x;
+        let rough = map.y;
+        let hemisphere = environment(n);
+        let reflection = environment(reflect(-v,n));
+        let diffuse = base*(1.0-metal)*hemisphere;
+        let specular = mix(vec3f(0.04),base,metal)*mix(reflection,hemisphere,rough);
+        result = base*tint.w+(diffuse+specular)*args.sky.w;
+        result += illuminate(base,n,v,spot,args.keyLight,metal,rough)*visibility(in.projected,plane);
+        result += illuminate(base,n,v,fill,args.fillLight,metal,rough);
+    }
+"#
+
+const TRIANGLE: str = r#"
+struct Corner { @builtin(position) position: vec4f, @location(0) uv: vec2f }
+@vertex fn vertex(@location(0) corner: vec3f) -> Corner {
+    return Corner(clip(vec4f(corner,1.0)),corner.xy*0.5+0.5);
+}
+fn unpackLight(encoded: vec3f) -> vec3f { return encoded/max(1.0-encoded,vec3f(1.0/255.0)); }
+fn stored(uv: vec2f) -> vec3f { return textureSampleLevel(image,near,uv,0.0).rgb; }
+"#
+
+const BRIGHT: str = r#"
+@fragment fn fragment(in: Corner) -> @location(0) vec4f {
+    let texel = 1.0/vec2f(textureDimensions(image));
+    var total = vec3f(0.0);
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let c = unpackLight(stored(in.uv+(vec2f(f32(x),f32(y))-1.5)*texel));
+            total += clamp(c-1.0,vec3f(0.0),vec3f(12.0));
+        }
+    }
+    total *= 1.0/16.0;
+    return vec4f(total/(1.0+total),1.0);
+}
+"#
+
+const BLOOM: str = r#"
+fn bloom(uv: vec2f) -> vec3f {
+    let size = vec2f(textureDimensions(bright));
+    let centre = uv*size-0.5;
+    var sum = vec3f(0.0);
+    var weights = 0.0;
+    for (var y = -2; y <= 2; y++) {
+        for (var x = -2; x <= 2; x++) {
+            let d = vec2f(f32(x),f32(y))-fract(centre);
+            let w = max(0.0,1.0-dot(d,d)/6.25);
+            sum += unpackLight(textureSampleLevel(bright,near,uv+d/size,0.0).rgb)*w*w;
+            weights += w*w;
+        }
+    }
+    return sum/weights;
+}
+"#
+
+const EDGE: str = r#"
+fn luma(c: vec3f) -> f32 { return dot(c,vec3f(0.2126,0.7152,0.0722)); }
+fn edge(c: vec3f, uv: vec2f) -> vec3f {
+    let px = 1.0/vec2f(textureDimensions(image));
+    let l = stored(uv-vec2f(px.x,0.0));
+    let r = stored(uv+vec2f(px.x,0.0));
+    let b = stored(uv-vec2f(0.0,px.y));
+    let t = stored(uv+vec2f(0.0,px.y));
+    let dx = abs(luma(r-l));
+    let dy = abs(luma(t-b));
+    let corner = min(dx,dy);
+    let line = select(l+r,t+b,dx > dy);
+    return c+(line-2.0*c)*smoothstep(0.035,0.20,corner)*0.23;
+}
+"#
+
+const FINISH: str = r#"
+@fragment fn fragment(in: Corner) -> @location(0) vec4f {
+    var c = stored(in.uv);
+    if (args.control.z > 0.5) { c = edge(c,in.uv); }
+    var result = unpackLight(c);
+"#

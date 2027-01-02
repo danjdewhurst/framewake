@@ -1,0 +1,95 @@
+namespace twin
+
+// A live game takes one tick at a time and keeps its own recording. The
+// controls are the ones of the example, so each run has the same result.
+struct Live { route: relight.Route, script: Vec<u8> }
+
+const LEFT: u8 = 2
+const RIGHT: u8 = 1
+const NEAR: u8 = 4
+const FAR: u8 = 8
+const JUMP: u8 = 16
+
+fn Live.new(game: u32) -> Option<Live> {
+    let script: Vec<u8> = []
+    if game == 0 {
+        let example = gantry.Run.example(4)?
+        for t in 0u64..LAST { script.push(example.control(t)?) }
+        return .Some(Live { route: .Yard(gantry.Run.new(4)?), script: move script })
+    }
+    if game != 1 { return .None }
+    let plan = skyhook.route(265)
+    for i in plan[..LAST] {
+        let bits = if i.jump { JUMP } else { 0 }
+        if i.x != 0 { bits |= if i.x > 0 { RIGHT } else { LEFT } }
+        if i.z != 0 { bits |= if i.z > 0 { FAR } else { NEAR } }
+        script.push(bits)
+    }
+    .Some(Live { route: .Lift(skyhook.Session.live(4)?), script: move script })
+}
+
+fn Live.tick(l: Live) -> u64 {
+    match l.route {
+        .Yard(run) => run.end(),
+        .Lift(run) => match run.moment() { .Some(m) => m.boundary, .None => 0 }
+    }
+}
+
+priv fn axis(bits: u8, more: u8, less: u8) -> i32 {
+    (if bits&more != 0 { 1i32 } else { 0 })-(if bits&less != 0 { 1i32 } else { 0 })
+}
+
+fn Live.step(mut l: Live) -> bool {
+    let t = l.tick()
+    if t >= l.script.len() { return false }
+    let bits = l.script[t]
+    match move l.route {
+        .Yard(run) => {
+            let moved = run.record(bits)
+            l.route = .Yard(move run)
+            moved
+        },
+        .Lift(run) => {
+            let rev = run.revision()
+            let moved = run.play(rev,controller3d.Input { x: axis(bits,RIGHT,LEFT), z: axis(bits,FAR,NEAR), jump: bits&JUMP != 0 })
+            l.route = .Lift(move run)
+            moved
+        }
+    }
+}
+
+// Everything that the next tick depends on, and the recorded controls.
+fn Live.state(l: Live) -> [i32;8] {
+    let words: Vec<i32> = []
+    let at = [0i32;3]
+    match l.route {
+        .Yard(run) => {
+            let state = [0i32;64]
+            let tiles = [0i32;207]
+            let _ = run.snapshot(mut state,mut tiles)
+            for n in state { words.push(n) }
+            for n in tiles { words.push(n) }
+            for t in 0u64..run.length() { words.push((run.control(t) ?? 255).to_i32()) }
+            at = [state[4],state[5],state[6]]
+        },
+        .Lift(run) => {
+            if run.moment() is .Some(m) {
+                let a = m.actor
+                at = [a.bounds.lo.x,a.bounds.lo.y,a.bounds.lo.z]
+                for v in [a.bounds.lo,a.bounds.hi,a.velocity,a.carry,m.lift.bounds.lo,m.lift.bounds.hi,m.lift.delta,m.beacon.bounds.lo] {
+                    for n in [v.x,v.y,v.z] { words.push(n) }
+                }
+                // The revision counts each change of the session, so a seek shows too.
+                for n in [a.grace.to_i32(),a.pending.to_i32(),m.dwell.to_i32(),run.revision().to_i32()] { words.push(n) }
+                for t in 0u64..m.end {
+                    if run.control(t) is .Some(c) { for n in [c.input.x,c.input.z,if c.input.jump { 1 } else { 0 }] { words.push(n) } }
+                }
+            }
+        }
+    }
+    let bytes = std.bytes.Bytes.new()
+    for n in words { bytes.push_u64_le((n.to_i64()+0x80000000).to_u64()) }
+    let t = l.tick()
+    let crc = std.hash.crc32(bytes.view_of())
+    [t.to_i32(),at[0],at[1],at[2],(crc>>16).to_i32(),(crc&0xffff).to_i32(),if t >= l.script.len() { 1 } else { 0 },0]
+}
