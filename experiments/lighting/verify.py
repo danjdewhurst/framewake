@@ -72,6 +72,8 @@ def native(game, data, ticks):
 
 
 def load(page, data):
+    # The notice of the file before this one says the same.
+    page.evaluate("() => { document.getElementById('notice').textContent = '' }")
     page.locator("#file").set_input_files(dict(name="test.json", mimeType="application/json", buffer=data))
     expect(page.locator("#notice")).to_contain_text("Opened lighting")
 
@@ -440,7 +442,7 @@ def asked(page, tick, x, y):
 
 
 def colours(answer):
-    """Take the device colours out of an answer. All else must be the same on both hosts."""
+    """Take out the device colours and what is counted from them. All else must be the same on both hosts."""
     found = [answer[side].pop("colour") for side in ("original", "trial")]
     for side in ("original", "trial"):
         found += [item.pop("colour") for item in answer[side]["without"]]
@@ -459,17 +461,28 @@ def pixels(page, game):
     trial["rig"]["key"]["power"] //= 2
     trial["right"]["x"] += 30
     trial = encode(trial)
-    times = []
+    times, gap = [], 0
     for tick, x, y in PIXELS[game]:
         load(page, trial)
         before = web(page, tick)
         a, cost = explained(game, trial, tick, x, y, first)
         b, seen = asked(page, tick, x, y)
-        times.append((cost, [seen[k] for k in ("draw", "read", "steps", "step")]))
+        # Chrome times each of these draws with its readback, so add both on Linux.
+        times.append((cost[:3]+[cost[3]+cost[4]], [seen[k] for k in ("draw", "read", "steps", "step")]))
         (left, changed), (right, moved) = colours(a), colours(b)
         assert a == b, (game, tick, x, y, a, b)
         assert len(left) == len(right) and all(near(m, n) for m, n in zip(left, right)), (tick, x, y, left, right)
-        assert abs(changed["pixels"]-moved["pixels"]) < 4000 and changed["owner"]["pixels"] == moved["owner"]["pixels"]
+        # Two hosts can round a colour that is hardly different, so a count can differ a little.
+        gap = max(gap, abs(changed["pixels"]-moved["pixels"]))
+        assert abs(changed["pixels"]-moved["pixels"]) < 1000 and abs(changed["most"]-moved["most"]) <= 6, (changed, moved)
+        for group in ("owner", "others"):
+            assert changed[group]["pixels"] == moved[group]["pixels"] and abs(changed[group]["changed"]-moved[group]["changed"]) <= 30, (changed, moved)
+        ours, theirs = ({(o["kind"], o["id"]): o for o in c["owners"]} for c in (changed, moved))
+        for key in ours.keys() | theirs.keys():
+            m, n = ours.get(key), theirs.get(key)
+            # An owner that only one host lists has hardly a changed pixel.
+            assert abs((m or dict(changed=0))["changed"]-(n or dict(changed=0))["changed"]) < 1000 and (m and n or (m or n)["changed"] < 40), (key, m, n)
+            assert not (m and n) or abs(m["pixels"]-n["pixels"]) < 200, (key, m, n)
         states = [layer["state"] for layer in a["trial"]["layers"]]
         assert states[0] == "Front" and "Front" not in states[1:] and states
         assert a["maker"] == (None if tick == 0 else dict(a["maker"], tick=tick-1))
@@ -488,7 +501,7 @@ def pixels(page, game):
             e, _ = explained(game, encode(with_it), tick, 400, 225, encode(without))
             (owner,) = e["change"]["owners"]
             assert owner["owner"] == label and owner["pixels"]*.97 < owner["changed"] == e["change"]["pixels"], (game, tick, owner)
-    print("pixels", game, "same evidence on both hosts at", len(PIXELS[game]), "pixels", flush=True)
+    print("pixels", game, "same evidence on both hosts at", len(PIXELS[game]), "pixels. Counts of changed pixels differ by at most", gap, flush=True)
 
 
 def missing(game, good, bad, tick):
@@ -556,6 +569,147 @@ def repairs(page):
         print("repair", game, "pixel", (x, y), "changed", owners, flush=True)
 
 
+def sides(page):
+    """Each side has its own quality, glow, triangles and place in the recording."""
+    for game in (0, 1):
+        page.select_option("#game", index=game)
+        high = recipe(game)
+        low = json.loads(high)
+        low["rig"]["quality"] = "Direct"
+        low = encode(low)
+        # What ordinary frames of both qualities say, without the inspector.
+        tick = 9
+        frames = [next(native(game, data, [tick]))[2] for data in (high, low)]
+        for original, trial in ((high, low), (low, high)):
+            a, _ = explained(game, trial, tick, 400, 225, original)
+            load(page, original)
+            page.get_by_role("button", name="Pixel", exact=True).click()
+            page.get_by_role("button", name="Compare later edits with these settings").click() if original == low else None
+            load(page, trial)
+            before = web(page, tick)
+            b, _ = asked(page, tick, 400, 225)
+            for e in (a, b):
+                names = {high: "High", low: "Direct"}
+                assert [e[s]["tier"] for s in ("original", "trial")] == [names[original], names[trial]] and e["change"]["pixels"] > 20000
+                assert len(e["original"]["passes"]) != len(e["trial"]["passes"])
+            expect(page.locator(".tiers")).to_contain_text(f"Original in {names[original]}, trial in {names[trial]}")
+            # The same number of different pixels as in the small ordinary frames, which have every fourth one.
+            differs = sum(frames[0][4*i:4*i+3] != frames[1][4*i:4*i+3] for i in range(22500))
+            assert abs(a["change"]["pixels"]/360000-differs/22500) < .03, (a["change"]["pixels"], differs)
+            assert web(page, tick)[::2] == before[::2]
+            if original == low:
+                page.get_by_role("button", name="Compare with the first settings").click()
+        # The bands of a crate glow, and no setting of the rig can turn that off.
+        load(page, high)
+        found = next((e for e in (explained(game, high, tick, x, y)[0] for x, y in glowing(game, high, tick)) if e["trial"]["coat"]["emission"] == 380), None)
+        assert found and found["trial"]["layers"][0]["material"] == "Glowing paint"
+        dark = next(w["colour"] for w in found["trial"]["without"] if w["input"] == "Emission")
+        bright = found["trial"]["colour"]
+        assert sum(bright >> n & 255 for n in (0, 8, 16)) > sum(dark >> n & 255 for n in (0, 8, 16))+20, (hex(bright), hex(dark))
+        outline(page, game, high)
+        entity(page, game, high)
+    print("Both qualities, glow, outlines and recorded objects passed", flush=True)
+
+
+def glowing(game, data, tick):
+    """Places that change when the crates go, the brightest first."""
+    bare = json.loads(data)
+    bare["left"]["show"] = bare["right"]["show"] = False
+    a, b = (next(native(game, d, [tick]))[2] for d in (data, encode(bare)))
+    spots = [i for i in range(22500) if sum(abs(a[4*i+k]-b[4*i+k]) for k in range(3)) > 60]
+    for i in sorted(spots, key=lambda i: -sum(a[4*i:4*i+3]))[:40]:
+        row, col = divmod(i, 200)
+        yield 4*col+row % 4, 449-4*row
+
+
+def marked(page, colour):
+    """The box around all pixels of one colour in the marks."""
+    return page.evaluate("""([r,g,b]) => {
+        const c = document.getElementById("marks"), d = c.getContext("2d").getImageData(0,0,800,450).data, at = [800,450,-1,-1]
+        for (let i=0;i<d.length;i+=4) if (d[i] === r && d[i+1] === g && d[i+2] === b && d[i+3] === 255) {
+            const x = i/4%800, y = Math.floor(i/3200)
+            at[0] = Math.min(at[0],x); at[1] = Math.min(at[1],y); at[2] = Math.max(at[2],x); at[3] = Math.max(at[3],y)
+        }
+        return at[2]<0 ? null : at
+    }""", colour)
+
+
+def outline(page, game, first):
+    """Cargo A goes, so Cargo B has other triangles in the trial. Its outline stays on it."""
+    trial = json.loads(first)
+    trial["left"]["show"] = False
+    trial = encode(trial)
+    load(page, trial)
+    spot = next(((x, y) for x, y in glowing(game, trial, 9) if explained(game, trial, 9, x, y)[0]["trial"]["layers"][0]["owner"] == "Cargo B"), None)
+    assert spot
+    e, _ = asked(page, 9, *spot)
+    a, b = e["spans"]
+    assert e["trial"]["layers"][0]["owner"] == "Cargo B" and a["triangles"] == b["triangles"] > 0 and a["first"] == b["first"]+a["triangles"]
+    page.get_by_role("button", name="Outline Cargo B").click()
+    places = []
+    for view in ("trial", "original"):
+        page.locator(f"[data-view={view}]").click()
+        places.append(marked(page, [105, 255, 210]))
+    assert places[0] and places[1] and all(abs(m-n) < 12 for m, n in zip(*places)), places
+    # An object that is only in the trial has no outline in the original.
+    load(page, first)
+    page.get_by_role("button", name="Pixel", exact=True).click()
+    bare = json.loads(first)
+    bare["right"]["show"] = False
+    load(page, encode(bare))
+    page.get_by_role("button", name="Compare later edits with these settings").click()
+    load(page, first)
+    e, _ = asked(page, 9, *spot)
+    if e["trial"]["layers"][0]["owner"] == "Cargo B":
+        assert e["spans"][0] == dict(first=0, triangles=0)
+        page.locator("[data-view=trial]").click()
+        page.get_by_role("button", name="Outline Cargo B").click()
+        assert marked(page, [105, 255, 210])
+        page.locator("[data-view=original]").click()
+        assert not marked(page, [105, 255, 210])
+    page.get_by_role("button", name="Compare with the first settings").click()
+
+
+# A pixel of the courier at tick 130, and one of the pilot at tick 60.
+ENTITY = {0: (680, 55), 1: (183, 290)}
+
+
+def entity(page, game, first):
+    """From a pixel to the recorded object, and along its recording."""
+    load(page, first)
+    name, tick = (("Courier", 130), ("Pilot", 60))[game]
+    spot = ENTITY[game]
+    e, _ = asked(page, tick, *spot)
+    assert e["entity"]["owner"] == e["trial"]["layers"][0]["owner"] == name
+    # A turbine and the sky behind it are not in the recording.
+    if game == 1:
+        for x, y, what in ((330, 250, "Harbour scenery"), (500, 30, "Sky")):
+            scenery, _ = explained(game, first, tick, x, y)
+            assert scenery["trial"]["layers"][0]["owner"] == what and scenery["entity"] is None
+    page.get_by_role("button", name="Select "+name, exact=True).click()
+    panel = page.locator("#selected")
+    expect(panel).to_contain_text("Selected: "+name)
+    expect(panel).to_contain_text(f"{tick}, made by tick {tick-1}")
+    metres = lambda v: ", ".join(f"{v[k]/36000:.3f}" for k in "xyz")
+    expect(panel).to_contain_text(metres(e["entity"]["lo"])+" to "+metres(e["entity"]["hi"]))
+    box = marked(page, [255, 210, 74])
+    assert box and box[0] <= spot[0] <= box[2] and box[1] <= spot[1] <= box[3], (box, spot)
+    # It stays selected at other ticks, and its motion begins and ends somewhere.
+    for link in panel.get_by_role("button", name="Boundary").all_inner_texts():
+        page.locator("#selected").get_by_role("button", name=link).click()
+        at = int(link.split()[1].rstrip(","))
+        assert page.locator("#tick").input_value() == str(at)
+        expect(panel).to_contain_text(f"{at}, made by tick {at-1}")
+        facts = page.locator("#view").get_attribute("data-frame").split()[2:5]
+        if game == 0 or at:
+            assert marked(page, [255, 210, 74]), facts
+        page.locator("#tick").fill(str(tick))
+    assert page.evaluate("() => { const t = performance.now(); for (let i=0;i<5;i++) document.querySelector('#tick').dispatchEvent(new Event('input')); return (performance.now()-t)/5 }") < 400
+    page.get_by_role("button", name="Clear selection").click()
+    expect(panel).to_have_count(0)
+    assert not marked(page, [255, 210, 74])
+
+
 def optional(page):
     """Nothing extra runs before the first question or after the tab closes."""
     page.select_option("#game", index=0)
@@ -598,10 +752,21 @@ def optional(page):
     page.locator("#inspect").click()
     page.select_option("#quality", "Direct")
     expect(page.locator(".pair")).to_have_count(0)
-    page.locator("#inspect").click()
+    # The original is still in High, and that has four programs of its own.
+    assert count(lambda: page.locator("#inspect").click())["createProgram"] == 4
+    assert count(lambda: page.locator("#inspect").click())["createProgram"] == 0
     expect(page.locator("#controls")).to_contain_text("This quality or these settings draw none")
     page.locator("#undo").click()
-    assert count(lambda: page.get_by_role("button", name="Finish", exact=True).click())["deleteProgram"] == 1
+    calls = count(lambda: page.locator("#inspect").click())
+    assert (calls["createProgram"], calls["deleteProgram"]) == (0, 4)
+    page.select_option("#quality", "Direct")
+    page.locator("#inspect").click()
+    page.locator("#undo").click()
+    assert count(lambda: page.get_by_role("button", name="Finish", exact=True).click())["deleteProgram"] == 5
+    page.get_by_role("button", name="Pixel", exact=True).click()
+    expect(page.locator(".pair")).to_have_count(0)
+    expect(page.locator("#inspect")).to_have_text("Inspect again")
+    page.get_by_role("button", name="Finish", exact=True).click()
     assert count(lambda: seek(23)) == plain
     # A device that refuses the second program loses only the answer.
     before = web(page, 24)
@@ -631,7 +796,7 @@ def costs():
     for game, rows in PIXEL_TIMES.items():
         for host, values in zip(("Linux", "Chrome"), zip(*rows)):
             a = [median(column) for column in zip(*values)]
-            print(f"cost {game} {host}: 4 pictures drawn {a[0]:.1f}, read {a[1]:.1f}, then {a[2]:.0f} draws {a[3]:.1f}", flush=True)
+            print(f"cost {game} {host}: 4 pictures drawn {a[0]:.1f}, read {a[1]:.1f}, then {a[2]:.0f} draws with a pixel read after each {a[3]:.1f}", flush=True)
 
 
 def layout(browser,width,height,touch):
@@ -708,6 +873,7 @@ def interactions(browser):
     page.close()
     page = open_page(browser)
     repairs(page)
+    sides(page)
     optional(page)
     page.close()
     costs()

@@ -86,7 +86,9 @@ pub fn parts(m: skyhook.Moment, aspect: f64, yaw: f64, pitch: f64, follow: bool,
     w.mat = 1
     w.quad(mut out, v(-1.0,-1.0,0.0), v(1.0,-1.0,0.0), v(1.0,1.0,0.0),
            v(-1.0,1.0,0.0), v(0.0,1.0,0.0), v(1.0,1.0,1.0))
+    ledger.mark(w,SKY)
     harbour(mut w, mut out, time)
+    ledger.mark(w,HARBOUR)
     w.coverage = coverage
     lift(mut w, mut out, m.lift.bounds)
     ledger.mark(w,LIFT,m.lift.id)

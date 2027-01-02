@@ -56,6 +56,10 @@ struct Without { input: str, colour: u32 }
 @derive(Eq, std.Json)
 struct Look {
     colour: u32
+    /// What the settings ask for, and what this device could draw.
+    asked: lighting3d.Quality
+    tier: lighting3d.Quality
+    passes: Vec<Pass>
     layers: Vec<Layer>
     more: bool
     coat: Option<Coat>
@@ -83,7 +87,21 @@ struct Change { pixels: u32, most: u32, owners: Vec<Count>, owner: Share, others
 struct Triple { x: i32, y: i32, z: i32 }
 
 @derive(Eq, std.Json)
-struct Entity { owner: str, lo: Triple, hi: Triple, moved: Triple }
+struct Entity { owner: str, kind: u32, id: u32, lo: Triple, hi: Triple, moved: Triple }
+
+/// A point of the picture, from the top left. It can lie outside.
+@derive(Copy, Eq, std.Json)
+struct Spot { x: i32, y: i32 }
+
+/// A recorded object at any boundary. `began` is the boundary of the tick from
+/// which on it moved as it does now, and `ends` the next one where that changes.
+/// `box` has the eight corners of its bounds, or nothing if one is behind the eye.
+@derive(Eq, std.Json)
+struct Selected { entity: Entity, boundary: u64, began: u64, ends: Option<u64>, corners: Vec<Spot> }
+
+/// The triangles of an object in one picture. It has none if it is not there.
+@derive(Copy, Eq, std.Json)
+struct Span { first: u64 = 0, triangles: u64 = 0 }
 
 @derive(Eq, std.Json)
 struct Maker { tick: u64, input: str }
@@ -96,18 +114,23 @@ struct Pass { name: str, corners: u64 }
 
 @derive(Eq, std.Json)
 struct Evidence {
-    game: str, boundary: u64, x: u32, y: u32, tier: lighting3d.Quality
+    game: str, boundary: u64, x: u32, y: u32
     maker: Option<Maker>
-    passes: Vec<Pass>
     original: Look
     trial: Look
     change: Change
+    /// The object in front in the trial, in the original picture and in the trial.
+    spans: Vec<Span>
     entity: Option<Entity>
     sources: Vec<Known>
 }
 
 // One frame that the device drew, and what made it.
-priv struct Shot { words: Vec<f32>, parts: Vec<geometry3d.Part>, anchor: camera3d.Vec3, count: u64 }
+priv struct Shot {
+    words: Vec<f32>, parts: Vec<geometry3d.Part>, anchor: camera3d.Vec3, count: u64
+    /// The quality that the device drew, and whether the art glows by itself.
+    tier: lighting3d.Quality, glow: bool
+}
 
 priv struct Ask {
     x: u64 = 0, y: u64 = 0, side: u64 = 0, trying: u64 = 0, peeling: bool = true
@@ -127,23 +150,65 @@ struct Capture {
 }
 
 /// The inspector owns a second renderer only from its first picture until it is
-/// closed. An edit drops the pictures, as they show the settings before it.
-struct Inspector { device: Option<effects3d.Renderer> = .None, capture: Capture = Capture {} }
+/// closed. It has a third one while the original has another quality than the
+/// trial. An edit drops the pictures, as they show the settings before it.
+struct Inspector {
+    device: Option<effects3d.Renderer> = .None
+    other: Option<effects3d.Renderer> = .None
+    other_tier: lighting3d.Quality = .Direct
+    capture: Capture = Capture {}
+}
 
 fn Inspector.close(mut i: Inspector) -> bool needs { effects3d.GL } {
     i.capture = Capture {}
-    let r = i.device ?? return true
+    let ok = true
+    for device in [i.device,i.other] { if device is .Some(r) { ok = r.close() && ok } }
     i.device = .None
-    r.close()
+    i.other = .None
+    ok
 }
 
 priv fn bad(reason: str) -> effects3d.Error { effects3d.Error { message: reason.clone() } }
 
+// The renderer of one side and its quality. Each side has what its own settings
+// ask for. The next lower quality comes in if the device cannot install one.
+priv fn Studio.renderer(mut s: Studio, side: u64) -> (effects3d.Renderer, lighting3d.Quality) needs { effects3d.GL } fails { effects3d.Error } {
+    let r = s.device ?? fail bad("Open a lighting file first")
+    let q = s.reference.rig.quality
+    if side == 1 || q == s.project.rig.quality { return (r,s.quality) }
+    loop {
+        if q == s.quality { return (r,q) }
+        if s.inspector.other is .Some(o) {
+            if s.inspector.other_tier == q { return (o,q) }
+            let _ = o.close()
+            s.inspector.other = .None
+        }
+        match try effects3d.Renderer.open(lighting3d.effect(q,normals(false),normals(true)),effects3d.Size { width: 800, height: 450 }) {
+            .Ok(o) => {
+                s.inspector.other = .Some(o)
+                s.inspector.other_tier = q
+                return (o,q)
+            },
+            .Err(e) => q = q.lower() ?? fail e
+        }
+    }
+}
+
+// Both sides can draw with the same renderer again. Free the other one.
+priv fn Studio.spare(mut s: Studio) needs { effects3d.GL } {
+    let q = s.reference.rig.quality
+    if q != s.project.rig.quality && q != s.quality { return }
+    if s.inspector.other is .Some(o) { let _ = o.close(); s.inspector.other = .None }
+}
+
 /// Draw picture `slot` of a tick on the screen. Read it back and store it before
 /// the next one. Picture zero begins again.
 fn Studio.shoot(mut s: Studio, tick: u64, slot: u64) -> u64 needs { effects3d.GL } fails { effects3d.Error } {
-    let r = s.device ?? fail bad("Open a lighting file first")
-    if slot == 0 { s.inspector.capture = Capture { tick } }
+    if s.device is .None { fail bad("Open a lighting file first") }
+    if slot == 0 {
+        s.inspector.capture = Capture { tick }
+        s.spare()
+    }
     let held = (s.inspector.capture.tick, s.inspector.capture.pictures.len())
     if slot >= PICTURES || held != (tick,slot) { fail bad("Store each picture before the next one") }
     s.inspector.capture.asked = false
@@ -152,8 +217,11 @@ fn Studio.shoot(mut s: Studio, tick: u64, slot: u64) -> u64 needs { effects3d.GL
         let ledger = geometry3d.Ledger.new(ROOM)
         let view = s.route.frame(p,tick,800.0/450.0,mut s.words,mut ledger) ?? fail bad("Cannot draw that boundary")
         let parts = ledger.parts() ?? fail bad("This frame has too many objects to name")
-        let shot = Shot { words: s.words[..32+10*view.count].to_vec(), parts: move parts, anchor: view.anchor, count: view.count }
-        let sent = lighting3d.draw(r,s.quality,p.rig,shot.words,shot.anchor,tick)?
+        let (r, tier) = s.renderer(slot/2)?
+        let words = s.words[..32+10*view.count].to_vec()
+        let glow = glows(words)
+        let shot = Shot { words: move words, parts: move parts, anchor: view.anchor, count: view.count, tier, glow }
+        let sent = lighting3d.draw(r,tier,p.rig,shot.words,shot.anchor,tick)?
         s.inspector.capture.shots.push(move shot)
         return sent
     }
@@ -204,7 +272,9 @@ fn Studio.ask(mut s: Studio, x: u64, y: u64) -> bool {
 
 // Inputs that one more draw can leave out.
 priv const INPUTS: u64 = 8
-priv fn leave_out(rig: lighting3d.Rig, q: lighting3d.Quality, n: u64) -> Option<(str, lighting3d.Rig)> {
+// The last value says that the art must lose its own glow too. `glow` says if it
+// has one. No setting of the rig can turn that off.
+priv fn leave_out(rig: lighting3d.Rig, q: lighting3d.Quality, n: u64, glow: bool) -> Option<(str, lighting3d.Rig, bool)> {
     let r = rig.clone()
     let name = match n {
         0 => { r.key.power = 0; "Key light" },
@@ -217,12 +287,24 @@ priv fn leave_out(rig: lighting3d.Rig, q: lighting3d.Quality, n: u64) -> Option<
         _ => { r.smooth = false; "Edge AA" }
     }
     // Leave out nothing that this frame does not have.
-    if r == rig || (q != .High && n == 6) || (q == .Direct && (n == 1 || n == 7)) { return .None }
-    .Some((name,move r))
+    let dark = n == 4 && glow
+    if (r == rig && !dark) || (q != .High && n == 6) || (q == .Direct && (n == 1 || n == 7)) { return .None }
+    .Some((name,move r,dark))
+}
+
+// Surface 2 is glowing paint, and surface 0 is the same paint without the glow.
+priv fn glows(words: [f32]) -> bool {
+    for k in 0u64..(words.len()-32)/10 { if surface(words,k) == 2 { return true } }
+    false
+}
+priv fn unlit(words: [f32]) -> Vec<f32> {
+    let out = words.to_vec()
+    for k in 0u64..(words.len()-32)/10 { if surface(words,k) == 2 { out[32+10*k+9] -= 2.0 } }
+    move out
 }
 
 // The next draw that a question needs. It does not draw, so a test can follow it.
-enum Job { Numbers, Light(lighting3d.Rig), Done }
+enum Job { Numbers, Light(lighting3d.Rig, bool), Done }
 
 fn Studio.job(mut s: Studio) -> Option<Job> {
     if !s.inspector.capture.asked { return .None }
@@ -230,7 +312,8 @@ fn Studio.job(mut s: Studio) -> Option<Job> {
         if s.inspector.capture.ask.peeling { return .Some(.Numbers) }
         let rig = if s.inspector.capture.ask.side == 0 { s.reference.rig.clone() } else { s.project.rig.clone() }
         while s.inspector.capture.ask.trying < INPUTS {
-            if leave_out(rig,s.quality,s.inspector.capture.ask.trying) is .Some((_, other)) { return .Some(.Light(other.clone())) }
+            let shot = s.inspector.capture.shots[s.inspector.capture.ask.side]
+            if leave_out(rig,shot.tier,s.inspector.capture.ask.trying,shot.glow) is .Some((_, other, dark)) { return .Some(.Light(other.clone(),dark)) }
             s.inspector.capture.ask.trying += 1
         }
         s.inspector.capture.ask.side += 1
@@ -245,15 +328,18 @@ fn Studio.job(mut s: Studio) -> Option<Job> {
 /// Draw what the question needs next. Return false after the last draw. Then
 /// read the same pixel and give it to `answer`.
 fn Studio.next(mut s: Studio) -> bool needs { effects3d.GL } fails { effects3d.Error } {
-    let r = s.device ?? fail bad("Open a lighting file first")
+    if s.device is .None { fail bad("Open a lighting file first") }
     let n = s.inspector.device ?? fail bad("Capture the frame first")
     let job = s.job() ?? fail bad("Choose a pixel first")
     match job {
         .Numbers => { let _ = lighting3d.draw_numbers(n,s.inspector.capture.ask.scratch)?; true },
-        .Light(rig) => {
+        .Light(rig, dark) => {
             let side = s.inspector.capture.ask.side
+            let (r, tier) = s.renderer(side)?
             let shot = s.inspector.capture.shots[side]
-            let _ = lighting3d.draw(r,s.quality,rig,shot.words,shot.anchor,s.inspector.capture.tick)?
+            if tier != shot.tier { fail bad("The device changed its quality. Inspect again.") }
+            let words = if dark { unlit(shot.words) } else { shot.words.clone() }
+            let _ = lighting3d.draw(r,tier,rig,words,shot.anchor,s.inspector.capture.tick)?
             true
         },
         .Done => false
@@ -275,7 +361,8 @@ fn Studio.answer(mut s: Studio, red: u8, green: u8, blue: u8) -> bool {
         return true
     }
     let rig = if side == 0 { s.reference.rig.clone() } else { s.project.rig.clone() }
-    let (input, _) = leave_out(rig,s.quality,s.inspector.capture.ask.trying) ?? return false
+    let (tier, glow) = (s.inspector.capture.shots[side].tier, s.inspector.capture.shots[side].glow)
+    let (input, _, _) = leave_out(rig,tier,s.inspector.capture.ask.trying,glow) ?? return false
     s.inspector.capture.ask.without[side].push(Without { input: input.clone(), colour: packed([red,green,blue]) })
     s.inspector.capture.ask.trying += 1
     true
@@ -419,6 +506,15 @@ priv fn Shot.coat(s: Shot, rig: lighting3d.Rig, triangle: u64) -> Coat {
     Coat { name, section: "", colour: rgb(s.words,32+30*triangle+6), metal: 5, rough: 65, emission: if tag == 2 { 380 } else { 0 }, normal: "None", strength: 0 }
 }
 
+priv fn Shot.passes(s: Shot, rig: lighting3d.Rig) -> Vec<Pass> {
+    let passes: Vec<Pass> = []
+    if s.tier != .Direct { passes.push(Pass { name: "Key shadow", corners: if rig.shadows { s.count } else { 0 } }) }
+    passes.push(Pass { name: "Lighting", corners: s.count })
+    if s.tier == .High { passes.push(Pass { name: "Bright regions", corners: if rig.bloom > 0 { 3 } else { 0 } }) }
+    if s.tier != .Direct { passes.push(Pass { name: "Display", corners: 3 }) }
+    move passes
+}
+
 priv fn Capture.look(c: Capture, a: Ask, side: u64, p: Project) -> Look {
     let shot = c.shots[side]
     let layers = a.layers[side].clone()
@@ -430,7 +526,7 @@ priv fn Capture.look(c: Capture, a: Ask, side: u64, p: Project) -> Look {
         soonest = std.num.min(soonest,order)
     }
     let look = Look {
-        colour: packed(c.at(2*side,a.x,a.y)), layers: move layers, more: a.more[side], coat: .None, texel: .None
+        colour: packed(c.at(2*side,a.x,a.y)), asked: p.rig.quality, tier: shot.tier, passes: shot.passes(p.rig), layers: move layers, more: a.more[side], coat: .None, texel: .None
         key: .None, fill: .None, without: a.without[side].clone()
     }
     if look.layers.is_empty() { return look }
@@ -482,6 +578,41 @@ priv fn Capture.changed(c: Capture, a: Ask, game: u32) -> Change {
 priv fn units(a: controller3d.V3) -> Triple { Triple { x: a.x, y: a.y, z: a.z } }
 priv fn apart(a: controller3d.V3, b: controller3d.V3) -> Triple { Triple { x: a.x-b.x, y: a.y-b.y, z: a.z-b.z } }
 
+priv fn Route.entity(mut route: Route, game: u32, part: geometry3d.Part, tick: u64) -> Option<Entity> {
+    let now = route.place(part,tick)?
+    let before = if tick == 0 { now } else { route.place(part,tick-1) ?? now }
+    .Some(Entity { owner: owner_name(game,part), kind: part.kind, id: part.id, lo: units(now.lo), hi: units(now.hi), moved: apart(now.lo,before.lo) })
+}
+
+/// A recorded object at a boundary, by the kind and the ID that an answer gives.
+/// It draws nothing, and the recording stays as it is.
+fn Studio.select(mut s: Studio, kind: u32, id: u32, tick: u64) -> Option<Selected> {
+    if tick > 240 { return .None }
+    let part = geometry3d.Part { kind, id }
+    let entity = s.route.entity(s.project.game,part,tick)?
+    let began = tick
+    while began > 1 && s.route.entity(s.project.game,part,began-1)?.moved == entity.moved { began -= 1 }
+    let ends = Option<u64>.None
+    for n in tick+1..241 { if s.route.entity(s.project.game,part,n)?.moved != entity.moved { ends = .Some(n); break } }
+    let _ = s.route.frame(s.project,tick,800.0/450.0,mut s.words,mut geometry3d.Ledger.off())?
+    .Some(Selected { corners: corners(s.words,entity), entity: move entity, boundary: tick, began, ends })
+}
+// One row of the camera's matrix at a point from the eye.
+priv fn clip(words: [f32], p: camera3d.Vec3, row: u64) -> f64 { words[row].to_f64()*p.x+words[4+row].to_f64()*p.y+words[8+row].to_f64()*p.z+words[12+row].to_f64() }
+priv fn whole(v: f64) -> i32 { std.num.max(-9_999.0,std.num.min(9_999.0,v)).round().to_i32() }
+// The corners of its bounds in the picture. Bit 0 is X, bit 1 is Y and bit 2 is Z.
+priv fn corners(words: [f32], e: Entity) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    for k in 0u32..8 {
+        let p = camera3d.vec((if k&1 == 0 { e.lo.x } else { e.hi.x }).to_f64(),(if k&2 == 0 { e.lo.y } else { e.hi.y }).to_f64(),
+                             (if k&4 == 0 { e.lo.z } else { e.hi.z }).to_f64()).mul(1.0/36_000.0).sub(triple(words,16))
+        let w = clip(words,p,3)
+        if w < 0.01 { return [] }
+        out.push(Spot { x: whole((clip(words,p,0)/w+1.0)*400.0), y: whole((1.0-clip(words,p,1)/w)*225.0) })
+    }
+    move out
+}
+
 /// Everything about the pixel, after the last draw.
 fn Studio.evidence(mut s: Studio) -> Option<Evidence> {
     let game = s.project.game
@@ -492,22 +623,15 @@ fn Studio.evidence(mut s: Studio) -> Option<Evidence> {
     let original = c.look(a,0,s.reference)
     let trial = c.look(a,1,s.project)
     let entity = Option<Entity>.None
+    let spans: Vec<Span> = [Span {},Span {}]
     if trial.layers.len() > 0 {
         let part = c.shots[1].parts[trial.layers[0].part.to_u64()]
-        if s.route.place(part,c.tick) is .Some(now) {
-            let before = if c.tick == 0 { now } else { s.route.place(part,c.tick-1) ?? now }
-            entity = .Some(Entity { owner: owner_name(game,part), lo: units(now.lo), hi: units(now.hi), moved: apart(now.lo,before.lo) })
-        }
+        entity = s.route.entity(game,part,c.tick)
+        // The same object has other triangles there if one before it came or went.
+        for i in 0u64..2 { for p in c.shots[i].parts { if p.kind == part.kind && p.id == part.id { spans[i] = Span { first: p.first/3, triangles: p.count/3 } } } }
     }
     let maker = Option<Maker>.None
     if c.tick > 0 { maker = .Some(Maker { tick: c.tick-1, input: s.route.input(c.tick-1) ?? "Nothing held" }) }
-    let corners = c.shots[1].count
-    let q = s.quality
-    let passes: Vec<Pass> = []
-    if q != .Direct { passes.push(Pass { name: "Key shadow", corners: if s.project.rig.shadows { corners } else { 0 } }) }
-    passes.push(Pass { name: "Lighting", corners })
-    if q == .High { passes.push(Pass { name: "Bright regions", corners: if s.project.rig.bloom > 0 { 3 } else { 0 } }) }
-    if q != .Direct { passes.push(Pass { name: "Display", corners: 3 }) }
     let sources: Vec<Known> = [
         Known { what: "Colours, objects and triangles", source: .Captured }
         Known { what: "The same pixel without one input", source: .Captured }
@@ -515,8 +639,8 @@ fn Studio.evidence(mut s: Studio) -> Option<Evidence> {
         Known { what: "Light before the display pass and the stored shadow depth", source: .Unavailable }
     ]
     .Some(Evidence {
-        game: if game == 0 { "Gantry" } else { "Skyhook" }, boundary: c.tick, x: a.x.to_u32(), y: a.y.to_u32(), tier: q
-        maker: move maker, passes: move passes, change: c.changed(a,game), original: move original, trial: move trial
+        game: if game == 0 { "Gantry" } else { "Skyhook" }, boundary: c.tick, x: a.x.to_u32(), y: a.y.to_u32()
+        maker: move maker, spans: move spans, change: c.changed(a,game), original: move original, trial: move trial
         entity: move entity, sources: move sources
     })
 }

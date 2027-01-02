@@ -11,7 +11,7 @@ priv fn shot(mut s: Studio, tick: u64) -> Shot {
     let ledger = geometry3d.Ledger.new(ROOM)
     let .Some(view) = s.route.frame(s.project,tick,800.0/450.0,mut s.words,mut ledger) else { assert false }
     let .Some(parts) = ledger.parts() else { assert false }
-    Shot { words: s.words[..32+10*view.count].to_vec(), parts: move parts, anchor: view.anchor, count: view.count }
+    Shot { words: s.words[..32+10*view.count].to_vec(), parts: move parts, anchor: view.anchor, count: view.count, tier: .High, glow: true }
 }
 
 // A picture with one number in each pixel.
@@ -37,6 +37,76 @@ test "each corner of both games has an owner, in order and without a gap" {
         }
         assert at == c.count && cargo == 3
     }
+}
+
+// This check knows nothing of the writers. What a recorded object wrote lies where
+// the recording has it, and all sky corners and no others are of the sky.
+test "each object owns only what is where the recording has it" {
+    for game in 0u32..2 { for tick in [0u64,40,130,240] {
+        let s = studio(game)
+        let c = shot(mut s,tick)
+        let (recorded, scenery) = (0u32, 0u32)
+        for p in c.parts {
+            let sky = owner_name(game,p) == "Sky"
+            for k in p.first..p.first+p.count { assert (surface(c.words,k) == 1) == sky }
+            let .Some(b) = s.route.place(p,tick) else { if !sky && p.kind != CARGO { scenery += 1 }; continue }
+            recorded += 1
+            for k in p.first..p.first+p.count {
+                let at = triple(c.words,32+10*k).add(triple(c.words,16)).mul(36_000.0)
+                // Cables go far up and legs far down, so only the sides count.
+                for (v, lo, hi) in [(at.x,b.lo.x,b.hi.x),(at.z,b.lo.z,b.hi.z)] {
+                    assert v > lo.to_f64()-NEAR_BY && v < hi.to_f64()+NEAR_BY
+                }
+            }
+        }
+        assert recorded >= 4 && scenery > 0
+    } }
+}
+// Art is a little larger than its bounds: 1.6 m.
+const NEAR_BY: f64 = 57_600.0
+
+test "a selected object is where the recording and the picture have it" {
+    for (game, kind) in [(0u32,gantryart.COURIER),(1,skyview.RIDER)] {
+        let s = studio(game)
+        let still = 0u32
+        for tick in [0u64,9,60,120,240] {
+            let .Some(e) = s.select(kind,0,tick) else { assert false; return }
+            let .Some(now) = s.route.place(geometry3d.Part { kind },tick) else { assert false; return }
+            assert e.boundary == tick && e.entity.lo == units(now.lo) && e.entity.hi == units(now.hi) && e.corners.len() == 8
+            assert e.began <= tick && (tick == 0 || e.began > 0)
+            if e.ends is .Some(n) { assert n > tick }
+            // All of its triangles are inside the frame of its bounds, or close to it.
+            let c = shot(mut s,tick)
+            let .Some(p) = c.parts.find(|p| p.kind == kind) else { assert false; return }
+            let (x, y) = ((e.corners[0].x,e.corners[0].x), (e.corners[0].y,e.corners[0].y))
+            for v in e.corners { x = (std.num.min(x.0,v.x),std.num.max(x.1,v.x)); y = (std.num.min(y.0,v.y),std.num.max(y.1,v.y)) }
+            for k in p.first..p.first+p.count {
+                let v = triple(c.words,32+10*k)
+                let w = clip(c.words,v,3)
+                let (h, j) = (whole((clip(c.words,v,0)/w+1.0)*400.0), whole((1.0-clip(c.words,v,1)/w)*225.0))
+                assert h > x.0-40 && h < x.1+40 && j > y.0-40 && j < y.1+40
+            }
+            if e.entity.moved == (Triple { x: 0, y: 0, z: 0 }) { still += 1 }
+        }
+        assert still > 0
+        // A prop and scenery are not in the recording.
+        assert s.select(CARGO,1,9) is .None && s.select(kind,0,241) is .None && s.select(if game == 0 { gantryart.SKY } else { skyview.HARBOUR },0,9) is .None
+    }
+}
+
+test "the same motion has one beginning and one end" {
+    let s = studio(0)
+    let n = 0u64
+    let spans = 0u32
+    while n < 240 {
+        let .Some(e) = s.select(gantryart.COURIER,0,n+1) else { assert false; return }
+        assert e.began == n+1
+        let end = e.ends ?? 241
+        for t in n+1..end { assert s.select(gantryart.COURIER,0,t) is .Some(f) && f.began == n+1 && f.entity.moved == e.entity.moved }
+        n = end-1
+        spans += 1
+    }
+    assert spans > 4
 }
 
 test "a pixel names its object, goes behind it and keeps the inputs apart" {
@@ -80,8 +150,8 @@ priv fn asked(mut s: Studio, behind: u64) -> (u32, u32) {
                 let p = code(behind)
                 assert s.answer(p[0],p[1],p[2])
             },
-            .Light(rig) => {
-                assert rig != s.project.rig && rig != s.reference.rig
+            .Light(rig, dark) => {
+                assert dark || (rig != s.project.rig && rig != s.reference.rig)
                 lights += 1
                 assert s.answer(lights.to_u8(),0,0)
             },
@@ -105,7 +175,7 @@ test "an object that comes after a nearer one failed the depth test" {
         match job {
             // One more object behind it, and then no triangle at all.
             .Numbers => { let p = if turn%2 == 0 { code(second) } else { [0u8,0,0] }; turn += 1; assert s.answer(p[0],p[1],p[2]) },
-            .Light(_) => assert s.answer(0,0,0), .Done => break
+            .Light(_, _) => assert s.answer(0,0,0), .Done => break
         }
     }
     let .Some(e) = s.evidence() else { assert false; return }
@@ -115,10 +185,14 @@ test "an object that comes after a nearer one failed the depth test" {
 test "leave out only what the quality and the settings have" {
     let .Some(p) = defaults(0) else { assert false; return }
     for (q, bloom, shadow) in [(lighting3d.Quality.High,true,true),(.Standard,false,true),(.Direct,false,false)] {
-        assert leave_out(p.rig,q,6).is_some() == bloom && leave_out(p.rig,q,1).is_some() == shadow && leave_out(p.rig,q,7).is_some() == shadow
+        assert leave_out(p.rig,q,6,true).is_some() == bloom && leave_out(p.rig,q,1,true).is_some() == shadow && leave_out(p.rig,q,7,true).is_some() == shadow
     }
     p.rig.key.power = 0
-    assert leave_out(p.rig,.High,0) is .None
+    assert leave_out(p.rig,.High,0,true) is .None
+    // Without any setting for it the art still glows, and that can go too.
+    p.rig.deck.emission = 0
+    p.rig.paint.emission = 0
+    assert leave_out(p.rig,.High,4,false) is .None && leave_out(p.rig,.High,4,true) is .Some((_, r, dark)) && dark && r == p.rig
 }
 
 test "a texel, a distance and a blocker agree with a plane that is known" {

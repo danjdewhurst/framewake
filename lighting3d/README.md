@@ -56,7 +56,8 @@ pixels at a time. Studio draws that tick again and tells you:
 - its material, the texel of its normal map, the lamps and what stands
   between it and the key
 - its colour without the key, the key's shadow, the fill, the sky light,
-  emission, normal maps, bloom and edge smoothing, one at a time.
+  emission, normal maps, bloom and edge smoothing, one at a time. Emission
+  includes the bands that the art lets glow.
 
 ![After · a crate in Skyhook lost its shadow. The pixel names it, and one button goes to its setting.](pixel-after.png)
 
@@ -75,20 +76,29 @@ state, choose **Compare later edits with these settings**. **Difference** shows
 each pixel that changed. **Outline** shows the object in the whole picture.
 **Save this answer** writes all of it as JSON.
 
+Each side is drawn in the quality that its own settings ask for. If the two
+are not the same, or this device cannot install one, the answer says so.
+
+**Select** takes you from the pixel to an object of the recording, such as the
+courier, the pilot or a platform. A yellow box stays on it while you move
+through the ticks. Its panel has its place, its step in the last tick, and
+buttons to the boundaries where this motion began and where it changes.
+
 How each part is known:
 
 | | What |
 | --- | --- |
 | Captured | The colours, the objects and their triangles. Each colour without an input is one more draw of the same tick. |
-| Reconstructed | Distances, the texel, the beam and the line to the key. Blood works these out from the triangles that it sent. The stored shadow is coarser than that line, so the shadow of a near edge can reach a pixel with nothing on its line. |
+| Reconstructed | Distances, the texel, the beam and the line to the key. Blood works these out from the triangles that it sent. A pixel can have nothing on that line and still change without the key's shadow. The stored shadow is coarser than the line, and bloom and edge smoothing bring colour from other pixels. |
 | Not recorded | The light before the display pass and the stored shadow depth. |
 
 The list has one surface for each object, the nearest one, and ends after
-eight objects. Additive glows are not in this view. Scenery counts as one
-object. Two hosts can name different objects for a pixel on an edge.
+eight objects. Additive glows are not in this view. The sky is one object,
+and all other scenery is another. Two hosts can name different objects for a pixel on an edge.
 
 Nothing of this runs before you ask. The first question makes one more shader
-program. Leaving the tab frees it with the pictures. An edit, another tick or
+program, and a whole renderer more while the original has another quality.
+Leaving the tab frees them with the pictures. An edit, another tick or
 a lost device takes the answer away.
 
 The Linux host gives the same answer. The last file holds the original
@@ -287,8 +297,10 @@ checks each caster with the key at 4.2 m and 30 m and at two azimuths.
 It also checks the controls, saved files, context loss and recovery,
 including refused allocations, insufficient depth and a failed draw.
 
-For pixels it asks both hosts about six pixels in each game. All but the
-colours must be equal, and those differ by at most 6 of 255. It draws each crate over
+For pixels it asks both hosts about six pixels in each game. Objects, triangles,
+distances, lamps, materials and the recording must be equal. Colours differ by
+at most 6 of 255, so the number of changed pixels can differ a little: by up to
+30 of 288 around the pixel, and by up to 1,000 of 360,000 in the frame. It draws each crate over
 a frame without it, which checks the named pixels without the triangle
 numbers. It repairs one fault in each game through the buttons of the page.
 It counts device calls to show that an ordinary frame has none for this.

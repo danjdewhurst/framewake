@@ -117,7 +117,7 @@ pub fn lost(id: u64) -> bool needs { effects3d.GL } {
     let s = std.hot.try_box_take<Studio>(id) ?? return false
     defer std.hot.box_put(id,move s)
     let ok = true
-    for device in [s.device,s.inspector.device] {
+    for device in [s.device,s.inspector.device,s.inspector.other] {
         let .Some(r) = device else { continue }
         ok = (try r.lost()) is .Ok(_) && r.close() && ok
     }
@@ -197,7 +197,20 @@ pub fn evidence(id: u64, mut out: [u8]) -> u32 {
     text.len().to_u32()
 }
 
-/// Free the pictures and the second renderer.
+/// Write a recorded object at a boundary as JSON. Return its length, or zero if
+/// the recording has no such object.
+@export("light_select")
+pub fn select(id: u64, kind: u32, number: u32, tick: u32, mut out: [u8]) -> u32 {
+    let s = std.hot.try_box_take<Studio>(id) ?? return 0
+    defer std.hot.box_put(id,move s)
+    let found = s.select(kind,number,tick.to_u64()) ?? return 0
+    let text = std.json.encode(found)
+    if out.len() <= text.len() { return 0 }
+    let _ = message(text,mut out)
+    text.len().to_u32()
+}
+
+/// Free the pictures and the further renderers.
 @export("light_leave")
 pub fn leave(id: u64) -> bool needs { effects3d.GL } {
     let s = std.hot.try_box_take<Studio>(id) ?? return false

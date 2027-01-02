@@ -6,7 +6,8 @@ const WIDE = 800, TALL = 450, AROUND = 8
 export function pixelPanel({canvas, overlay, host}) {
     const ctx = overlay.getContext("2d")
     const at = {x:400, y:225}
-    let result, shown = "trial", outline, active = false
+    // `chosen` is a recorded object, and `found` is where it is at this tick.
+    let result, shown = "trial", outline = false, active = false, before = false, chosen, found
     const make = (tag, text, name) => {
         const el = document.createElement(tag)
         if (text !== undefined) el.textContent = text
@@ -39,6 +40,8 @@ export function pixelPanel({canvas, overlay, host}) {
         if (!active) return
         if (fresh()) {
             const p = result.pictures
+            // The object can have other triangles in the other picture, or none.
+            const span = outline ? result.evidence.spans[shown === "original" ? 0 : 1] : undefined
             if (shown !== "trial" || outline) {
                 const image = ctx.createImageData(WIDE, TALL), out = image.data
                 for (let y = 0; y < TALL; y++) for (let x = 0; x < WIDE; x++) {
@@ -54,11 +57,25 @@ export function pixelPanel({canvas, overlay, host}) {
                         out[o + 2] = most ? 90 : grey
                         out[o + 3] = 255
                     }
-                    if (outline && edge(p[shown === "original" ? 1 : 3], x, y)) {
+                    if (span && edge(p[shown === "original" ? 1 : 3], span, x, y)) {
                         out[o] = 105; out[o + 1] = 255; out[o + 2] = 210; out[o + 3] = 255
                     }
                 }
                 ctx.putImageData(image, 0, 0)
+            }
+        }
+        if (found?.corners.length) {
+            // Two corners share an edge if one bit of their numbers differs.
+            for (const [colour, width] of [["#10131d", 4], ["#ffd24a", 1.5]]) {
+                ctx.strokeStyle = colour
+                ctx.lineWidth = width
+                ctx.beginPath()
+                for (let k = 0; k < 8; k++) for (const bit of [1, 2, 4]) {
+                    if (k & bit) continue
+                    ctx.moveTo(found.corners[k].x, found.corners[k].y)
+                    ctx.lineTo(found.corners[k | bit].x, found.corners[k | bit].y)
+                }
+                ctx.stroke()
             }
         }
         const x = at.x + .5, y = at.y + .5
@@ -74,13 +91,13 @@ export function pixelPanel({canvas, overlay, host}) {
             ctx.stroke()
         }
     }
-    const inside = (ids, x, y) => {
+    const inside = (ids, span, x, y) => {
         if (x < 0 || y < 0 || x >= WIDE || y >= TALL) return false
         const i = index(x, y), n = ids[i] + 256 * ids[i + 1] + 65536 * ids[i + 2] - 1
-        return n >= outline.first && n < outline.first + outline.triangles
+        return n >= span.first && n < span.first + span.triangles
     }
-    const edge = (ids, x, y) => inside(ids, x, y) && !(inside(ids, x - 1, y) && inside(ids, x + 1, y) &&
-        inside(ids, x, y - 1) && inside(ids, x, y + 1))
+    const edge = (ids, span, x, y) => inside(ids, span, x, y) && !(inside(ids, span, x - 1, y) && inside(ids, span, x + 1, y) &&
+        inside(ids, span, x, y - 1) && inside(ids, span, x, y + 1))
 
     function magnify(picture, label) {
         const figure = make("figure"), view = make("canvas")
@@ -111,9 +128,9 @@ export function pixelPanel({canvas, overlay, host}) {
         host.pause()
         const {x, y} = at
         try {
-            const found = host.inspect(x, y)
-            result = {...found, x, y, tick:host.tick(), file:host.file(), original:host.original(), record:host.record()}
-            outline = undefined
+            const answer = host.inspect(x, y)
+            result = {...answer, x, y, tick:host.tick(), file:host.file(), original:host.original(), record:host.record()}
+            outline = false
             host.status("")
         } catch (e) {
             result = undefined
@@ -152,7 +169,7 @@ export function pixelPanel({canvas, overlay, host}) {
         return list
     }
 
-    // `shaded` says that the pixel is brighter without the key's shadow.
+    // `shaded` says that the pixel has another colour without the key's shadow.
     function sight(name, s, shadows, shaded) {
         const way = s.facing <= 0 ? "The surface faces away from it" :
             Math.round(Math.acos(Math.min(1, s.facing / 1000)) * 180 / Math.PI) + "° from straight on"
@@ -161,7 +178,8 @@ export function pixelPanel({canvas, overlay, host}) {
         if (s.beam < 1000) rows.push(["Beam", s.beam ? s.beam / 10 + "% of its strength here" : "Outside the cone"])
         const list = make("span")
         // The stored shadow has fewer samples than this line, so an edge near it counts.
-        if (!s.between.length) list.append("Nothing on the line to the lamp." + (shaded ? " The shadow of a near edge reaches this pixel." : ""))
+        if (!s.between.length) list.append("Nothing on the line to the lamp." + (shaded ?
+            " Without the key's shadow this pixel still has another colour. A shadow edge close by, bloom or edge smoothing can do that. The stored shadow was not recorded, so this tool cannot tell which." : ""))
         for (const b of s.between) {
             const place = prop(b.kind, b.id, "cast")
             const text = b.owner + (b.casts ? "" : ", which casts no shadow")
@@ -170,6 +188,25 @@ export function pixelPanel({canvas, overlay, host}) {
         rows.push(["Between", list])
         if (!shadows) rows.push(["Shadow", "This quality or these settings draw none"])
         return rows
+    }
+
+    function place(entity) {
+        const size = v => [v.x, v.y, v.z].map(n => (n / 36000).toFixed(3)).join(", "), m = entity.moved
+        return [["Place", size(entity.lo) + " to " + size(entity.hi) + " m"],
+            ["Moved", m.x || m.y || m.z ? size(m) + " m in that tick" : "Not in that tick"]]
+    }
+    // The recorded object that somebody chose. It stays chosen at other ticks, so
+    // its way can be followed to the tick that gave it this motion.
+    function selected() {
+        const e = found.entity, box = make("div", undefined, "jumps")
+        const go = (boundary, text) => button("Boundary " + boundary + ", " + text, () => { host.seek(boundary); focus("selected") }, "link")
+        if (found.began && found.began < found.boundary) box.append(go(found.began, "where this motion began"))
+        if (found.ends) box.append(go(found.ends, "where it changes"))
+        if (result && result.tick !== found.boundary) box.append(go(result.tick, "where you inspected"))
+        box.append(button("Clear selection", () => { chosen = undefined; show(); document.getElementById("inspect").focus() }, "link"))
+        const el = section("Selected: " + e.owner, facts([["Boundary", found.boundary ? found.boundary + ", made by tick " + (found.boundary - 1) : "0, the start"], ...place(e)]), box)
+        el.id = "selected"
+        return el
     }
 
     function explain(e) {
@@ -187,13 +224,16 @@ export function pixelPanel({canvas, overlay, host}) {
         const views = make("div", undefined, "views")
         views.setAttribute("role", "group")
         views.setAttribute("aria-label", "Picture to show")
+        const quality = e.original.tier === t.tier ? (t.tier === t.asked && e.original.asked === t.asked ? "" : "Both in " + t.tier + ". ") :
+            "Original in " + e.original.tier + ", trial in " + t.tier + ". "
+        const refused = [["original", e.original], ["trial", t]].filter(([, s]) => s.asked !== s.tier).map(([side, s]) => "The " + side + " asks for " + s.asked + ", and this device could not install it.")
         for (const name of ["trial", "original", "difference"]) {
             const b = button(name[0].toUpperCase() + name.slice(1), () => { shown = name; show(name) })
             b.dataset.view = name
             b.setAttribute("aria-pressed", String(shown === name))
             views.append(b)
         }
-        out.push(section("Pixel " + e.x + ", " + e.y, pair, verdict, views))
+        out.push(section("Pixel " + e.x + ", " + e.y, pair, verdict, ...(quality ? [make("p", quality + refused.join(" "), "tiers")] : []), views))
 
         const c = e.change, change = []
         if (!c.pixels) change.push(make("p", "No pixel of the frame is different."))
@@ -211,9 +251,13 @@ export function pixelPanel({canvas, overlay, host}) {
         out.push(section("Changed by the trial", ...change))
 
         const jumps = make("div", undefined, "jumps")
-        jumps.append(button(outline === front ? "Hide outline" : "Outline " + front.owner, () => {
-            outline = outline === front ? undefined : front
+        jumps.append(button(outline ? "Hide outline" : "Outline " + front.owner, () => {
+            outline = !outline
             show("outline")
+        }, "link"))
+        if (e.entity) jumps.append(button("Select " + front.owner, () => {
+            chosen = {kind:e.entity.kind, id:e.entity.id}
+            show("selected")
         }, "link"))
         if (prop(front.kind, front.id)) jumps.append(jump("Edit " + front.owner, prop(front.kind, front.id)))
         if (settings[t.coat.section]) jumps.append(jump("Edit " + t.coat.name.toLowerCase(), settings[t.coat.section]))
@@ -223,10 +267,7 @@ export function pixelPanel({canvas, overlay, host}) {
         rows.push(["Tick", e.maker ? "Tick " + e.maker.tick + " made boundary " + e.boundary + ". Held: " + e.maker.input
             : "Boundary 0 is the start. No tick made it."])
         if (e.entity) {
-            const size = v => [v.x, v.y, v.z].map(n => (n / 36000).toFixed(3)).join(", ")
-            rows.push(["Place", size(e.entity.lo) + " to " + size(e.entity.hi) + " m"])
-            const m = e.entity.moved
-            rows.push(["Moved", m.x || m.y || m.z ? size(m) + " m in that tick" : "Not in that tick"])
+            rows.push(...place(e.entity))
         } else rows.push(["Place", front.kind === 100 ? "A prop of this editor. The recording does not have it." : "Scenery. The recording does not have it."])
         out.push(section("Object", facts(rows), jumps))
 
@@ -251,7 +292,7 @@ export function pixelPanel({canvas, overlay, host}) {
         out.push(section("Material and texture", facts(coat)))
 
         const rig = JSON.parse(result.file).rig
-        if (t.key) out.push(section("Lamps", facts([...sight("Key", t.key, rig.shadows && e.tier !== "Direct",
+        if (t.key) out.push(section("Lamps", facts([...sight("Key", t.key, rig.shadows && t.tier !== "Direct",
             t.without.some(w => w.input === "Key shadow" && w.colour !== t.colour)), ...sight("Fill", t.fill, true)])))
 
         const table = make("table")
@@ -271,9 +312,13 @@ export function pixelPanel({canvas, overlay, host}) {
         }
         out.push(section("The same pixel without one input", table))
 
-        const passes = make("ol", undefined, "steps")
-        for (const p of e.passes) passes.append(make("li", p.name + " · " + (p.corners ? p.corners.toLocaleString("en") + " corners" : "off")))
-        out.push(section("Draw calls of this frame", passes))
+        const steps = look => {
+            const passes = make("ol", undefined, "steps")
+            for (const p of look.passes) passes.append(make("li", p.name + " · " + (p.corners ? p.corners.toLocaleString("en") + " corners" : "off")))
+            return passes
+        }
+        out.push(section("Draw calls of the trial", steps(t)))
+        if (JSON.stringify(e.original.passes) !== JSON.stringify(t.passes)) out.push(section("Draw calls of the original", steps(e.original)))
 
         const known = make("dl")
         for (const s of e.sources) known.append(make("dt", s.source === "Unavailable" ? "Not recorded" : s.source), make("dd", s.what))
@@ -285,9 +330,16 @@ export function pixelPanel({canvas, overlay, host}) {
         return out
     }
 
-    // Keep the place of the reader. `focus` names the control to keep.
-    function show(focus) {
+    function focus(name) {
+        const root = host.root
+        if (name === "outline") [...root.querySelectorAll(".link")].find(b => /utline/.test(b.textContent))?.focus()
+        else if (name === "selected") root.querySelector("#selected .link")?.focus()
+        else root.querySelector("[data-view=" + name + "]")?.focus()
+    }
+    // Keep the place of the reader. `name` is the control to keep.
+    function show(name) {
         if (!active) return
+        found = chosen && !host.lost() ? host.select(chosen.kind, chosen.id) : undefined
         const root = host.root
         const top = make("section"), now = fresh()
         const row = make("div", undefined, "pick")
@@ -298,7 +350,7 @@ export function pixelPanel({canvas, overlay, host}) {
             label.append(input)
             row.append(label)
         }
-        const go = button(result && !now ? "Inspect again" : "Inspect pixel", inspect, "primary")
+        const go = button((result || before) && !now ? "Inspect again" : "Inspect pixel", inspect, "primary")
         go.id = "inspect"
         row.append(go)
         const text = result && !now ? "These are not the settings or the tick of the last result." :
@@ -310,10 +362,9 @@ export function pixelPanel({canvas, overlay, host}) {
         if (host.file() !== host.original()) keep.append(button("Compare later edits with these settings", () => { host.keep(host.file()); show() }, "link"))
         if (kept) keep.append(button("Compare with the first settings", () => { host.keep(host.first()); show() }, "link"))
         top.append(make("p", "Original: " + (kept ? "the settings that you kept." : "the first settings of this game.")), keep)
-        root.replaceChildren(top, ...now ? explain(result.evidence) : [])
+        root.replaceChildren(top, ...found ? [selected()] : [], ...now ? explain(result.evidence) : [])
         root.classList.add("pixel")
-        if (focus && focus !== "outline") root.querySelector("[data-view=" + focus + "]")?.focus()
-        if (focus === "outline") [...root.querySelectorAll(".link")].find(b => /utline/.test(b.textContent))?.focus()
+        if (name) focus(name)
         marks()
     }
 
@@ -350,6 +401,11 @@ export function pixelPanel({canvas, overlay, host}) {
         close() {
             if (!active) return
             active = false
+            // The pictures are 5.5 MB. Blood frees its own copies with this tab.
+            before ||= !!result
+            result = undefined
+            outline = false
+            shown = "trial"
             canvas.removeAttribute("tabindex")
             canvas.classList.remove("picking")
             host.root.classList.remove("pixel")
@@ -357,6 +413,6 @@ export function pixelPanel({canvas, overlay, host}) {
         },
         // The frame or its settings changed. Old marks would be wrong now.
         stale() { if (active) show() },
-        forget() { result = undefined; outline = undefined; shown = "trial"; if (active) show() }
+        forget() { result = undefined; before = false; outline = false; chosen = undefined; shown = "trial"; if (active) show() }
     }
 }

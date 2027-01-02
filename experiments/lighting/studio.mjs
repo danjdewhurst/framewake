@@ -92,6 +92,11 @@ async function device(gl) {
                         return {evidence, pictures, cost}
                     } finally { api.blood_free(buffer, size + room) }
                 },
+                // Where the recording has an object at a tick. It draws nothing.
+                select(kind, number, tick) {
+                    const n = api.light_select(id, kind, number, tick, data, 4096)
+                    return n ? JSON.parse(decode.decode(view().subarray(0, n))) : undefined
+                },
                 leave() { api.light_leave(id) },
                 close() { api.light_close(id) },
                 lost() { api.light_lost(id) }
@@ -150,7 +155,7 @@ async function start() {
     const inspector = pixelPanel({canvas, overlay:byId("marks"), host: {
         root:controls, pause, status, tick:() => record.tick, file:() => record.file, record:() => record,
         first:() => record.original, original:() => record.kept ?? record.original, keep(file) { record.kept = file },
-        lost:() => lost, report:text => report(text,true),
+        lost:() => lost, seek:t => seek(t), select:(kind,id) => session.select(kind,id,record.tick), report:text => report(text,true),
         // Put the ordinary frame back, also after a failure.
         inspect(x,y) {
             try { return session.inspect(record.kept ?? record.original,record.tick,x,y) }
@@ -264,7 +269,7 @@ async function start() {
     }
     function select(name) {
         if (active === "Pixel" && name !== active) {
-            // Free the pictures and the second renderer with the tab.
+            // Free the pictures and the further renderers with the tab.
             inspector.close()
             session.leave()
         }
