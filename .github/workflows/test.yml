@@ -84,7 +84,7 @@ jobs:
           BLOOD_OFFLINE: "1"
           BLOOD_THREADS: "4"
         run: |
-          blood build orchard.main --release -o "$RUNNER_TEMP/orchard"
+          blood build orchardcli.main --release -o "$RUNNER_TEMP/orchard"
           python3 -IB netplay/verify.py "$RUNNER_TEMP/orchard"
       - name: Run native SDL2 device tests
         env:
