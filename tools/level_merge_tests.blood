@@ -54,6 +54,20 @@ test "a preview has all three versions and a picture of each scene that needs a 
         assert level(["merge", "/base", "/a", "/b", "/ab", "--preview", "/look"]).status == 2 && !std.sys.Fs.exists("/ab")?
     }
 }
+test "nothing goes into the folder of an input, and the preview has its own name" {
+    provide { std.sys.MemFs } {
+        three()?
+        for name in ["base", "a", "c"] { assert level(["split", "/$name", "/$name.parts"]).status == 0 }
+        let was = files_under("/a.parts")?
+        for (out, look) in [("/ac", "/a.parts/look"), ("/a.parts/scenes/ac", "/look"), ("/ac", "/base.parts/scenes/look"), ("/ac", "/ac")] {
+            assert level(["merge", "/base.parts", "/a.parts", "/c.parts", out.clone(), "--preview", look.clone()]).status == 2
+        }
+        assert level(["join", "/a.parts", "/a.parts/one"]).status == 2 && level(["reserve", "/a.parts", "/a.parts/two", "1000"]).status == 2
+        assert files_under("/a.parts")? == was && !std.sys.Fs.exists("/ac")? && !std.sys.Fs.exists("/look")? && level(["join", "/a.parts", "/again"]).status == 0
+        // A name that only begins like the folder is outside.
+        assert level(["merge", "/base.parts", "/a.parts", "/c.parts", "/ac", "--preview", "/a.parts.look"]).status == 1
+    }
+}
 test "a folder has one file for each region, and merges like one file" {
     provide { std.sys.MemFs } {
         three()?

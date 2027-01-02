@@ -25,6 +25,11 @@ priv fn merge(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { ass
         i += 2
     }
     let (base, ours, theirs) = (open_version(args[1])?, open_version(args[2])?, open_version(args[3])?)
+    let home = std.sys.Fs.resolve(std.path.parent(args[4]) ?? ".")?
+    for path in [args[1].clone(), args[2].clone(), args[3].clone()] {
+        let dir = std.sys.Fs.resolve(path)?
+        if home == dir || home.starts_with("$dir/") { fail assetindex.Problem { message: "${args[4]} is in the project $path. Choose a place outside." } }
+    }
     let tmp = new_dir(args[4])?
     defer { tmp.close_quiet() }
     let merged = assetindex.merge(base.version,ours.version,theirs.version,choices)

@@ -47,6 +47,16 @@ priv fn new_name(out: str) -> str needs { std.sys.Fs } fails { StudioProblem } {
     let parent = std.path.parent(out) ?? "."
     std.sys.Fs.resolve(if parent.is_empty() { "." } else { parent }) ?? fail no_directory()
 }
+priv fn same_name(a: str, b: str) -> bool needs { std.sys.Fs } fails { StudioProblem } { new_name(a)? == new_name(b)? && (std.path.file_name(a) ?? "") == (std.path.file_name(b) ?? "") }
+// A new file in a folder that somebody else has to read again would damage it.
+priv fn outside(out: str, inputs: [str]) needs { std.sys.Fs } fails { StudioProblem } {
+    let home = new_name(out)?
+    for path in inputs {
+        if (try std.sys.Fs.lstat(path)) is .Ok(stat) && stat.kind != .Dir { continue }
+        let dir = std.sys.Fs.resolve(path) ?? continue
+        if home == dir || home.starts_with("$dir/") { fail StudioProblem { code: "inside", message: "$out is in the project folder $path. Choose a place outside.", status: 2 } }
+    }
+}
 priv fn no_write() -> StudioProblem { StudioProblem { code: "write", message: "Write failed. The project that was there is still there.", status: 2 } }
 
 // Write all files of a project into a folder that only this command has.
@@ -120,6 +130,10 @@ priv fn merge_level(args: [str]) -> StudioReply needs { std.sys.Fs } fails { Stu
         else { fail level_usage() }
         i += 2
     }
+    let inputs = [args[1].clone(), args[2].clone(), args[3].clone()]
+    outside(args[4],inputs)?
+    if preview is .Some(dir) { outside(dir,inputs)? }
+    if preview is .Some(dir) && same_name(dir,args[4])? { fail StudioProblem { code: "create", message: "The preview and the result need two names.", status: 2 } }
     let (base, ours, theirs, out) = (read_any(args[1])?, read_any(args[2])?, read_any(args[3])?, args[4].clone())
     let old: Option<levels.Project> = .None
     if replace {
@@ -140,6 +154,7 @@ priv fn merge_level(args: [str]) -> StudioReply needs { std.sys.Fs } fails { Stu
 
 // Give out numbers from here on. Two people with two ranges never make the same one.
 priv fn reserve_level(args: [str]) -> StudioReply needs { std.sys.Fs } fails { StudioProblem } {
+    outside(args[2],[args[1].clone()])?
     let from = read_any(args[1])?
     let first = number(args[3])?
     if first < from.project.next_id.to_u64() || first >= std.u32.MAX.to_u64() {
@@ -151,6 +166,7 @@ priv fn reserve_level(args: [str]) -> StudioReply needs { std.sys.Fs } fails { S
     success("{\"next_id\":$first}")
 }
 priv fn convert_level(args: [str], folder: bool) -> StudioReply needs { std.sys.Fs } fails { StudioProblem } {
+    outside(args[2],[args[1].clone()])?
     let from = read_any(args[1])?
     if from.folder == folder { fail StudioProblem { code: "project", message: if folder { "This is a folder already." } else { "This is one file already." }, status: 2 } }
     write_any(args[2],from.project,folder,.None)?

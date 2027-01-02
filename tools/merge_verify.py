@@ -15,10 +15,10 @@ ENV = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "GIT_CONFIG_NOSYSTEM"
        "GIT_AUTHOR_NAME": "Designer", "GIT_AUTHOR_EMAIL": "designer@example.invalid", "GIT_COMMITTER_NAME": "Designer", "GIT_COMMITTER_EMAIL": "designer@example.invalid"}
 
 
-def run(*words, cwd, status=0):
+def run(*words, cwd, status=0, errors=False):
     got = subprocess.run([str(w) for w in words], cwd=cwd, env=dict(os.environ) if words[0] == "node" else ENV, capture_output=True, text=True, timeout=120)
     assert got.returncode == status, (words, got.returncode, got.stdout[-2000:], got.stderr[-2000:])
-    return got.stdout
+    return got.stderr if errors else got.stdout
 
 
 def edit(path, change):
@@ -145,6 +145,25 @@ def a_folder(tmp, want):
         git("commit", "-qm", "both")
         run(wake, "level", "join", "yard", tmp / f"{a}.joined", cwd=where)
         assert (tmp / f"{a}.joined").read_bytes() == want
+    # Work that is in no commit stops it, and nothing changes. A name with a star is only a name.
+    git("checkout", "-q", "-B", "try", "ours")
+    git("merge", "-q", "--no-commit", "--no-ff", "theirs")
+    tree = lambda: {str(f.relative_to(where)): f.read_bytes() for f in (where / "yard").rglob("*") if f.is_file()}
+    for name in ("yard/level.json", "yard/notes.txt"):
+        before = tree()
+        (where / name).write_bytes(before.get(name, b"") + b" ")
+        mine = tree()
+        assert name in run("sh", script, "yard", cwd=where, status=2, errors=True) and tree() == mine
+        (where / name).write_bytes(before[name]) if name in before else (where / name).unlink()
+    # Git cannot take the result. Then the old folder comes back, whole.
+    mine, lock = tree(), where / ".git/index.lock"
+    lock.touch()
+    assert "as it was" in run("sh", script, "yard", cwd=where, status=128, errors=True) and tree() == mine
+    lock.unlink()
+    run("sh", script, "yard", cwd=where)
+    git("commit", "-qm", "both")
+    run(wake, "level", "join", "yard", tmp / "again.joined", cwd=where)
+    assert (tmp / "again.joined").read_bytes() == want
     # Text marks are no project. Nothing changes until somebody chooses.
     git("checkout", "-q", "-B", "try", "ours")
     git("merge", "-q", "--no-commit", "--no-ff", "rival", status=1)

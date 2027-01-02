@@ -38,6 +38,12 @@ priv fn Version.file(v: Version, id: u64) -> Option<Whole> {
 priv fn Version.inputs(v: Version, name: str) -> Option<Vec<u64>> { for t in v.project.packs { if t.name == name { return .Some(t.inputs.clone()) } }; .None }
 priv fn Version.terms(v: Version, name: str) -> Option<str> { for l in v.project.licences { if l.name == name { return .Some(l.text.clone()) } }; .None }
 
+// Whether this version has a file under that licence that the base has not.
+priv fn Version.fresh(v: Version, base: Version, licence: str) -> bool {
+    v.project.files.any { f => f.licence == licence && (if v.file(f.id) is .Some(a) && base.file(f.id) is .Some(b) { a.revision != b.revision } else { true }) }
+}
+priv fn json(text: Option<str>) -> Option<str> { if text is .Some(t) { .Some(std.json.encode(t)) } else { .None } }
+
 priv fn Project.akin(a: Project, b: Project) -> bool { a.schema == 1 && b.schema == 1 && a.project == b.project && a.game == b.game }
 
 // Names have no number of their own. Their place in this list stands for them.
@@ -108,7 +114,12 @@ pub fn merge(base: Version, ours: Version, theirs: Version, choices: [threeway.C
         let (x, y, z) = (base.terms(name), ours.terms(name), theirs.terms(name))
         // A licence that a file still needs stays, even if one version had no more use for it.
         let needed = p.files.any { f => f.licence == name }
-        let text = if needed && y is .None { z } else if needed && z is .None { y } else if m.side<str>("licence/$name","$name · text",x.clone(),y.clone(),z.clone()) == .Ours { y } else { z }
+        // One version has other terms, and the other one has a new or changed file under this
+        // name. That file came with the old terms, so somebody has to say which ones hold.
+        let (new_y, new_z) = (y != x && z == x && theirs.fresh(base,name), z != x && y == x && ours.fresh(base,name))
+        let text = if needed && y is .Some(_) && z is .Some(_) && (new_y || new_z) {
+            if m.conflict("licence/$name","$name · new text in one version, and a new or changed file under it in the other",json(x),json(y),json(z)) == .Ours { y } else { z }
+        } else if needed && y is .None { z } else if needed && z is .None { y } else if m.side<str>("licence/$name","$name · text",x.clone(),y.clone(),z.clone()) == .Ours { y } else { z }
         if text is .Some(body) { terms.insert(i,body.clone()) }
     }
     for i in m.order("project/licences","Order of the licences",places([l.name.clone() for l in base.project.licences],licences),places([l.name.clone() for l in ours.project.licences],licences),places([l.name.clone() for l in theirs.project.licences],licences),[i for i in 0u64..licences.len() if terms.lookup(i) is .Some(_)]) {

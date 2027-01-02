@@ -20,10 +20,11 @@ pub struct Conflict {
 pub struct Choice { pub at: str, pub side: Side }
 /// Say where the choices come from in a list like "object/12/x=theirs".
 pub fn choice(text: str) -> Option<Choice> {
-    let parts = text.split("=")
-    if parts.len() != 2 || parts[0].is_empty() { return .None }
-    let side: Side = match parts[1] { "ours" => .Ours, "theirs" => .Theirs, _ => return .None }
-    .Some(Choice { at: parts[0].clone(), side })
+    // A name in the path can have this sign too.
+    for (end, side) in [("=ours", Side.Ours), ("=theirs", .Theirs)] {
+        if (try std.text.strip_suffix(text,end)) is .Ok(at) && !at.is_empty() { return .Some(Choice { at, side }) }
+    }
+    .None
 }
 
 pub struct Merge {

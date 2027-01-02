@@ -16,7 +16,7 @@ test "a choice settles its conflict, and one for anything else is refused" {
     assert n.value("object/12/x","X",1u32,1,3) == 3 && n.stray() == .Some("object/12/x")
     let twice = start([c.clone(), c.clone()])
     assert twice.value("object/12/x","X",1u32,2,3) == 3 && twice.stray() is .Some(_)
-    for bad in ["", "x", "x=mine", "=ours", "x=ours=theirs"] { assert choice(bad) is .None }
+    for bad in ["", "x", "x=mine", "=ours"] { assert choice(bad) is .None }
 }
 test "an order follows the version that changed it, and new things stay behind their neighbour" {
     for (base, ours, theirs, keep, want) in [
@@ -62,4 +62,8 @@ test "any two versions merge the same way round" {
         sorted.sort()
         assert sorted == keep
     }
+}
+test "a name in a path can have an equals sign" {
+    assert choice("licence/A=B=theirs") == .Some(Choice { at: "licence/A=B", side: .Theirs })
+    for bad in ["=ours", "a=", "a=our", "a", "ours"] { assert choice(bad) is .None }
 }

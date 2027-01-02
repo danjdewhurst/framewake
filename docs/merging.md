@@ -75,12 +75,15 @@ start in the merge.
 | Changes to other objects or other fields | Both changes. |
 | The same change | That change. |
 | Two values for one field | A conflict, such as `object/36/x`. |
-| One removed it, and the other changed it or put something into it | A conflict, such as `object/36`. Removed and unchanged goes away. |
+| One removed it, and the other changed it, put something into it or made a template of it | A conflict, such as `object/36`. Removed and unchanged goes away. |
+| You keep a group that one removed | It stays with all that was in it. |
+| You let a group go, and the other version had moved something into it | What both versions still have stays at its old place. What is only in that group goes too. |
 | One moved a wall, and the other made it larger, and together it leaves the scene | A conflict for place and size together, `object/36/box`. |
 | Each put one of two groups into the other | A conflict for the place of each. |
 | New things | Both. In the order of a group, each stays behind the one that it followed. |
-| New things with the same number | Both. One side gets new numbers, and `renumbered` lists them. |
+| New things with the same number | Both stay, and both get new numbers. `renumbered` lists them. |
 | A source of linked copies and the copies | The copies follow the merged source. A value that a copy has of its own stays. |
+| One detached a copy, and the other gave it a value | A conflict, `link/11`. If it stays linked, it has only the values that somebody gave it. |
 
 The order of the two versions does not matter. `merge base a b` and `merge base b a` give the
 same bytes. Only "ours" and "theirs" in the report change places.
@@ -91,8 +94,9 @@ changes again on top of the other version.
 
 ### Keep your numbers
 
-Recordings and templates know an object by its number. New numbers are safe for the project, but
-an older playtest of a new scene no longer finds it. Give each person a range before they
+Recordings know a scene and an object by their numbers. If both people used one number, neither
+of their new things keeps it. So an older playtest never runs in the wrong scene, but it no longer
+finds the right one. Give each person a range before they
 start, and nothing gets another number:
 
 ```sh
@@ -141,7 +145,8 @@ git commit
 
 The script takes the three versions from git and not from the files with marks. It changes the folder
 only if the merge is complete, and it takes `--take` like the command. Use it even if git did not
-stop. All inputs of `wake level merge` can be folders. The result has the form of ours.
+stop. It stops if a file in the folder has changes that are in no commit. The files from before are in
+the folder of git, and the script prints where. All inputs of `wake level merge` can be folders. The result has the form of ours.
 
 ## Sounds and pictures
 
@@ -155,7 +160,8 @@ assettool sync merged
 
 Files are told apart by their IDs. The path is one value. The content, the import settings, the
 source, the licence and the attribution are one value together, so a sound never gets the licence of
-another one. If both versions changed it, that is a conflict, such as `asset/2/revision`. Use
+another one. If one person changes the text of a licence, and the other one adds or changes a file
+under it, `licence/MIT` asks which text holds. If both versions changed it, that is a conflict, such as `asset/2/revision`. Use
 `--take asset/2/revision=theirs`. Each input of a pack is a value of its own. The status is 2 for a
 conflict and 1 for an error. Two new files with the same ID are a conflict too. To keep both, give
 one of them another ID first.
@@ -184,6 +190,7 @@ program cannot make them again.
 | --- | --- |
 | Status 1 | Somebody has to choose, or the versions do not fit. Nothing was written but the preview. |
 | Status 2 | A file is missing or damaged, a name is taken, or a write failed. |
+| `"code":"inside"` | The result or the preview would go into the folder of a version. Choose a place outside. |
 | `NAME.before-merge` | The computer stopped while a folder was replaced. This is the old folder, and it is whole. Move it back or delete it. |
 
 A file is replaced in one step. A new folder is complete, and has been read again, before it gets
