@@ -1,0 +1,6 @@
+Package {
+    name: "browsers"
+    entry: "browsers.main"
+    deps: []
+    caps: [.Env, .Fs, .Stdio]
+}

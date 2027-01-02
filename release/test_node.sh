@@ -76,6 +76,8 @@ batch <<'PAGES'
 blood run webexport.main -- studio
 blood run webexport.main -- terrain
 blood run webexport.main -- mix
+blood run webexport.main -- check
+blood run browsers.main -- --check
 PAGES
 batch <<'SUITES'
 node studio/test.mjs target/studio.wasm target/wake

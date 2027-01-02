@@ -19,7 +19,8 @@ Target Blood 0.0.25 with Clang. Target Linux x86-64 with glibc 2.34 or later
 for the downloadable tools. Opening a desktop window requires SDL2
 2.0.18 or later in the 2.x series. The supported web target is offline
 WebAssembly in stable desktop Chrome on Linux x86-64. Record the tested
-browser build. Headless operation needs no display, audio device or account.
+browser build. The [browser matrix](browsers.md) lists what was tried elsewhere, and it is no promise.
+Headless operation needs no display, audio device or account.
 
 Keep existing source calls, public constants, exhaustive matches, success
 and failure semantics compatible across 1.x. Document additions and fixes.

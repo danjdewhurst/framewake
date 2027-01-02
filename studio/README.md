@@ -26,6 +26,8 @@ blood run webexport.main -- studio
 
 Open `target/framewake.html` for [Studio](EDITOR.md) or `target/crossing.html` to play. Both need a browser with WebAssembly support. In Studio, choose **Scene builder** to [build and play a new level](LEVELS.md) or **Game projects** to [inspect and edit Mote and Crossing](PROJECTS.md). These two views share a second Blood module. Studio loads it on first use. The exported Crossing player omits it.
 
+[See which browsers were tried](../docs/browsers.md), and check another one. The same guide has a kit that lets players install a game and start it without a network.
+
 Choose **Export → Export presets** to [package the two-level Mote and
 Crossing examples](../profiles/README.md) for headless Linux, desktop
 Linux or one HTML file. Open a local build kit to export. You can edit

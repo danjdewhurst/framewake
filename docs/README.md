@@ -78,6 +78,8 @@ pack a sprite atlas and check the runner's landing on a one-way bridge.
 
 [Reach the beacon in a browser](crossing-tour.md#play-crossing-offline) with touch or a keyboard. Save the controls for a replay.
 
+[See which browsers were tried](browsers.md), from a file, from a server and offline after a visit. Check your own phone, or let players install a game.
+
 ## Play Crossing on Linux
 
 [Build the SDL player](crossing-tour.md#play-crossing-on-linux) and open a recording from the command line.

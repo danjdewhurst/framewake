@@ -1,0 +1,189 @@
+namespace browsers
+
+// The tables of docs/browsers.md, from the reports of the check page. A browser without a report is
+// not tried, and nobody can say more about it. A report comes from somebody else, so this reads it
+// with care: it has to be about the browser that its file is named after.
+
+@derive(Eq)
+pub struct Problem { pub message: str }
+
+priv struct Target { id: str, name: str }
+priv fn targets() -> Vec<Target> {
+    [
+        Target { id: "chrome-windows", name: "Chrome, Windows" }, Target { id: "edge-windows", name: "Edge, Windows" }, Target { id: "firefox-windows", name: "Firefox, Windows" },
+        Target { id: "safari-macos", name: "Safari, macOS" }, Target { id: "chrome-macos", name: "Chrome, macOS" }, Target { id: "firefox-macos", name: "Firefox, macOS" },
+        Target { id: "chrome-linux", name: "Chrome, Linux" }, Target { id: "firefox-linux", name: "Firefox, Linux" }, Target { id: "webkit-linux", name: "WebKit, Linux (not Safari)" },
+        Target { id: "safari-ios", name: "Safari, iPhone and iPad" }, Target { id: "chrome-android", name: "Chrome, Android" }, Target { id: "firefox-android", name: "Firefox, Android" }
+    ]
+}
+// The order is that of the columns and of the steps on the page.
+priv fn deliveries() -> Vec<(str, str)> { [("file", "Local file"), ("hosted", "From a server"), ("kept", "Offline after a visit")] }
+priv fn steps() -> Vec<(str, str)> {
+    [("start", "start"), ("same", "same ticks"), ("sound", "sound"), ("touch", "touch"), ("keys", "keyboard"), ("turn", "turning the screen"),
+        ("focus", "another window"), ("suspend", "leaving the page"), ("file", "a recording to a file and back"), ("saves", "saves")]
+}
+priv fn abilities() -> Vec<(str, str)> {
+    [("serviceWorker", "Service worker"), ("persist", "Ask for storage that stays"), ("fullscreen", "Full screen"), ("orientationLock", "Lock the orientation"), ("gamepad", "Gamepad"),
+        ("vibrate", "Vibration"), ("wakeLock", "Keep the screen on"), ("webgl2", "WebGL 2"), ("webgpu", "WebGPU"), ("webxr", "WebXR")]
+}
+
+pub struct Report {
+    target: str, delivery: str, build: str, browser: str, device: str, script: bool
+    ticks: u64 = 0
+    // By result. A step that the script only simulated is not in `done`.
+    done: Vec<str> = [], simulated: Vec<str> = [], part: Vec<str> = [], fails: Vec<str> = [], none: Vec<str> = [], open: Vec<str> = []
+    has: Vec<bool> = []
+}
+
+priv fn text(doc: std.json.Value, key: str) -> str fails { Problem } {
+    let value = doc.get_view(key) ?? fail Problem { message: "has no $key" }
+    (value.as_str_view() ?? fail Problem { message: "has no text in $key" }).clone()
+}
+priv fn yes(doc: std.json.Value, key: str) -> bool { if doc.get_view(key) is .Some(v) { v.as_bool() ?? false } else { false } }
+priv fn has(doc: std.json.Value, key: str) -> bool { if doc.get_view(key) is .Some(v) { v.as_bool() is .Some(_) } else { false } }
+priv fn count(doc: std.json.Value, key: str) -> u64 { if doc.get_view(key) is .Some(v) { (v.as_f64() ?? 0.0).to_u64() } else { 0 } }
+// What goes into a table: no marks of Markdown or HTML.
+priv fn plain(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in std.bytes.of_str(s) {
+        if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '.' || c == ',' || c == '-' || c == '(' || c == ')' { out.push_byte(c) } else { out.push_byte(' ') }
+    }
+    (out.to_str() ?? "").trim()
+}
+priv fn after(s: str, mark: str) -> Option<str> {
+    let at = s.find(mark) ?? return .None
+    let end = s.find_from(" ",at) ?? s.len()
+    .Some(plain(s[at+mark.len()..end]))
+}
+// Chromium has its full version in a list. The others have it in the user agent.
+priv fn version(doc: std.json.Value, agent: str) -> str {
+    if doc.get_view("full") is .Some(full) { if full.get_view("fullVersionList") is .Some(list) {
+        let i = 0u64
+        while list.at_view(i) is .Some(one) {
+            let name = text(one,"brand") ?? ""
+            if name == "Google Chrome" || name == "Microsoft Edge" { return plain(text(one,"version") ?? "") }
+            i += 1
+        }
+    } }
+    for mark in ["Firefox/", "Edg/", "Chrome/", "Version/"] { if after(agent,mark) is .Some(v) { return v } }
+    "unknown"
+}
+// Many browsers say that they are Chrome or Safari, and also who they are.
+priv fn another(doc: std.json.Value, target: str, agent: str) -> bool {
+    for mark in ["SamsungBrowser", "OPR/", "OPT/", "Vivaldi", "YaBrowser", "UCBrowser", "DuckDuckGo", "Ddg/", "CriOS", "FxiOS", "EdgiOS", "Brave", "; wv)"] {
+        if agent.contains(mark) { return true }
+    }
+    let .Some(full) = doc.get_view("full") else { return false }
+    let .Some(list) = full.get_view("fullVersionList") else { return false }
+    let want = if target.starts_with("edge") { "Microsoft Edge" } else { "Google Chrome" }
+    let i = 0u64
+    while list.at_view(i) is .Some(one) {
+        if (text(one,"brand") ?? "") == want { return false }
+        i += 1
+    }
+    true
+}
+priv fn fits(target: str, agent: str, fingers: u64) -> bool {
+    let (chrome, edge, fox) = (agent.contains("Chrome/"), agent.contains("Edg"), agent.contains("Firefox/"))
+    let browser = if target.starts_with("chrome") { chrome && !edge } else if target.starts_with("edge") { edge } else if target.starts_with("firefox") { fox } else { agent.contains("Version/") && !chrome && !fox }
+    // An iPad says that it is a Mac, and a Mac has no touch screen.
+    let pad = agent.contains("Macintosh") && fingers > 1
+    browser && if target.ends_with("ios") { agent.contains("iPhone") || agent.contains("iPad") || pad }
+        else if target.ends_with("android") { agent.contains("Android") }
+        else if target.ends_with("windows") { agent.contains("Windows") }
+        else if target.ends_with("macos") { agent.contains("Macintosh") && !pad }
+        else { target == "webkit-linux" || agent.contains("Linux") && !agent.contains("Android") }
+}
+
+/// One report. `name` is that of its file without `.json`, such as `safari-ios-kept`.
+pub fn read(name: str, data: [u8]) -> Report fails { Problem } {
+    let doc = std.json.Value.parse_bytes(data) ?? fail Problem { message: "is no JSON" }
+    if count(doc,"version") != 1 { fail Problem { message: "has another version than 1" } }
+    let (delivery, build, agent) = (text(doc,"delivery")?, text(doc,"build")?, text(doc,"agent")?)
+    let known = false
+    for (id, _) in deliveries() { if id == delivery { known = true } }
+    if !known { fail Problem { message: "does not know where the page came from" } }
+    let target = ""
+    for t in targets() { if name == "${t.id}-$delivery" { target = t.id.clone() } }
+    if target.is_empty() { fail Problem { message: "needs a name such as chrome-android-$delivery.json" } }
+    if build.len() != 12 || plain(build) != build { fail Problem { message: "has no build" } }
+    if delivery == "kept" && (!has(doc,"network") || yes(doc,"network")) { fail Problem { message: "was made with a network, or nobody knows" } }
+    if another(doc,target,agent) || !fits(target,agent,count(doc,"touch")) { fail Problem { message: "is from another browser or system: ${plain(agent)}" } }
+    let script = yes(doc,"script")
+    if script && !target.ends_with("linux") { fail Problem { message: "is from a script, and this one needs a person" } }
+    if !script && target == "webkit-linux" { fail Problem { message: "is from no browser that people use" } }
+    let r = Report { target, build, script, browser: version(doc,agent), device: plain(text(doc,"device")?), delivery }
+    let all = doc.get_view("steps") ?? fail Problem { message: "has no steps" }
+    for (id, word) in steps() {
+        let .Some(step) = all.get_view(id) else { r.open.push(word.clone()); continue }
+        match text(step,"result")? {
+            "pass" => if yes(step,"simulated") { r.simulated.push(word.clone()) } else { r.done.push(word.clone()) }
+            "part" => r.part.push(word.clone())
+            "fail" => r.fails.push(word.clone())
+            "none" => r.none.push(word.clone())
+            other => fail Problem { message: "has the result ${plain(other)} for $id" }
+        }
+        if id == "same" { r.ticks = count(step,"boundaries") }
+    }
+    let has = doc.get_view("has") ?? fail Problem { message: "has no list of what the browser can do" }
+    for (id, _) in abilities() { r.has.push(yes(has,id)) }
+    move r
+}
+
+/// In a few words. Only a person who did each step makes it "Works".
+pub fn Report.verdict(r: Report) -> str {
+    let all = steps().len()
+    if !r.fails.is_empty() { return "Fails: ${std.text.join(r.fails,", ")}" }
+    if r.script { return "Script only: ${r.done.len()} of $all, and ${r.simulated.len()} simulated" }
+    // A phone has no keys, and many computers have no touch screen. One of the two has to be there.
+    let missing = r.open.len()+r.part.len()+r.simulated.len()
+    let inputs = 0u64
+    for word in r.none { if word == "touch" || word == "keyboard" { inputs += 1 } else { missing += 1 } }
+    if inputs == 2 { missing += 1 }
+    if missing == 0 { "Works" } else { "In part: ${r.done.len()} of $all" }
+}
+priv fn words(list: [str]) -> str { if list.is_empty() { "–" } else { let all = list.to_vec(); std.text.join(all,", ") } }
+
+pub fn tables(reports: [Report]) -> str {
+    let out = "| Browser |"
+    for (_, name) in deliveries() { out.push(" $name |") }
+    out.push("\n| --- | --- | --- | --- |\n")
+    for t in targets() {
+        let cells = ""
+        for (id, _) in deliveries() {
+            let cell = "Not tried"
+            for r in reports { if r.target == t.id && r.delivery == id { cell = "${r.browser}: ${r.verdict()}" } }
+            cells.push(" $cell |")
+        }
+        out.push("| ${t.name} |$cells\n")
+    }
+    out.push("\n### What each report says\n\n| Report | Device | Ticks equal to native | Done | Simulated | In part | Fails | Not possible | Not tried |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+    for t in targets() { for (id, name) in deliveries() { for r in reports {
+        if r.target != t.id || r.delivery != id { continue }
+        let who = if r.script { "${r.device}, by a script" } else { r.device.clone() }
+        let ticks = if r.ticks == 0 { "–" } else { "${r.ticks}" }
+        out.push("| [${t.name}: $name](../browsers/reports/${t.id}-$id.json) ${r.browser}, build `${r.build}` | $who | $ticks | ${words(r.done)} | ${words(r.simulated)} | ${words(r.part)} | ${words(r.fails)} | ${words(r.none)} | ${words(r.open)} |\n")
+    } } }
+    out.push("\n### What each browser offers\n\n| |")
+    // From a server a page can do the most.
+    let shown = Vec.new<u64>()
+    for t in targets() { for i in 0u64..reports.len() { if reports[i].target == t.id && reports[i].delivery == "hosted" { shown.push(i); out.push(" ${t.name} |") } } }
+    out.push("\n| --- |")
+    for _ in shown { out.push(" --- |") }
+    let list = abilities()
+    for k in 0u64..list.len() {
+        out.push("\n| ${list[k].1} |")
+        for i in shown { out.push(if reports[i].has[k] { " Yes |" } else { " No |" }) }
+    }
+    out.push("\n")
+    out
+}
+
+const BEGIN: str = "<!-- The reports make this part: blood run browsers.main -->\n"
+const END: str = "<!-- End of this part -->\n"
+/// The guide with new tables.
+pub fn place(guide: str, tables: str) -> str fails { Problem } {
+    let from = guide.find(BEGIN) ?? fail Problem { message: "The guide has no place for the tables" }
+    let to = guide.find_from(END,from) ?? fail Problem { message: "The guide has no end of the tables" }
+    "${guide[..from+BEGIN.len()]}\n$tables\n${guide[to..]}"
+}

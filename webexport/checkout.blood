@@ -65,6 +65,7 @@ priv fn render(work: str, game: str, paths: [str])
             let html = fill(fill(page, "WASM", wasm)?, "SCRIPT", code)?
             publish(prepare(work, game, html, paths)?)?
         }
+        "check" => check(work, paths)?
         "tidewatch" => tidewatch_page(work, paths)?
         "ledges" => ledges(work, paths)?
         "motion" => motion(work, paths)?
@@ -120,6 +121,29 @@ priv fn studio(work: str, paths: [str])
     }
     publish(crossing_page)?
 }
+
+// The page that qualifies a browser. It plays Crossing with the code of the
+// exported game and compares each tick with what native Blood gets here.
+priv fn check(work: str, paths: [str])
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let scene = crossing.Document.demo() ?? fail Problem { message: "Invalid Crossing recording" }
+    let recording = scene.encode() ?? fail Problem { message: "Cannot save recording" }
+    let rows = studio.poses(scene) ?? fail Problem { message: "Cannot play the recording" }
+    let native = std.json.encode(Native { width: rows.len()/(scene.inputs.len()+1), rows })
+    let engine = module(work, "studio", "studio")?
+    let saves = compile(work, "saveweb", 64*1024*1024)?
+    bridge(saves.view_of(), "__wasm_call_ctors slot_reset slot_play slot_status slot_put slot_load slot_save slot_size slot_byte_at")?
+    let code = "${scripts("studio", ["engine", "effects", "runtime"])?}\n${scripts("saves/web", ["slots"])?}\n${scripts("browsers", ["check"])?}"
+    let page = fill(shell("browsers", ("check", "check"), notices(".")?)?, "SCRIPT", code)?
+    page = fill(fill(page, "ENGINE", engine)?, "SAVES", std.enc.base64_str(saves, .Standard))?
+    page = fill(fill(page, "DOCUMENT", std.enc.base64_str(recording, .Standard))?, "NATIVE", native)?
+    // A report names the build that it is about.
+    let build = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(page)))
+    publish(prepare(work, "check", fill(page, "BUILD", build[..12])?, paths)?)?
+}
+
+@derive(std.Json)
+priv struct Native { width: u64, rows: Vec<i32> }
 
 priv fn tidewatch_page(work: str, paths: [str])
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
