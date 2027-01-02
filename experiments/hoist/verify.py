@@ -101,7 +101,8 @@ class Yard:
         return bytes(v) + self.get("hst_result", c.c_uint32)
 
 
-def numbers(root, trace):
+def runs(trace):
+    """The runs and states that trace.mjs saved."""
     blob = trace.read_bytes()
     size = struct.unpack_from("<I", blob)[0]
     head, at = json.loads(blob[4:4 + size]), 4 + size
@@ -113,6 +114,11 @@ def numbers(root, trace):
     takes = [(t["file"].encode(), [part(n) for n in t["rows"]]) for t in head["takes"]]
     states = [(s["take"], s["tick"], part(s["parts"]), part(s["bytes"]), [part(n) for n in s["jobs"]]) for s in head["states"]]
     assert at == len(blob) and len(takes) == 7 and len(states) == 3
+    return head, takes, states
+
+
+def numbers(root, trace):
+    head, takes, states = runs(trace)
     # Every run on Linux, with each number of workers.
     for workers in (0, 1, 3, 8):
         solver = Solver(root / "solver.so", workers)

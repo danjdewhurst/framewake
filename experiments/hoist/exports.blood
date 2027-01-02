@@ -184,3 +184,11 @@ pub fn ask(id: u64, kind: u32, layer: u32, mask: u32, exclude: u32, v: [i32], mu
     for i in 0u64..r.accepted { out[2*i] = hits[i].id.to_i32(); out[2*i+1] = (hits[i].at.numerator.to_u64()*1_000_000/hits[i].at.denominator.to_u64()).to_i32() }
     r.accepted.to_i32()
 }
+
+/// The picture of this tick, for any angle. It returns its corners, or -1.
+@export("hst_frame")
+pub fn frame(id: u64, aspect: f64, yaw: f64, pitch: f64, near: f64, solid: bool, mut out: [f32]) -> i32 {
+    let l = std.hot.try_box_take<Live>(id) ?? return -1
+    defer std.hot.box_put(id,move l)
+    l.s.frame(Look { aspect, yaw, pitch, near, solid },mut out)
+}

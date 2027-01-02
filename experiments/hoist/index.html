@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hoist · Framewake</title>
+<style>@@CSS@@</style>
+<body>
+<header>
+  <div class="brand">
+    <svg width="28" height="30" viewBox="0 0 30 32" fill="currentColor" aria-hidden="true">
+      <path d="M15 1 29 9l-14 8L1 9zm0 19 14-8v6l-14 8L1 18v-6zM1 21l11 6.3v3.5L1 24.5z"/>
+    </svg>
+    <span>Framewake</span><b>/</b> Hoist
+  </div>
+  <div class="bar">
+    <button id="again" title="Play this run again from its start and compare each tick">Check</button>
+    <button id="solver" aria-pressed="true" title="Go on with the solver, or without it">Solver</button>
+    <button id="solid" aria-pressed="true" title="Frames around what the person can stand on, and around what they cannot">Solid</button>
+    <button id="save">Save</button>
+    <button id="open">Open</button>
+    <input id="file" type="file" accept=".json" hidden>
+  </div>
+</header>
+<main>
+  <canvas tabindex="0" aria-label="A yard with a crane. A load hangs from it over a stack of crates. There are barrels, a ball, a wedge, a door and a person. Arrow keys walk, space jumps, Q and E drive the crane, F shoves, R fires a bolt and X drops the load."></canvas>
+  <section class="readout">
+    <h1 id="title">Recording</h1>
+    <p id="differs"></p>
+    <dl id="facts"></dl>
+    <p id="source"></p>
+    <ol id="log" aria-label="What happened last"></ol>
+  </section>
+  <ul id="key" aria-label="Frames"></ul>
+  <div class="pad" role="group" aria-label="Controls">
+    <div class="walk">
+      <button data-way="up" aria-label="Walk away"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+      <button data-way="left" aria-label="Walk left"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+      <button data-way="down" aria-label="Walk nearer"><svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
+      <button data-way="right" aria-label="Walk right"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    </div>
+    <div class="does">
+      <button data-way="crane-left" title="Q"><svg viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></svg>Crane</button>
+      <button data-way="crane-right" title="E">Crane<svg viewBox="0 0 24 24"><path d="M10 6l6 6-6 6"/></svg></button>
+      <button data-bit="512" title="X">Drop load</button>
+      <button data-bit="16" title="Space">Jump</button>
+      <button data-bit="128" title="F">Shove</button>
+      <button data-bit="256" title="R">Fire bolt</button>
+    </div>
+  </div>
+  <div id="message" role="alert" hidden></div>
+</main>
+<footer>
+  <div class="takes" role="group" aria-label="Take">
+    <button id="take0" aria-pressed="true">Recording</button>
+    <button id="take1" aria-pressed="false">Your run</button>
+  </div>
+  <button id="play" class="round" aria-label="Play"><svg viewBox="0 0 24 24"><path id="symbol" d="M6 3l15 9-15 9z"/></svg></button>
+  <button id="prev" class="round" aria-label="Previous tick"><svg viewBox="0 0 24 24"><path d="M6 5v14M18 5l-9 7 9 7z"/></svg></button>
+  <button id="next" class="round" aria-label="Next tick"><svg viewBox="0 0 24 24"><path d="M18 5v14M6 5l9 7-9 7z"/></svg></button>
+  <input id="time" type="range" aria-label="Tick" min="0" value="0">
+  <output for="time">Tick <strong id="tick">0</strong> / <span id="end">0</span></output>
+  <details><summary>Notices</summary><pre>@@LICENSE@@</pre></details>
+</footer>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>
