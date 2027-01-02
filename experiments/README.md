@@ -110,6 +110,8 @@ Keep the scene runnable without either host.
 - [Backends](webgpu/README.md) draws Gantry and Skyhook with WebGL 2 and
   WebGPU. Take the device away from a live game, and compare both on your
   own graphics card.
+- [Moorings](xr/README.md) hangs up lamps in a headset or on a screen.
+  Record your hands if you like, and play the run again without either.
 - [Lamplighter](lamplighter/README.md) walks a Blender character along a
   street, lights lamps from clip marks and retries a leap from any tick.
 - [Towpath](towpath/README.md) gives those clips to a second rig. Turn the

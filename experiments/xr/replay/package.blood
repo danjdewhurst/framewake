@@ -1,0 +1,5 @@
+Package {
+    name: "xrreplay"
+    deps: [Dep { name: "xr" }]
+    caps: [Clock, Env, Fs, Stdio]
+}

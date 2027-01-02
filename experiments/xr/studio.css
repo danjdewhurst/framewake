@@ -1,0 +1,54 @@
+:root {
+    color-scheme: dark;
+    --bg: #10131d; --panel: #181c29; --line: #353b4f; --ink: #eef0f7; --muted: #a8b2c9; --coral: #ff927d; --mint: #69dbbd;
+    font: 14px/1.45 system-ui, sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, h1, h2, p, dl, dd { margin: 0 }
+header, footer, .brand, .row, .buttons { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+header, footer { justify-content: space-between; padding: 14px max(3vw, (100vw - 1296px)/2) }
+header { background: var(--panel); border-bottom: 1px solid var(--line); min-height: 69px }
+footer { color: var(--muted); font-size: 12px; align-items: baseline }
+.brand, h1 { font-size: 17px; font-weight: 600 }
+.brand svg { color: var(--coral) }
+.slash { color: #68708a }
+h2 { font-size: 15px; font-weight: 640; margin-top: 22px }
+h2:first-child { margin-top: 0 }
+button, .button { color: inherit; font: 550 13px/1.2 system-ui, sans-serif; border: 1px solid #40475d; background: #252b3c; border-radius: 6px; padding: 0 14px;
+    min-height: 40px; cursor: pointer; touch-action: manipulation }
+.button { display: inline-flex; align-items: center; position: relative }
+.button input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer }
+.button:focus-within { outline: 2px solid var(--mint); outline-offset: 3px }
+button:hover:not(:disabled), .button:hover { border-color: var(--muted) }
+button:disabled { opacity: .5; cursor: default }
+button.primary { color: #251718; background: var(--coral); border-color: var(--coral); font-weight: 680 }
+:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px }
+main { width: min(94%,1296px); margin: 24px auto 0; display: grid; align-items: start; gap: 20px; grid-template-columns: minmax(0,1fr) 320px }
+section, aside { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; min-width: 0; overflow: hidden }
+canvas { display: block; width: 100%; height: auto; aspect-ratio: 16/9; background: #0a1822; cursor: none; touch-action: none }
+canvas:focus-visible { outline-offset: -3px }
+.row { padding: 14px 18px 0 }
+.row:last-of-type:not([hidden]) { padding-bottom: 16px }
+#score { color: var(--mint); font-weight: 600 }
+#reel input { flex: 1 1 140px; min-width: 0; accent-color: var(--coral); min-height: 40px }
+#reel label { font-variant-numeric: tabular-nums; min-width: 78px }
+#how, #notice { padding: 12px 18px 16px; color: var(--muted) }
+#notice { padding-top: 0; color: #ffc08c; overflow-wrap: anywhere }
+#notice:empty { display: none }
+aside { padding: 18px }
+aside p { margin-top: 8px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere }
+.check { display: flex; align-items: center; gap: 10px; min-height: 40px; font-weight: 550; cursor: pointer }
+.check input { width: 20px; height: 20px; accent-color: var(--coral); margin: 0 }
+.small { margin: 0 0 12px }
+dl { display: grid; grid-template-columns: 96px minmax(0,1fr); gap: 8px 12px; margin: 10px 0 16px; font-size: 13px }
+dt { color: var(--muted) }
+dd { font-variant-numeric: tabular-nums }
+pre { white-space: pre-wrap; max-height: 36vh; width: min(90vw,640px); overflow: auto; overflow-wrap: anywhere }
+@media (max-width: 900px) {
+    main { grid-template-columns: minmax(0,1fr); gap: 14px; margin-top: 14px }
+    button, .button, .check { min-height: 44px }
+}
+@media (max-width: 520px) { canvas { aspect-ratio: 1 } }

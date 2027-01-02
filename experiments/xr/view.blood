@@ -1,0 +1,118 @@
+namespace xr
+
+// What the eyes see. Nothing here goes back into the game.
+
+/// From a place in the room to the picture of one eye, column by column. `projection` is the one
+/// of the device. It need not be the same to the left and right, and each eye has its own.
+pub fn eye(projection: [f64], at: camera3d.Vec3, turn: [f64; 4]) -> Option<[f32; 16]> {
+    if projection.len() != 16 { return .None }
+    for v in projection { if !v.is_finite() { return .None } }
+    if projection[11] != -1.0 || projection[15] != 0.0 || projection[0] <= 0.0 || projection[5] <= 0.0 { return .None }
+    let (x, y, z) = axes(turn)?
+    if !at.finite() { return .None }
+    // The inverse of a turn and a place: the axes of the eye are the rows.
+    let view: [[f64; 4]; 3] = [[x.x, x.y, x.z, -x.dot(at)], [y.x, y.y, y.z, -y.dot(at)], [z.x, z.y, z.z, -z.dot(at)]]
+    let out = [0.0f32; 16]
+    for c in 0u64..4 { for r in 0u64..4 {
+        let v = if c == 3 { projection[12+r] } else { 0.0 }
+        for k in 0u64..3 { v += projection[4*k+r]*view[k][c] }
+        out[4*c+r] = v.to_f32()
+        if !out[4*c+r].is_finite() { return .None }
+    } }
+    .Some(out)
+}
+// Where X, Y and Z of a thing with this turn point in the room.
+priv fn axes(q: [f64; 4]) -> Option<(camera3d.Vec3, camera3d.Vec3, camera3d.Vec3)> {
+    let (x, y, z, w) = (q[0], q[1], q[2], q[3])
+    let size = x*x+y*y+z*z+w*w
+    if !(size > 0.98 && size < 1.02) { return .None }
+    let k = 2.0/size
+    .Some((camera3d.vec(1.0-k*(y*y+z*z),k*(x*y+z*w),k*(x*z-y*w)), camera3d.vec(k*(x*y-z*w),1.0-k*(x*x+z*z),k*(y*z+x*w)), camera3d.vec(k*(x*z+y*w),k*(y*z-x*w),1.0-k*(x*x+y*y))))
+}
+
+/// The new middle of the floor if a player asks for it: below the head, with the front where the
+/// player looks. The floor stays where it is. `yaw` is a turn around Y.
+@derive(Copy)
+pub struct Centre { pub x: f64, pub z: f64, pub yaw: f64 }
+pub fn centre(at: camera3d.Vec3, turn: [f64; 4]) -> Option<Centre> {
+    let (_, up, back) = axes(turn)?
+    if !at.finite() { return .None }
+    let front = back.mul(-1.0)
+    // Somebody who looks at the floor or at the sky has the top of the head for it.
+    if front.x*front.x+front.z*front.z < 0.1 { front = if front.y < 0.0 { up } else { up.mul(-1.0) } }
+    .Some(Centre { x: at.x, z: at.z, yaw: std.f64.atan2(-front.x,-front.z) })
+}
+
+/// The eye of a screen, for somebody without a headset.
+pub const SCREEN: camera3d.Vec3 = camera3d.vec(0.0,1.3,0.75)
+priv const PLANE: f64 = -0.72
+priv fn zoom(aspect: f64) -> f64 { std.num.min(1.75,aspect*1.55) }
+pub fn screen(aspect: f64) -> Option<[f32; 16]> {
+    if !(aspect > 0.1 && aspect < 10.0) { return .None }
+    let (near, far, s) = (0.05f64, 60.0f64, zoom(aspect))
+    eye([s/aspect, 0.0, 0.0, 0.0, 0.0, s, 0.0, 0.0, 0.0, 0.0, (far+near)/(near-far), -1.0, 0.0, 0.0, 2.0*far*near/(near-far), 0.0],SCREEN,[0.0, 0.0, 0.0, 1.0])
+}
+/// The hand that has the end of its rod at a place of the screen, from -1 to 1 each way.
+pub fn pointer(x: f64, y: f64, aspect: f64) -> Option<Pose> {
+    if !(x.abs() <= 1.0 && y.abs() <= 1.0 && aspect > 0.1 && aspect < 10.0) { return .None }
+    let (deep, aim) = (SCREEN.z-PLANE, camera3d.vec(0.0,0.25,-1.0).unit())
+    let tip = camera3d.vec(x*deep*aspect/zoom(aspect),SCREEN.y+y*deep/zoom(aspect),PLANE)
+    .Some(Pose { at: tip.sub(aim.mul(ROD.to_f64()/1000.0)), aim })
+}
+
+pub const WORDS: u64 = 60_000
+priv fn v(x: f64, y: f64, z: f64) -> camera3d.Vec3 { camera3d.vec(x,y,z) }
+priv fn lantern(mut w: geometry3d.Writer, mut out: [f32], at: camera3d.Vec3, lit: bool) {
+    w.reset(at)
+    w.block(mut out,v(0.0,0.055,0.0),v(0.13,0.02,0.13),0xd9a441)
+    w.block(mut out,v(0.0,-0.075,0.0),v(0.13,0.025,0.13),0xd9a441)
+    for (x, z) in [(-1.0f64, -1.0f64), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] { w.block(mut out,v(0.055*x,-0.01,0.055*z),v(0.012,0.12,0.012),0x8c5a22) }
+    w.mat = 1
+    w.block(mut out,v(0.0,-0.01,0.0),v(0.075,0.1,0.075),if lit { 0xfff0b8 } else { 0xff9a3c })
+    w.mat = 0
+}
+/// Draw the room in metres, without an eye, so both eyes get the same. `between` is how far the
+/// picture is from the last tick to the next one, and `hands` are the newest ones.
+pub fn draw(g: Game, before: Game, between: f64, hands: [Option<Pose>; 2], mut out: [f32]) -> Option<u64> {
+    let w = geometry3d.Writer.new(out,0,v(0.0,0.0,0.0),v(0.0,0.0,-1.0),0.05)?
+    w.coverage = .AllFaces
+    // The jetty, the water, and the far side with its lights.
+    for i in 0u64..9 { w.block(mut out,v(-1.2+0.3*i.to_f64(),-0.03,0.45),v(0.28,0.06,1.7),if i%2 == 0 { 0x6e5138 } else { 0x63482f }) }
+    w.block(mut out,v(0.0,-0.35,-14.0),v(60.0,0.02,30.0),0x0d2b3a)
+    w.block(mut out,v(0.0,0.2,-26.0),v(60.0,1.4,1.0),0x0a1a26)
+    for i in 0u64..12 {
+        let x = -22.0+4.0*i.to_f64()
+        w.block(mut out,v(x,1.6,-25.8),v(2.2,1.6+0.5*(i%3).to_f64(),0.6),0x102534)
+        w.mat = 1
+        w.block(mut out,v(x+0.4,1.5+0.3*(i%2).to_f64(),-25.4),v(0.22,0.3,0.1),0xffc46b)
+        w.mat = 0
+    }
+    for x in [-0.85f64, 0.85] { w.block(mut out,v(x,0.75,-0.7),v(0.08,1.7,0.08),0x4c3826) }
+    w.block(mut out,v(0.0,1.62,-0.7),v(1.9,0.07,0.09),0x6e5138)
+    for h in 0u64..HOOKS {
+        let at = hook(h)
+        w.block(mut out,v(at[0].to_f64()/1000.0,1.555,-0.7),v(0.018,0.09,0.018),0xb7c4cc)
+        w.block(mut out,v(at[0].to_f64()/1000.0,1.515,-0.7),v(0.05,0.014,0.014),0xb7c4cc)
+    }
+    for i in 0u64..LAMPS {
+        let (lamp, old) = (g.lamps[i], before.lamps[i])
+        let (a, b) = (old.metres(), lamp.metres())
+        let (from, to) = (v(a[0],a[1],a[2]), v(b[0],b[1],b[2]))
+        // A lamp in a hand is where that hand is now. One that jumped home is there at once.
+        let place = if to.sub(from).dot(to.sub(from)) < 0.04 { from.add(to.sub(from).mul(between)) } else { to }
+        if lamp.state == .Held && hands[lamp.place.to_u64()] is .Some(p) { place = p.at.add(p.aim.mul(ROD.to_f64()/1000.0)) }
+        lantern(mut w,mut out,place,lamp.state == .Hung)
+        w.reset(v(0.0,0.0,0.0))
+        if lamp.state == .Drift { w.block(mut out,v(place.x,place.y-0.13,place.z),v(0.2,0.03,0.2),0x2f6b77) }
+    }
+    for hand in hands {
+        let .Some(p) = hand else { continue }
+        let end = p.at.add(p.aim.mul(ROD.to_f64()/1000.0))
+        w.beam(mut out,p.at.sub(p.aim.mul(0.05)),p.at.add(p.aim.mul(0.06)),0.034,0x24303a)
+        w.beam(mut out,p.at,end,0.014,0xcfd8dc)
+        w.mat = 1
+        w.beam(mut out,end.sub(p.aim.mul(0.012)),end.add(p.aim.mul(0.012)),0.03,0x69dbbd)
+        w.mat = 0
+    }
+    w.count()
+}

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Moorings · Framewake</title>
+<style>@@STYLE@@</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="31" height="31" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <path d="M3 19V4h15M29 13v15H14" stroke="currentColor" stroke-width="3"/>
+      <path d="M9 23V10h14l-4 4h-6v3h4l-4 4v2Z" fill="currentColor"/>
+    </svg>
+    <strong>Framewake</strong><span class="slash">/</span><h1>Moorings</h1>
+  </div>
+  <button id="enter" class="primary" hidden>Enter VR</button>
+</header>
+<main>
+  <section id="stage" aria-label="The game">
+    <canvas id="view" tabindex="0" aria-label="Four lamps drift on the water, below a beam with four hooks" aria-describedby="how"></canvas>
+    <div class="row">
+      <button id="run">Pause</button>
+      <button id="restart">Start again</button>
+      <span id="score" role="status">0 of 4 lamps hang</span>
+    </div>
+    <div class="row" id="reel" hidden>
+      <label for="seek">Tick <output id="now">0</output></label>
+      <input id="seek" type="range" min="0" value="0">
+      <button id="leave">Play yourself</button>
+    </div>
+    <p id="how">Move the rod to a lamp. Press and hold to take it, and let go at a hook. Keys: the arrows move the rod, and the space bar holds.</p>
+    <p id="notice" role="status"></p>
+  </section>
+  <aside>
+    <h2>Headset</h2>
+    <p id="headset">Looking for a headset…</p>
+    <h2>Recording</h2>
+    <label class="check"><input id="record" type="checkbox"> Record my hand motions</label>
+    <p class="small">This starts the game again and keeps where your hands are in each tick. How a person moves can tell who they are. The recording stays in this page until you save it. Your head, your eyes and your room are not in it. Turn this off to delete it.</p>
+    <div class="buttons">
+      <button id="save" disabled>Save</button>
+      <label class="button">Open<input id="open" type="file" accept=".fwxr"></label>
+    </div>
+    <p id="tape" role="status">Nothing is recorded.</p>
+    <h2>Times</h2>
+    <dl>
+      <dt>Pictures</dt><dd id="count">–</dd>
+      <dt>Between two</dt><dd id="pace">–</dd>
+      <dt>Late</dt><dd id="late">–</dd>
+      <dt>Work for one</dt><dd id="work">–</dd>
+      <dt>Ticks</dt><dd id="ticks">–</dd>
+    </dl>
+    <button id="times">Save these times</button>
+  </aside>
+</main>
+<footer><span>Offline. The page sends nothing.</span>
+  <details><summary>Licences</summary><pre>@@LICENSE@@</pre></details></footer>
+<script type="module">
+@@SCRIPT@@
+</script>
+</body>
+</html>

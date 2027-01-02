@@ -1,0 +1,261 @@
+namespace xr
+
+// The page calls this. One room is in one box, and the page has only its number.
+
+const TICK: u64 = 1_000_000_000
+/// A page that stood still for longer than this was paused, and no time went by in the game.
+const STALL: u64 = 500_000_000
+/// So much is due after such a time at the most, and there is never a debt.
+const MOST: u64 = 31
+
+struct Room {
+    game: Game, before: Game, clock: framewake.Clock = framewake.Clock {}
+    // The hands of the newest picture and of the one before. `rest` is the part of a tick that is
+    // over, in billionths.
+    hands: [Option<Pose>; 2] = [.None, .None], last: [Option<Pose>; 2] = [.None, .None], down: [bool; 2] = [false, false], gone: [bool; 2] = [false, false], rest: u64 = 0, fresh: bool = true
+    skipped: u64 = 0
+    // Only one of these is there. `at` and `differs` belong to the one that plays again.
+    tape: Option<Tape> = .None, show: Option<Tape> = .None, at: u64 = 0, differs: u64 = 0
+    full: bool = false
+    words: Vec<f32>
+}
+fn Room.new() -> Room { Room { game: Game.new(), before: Game.new(), words: Vec.filled(WORDS,0.0f32) } }
+fn Room.restart(mut r: Room) {
+    r.game = Game.new()
+    r.before = r.game.clone()
+    r.clock = framewake.Clock {}
+    r.rest = 0
+    r.fresh = true
+    r.at = 0
+    r.differs = 0
+    r.skipped = 0
+    r.full = false
+}
+fn Room.tick(mut r: Room, input: Input) -> bool {
+    let was = r.game.clone()
+    if !r.game.step(input) { return false }
+    r.before = move was
+    true
+}
+// The next tick of a recording. False at its end.
+fn Room.again(mut r: Room) -> bool {
+    let .Some(t) = r.show else { return false }
+    if r.at >= t.inputs.len() { return false }
+    let (input, mark) = (t.inputs[r.at], t.marks[r.at])
+    if !r.tick(input) { return false }
+    r.at += 1
+    if r.differs == 0 && r.game.digest() != mark { r.differs = r.at }
+    true
+}
+/// A picture is due. `hands` and `grips` are from now, and `elapsed` is the time since the one
+/// before. Each tick gets what was so at its own time: a hand on the straight line between the
+/// two pictures, and a button as the last picture before the tick had it. So a press never
+/// counts for a tick before it, and the rate of the pictures does not matter. After a jump
+/// (`fresh`), there is no line from the hands before, and a hand is at its new place at once. The result is how many ticks there were.
+fn Room.frame(mut r: Room, elapsed: u64, hands: [Option<Pose>; 2], grips: [bool; 2], fresh: bool) -> u64 {
+    let (time, jump) = (elapsed, fresh)
+    if elapsed > STALL { r.skipped += elapsed*60/TICK; time = 0; jump = true }
+    // The mark of a jump says more than a hand that was lost before it.
+    if jump {
+        r.fresh = true
+        r.gone = [false, false]
+        // A hand that was not there stays away until this picture, which is the first to know its button.
+        for h in 0u64..2 { if r.last[h] is .Some(_) { r.last[h] = hands[h] } }
+    }
+    let n = r.clock.advance(time,MOST)
+    r.rest = (r.rest+time*60)%TICK
+    r.hands = hands
+    let done = 0u64
+    for i in 1u64..n+1 {
+        if r.show is .Some(_) { if r.again() { done += 1 }; continue }
+        // How long this tick was before the picture, in the unit of `rest`.
+        let ago = r.rest+(n-i)*TICK
+        let part = std.num.clamp(1.0-ago.to_f64()/(std.num.max(time,1)*60).to_f64(),0.0,1.0)
+        let input = Input { fresh: r.fresh }
+        for h in 0u64..2 {
+            // A hand that was lost between two ticks can be back at another place. If no tick was
+            // without it, this one is. That says so to the game and to the recording, and then it is no throw.
+            let missed = r.gone[h]
+            r.gone[h] = false
+            let .Some(old) = (if ago == 0 { hands[h] } else { r.last[h] }) else { continue }
+            if missed { continue }
+            let there = if hands[h] is .Some(now) { old.toward(now,part) } else { old }
+            input.hands[h] = there.hand(if ago == 0 { grips[h] } else { r.down[h] })
+        }
+        r.fresh = false
+        if !r.tick(input) { continue }
+        done += 1
+        if r.tape.take() is .Some(t) { if !t.add(input,r.game.digest()) { r.full = true }; r.tape = .Some(move t) }
+    }
+    // A tick at the very time of this picture was without the hand already.
+    for h in 0u64..2 { if hands[h] is .None && r.last[h] is .Some(_) && (n == 0 || r.rest > 0) { r.gone[h] = true } }
+    r.last = hands
+    r.down = grips
+    done
+}
+/// The hands for the picture.
+fn Room.shown(r: Room) -> [Option<Pose>; 2] {
+    let .Some(t) = r.show else { return r.hands }
+    let out: [Option<Pose>; 2] = [.None, .None]
+    if r.at > 0 { for h in 0u64..2 { let hand = t.inputs[r.at-1].hands[h]; if hand.here { out[h] = .Some(hand.pose()) } } }
+    out
+}
+fn Hand.pose(h: Hand) -> Pose {
+    Pose { at: camera3d.vec(h.at[0].to_f64(),h.at[1].to_f64(),h.at[2].to_f64()).mul(0.001), aim: camera3d.vec(h.aim[0].to_f64(),h.aim[1].to_f64(),h.aim[2].to_f64()).unit() }
+}
+
+@export("xr_open")
+pub fn open() -> u64 { let .Ok(id) = std.hot.try_box_new(Room.new()) else { return 0 }; id }
+@export("xr_close")
+pub fn close(id: u64) { std.hot.box_drop<Room>(id) }
+
+// For each hand: here, grip, place and turn.
+priv fn read(row: [f64]) -> (Option<Pose>, bool) {
+    if row[0] == 0.0 { return (.None, false) }
+    (pose(camera3d.vec(row[2],row[3],row[4]),[row[5], row[6], row[7], row[8]]), row[1] != 0.0)
+}
+/// From a headset: two hands with nine numbers each. -1 if the call is wrong.
+@export("xr_frame")
+pub fn frame(id: u64, microseconds: f64, hands: [f64], fresh: bool) -> i32 {
+    let r = std.hot.try_box_take<Room>(id) ?? return -1
+    defer std.hot.box_put(id,move r)
+    let time = nanoseconds(microseconds) ?? return -1
+    if hands.len() != 18 { return -1 }
+    let ((a, left), (b, right)) = (read(hands[..9]), read(hands[9..]))
+    r.frame(time,[a, b],[left, right],fresh).to_i32()
+}
+/// From a screen: one hand, where the pointer is. `flags` has 1 if it holds and 2 after a pause.
+@export("xr_touch")
+pub fn touch(id: u64, microseconds: f64, x: f64, y: f64, aspect: f64, flags: u32) -> i32 {
+    let r = std.hot.try_box_take<Room>(id) ?? return -1
+    defer std.hot.box_put(id,move r)
+    let time = nanoseconds(microseconds) ?? return -1
+    let hand = pointer(x,y,aspect)
+    r.frame(time,[.None, hand],[false, flags & 1 != 0 && hand is .Some(_)],flags & 2 != 0).to_i32()
+}
+// Only whole microseconds. The page rounds the times of its pictures, and not the time between two,
+// so the sum is the same however many pictures there were.
+priv fn nanoseconds(us: f64) -> Option<u64> { if us >= 0.0 && us < 1000000000000.0 && us.floor() == us { .Some(us.to_u64()*1000) } else { .None } }
+
+/// Start again. With `record` the hands are kept from the first tick on. Without it, what was
+/// kept before is gone.
+@export("xr_restart")
+pub fn restart(id: u64, record: bool) -> bool {
+    let r = std.hot.try_box_take<Room>(id) ?? return false
+    defer std.hot.box_put(id,move r)
+    r.restart()
+    r.show = .None
+    r.tape = if record { .Some(Tape.new()) } else { .None }
+    true
+}
+/// The recording, or its length if there is too little room for it.
+@export("xr_tape")
+pub fn tape(id: u64, mut out: [u8]) -> i32 {
+    let r = std.hot.try_box_take<Room>(id) ?? return -1
+    defer std.hot.box_put(id,move r)
+    let t = r.tape ?? r.show ?? return -1
+    let bytes = t.save()
+    if out.len() >= bytes.len() { for i in 0u64..bytes.len() { out[i] = bytes[i] } }
+    bytes.len().to_i32()
+}
+/// Show a recording. If it is not good, the room stays as it was and `log` says why.
+@export("xr_show")
+pub fn show(id: u64, bytes: [u8], mut log: [u8]) -> bool {
+    let r = std.hot.try_box_take<Room>(id) ?? return false
+    defer std.hot.box_put(id,move r)
+    let t = try { load(bytes)? } catch { Refused { reason } => {
+        if log.len() == 0 { return false }
+        let n = std.num.min(log.len()-1,reason.len())
+        for i in 0u64..n { log[i] = reason.byte(i) }
+        log[n] = 0
+        return false
+    } }
+    r.restart()
+    r.tape = .None
+    r.show = .Some(move t)
+    true
+}
+/// Go to a tick of the recording that is shown.
+@export("xr_seek")
+pub fn seek(id: u64, tick: u32) -> bool {
+    let r = std.hot.try_box_take<Room>(id) ?? return false
+    defer std.hot.box_put(id,move r)
+    let .Some(t) = r.show else { return false }
+    let to = tick.to_u64()
+    if to > t.inputs.len() { return false }
+    if to < r.at { let differs = r.differs; r.restart(); r.differs = differs }
+    while r.at < to { if !r.again() { return false } }
+    r.before = r.game.clone()
+    true
+}
+
+/// Tick, lamps on hooks, the tick when all were there, the low half of the number of the state, the lamp in each
+/// hand or -1, what the room does (0 play, 1 record, 2 show), ticks in the recording, the first
+/// one that came out in another way, ticks that were skipped, if the recording is full, and the
+/// high half of the number.
+@export("xr_state")
+pub fn state(id: u64, mut out: [i32]) -> bool {
+    let r = std.hot.try_box_take<Room>(id) ?? return false
+    defer std.hot.box_put(id,move r)
+    if out.len() != 12 { return false }
+    let g = r.game
+    out[0] = g.tick.to_i32()
+    out[1] = g.hung().to_i32()
+    out[2] = g.done.to_i32()
+    out[3] = (g.digest() & 65_535).to_i32()
+    for h in 0u64..2 { out[4+h] = if g.held(h) is .Some(l) { l.to_i32() } else { -1 } }
+    out[6] = 0
+    out[7] = 0
+    if r.tape is .Some(t) { out[6] = 1; out[7] = t.inputs.len().to_i32() }
+    if r.show is .Some(t) { out[6] = 2; out[7] = t.inputs.len().to_i32() }
+    out[8] = r.differs.to_i32()
+    out[9] = std.num.min(r.skipped,2_000_000_000).to_i32()
+    out[10] = if r.full { 1 } else { 0 }
+    out[11] = (g.digest() >> 16).to_i32()
+    true
+}
+/// Make the picture of the room, the same one for both eyes. The result is the number of corners.
+@export("xr_draw")
+pub fn picture(id: u64) -> i32 {
+    let r = std.hot.try_box_take<Room>(id) ?? return -1
+    defer std.hot.box_put(id,move r)
+    let part = if r.show is .Some(t) && r.at == t.inputs.len() { 1.0 } else { r.rest.to_f64()/TICK.to_f64() }
+    let n = draw(r.game,r.before,part,r.shown(),mut r.words) ?? return -1
+    n.to_i32()
+}
+/// Copy the picture out. The page gives the memory once and keeps it.
+@export("xr_words")
+pub fn words(id: u64, corners: u32, mut out: [f32]) -> bool {
+    let r = std.hot.try_box_take<Room>(id) ?? return false
+    defer std.hot.box_put(id,move r)
+    let n = corners.to_u64()*10
+    if n > WORDS || out.len() < n { return false }
+    for i in 0u64..n { out[i] = r.words[i] }
+    true
+}
+
+/// The matrix of one eye: 16 numbers of the device, and then a place and a turn.
+@export("xr_eye")
+pub fn eye_matrix(numbers: [f64], mut out: [f32]) -> bool {
+    if numbers.len() != 23 || out.len() != 16 { return false }
+    let m = eye(numbers[..16],camera3d.vec(numbers[16],numbers[17],numbers[18]),[numbers[19], numbers[20], numbers[21], numbers[22]]) ?? return false
+    for i in 0u64..16 { out[i] = m[i] }
+    true
+}
+@export("xr_screen")
+pub fn screen_matrix(aspect: f64, mut out: [f32]) -> bool {
+    if out.len() != 16 { return false }
+    let m = screen(aspect) ?? return false
+    for i in 0u64..16 { out[i] = m[i] }
+    true
+}
+/// The new middle for a head with this place and turn: X, Z and the turn around Y.
+@export("xr_centre")
+pub fn centre_numbers(head: [f64], mut out: [f64]) -> bool {
+    if head.len() != 7 || out.len() != 3 { return false }
+    let c = centre(camera3d.vec(head[0],head[1],head[2]),[head[3], head[4], head[5], head[6]]) ?? return false
+    out[0] = c.x
+    out[1] = c.z
+    out[2] = c.yaw
+    true
+}
