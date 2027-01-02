@@ -133,12 +133,13 @@ snapshot comes, it throws that away and does it again from there.
 | **How far** | 64 ticks, a little over a second. If the newest snapshot is older, there is no guess, and the client shows that snapshot until the next one. |
 | **Keys** | The client keeps those of the last 64 ticks, also from before its first snapshot and from a gap. Older ones are gone here. On the server, keys for a tick that is over never count, however late they come. |
 | **Two people, one apple** | The server gives it to the nearest person, and to the lower seat if both are as near. Both can have guessed that it is theirs. One of them loses it again with the next snapshot. |
-| **A name for a guess** | A thrown apple has a name above 30,000 uses until the server names it. No server gives such a name. |
+| **A name for a guess** | A thrown apple has a name above 30,000 uses until the server names it. No server gives such a name. It lasts only until the next snapshot, so do not keep it. |
 
 **Corrections.** For each snapshot, the client compares its own person in that tick with
 the one of the server, all 12 words. If they differ, `Ahead.notes` gets a `Correction`:
 the tick, the last tick that was shown, both rows, the first word that differs, the keys,
-how long ago they went out (`age`, in ticks of the client) and how far the person jumped.
+how long ago the client got them from the person (`age`, in its own ticks), and how far the
+person jumped.
 The newest 32 are kept. The person jumps in one tick. A game can smooth that in its
 picture, but not in its state.
 
@@ -147,7 +148,8 @@ hit that is done again is still one hit. A sound belongs to a number in the row:
 apples somebody picked and threw, and how often they were hit. It plays when that number
 goes past the last one that was heard. If a correction takes the number back, the sound
 was wrong. That is counted, and the next one with that number plays. Nobody can unhear it.
-After a gap without snapshots, a sound that was guessed before it does not come again. One
+After a gap without snapshots, a sound that was guessed before it does not come again.
+Neither does one if somebody turns the guesses off or on before the answer comes. One
 person makes at most 8 sounds of a kind in a tick, so numbers from a bad server cannot
 make thousands.
 
@@ -164,7 +166,7 @@ draw(ahead.rows())
 ```
 
 **Budget.** Each client keeps 7.8 kB, and none of it grows: the 40 rows of a snapshot, its
-own person and its keys for 64 ticks, one game, and 32 corrections. Three more copies of
+own person and its keys for 64 ticks, one game, and 32 corrections. Four more copies of
 40 rows come and go in a tick. The time was measured where a snapshot asks for the most:
 four people, 29 ticks of delay each way, so each one means up to 61 ticks again. All of
 that, from the comparison to the sounds, took 11 µs in the middle and 24 µs for 99 of

@@ -16,33 +16,43 @@ pub struct Sound { pub id: u32, pub kind: u64, pub number: i32 }
 @derive(Copy)
 priv struct Heard { id: u32, counts: [i16; 3] }
 
-/// What somebody heard who watches one view of the game.
+/// What one person heard, whatever they look at. They can see the guesses or only the
+/// snapshots, and change that while a sound has played in one and is still to come in the
+/// other. So there is one list for both.
 pub struct Ears {
     heard: Vec<Heard> = []
     /// Sounds that were played, those of them that went back, and those left out.
-    pub played: u32 = 0, pub wrong: u32 = 0, pub left_out: u32 = 0
+    pub played: u64 = 0, pub wrong: u64 = 0, pub left_out: u64 = 0
 }
 pub fn Ears.forget(mut e: Ears) { e.heard.clear() }
-/// The rows after a tick. It gives the sounds that start now. What a person did before
-/// they were in the view makes no sound.
-pub fn Ears.hear(mut e: Ears, rows: [netplay.Row]) -> Vec<Sound> {
+/// The rows that are shown after a tick, and the best guess for them, also if that one is
+/// not shown. It gives the sounds that start now. What a person did before they were in
+/// the view makes no sound. A sound is wrong if the guess does not have it any more, but
+/// only if there is a guess that is `sure` to be from now.
+pub fn Ears.hear(mut e: Ears, rows: [netplay.Row], guess: [netplay.Row], sure: bool) -> Vec<Sound> {
     let (out, heard): (Vec<Sound>, Vec<Heard>) = ([], [])
     for r in rows {
         if netplay.slot_of(r.id) >= GROUND { continue }
-        let counts = [r.words[PICKED],r.words[THROWN],r.words[STRUCK]]
+        let (counts, best) = (counts_of(r), counts_of(row_at(guess,netplay.slot_of(r.id))))
         for h in e.heard {
             if h.id != r.id { continue }
             for k in 0u64..3 {
                 let (was, is_now) = (h.counts[k].to_i32(), counts[k].to_i32())
-                if is_now < was { e.wrong += (was-is_now).to_u32(); continue }
+                if is_now < was {
+                    let stands = std.num.max(is_now,if sure { best[k].to_i32() } else { was })
+                    if stands < was { e.wrong += (was-stands).to_u64() }
+                    counts[k] = std.num.min(stands,was).to_i16()
+                    continue
+                }
                 let first = std.num.max(was,is_now-LOUDEST)
-                e.left_out += (first-was).to_u32()
+                e.left_out += (first-was).to_u64()
                 for n in first..is_now { out.push(Sound { id: r.id, kind: k, number: n+1 }) }
             }
         }
         heard.push(Heard { id: r.id, counts })
     }
     e.heard = move heard
-    e.played += out.len().to_u32()
+    e.played += out.len()
     out
 }
+priv fn counts_of(r: netplay.Row) -> [i16; 3] { [r.words[PICKED],r.words[THROWN],r.words[STRUCK]] }

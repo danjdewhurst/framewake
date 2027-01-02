@@ -18,15 +18,13 @@ priv struct Session {
     // The pilot plays until somebody takes over.
     demo: bool = true
     tapped: u8 = 0
-    // The view of the person: guesses, or the last snapshot as it came. Each has its own
-    // sounds, as the same throw is later in the other one.
-    guess: bool = true, late: orchard.Ears = orchard.Ears {}
-    sounds: Vec<orchard.Sound> = [], played: u32 = 0, wrong: u32 = 0
+    sounds: Vec<orchard.Sound> = [], played: u32 = 0
     checked: orchard.Checked = orchard.Checked {}
 }
 priv fn start(seed: u32, weather: netplay.Weather, demo: bool, guess: bool) -> Session {
     let plans = [orchard.Plan { token: 11 }, orchard.Plan { token: 12 }, orchard.Plan { token: 13 }]
-    let s = Session { lab: orchard.lab(seed.to_u64(),plans,netplay.Weather { delay: 1 }), weather, demo, guess }
+    let s = Session { lab: orchard.lab(seed.to_u64(),plans,netplay.Weather { delay: 1 }), weather, demo }
+    s.lab.players[0].ahead.guess = guess
     s.weigh()
     s
 }
@@ -36,13 +34,13 @@ priv fn Session.weigh(mut s: Session) { s.lab.players[0].up.weather = s.weather;
 @export("orchard_new")
 pub fn new() -> u64 { std.hot.box_new(start(7,netplay.Weather { delay: 9, jitter: 3, loss: 50 },true,true)) }
 @export("orchard_restart")
-pub fn restart(id: u64, seed: u32, demo: bool) { std.hot.with_box_mut<Session, ()>(id) { s => s = start(seed,s.weather,demo,s.guess) } }
+pub fn restart(id: u64, seed: u32, demo: bool) { std.hot.with_box_mut<Session, ()>(id) { s => s = start(seed,s.weather,demo,s.lab.players[0].ahead.guess) } }
 /// Who plays from now on: the pilot, or the person with their keys.
 @export("orchard_demo")
 pub fn demo(id: u64, on: bool) { std.hot.with_box_mut<Session, ()>(id) { s => s.demo = on; s.tapped = 0 } }
 /// Show the guesses, or only what the server said.
 @export("orchard_guess")
-pub fn guess(id: u64, on: bool) { std.hot.with_box_mut<Session, ()>(id) { s => s.guess = on } }
+pub fn guess(id: u64, on: bool) { std.hot.with_box_mut<Session, ()>(id) { s => s.lab.players[0].ahead.guess = on } }
 /// The line of the person at the page, for what goes onto it from now on. Delay and
 /// jitter are ticks each way, and loss is of a thousand.
 @export("orchard_line")
@@ -57,15 +55,11 @@ priv fn Session.tick(mut s: Session, held: u8) -> bool {
     if s.lab.game.tick >= LONGEST { return false }
     let was = s.lab.players[0].client.ahead()
     s.lab.players[0].hand = if s.demo { .None } else { .Some(held|s.tapped) }
-    let wrong = s.lab.players[0].ahead.ears.wrong
     s.lab.step()
     // A client waits for a tick if its keys are too early. A tap counts in the next one.
     if s.lab.players[0].client.ahead() != was { s.tapped = 0 }
-    let said = s.lab.players[0].client.rows()
-    let late = s.late.hear(said)
-    if s.guess { s.wrong += s.lab.players[0].ahead.ears.wrong-wrong }
     // After a long stall the page does not play minutes of them.
-    for x in if s.guess { s.lab.players[0].heard.clone() } else { late } { if s.sounds.len() < MANY { s.sounds.push(x); s.played += 1 } }
+    for x in s.lab.players[0].heard { if s.sounds.len() < MANY { s.sounds.push(x); s.played += 1 } }
     true
 }
 /// Let time pass with the keys that are held. A tap counts for one tick. It gives the
@@ -90,8 +84,8 @@ pub fn state(id: u64, what: u32) -> u32 {
         let p = s.lab.players[0]
         let t = p.ahead.tally
         match what {
-            0 => s.lab.game.tick, 1 => if s.guess { p.ahead.tick() } else { p.client.tick }, 2 => p.client.tick
-            3 => t.asked, 4 => t.right, 5 => t.stale, 6 => t.again, 7 => s.played, 8 => s.wrong
+            0 => s.lab.game.tick, 1 => p.ahead.tick(), 2 => p.client.tick
+            3 => t.asked, 4 => t.right, 5 => t.stale, 6 => t.again, 7 => s.played, 8 => std.num.min(p.ahead.ears.wrong,std.u32.MAX.to_u64()).to_u32()
             9 => p.client.tally.late, 10 => (p.up.lost+p.down.lost).to_u32(), 11 => p.client.seat.to_u32()
             12 => if p.client.line == .Playing && p.client.tick != 0 { 1 } else { 0 }
             13 => p.ahead.notes.len().to_u32(), 14 => if s.demo { 1 } else { 0 }
@@ -100,7 +94,7 @@ pub fn state(id: u64, what: u32) -> u32 {
         }
     }
 }
-/// The rows of a view: 0 is what the person sees with guesses, 1 what the server said last, and 2 what
+/// The rows of a view: 0 is what the person sees, 1 what the server said last, and 2 what
 /// the server has now. Each row is its slot, its use and its words. It gives how many.
 @export("orchard_rows")
 pub fn rows(id: u64, view: u32, mut out: [i32]) -> u32 {
@@ -116,7 +110,7 @@ pub fn rows(id: u64, view: u32, mut out: [i32]) -> u32 {
     }
 }
 /// The corrections that are kept, the newest first: tick, shown tick, word, keys, jump and
-/// how many ticks ago the keys went out, or -1. Then the words that were guessed and those of the server.
+/// how many ticks ago the person held the keys, or -1. Then the words that were guessed and those of the server.
 @export("orchard_notes")
 pub fn notes(id: u64, mut out: [i32]) -> u32 {
     std.hot.with_box_mut<Session, u32>(id) { s =>

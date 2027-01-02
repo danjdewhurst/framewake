@@ -65,7 +65,7 @@ priv fn required_exports(game: str) -> str fails { Problem } {
         }
         "orchard" => {
             names.push(" orchard_new orchard_restart orchard_demo orchard_line orchard_pass orchard_step orchard_state orchard_rows")
-            names.push(" orchard_notes orchard_sounds orchard_check")
+            names.push(" orchard_notes orchard_sounds orchard_check orchard_guess")
         }
         "bay" => {
             names.push(" bay_new bay_info bay_key bay_button bay_axis bay_contact bay_hotplug bay_focus bay_advance")

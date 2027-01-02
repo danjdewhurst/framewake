@@ -150,7 +150,6 @@ test "two people want one apple, and the server says who has it" {
 // How often each numbered sound of each person was played, and taken back on the screen.
 priv struct Count { id: u32, first: [i16; 3], now: [i16; 3], played: Vec<u32>, back: Vec<u32> }
 priv fn at_number(kind: u64, number: i32) -> u64 { kind*1_000+number.to_u64() }
-priv fn counts_of(r: netplay.Row) -> [i16; 3] { [r.words[PICKED], r.words[THROWN], r.words[STRUCK]] }
 // Look at the screen and listen, and know nothing of how the sounds are made.
 priv fn watch(mut all: Vec<Count>, rows: [netplay.Row], heard: [Sound]) {
     for r in rows {
@@ -182,7 +181,7 @@ priv fn settled(all: [Count], g: Game) -> Option<u32> {
 }
 
 test "each sound of each person plays once, however often its tick is done again" {
-    let back = 0u32
+    let back = 0u64
     for w in LINES { for seed in 1u64..9 {
         let l = lab(seed,[Plan { token: 11 }, Plan { token: 12 }, Plan { token: 13 }],w)
         let all: Vec<Count> = []
@@ -195,7 +194,7 @@ test "each sound of each person plays once, however often its tick is done again
         let a = l.players[0].ahead
         let n = settled(all,l.game)
         assert all.len() == 3 && n is .Some(_)
-        assert (n ?? 0) > 10 && a.ears.played == (n ?? 0)+a.ears.wrong && a.ears.left_out == 0
+        assert (n ?? 0) > 10 && a.ears.played == (n ?? 0).to_u64()+a.ears.wrong && a.ears.left_out == 0
         back += a.ears.wrong
         // Health comes from the server each time, so no hit counts twice.
         let (now, real) = (mine(a), l.game.slots[a.seat()])
@@ -307,8 +306,10 @@ test "a sound that was guessed before a gap does not come again after it" {
             l.step()
             let a = l.players[0].ahead
             // In the gap nothing is known to be wrong, so nothing is forgotten or played.
-            if a.tally.stale != stale { assert a.ears.wrong == wrong && a.ears.played == played && l.players[0].heard.is_empty(); continue }
-            watch(mut all,a.rows(),l.players[0].heard)
+            // Also not if somebody looks only at the snapshots for that time.
+            let blind = a.tally.stale != stale
+            if blind { assert a.ears.wrong == wrong && a.ears.played == played && l.players[0].heard.is_empty() } else { watch(mut all,a.best(),l.players[0].heard) }
+            l.players[0].ahead.guess = !blind
         }
         let (a, real) = (l.players[0].ahead.clone(), l.game.slots[l.players[0].ahead.seat()])
         assert settled(all,l.game) is .Some(_) && mine(a) == real
@@ -345,4 +346,59 @@ test "rows that no game has are not gone on from" {
         }
     } } }
     assert refused > 100
+}
+
+test "a sound plays once, also if the guesses are turned off or on before the answer" {
+    for first in [true, false] {
+        let l = lab(7,[Plan { token: 11 }],netplay.Weather { delay: 12 })
+        while l.game.tick < 2_000 && (l.game.slots[0].words[HELD] == 0 || l.game.tick < 200) { l.step() }
+        l.players[0].hand = .Some(0)
+        l.run(120)
+        l.players[0].ahead.guess = first
+        let (throws, before) = (0u32, l.game.slots[0].words[THROWN])
+        for t in 0u32..120 {
+            l.players[0].hand = .Some(if t == 0 { THROW } else { 0 })
+            // The server has not answered yet.
+            if t == 5 { assert throws == (if first { 1 } else { 0 }) && l.players[0].client.tick != 0; l.players[0].ahead.guess = !first }
+            l.step()
+            for s in l.players[0].heard { if s.kind == 1 { throws += 1 } }
+            if t == 5 { assert throws == 1 }
+        }
+        assert throws == 1 && l.game.slots[0].words[THROWN] == before+1 && l.players[0].ahead.ears.wrong == 0
+    }
+    // And with somebody who cannot leave the switch alone.
+    let wrong = 0u64
+    for w in LINES { for seed in 1u64..9 {
+        let l = lab(seed,[Plan { token: 11 }, Plan { token: 12 }, Plan { token: 13 }],w)
+        let all: Vec<Count> = []
+        for t in 0u32..1_500 {
+            if t >= 1_200 { for i in 0u64..3 { l.players[i].hand = .Some(0) } }
+            if t%(7+seed.to_u32()*3) == 0 { let on = l.players[0].ahead.guess; l.players[0].ahead.guess = !on }
+            l.step()
+            watch(mut all,l.players[0].client.rows(),l.players[0].heard)
+        }
+        let (n, twice, ears) = (0u64, 0u64, l.players[0].ahead.ears.clone())
+        for c in all { let real = counts_of(l.game.slots[netplay.slot_of(c.id)]); for k in 0u64..3 { for number in 1i32..1_000 {
+            let (played, happened) = (c.played[at_number(k,number)], number > c.first[k].to_i32() && number <= real[k].to_i32())
+            assert played > 0 || !happened
+            if happened { n += 1; twice += (played-1).to_u64() } else { twice += played.to_u64() }
+        } } }
+        assert ears.played == n+ears.wrong && twice == ears.wrong && n > 10
+        wrong += ears.wrong
+    } }
+    assert wrong > 5
+}
+
+test "the counts of sounds do not end, whatever a server says" {
+    let e = Ears { played: std.u32.MAX.to_u64(), wrong: std.u32.MAX.to_u64(), left_out: std.u32.MAX.to_u64() }
+    let (low, high): (Vec<netplay.Row>, Vec<netplay.Row>) = ([], [])
+    for i in 0u64..netplay.SEATS {
+        let r = netplay.Row { id: netplay.name_of(i,1), words: home(i) }
+        low.push(r)
+        for k in KINDS { r.words[k] = std.i16.MAX }
+        high.push(r)
+    }
+    let _ = e.hear(low,low,true)
+    for _ in 0u32..20 { assert e.hear(high,high,true).len() == 12*LOUDEST.to_u64() && e.hear(low,low,true).is_empty() }
+    assert e.wrong == std.u32.MAX.to_u64()+20*12*32_767 && e.played == std.u32.MAX.to_u64()+20*12*8
 }

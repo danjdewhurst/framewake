@@ -19,13 +19,15 @@ pub struct Correction {
     pub guess: netplay.Row, pub real: netplay.Row, pub word: u64
     /// The keys that led to it here.
     pub keys: u8
-    /// How long ago the client sent them, in its own ticks. Nothing if it sent none for it.
+    /// How many of its own ticks ago the client got these keys from the person. Nothing if
+    /// it has none for it.
     pub age: Option<u32>
     /// How far the person jumped on the screen, in sixteenths of a pixel.
     pub jump: i32
 }
 
-// The keys that make a tick, and when they went out, in ticks of the client.
+// The keys that make a tick, and when the client got them, in its own ticks. It sends
+// them in that tick or the next one, as two go into one datagram.
 @derive(Copy)
 priv struct Sent { tick: u32 = 0, keys: u8 = 0, at: u32 = 0 }
 
@@ -41,6 +43,8 @@ pub struct Ahead {
     // Nothing can be guessed before the next snapshot: this one is too old, or its rows are
     // not from this game.
     blind: bool = false
+    /// Show the guesses, or only the snapshots. It guesses in both cases.
+    pub guess: bool = true
     pub ears: Ears = Ears {}
     pub notes: Vec<Correction>
     pub tally: Guesses = Guesses {}
@@ -59,8 +63,10 @@ pub fn ahead() -> Ahead { Ahead { now: game(0), steps: Vec.filled(WINDOW.to_u64(
 /// What the person at the client sees: themselves and all apples where the keys put them,
 /// and everybody else where the server had them last. An apple that flies there goes its
 /// known way, so it is as far as the person who wants to get away from it. Without a
-/// guess it is the snapshot, all of it.
-pub fn Ahead.rows(a: Ahead) -> Vec<netplay.Row> {
+/// guess it is the snapshot, all of it. An apple that was thrown here has a name only
+/// until the next snapshot, so do not keep that one.
+pub fn Ahead.rows(a: Ahead) -> Vec<netplay.Row> { if a.guess { a.best() } else { a.rows.clone() } }
+fn Ahead.best(a: Ahead) -> Vec<netplay.Row> {
     if a.last == a.base { return a.rows.clone() }
     let out: Vec<netplay.Row> = Vec.with_capacity(netplay.ROWS)
     for i in 0u64..netplay.ROWS {
@@ -74,7 +80,7 @@ pub fn row_at(rows: [netplay.Row], slot: u64) -> netplay.Row { for r in rows { i
 /// The slot of the own person.
 pub fn Ahead.seat(a: Ahead) -> u64 { netplay.slot_of(a.id) }
 /// The last tick that is shown, and the one of the snapshot that it goes on from.
-pub fn Ahead.tick(a: Ahead) -> u32 { a.last }
+pub fn Ahead.tick(a: Ahead) -> u32 { if a.guess { a.last } else { a.base } }
 pub fn Ahead.from(a: Ahead) -> u32 { a.base }
 
 /// After each tick of the client, with the keys that it just had. It gives the sounds
@@ -93,11 +99,14 @@ pub fn Ahead.follow(mut a: Ahead, c: netplay.Client, keys: u8) -> Vec<Sound> {
         a.tally.stale += 1
         a.blind = true
         a.last = a.base
-        return []
+        return if a.guess { [] } else { a.listen(false) }
     }
     if a.id != 0 { while a.last < c.ahead() { a.step() } }
-    let shown = a.rows()
-    a.ears.hear(shown)
+    a.listen(true)
+}
+priv fn Ahead.listen(mut a: Ahead, sure: bool) -> Vec<Sound> {
+    let (shown, best) = (a.rows(), a.best())
+    a.ears.hear(shown,best,sure)
 }
 // Another seat, or none. What it sent and heard was for the one before.
 priv fn Ahead.forget(mut a: Ahead) {
@@ -110,7 +119,7 @@ priv fn Ahead.forget(mut a: Ahead) {
     a.ears.forget()
     for i in 0u64..a.sent.len() { a.sent[i] = Sent {} }
 }
-// The keys go out for the tick before `to`, and that makes the game of `to`. A client that
+// The keys are for the tick before `to`, and that makes the game of `to`. A client that
 // takes a longer lead leaves ticks out, and sends the keys before them for those.
 priv fn Ahead.remember(mut a: Ahead, to: u32, keys: u8) {
     a.clock += 1
