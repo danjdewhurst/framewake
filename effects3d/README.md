@@ -86,8 +86,10 @@ binds its buffers again. All rows of a batch go to the device in one
 upload, and `draw` counts only these bytes. Levels of detail can be
 ranges of one mesh. An old handle fails before the first clear. This
 happens after `discard`, a context loss or `close`, also if the slot has
-a new mesh. Meshes do not come back by themselves after a loss. Keep them
+a new mesh, and with a mesh of another renderer. Meshes do not come back by themselves after a loss. Keep them
 again. `replace` and `resize` leave them in place.
+A `Batch` cannot be copied since it can hold copies. If you need one
+twice, keep its `geometry` and `arguments` and build it again.
 `r.kept_bytes()` counts their payload. [regions3d](../regions3d/README.md)
 makes the rows and runs of a whole level.
 

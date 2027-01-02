@@ -45,7 +45,8 @@ async function start() {
         view.plan()
         for (let i; (i = view.ask()) >= 0;) fetchRegion(i)
         // A frame takes one region at most.
-        if (arrived.length) view.give(...arrived.shift())
+        const tick = now[0], came = arrived.length
+        if (came) view.give(...arrived.shift())
         if (playing && !now[3] && now[4] < 0) {
             due = Math.min(12,due+(at-last)*60/1000)
             const to = Math.min(end,now[0]+Math.floor(due))
@@ -60,8 +61,9 @@ async function start() {
         cost += .1*(performance.now()-t-cost)
         now = view.read()
         show()
-        // Rest when nothing changes. An arrival starts it again.
-        if (playing || arrived.length || (now[0] !== now[1] && !now[3] && now[4] < 0)) wake()
+        // Rest when nothing changes. An arrival starts it again. After a step or an
+        // arrival the next plan can want something else.
+        if (playing || came || now[0] !== tick || (now[0] !== now[1] && !now[3] && now[4] < 0)) wake()
         document.body.dataset.still = String(!loop && !now[8])
     })
 

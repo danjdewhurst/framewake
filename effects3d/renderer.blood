@@ -210,8 +210,8 @@ pub fn Renderer.keep(r: Renderer, words: [f32], indices: [u32]) -> Kept needs { 
     for i in 0u64..s.stocks.len() { if s.stocks[i].birth == 0 { slot = i; break } }
     if slot == s.stocks.len() { s.stocks.push(Stock {}) }
     s.births += 1
-    s.stocks[slot] = Stock { birth: s.births, objects, indices: n.to_u32(), bytes: (words.len()+n)*4 }
-    Kept { slot: slot.to_u32(), birth: s.births }
+    s.stocks[slot] = Stock { owner: r.token, birth: s.births, objects, indices: n.to_u32(), bytes: (words.len()+n)*4 }
+    Kept { owner: r.token, slot: slot.to_u32(), birth: s.births }
 }
 
 /// Free a kept mesh. False if it is not there any more.

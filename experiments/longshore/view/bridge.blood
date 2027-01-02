@@ -96,16 +96,14 @@ pub fn ask(id: u64) -> i32 {
     let i = v.player.ask() ?? return -1
     i.to_i32()
 }
-/// Nothing in `pack` says that it could not be read. Returns 0 for a full device,
-/// 1 if the region is here, 2 if nobody waits for it and 3 if it is damaged.
+/// Nothing in `pack` says that it could not be read. Returns 0 for a closed level,
+/// 1 if the region is here, 2 if nobody waits for it and 3 if it is damaged or
+/// the device has no room for it.
 @export("shore_give")
 pub fn give(id: u64, tile: u32, pack: [u8], mut log: [u8]) -> u32 needs { effects3d.GL } {
     let .Some(v) = std.hot.try_box_take<Viewer>(id) else { text("This level is closed.",mut log); return 0 }
     defer std.hot.box_put(id,move v)
-    match try v.give(tile,pack) {
-        .Ok(what) => match what { .Shelved => 1, .Spare => 2, .Damaged => 3 }
-        .Err(e) => { text(e.message,mut log); 0 }
-    }
+    match v.give(tile,pack) { .Shelved => 1, .Spare => 2, .Damaged => 3 }
 }
 /// Try the regions again that could not be read.
 @export("shore_retry")

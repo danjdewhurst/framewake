@@ -130,6 +130,17 @@ pub fn Shelf.arrive(mut s: Shelf, m: Map, tile: u32, pack: [u8]) -> Arrival {
     .Shelved
 }
 
+/// Put a region back that the host could not take, such as when the device is full.
+/// It counts as a pack that could not be read.
+pub fn Shelf.refuse(mut s: Shelf, m: Map, tile: u32) -> bool {
+    if !s.has(tile) { return false }
+    let i = tile.to_u64()
+    s.slots[i] = .None
+    s.tries[i] += 1
+    s.bytes -= m.entries[i].bytes.to_u64()
+    true
+}
+
 /// Where a thing is. `Away` means that its region is not loaded now.
 @derive(Copy, Eq)
 pub enum Found { Here(Thing), Away, Never }

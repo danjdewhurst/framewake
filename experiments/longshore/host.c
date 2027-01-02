@@ -252,8 +252,12 @@ static void check(const char *dir) {
             picture();
             need(shore_read(id,now,NUMBERS),"State");
             long sum=0,far=0,differ=0;
-            for (int i=0;i<BYTES;i++) { int d=abs(pixels[i]-first[i]); sum+=d; far+=d>24; }
-            for (int i=0;i<BYTES;i+=4) differ+=memcmp(pixels+i,first+i,3)!=0;
+            for (int i=0;i<BYTES;i+=4) {
+                int most=0;
+                for (int c=0;c<3;c++) { int d=abs(pixels[i+c]-first[i+c]); sum+=d; if (d>most) most=d; }
+                differ+=most>0;
+                far+=most>24;
+            }
             printf(",\"%s\":[%d,%d,%ld,%ld,%ld]",names[o],now[11],now[12],differ,far,sum);
         }
         printf("}\n");

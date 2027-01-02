@@ -113,6 +113,12 @@ pub fn Player.drop(mut p: Player) -> Option<u32> {
     .Some(g.number)
 }
 pub fn Player.ask(mut p: Player) -> Option<u32> { p.shelf.ask(p.map) }
+/// The host could not take a region after all.
+pub fn Player.refuse(mut p: Player, tile: u32) {
+    if !p.shelf.refuse(p.map,tile) { return }
+    p.came -= 1
+    let _ = p.courses.set(tile,.None)
+}
 pub fn Player.give(mut p: Player, tile: u32, pack: [u8]) -> regions3d.Arrival {
     let what = p.shelf.arrive(p.map,tile,pack)
     if what != .Shelved { return what }

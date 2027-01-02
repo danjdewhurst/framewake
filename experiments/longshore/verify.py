@@ -28,7 +28,7 @@ def savings(name, views):
         # when the order of the draws changes, and that is a few pixels.
         assert v["cull"][2] == 0, v
         assert v["batch"][2] <= 8, v
-        assert v["levels"][3] < .02 * 3 * PIXELS and v["none"][3] < .02 * 3 * PIXELS, v
+        assert v["levels"][3] < .02 * PIXELS and v["none"][3] < .02 * PIXELS, v
         assert v["draws"] < v["batch"][0] and v["triangles"] < v["cull"][1] and v["triangles"] < v["levels"][1]
     print(f"{name}: 64 views, of four cameras along the whole run")
     for route in range(4):
@@ -37,7 +37,7 @@ def savings(name, views):
         print(f"  {ROUTES[route]}: {mid([v['draws'] for v in some]):,.0f} draws and {mid([v['triangles'] for v in some]):,.0f} triangles. "
               f"Without batches {say('batch', 0)} draws, without culling {say('cull', 1)}, without levels {say('levels', 1)}, without all {say('none', 0)} and {say('none', 1)}")
     changed = [v["levels"][2] / PIXELS for v in views]
-    clear = [v["levels"][3] / 3 / PIXELS for v in views]
+    clear = [v["levels"][3] / PIXELS for v in views]
     mean = [v["levels"][4] / 3 / PIXELS for v in views]
     print(f"  Levels change {100 * mid(changed):.1f} % of the pixels ({100 * max(changed):.1f} % at most), {100 * max(clear):.2f} % by more than 24 of 255, and the mean by {max(mean):.2f} at most")
     print(f"  Batches change {sum(v['batch'][2] for v in views)} pixels in all 64, at most {max(v['batch'][2] for v in views)} in one. Culling changes none")
@@ -172,6 +172,27 @@ def use(page, root):
     page.click("#prev")
     expect(page.locator("#tick")).to_have_text(str(at))
     assert "As recorded" in text(page, "#record") and text(page, "#holes") == "0"
+    # A jump of the paused game moves the far camera too, here in one frame. It comes
+    # to rest with all that this camera wants, so a look again brings no more.
+    page.get_by_role("button", name="Drone", exact=True).click()
+    seek(page, 6010)
+    still(page)
+    seek(page, 6290)
+    still(page)
+    rest = text(page, "#memory")
+    page.evaluate("() => { const b = document.getElementById('batch'); b.dispatchEvent(new Event('change')) }")
+    still(page)
+    assert text(page, "#memory") == rest, (rest, text(page, "#memory"))
+    # The device has no room for two meshes. Their regions are asked for again.
+    page.evaluate("""() => {
+        const own = WebGL2RenderingContext.prototype.createBuffer
+        let left = 3
+        window.refused = 0
+        WebGL2RenderingContext.prototype.createBuffer = function() { if (left > 0) { left--; window.refused++; return null } return own.call(this) }
+    }""")
+    seek(page, 1200)
+    still(page)
+    assert page.evaluate("window.refused") == 3 and text(page, "#holes") == "0" and "As recorded" in text(page, "#record")
     # A narrow window has no sideways scrolling.
     for width, height in ((390, 844), (820, 1180), (1440, 900)):
         page.set_viewport_size({"width": width, "height": height})
@@ -187,6 +208,24 @@ def use(page, root):
     })""")
     still(page)
     assert state(page) == shown and page.locator("#notice").is_hidden()
+    # It comes back, but fails halfway through the meshes. Try again goes on.
+    page.evaluate("""() => new Promise(done => {
+        const c = document.getElementById("view"), loss = c.getContext("webgl2").getExtension("WEBGL_lose_context")
+        const own = WebGL2RenderingContext.prototype.createBuffer
+        let calls = 0, meshes = 0
+        c.addEventListener("webglcontextlost",() => {
+            const make = WebGL2RenderingContext.prototype.createVertexArray
+            WebGL2RenderingContext.prototype.createVertexArray = function() { calls = 0; return make.call(this) }
+            WebGL2RenderingContext.prototype.createBuffer = function() { return ++calls > 14 && !meshes++ ? null : own.call(this) }
+            setTimeout(() => loss.restoreContext(),100)
+        },{once:true})
+        c.addEventListener("webglcontextrestored",() => setTimeout(done,50),{once:true})
+        loss.loseContext()
+    })""")
+    expect(page.locator("#notice")).to_contain_text("no room")
+    page.click("#retry")
+    still(page)
+    assert state(page) == shown and page.locator("#notice").is_hidden() and text(page, "#holes") == "0"
     assert not errors, errors
     print("The page keeps the game while cameras, savings, a slow disk, seeks and a lost device come and go.")
 

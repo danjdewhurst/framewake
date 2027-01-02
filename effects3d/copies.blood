@@ -9,7 +9,7 @@ pub const ROW: u64 = 16
 /// A mesh on the device. It belongs to one renderer and is dead after
 /// `discard`, `lost` or `close`, even if its slot is used again.
 @derive(Copy, Eq)
-pub struct Kept { priv slot: u32, priv birth: u64 }
+pub struct Kept { priv owner: u64, priv slot: u32, priv birth: u64 }
 
 /// Draw `count` indices from `first`, once for each of `rows` rows from `row`.
 @derive(Copy)
@@ -19,13 +19,14 @@ pub struct Run { mesh: Kept, first: u32, count: u32, row: u32, rows: u32 }
 @derive(Copy)
 pub struct Copies { view: [f32], rows: [f32], runs: [Run] }
 
-/// Vertex and index buffer. Birth zero is an empty slot.
+/// Vertex and index buffer. Birth zero is an empty slot. Every renderer counts
+/// its births from zero, so the owner tells their meshes apart.
 @derive(Copy)
-struct Stock { birth: u64 = 0, objects: [u32; 2] = [0u32; 2], indices: u32 = 0, bytes: u64 = 0 }
+struct Stock { owner: u64 = 0, birth: u64 = 0, objects: [u32; 2] = [0u32; 2], indices: u32 = 0, bytes: u64 = 0 }
 
 fn find(stocks: [Stock], k: Kept) -> Option<u64> {
     let i = k.slot.to_u64()
-    if i < stocks.len() && k.birth != 0 && stocks[i].birth == k.birth { .Some(i) } else { .None }
+    if i < stocks.len() && k.birth != 0 && stocks[i].birth == k.birth && stocks[i].owner == k.owner { .Some(i) } else { .None }
 }
 
 fn Copies.check(c: Copies, name: str, stocks: [Stock]) fails { Error } {
@@ -73,18 +74,19 @@ test "every run of copies has a mesh of this device, whole triangles and its own
     }
     let e = Effect { passes: [Pass { output: .Screen, draws: [move d] }] }
     e.validate()?
-    let stocks = [Stock { birth: 7, indices: 12, bytes: 1 }, Stock {}]
+    let stocks = [Stock { owner: 3, birth: 7, indices: 12, bytes: 1 }, Stock {}]
     let view_words = [0.0f32; 32]
     let rows = [0.5f32; 48]
-    let mesh = Kept { slot: 0, birth: 7 }
+    let mesh = Kept { owner: 3, slot: 0, birth: 7 }
     let good = Run { mesh, first: 6, count: 6, row: 1, rows: 2 }
     assert fits(e,stocks,[good,Run { mesh, first: 0, count: 12, row: 0, rows: 3 }],rows,view_words)
     assert fits(e,stocks,[],[],view_words)
     assert !fits(e,stocks,[good],rows[..47],view_words)
     assert !fits(e,stocks,[good],rows,view_words[..31])
     for bad in [
-        // A gap in the list, another life of the slot, and one that never was.
-        Run { mesh: Kept { slot: 1, birth: 0 }, ..good }, Run { mesh: Kept { slot: 0, birth: 6 }, ..good }, Run { mesh: Kept { slot: 9, birth: 7 }, ..good }
+        // A gap in the list, another life of the slot, one that never was, and
+        // the same place in another renderer.
+        Run { mesh: Kept { owner: 0, slot: 1, birth: 0 }, ..good }, Run { mesh: Kept { owner: 3, slot: 0, birth: 6 }, ..good }, Run { mesh: Kept { owner: 3, slot: 9, birth: 7 }, ..good }, Run { mesh: Kept { owner: 4, slot: 0, birth: 7 }, ..good }
         Run { first: 5, ..good }, Run { count: 5, ..good }, Run { count: 0, ..good }, Run { count: 9, ..good }, Run { first: std.u32.MAX-2, ..good }
         Run { rows: 0, ..good }, Run { rows: 3, ..good }, Run { row: std.u32.MAX, ..good }
     ] { assert !fits(e,stocks,[good,bad],rows,view_words) }

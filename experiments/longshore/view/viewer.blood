@@ -31,6 +31,8 @@ pub struct Viewer {
     priv sea: Option<effects3d.Kept> = .None
     priv grounds: Vec<Option<effects3d.Kept>>
     priv renderer: Option<effects3d.Renderer> = .None
+    /// The renderer has a context. Some meshes can still be missing.
+    priv live: bool = false
 }
 
 pub fn Viewer.new(level: [u8], take: [u8], size: effects3d.Size, budget: regions3d.Budget) -> Option<Viewer> {
@@ -65,26 +67,31 @@ priv fn Viewer.forget(mut v: Viewer, tile: u32) needs { effects3d.GL } {
     v.grounds[tile.to_u64()] = .None
 }
 /// Take what was read of a region. A full device is the same as a pack that
-/// could not be read.
-pub fn Viewer.give(mut v: Viewer, tile: u32, pack: [u8]) -> regions3d.Arrival needs { effects3d.GL } fails { effects3d.Error } {
+/// could not be read. The region goes back, and is asked for again.
+pub fn Viewer.give(mut v: Viewer, tile: u32, pack: [u8]) -> regions3d.Arrival needs { effects3d.GL } {
     let what = v.player.give(tile,pack)
-    if what == .Shelved { v.upload(tile)? }
+    if what == .Shelved && (try v.upload(tile)) is .Err(_) { v.player.refuse(tile); return .Damaged }
     what
 }
 priv fn Viewer.upload(mut v: Viewer, tile: u32) needs { effects3d.GL } fails { effects3d.Error } {
     let .Some(r) = v.renderer else { return }
+    if v.grounds[tile.to_u64()] is .Some(_) { return }
     let .Some(g) = v.player.shelf.at(tile) else { return }
     v.grounds[tile.to_u64()] = .Some(r.keep(g.words,g.indices)?)
 }
 
-/// Get the device ready, also after it was lost.
+/// Get the device ready, also after it was lost. If this fails, call it again. It
+/// goes on with what is not there yet.
 pub fn Viewer.install(mut v: Viewer, size: effects3d.Size) needs { effects3d.GL } fails { effects3d.Error } {
-    if v.renderer is .Some(r) { r.restore(size)? } else { v.renderer = .Some(effects3d.Renderer.open(effect(),size)?) }
+    if v.renderer is .Some(r) { if v.live { r.resize(size)? } else { r.restore(size)? } } else { v.renderer = .Some(effects3d.Renderer.open(effect(),size)?) }
+    v.live = true
     v.sized(size)
     let .Some(r) = v.renderer else { return }
-    v.shapes = .Some(r.keep(v.player.map.words,v.player.map.indices)?)
-    let (words, indices) = sea()
-    v.sea = .Some(r.keep(words,indices)?)
+    if v.shapes is .None { v.shapes = .Some(r.keep(v.player.map.words,v.player.map.indices)?) }
+    if v.sea is .None {
+        let (words, indices) = sea()
+        v.sea = .Some(r.keep(words,indices)?)
+    }
     for i in 0u32..v.player.map.regions() { v.upload(i)? }
 }
 pub fn Viewer.resize(mut v: Viewer, size: effects3d.Size) needs { effects3d.GL } fails { effects3d.Error } {
@@ -208,6 +215,7 @@ pub fn Viewer.pick(v: Viewer, x: f64, y: f64) -> Option<regions3d.Id> {
 }
 
 pub fn Viewer.lost(mut v: Viewer) -> bool {
+    v.live = false
     v.shapes = .None
     v.sea = .None
     for i in 0u64..v.grounds.len() { v.grounds[i] = .None }

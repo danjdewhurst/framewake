@@ -66,7 +66,9 @@ each frame do this:
 4. Give each pack to `shelf.arrive(map,tile,bytes)` when it comes. Give an
    empty list if it could not be read. A damaged pack changes nothing and
    the shelf asks again. After three attempts `shelf.broken(tile)` is
-   true. `shelf.retry()` starts again.
+   true. `shelf.retry()` starts again. If the device has no room for a
+   region that arrived, call `shelf.refuse(map,tile)`. That counts as a
+   failed attempt too.
 
 `budget.bytes` counts the packs of all regions that are here or on their
 way. It is never exceeded. The shelf keeps the data of each region once.
@@ -115,8 +117,10 @@ this from code.
 
 Each pack has a checksum and the map has the checksum of each pack. So a
 damaged pack and one of another build are refused. `map.open` also checks
-that everything is inside its square and box. Things can reach over the
-edge by `margin`. Culling counts on that.
+that everything is inside its square and box, and that no triangle is
+outside the ball that its shape claims. Things can reach over the edge by
+`margin`. Culling counts on that. The error of each level is taken as the
+file gives it.
 
 | Limit | Value |
 | --- | ---: |

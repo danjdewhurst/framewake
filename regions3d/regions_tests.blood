@@ -80,6 +80,22 @@ test "each place has one region, and a shared edge belongs to the next one" {
     assert m.at(std.i32.MIN,0) is .None && m.at(0,std.i32.MAX) is .None
 }
 
+test "a map as wide as it can be has no place where a distance does not fit" {
+    let (small, _, _) = level(1,0)
+    let m = Map { side: 36_000_000, margin: 0, west: -FAR, north: -18_000_000, columns: 100, entries: Vec.filled(100,small.entries[0]), words: small.words.clone(), indices: small.indices.clone(), kinds: [], extra: [] }
+    for k in small.kinds { m.kinds.push(Kind { levels: k.levels.clone(), middle: k.middle, reach: k.reach }) }
+    assert m.valid() && m.corner(99) == (1_764_000_000, -18_000_000)
+    assert m.at(FAR-1,0) == .Some(99) && m.at(-FAR,0) == .Some(0)
+    assert m.away(99,-FAR.to_i64(),0) == AFAR*AFAR && m.away(98,-FAR.to_i64(),0) == AFAR*AFAR && m.away(1,-FAR.to_i64(),0) == 36_000_000i64*36_000_000
+    let out: Vec<Change> = []
+    assert m.changes([99u32],-FAR,0,Reach { on: 10, off: 180_000_000 },mut out) && out == [Change { tile: 99, on: false }, Change { tile: 0, on: true }]
+    let .Some(s) = m.shelf(Budget { bytes: PACK_LIMIT, flight: 99, near: 10_000.0, far: 10_000.0 },1) else { assert false }
+    s.plan(m,[],[camera3d.vec(9e7,0.0,-9e7), camera3d.vec(-50_000.0,0.0,0.0)])
+    let first: Vec<u32> = []
+    while s.ask(m) is .Some(i) { first.push(i) }
+    assert first == [0u32, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+}
+
 test "regions wake and sleep in one order, and not twice at the edge" {
     let (m, _, _) = level(1,0)
     let reach = Reach { on: 100_000, off: 150_000 }
@@ -132,7 +148,7 @@ test "packs come back the same, and a damaged or foreign one does not" {
 
 test "a region that does not fit its square or its box is refused" {
     let (m, _, packs) = level(2,3)
-    for bad in 0u32..8 {
+    for bad in 0u32..11 {
         let .Some(g) = m.open(0,packs[0]) else { assert false }
         let (w, n) = m.corner(0)
         match bad {
@@ -143,13 +159,18 @@ test "a region that does not fit its square or its box is refused" {
             4 => g.things[0].tint = 0x1000000
             5 => g.things[0].y = 1_000_000
             6 => g.words[0] = 99.0
-            _ => g.indices[0] = 4
+            7 => g.indices[0] = 4
+            // Triangles outside the ball, where a view would not look for them.
+            8 => g.ground.reach = 1.0
+            9 => g.ground.middle = 3.0
+            _ => g.words[1] = 50.0
         }
         // Only the map is changed to take the file, as a wrong tool would do.
         let d = g.encode()
         let (next, kept) = (m.entries[0], m.entries[0])
         next.bytes = d.len().to_u32()
-        next.sum = std.hash.crc32(d)
+        let .Some(sum) = tail(d) else { assert false }
+        next.sum = sum
         m.entries[0] = next
         assert m.open(0,d) is .None
         m.entries[0] = kept
@@ -210,8 +231,12 @@ test "a broken region is asked for three times and then again on demand" {
         assert s.bytes() == 0
     }
     s.retry()
-    s.plan(m,[5u32],[])
-    assert s.ask(m) == .Some(5) && s.arrive(m,5,packs[5]) == .Shelved && !s.broken(5)
+    // One that the host cannot take is asked for again too.
+    for turn in 0u32..2 {
+        s.plan(m,[5u32],[])
+        assert s.ask(m) == .Some(5) && s.arrive(m,5,packs[5]) == .Shelved && !s.broken(5) && s.bytes() == m.entries[5].bytes.to_u64()
+        if turn == 0 { assert s.refuse(m,5) && !s.refuse(m,5) && !s.has(5) && s.bytes() == 0 }
+    }
     assert s.find(m,Id { tile: 5, thing: 99 }) == .Never && s.find(m,Id { tile: 12, thing: 0 }) == .Never && s.find(m,Id { tile: 6, thing: 0 }) == .Away
 }
 
@@ -310,7 +335,19 @@ test "one draw for each shape and level has the same copies as one for each thin
         }
         for u in used { assert u }
     }
-    // Too little room gives nothing and not a part.
+    // Too little room gives nothing and not a part, wherever it runs out.
+    let c = camera(0.4,0.5,20.0,false)
+    for batch in [true, false] {
+        let o = Options { height: 400, batch }
+        let .Some(all) = one.write(m,s,c,o) else { assert false }
+        let need = all.things+all.regions
+        for room in 1u64..need+2 {
+            let .Some(l) = m.lister(room) else { assert false }
+            let got = l.write(m,s,c,o)
+            assert got == (if room < need { .None } else { .Some(all) }) && l.rows().len() == (if room < need { 0 } else { need*ROW })
+            assert !l.groups().is_empty() == (room >= need)
+        }
+    }
     let .Some(small) = m.lister(100) else { assert false }
     assert small.write(m,s,camera(0.0,0.5,20.0,false),Options { height: 400, cull: false }) is .None && small.rows().is_empty() && small.groups().is_empty()
     assert small.write(m,s,camera(0.0,0.5,20.0,false),Options { height: 0 }) is .None && m.lister(0) is .None

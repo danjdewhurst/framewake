@@ -88,7 +88,7 @@ priv fn In.rest(mut r: In, d: [u8]) -> Vec<u8> {
     if r.at != r.end { r.bad = true }
     if r.bad { [] } else { d[at..at+n].to_vec() }
 }
-priv fn tail(d: [u8]) -> Option<u32> { if d.len() < 4 { .None } else { .Some(std.bytes.load_u32_le(d,d.len()-4)) } }
+fn tail(d: [u8]) -> Option<u32> { if d.len() < 4 { .None } else { .Some(std.bytes.load_u32_le(d,d.len()-4)) } }
 priv fn start(d: [u8], magic: u32) -> Option<In> {
     if d.len() < 16 || d.len() > PACK_LIMIT || std.bytes.load_u32_le(d,0) != magic || std.bytes.load_u32_le(d,4) != 1 ||
        tail(d) != .Some(std.hash.crc32(d[..d.len()-4])) { return .None }
@@ -183,7 +183,7 @@ priv fn Entry.covers(e: Entry, middle: f64, reach: f64) -> bool { (middle-reach)
 // something that it should show.
 priv fn Map.holds(m: Map, g: Region) -> bool {
     let e = m.entries[g.number.to_u64()]
-    if g.things.len() != e.things.to_u64() || !mesh_valid(g.words,g.indices) || !g.ground.valid(g.indices.len()) { return false }
+    if g.things.len() != e.things.to_u64() || !mesh_valid(g.words,g.indices) || !g.ground.valid(g.indices.len()) || !g.ground.covers(g.words,g.indices) { return false }
     let (w, n) = m.corner(g.number)
     let (half, margin) = (m.side.to_f64()*0.5/METRE, m.margin.to_f64()/METRE)
     for i in 0u64..g.words.len()/geometry3d.STRIDE {

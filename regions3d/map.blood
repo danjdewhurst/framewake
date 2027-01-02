@@ -46,7 +46,7 @@ pub fn Map.valid(m: Map) -> bool {
     }
     for e in m.entries { if e.low > e.high || e.low < -FAR || e.high > FAR || e.bytes.to_u64() > PACK_LIMIT || e.things.to_u64() > MAX_THINGS { return false } }
     if m.kinds.is_empty() || m.kinds.len() > 256 || !mesh_valid(m.words,m.indices) { return false }
-    for k in m.kinds { if !k.valid(m.indices.len()) { return false } }
+    for k in m.kinds { if !k.valid(m.indices.len()) || !k.covers(m.words,m.indices) { return false } }
     true
 }
 
@@ -59,7 +59,9 @@ fn mesh_valid(words: [f32], indices: [u32]) -> bool {
 
 /// The north-west corner of a square.
 pub fn Map.corner(m: Map, tile: u32) -> (i32, i32) {
-    (m.west+(tile%m.columns).to_i32()*m.side, m.north+(tile/m.columns).to_i32()*m.side)
+    // A map can be wider than an i32 goes from its corner.
+    let (c, r, side) = ((tile%m.columns).to_i64(), (tile/m.columns).to_i64(), m.side.to_i64())
+    ((m.west.to_i64()+c*side).to_i32(), (m.north.to_i64()+r*side).to_i32())
 }
 priv fn square(n: i32) -> i64 { n.to_i64()*n.to_i64() }
 // Whole division that rounds down, also below zero.
@@ -71,12 +73,16 @@ pub fn Map.at(m: Map, x: i32, z: i32) -> Option<u32> {
     let rows = (m.entries.len()/m.columns.to_u64()).to_i64()
     if c < 0 || r < 0 || c >= m.columns.to_i64() || r >= rows { .None } else { .Some((r*m.columns.to_i64()+c).to_u32()) }
 }
-/// The square of the distance from a place to a region, across the ground.
+// Any distance that a rule or a budget knows is shorter, and its square fits twice.
+const AFAR: i64 = 2_000_000_000
+/// The square of the distance from a place to a region, across the ground. From
+/// 55 km on along one axis it does not grow any more.
 pub fn Map.away(m: Map, tile: u32, x: i64, z: i64) -> i64 {
     let (w, n) = m.corner(tile)
     let dx = std.num.max(0i64,std.num.max(w.to_i64()-x,x-w.to_i64()-m.side.to_i64()))
     let dz = std.num.max(0i64,std.num.max(n.to_i64()-z,z-n.to_i64()-m.side.to_i64()))
-    dx*dx+dz*dz
+    let (a, b) = (std.num.min(dx,AFAR), std.num.min(dz,AFAR))
+    a*a+b*b
 }
 
 /// A rule of the game: a region wakes when an actor is within `on`, and sleeps

@@ -26,9 +26,10 @@ window.check = async () => {
             view.draw(); read()
             let sum = 0, far = 0, differ = 0
             for (let i=0;i<pixels.length;i+=4) {
-                let any = false
-                for (let c=0;c<3;c++) { const d = Math.abs(pixels[i+c]-first[i+c]); sum += d; far += d > 24; any ||= d > 0 }
-                differ += any
+                let most = 0
+                for (let c=0;c<3;c++) { const d = Math.abs(pixels[i+c]-first[i+c]); sum += d; most = Math.max(most,d) }
+                differ += most > 0
+                far += most > 24
             }
             row[name] = [...view.read().slice(11,13),differ,far,sum]
         }

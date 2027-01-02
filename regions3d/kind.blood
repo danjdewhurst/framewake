@@ -23,6 +23,16 @@ fn Kind.valid(k: Kind, indices: u64) -> bool {
     true
 }
 
+/// Whether the shape is as large as it says. A view drops what is outside the
+/// ball, so a ball that is too small would hide something.
+fn Kind.covers(k: Kind, words: [f32], indices: [u32]) -> bool {
+    for l in k.levels { for i in l.first..l.first+l.count {
+        let p = corner(words,indices,i).sub(camera3d.vec(0.0,k.middle,0.0))
+        if !(p.dot(p) <= k.reach*k.reach) { return false }
+    } }
+    true
+}
+
 /// The last level whose error is at most `limit` metres for a shape of this size.
 fn Kind.level(k: Kind, size: f64, limit: f64) -> u64 {
     let i = k.levels.len()-1

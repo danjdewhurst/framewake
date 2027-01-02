@@ -98,7 +98,8 @@ along the whole run with each saving off.
 - Batches change 13 pixels in all 64 pictures together, at most 2 in one.
   There two faces lie in one plane, and the last one drawn wins.
 - Levels with an error of one pixel change 9 % of the pixels in the median
-  view and 18 % in the worst. At most 0.6 % change by more than 24 of 255.
+  view and 18 % in the worst. At most 0.8 % change by more than 24 of 255 in
+  any colour.
 
 **A cold start** loads 16 regions and draws the first picture. It takes 20 ms
 on Linux, and 18 of them are the picture. In Chrome it takes 203 ms the first

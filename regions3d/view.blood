@@ -121,7 +121,8 @@ pub fn Lister.write(mut l: Lister, m: Map, s: Shelf, c: camera3d.Camera, o: Opti
         out.regions += 1
         // The ground has a mesh of its own, so it is a draw of its own.
         let ball = centre.add(camera3d.vec(0.0,g.ground.middle,0.0))
-        if l.used >= l.limit { return l.nothing() }
+        // The things so far have their rows after the last ground.
+        if l.marks.len()+l.used >= l.limit { return l.nothing() }
         let level = g.ground.levels[if o.levels { g.ground.level(1.0,allowed(c,o,ball,g.ground.reach)) } else { 0 }]
         l.groups.push(Group { mesh: i+1, first: level.first, count: level.count, row: l.used.to_u32(), rows: 1 })
         l.row(centre,1.0,0.0,1.0,0xffffff,false)
@@ -172,7 +173,7 @@ pub fn Lister.write(mut l: Lister, m: Map, s: Shelf, c: camera3d.Camera, o: Opti
     l.used = first+l.marks.len()
     .Some(out)
 }
-priv fn Lister.nothing(mut l: Lister) -> Option<Counts> { l.used = 0; l.groups.clear(); .None }
+priv fn Lister.nothing(mut l: Lister) -> Option<Counts> { l.used = 0; l.groups.clear(); l.marks.clear(); .None }
 const TURN: f64 = 6.283185307179586/65536.0
 
 priv fn place(t: Thing, eye: camera3d.Vec3) -> camera3d.Vec3 { camera3d.vec(t.x.to_f64()/METRE,t.y.to_f64()/METRE,t.z.to_f64()/METRE).sub(eye) }
