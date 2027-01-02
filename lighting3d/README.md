@@ -42,6 +42,64 @@ It needs an 800 × 450 drawing buffer with RGB8 colour and 24-bit depth.
 
 [After · Skyhook lights](dock-after.png) · [After · Phone](phone-after.png)
 
+### Ask where a pixel comes from
+
+Open the **Pixel** tab and choose a pixel in the picture. With the keyboard,
+move to the picture, use the arrow keys and press Enter. Shift takes ten
+pixels at a time. Studio draws that tick again and tells you:
+
+- its colour with the original settings and in your trial, and how many
+  other pixels are different
+- the object and the triangle in front, and all objects behind it
+- the tick that made this boundary, the controls that it used, and where
+  the recording has the object
+- its material, the texel of its normal map, the lamps and what stands
+  between it and the key
+- its colour without the key, the key's shadow, the fill, the sky light,
+  emission, normal maps, bloom and edge smoothing, one at a time.
+
+![After · a crate in Skyhook lost its shadow. The pixel names it, and one button goes to its setting.](pixel-after.png)
+
+Try a repair:
+
+1. In **Skyhook**, go to tick 60. Under **Objects**, clear **Cast shadow** for
+   Cargo A. This is the fault.
+2. Open **Pixel** and inspect X 213, Y 301. The deck of the lift is too
+   bright there. **Between** says that Cargo A casts no shadow.
+3. Choose that line. It goes to the setting. Turn the shadow on.
+4. Go back to **Pixel** and choose **Inspect again**. The pixel and the whole
+   frame are the same as the original.
+
+**Original** means the first settings of the game. To compare with a later
+state, choose **Compare later edits with these settings**. **Difference** shows
+each pixel that changed. **Outline** shows the object in the whole picture.
+**Save this answer** writes all of it as JSON.
+
+How each part is known:
+
+| | What |
+| --- | --- |
+| Captured | The colours, the objects and their triangles. Each colour without an input is one more draw of the same tick. |
+| Reconstructed | Distances, the texel, the beam and the line to the key. Blood works these out from the triangles that it sent. The stored shadow is coarser than that line, so the shadow of a near edge can reach a pixel with nothing on its line. |
+| Not recorded | The light before the display pass and the stored shadow depth. |
+
+The list has one surface for each object, the nearest one, and ends after
+eight objects. Additive glows are not in this view. Scenery counts as one
+object. Two hosts can name different objects for a pixel on an edge.
+
+Nothing of this runs before you ask. The first question makes one more shader
+program. Leaving the tab frees it with the pictures. An edit, another tick or
+a lost device takes the answer away.
+
+The Linux host gives the same answer. The last file holds the original
+settings. Without it the host uses the built-in ones. Stderr ends with the
+time of four draws, their readback, the number of further draws, their
+time and the time to read one pixel after each.
+
+```sh
+SDL_VIDEODRIVER=offscreen target/lamps/route 1 trial.json --pixel 60 213 301 original.json
+```
+
 ### Replay the same file on Linux
 
 The host takes game 0 for Gantry or 1 for Skyhook. Use a dash for the built-in
@@ -111,6 +169,15 @@ After context loss the browser forgets old object names and pauses. It
 restores the recipe at the same tick. If that fails, use **Retry graphics**
 or save the lighting. Disabling shadows or bloom skips drawing that pass.
 The targets stay ready for the next edit. Change tier to release them.
+
+### Find the triangle behind a pixel
+
+`lighting3d.numbers()` is a second effect for tools. `draw_numbers(renderer,words)`
+draws the number of each triangle instead of its colour, and `number(red,green,blue)`
+reads one pixel of it. Open its renderer only while a tool needs it. To name
+the object, pass a [ledger](../geometry3d/README.md#remember-who-wrote-a-triangle)
+to the code that writes the stream. [The inspector](../experiments/lighting/pixel.blood)
+does both for two games.
 
 ## Add an environment
 
@@ -219,6 +286,12 @@ each post-process. At a fixed camera it isolates the deck and cargo, then
 checks each caster with the key at 4.2 m and 30 m and at two azimuths.
 It also checks the controls, saved files, context loss and recovery,
 including refused allocations, insufficient depth and a failed draw.
+
+For pixels it asks both hosts about six pixels in each game. All but the
+colours must be equal, and those differ by at most 6 of 255. It draws each crate over
+a frame without it, which checks the named pixels without the triangle
+numbers. It repairs one fault in each game through the buttons of the page.
+It counts device calls to show that an ordinary frame has none for this.
 
 ### Frame cost
 

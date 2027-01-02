@@ -107,7 +107,8 @@ guarantee a write on every path. Compile only trusted local code. This API
 cannot sandbox a driver or stop an expensive shader.
 
 Declare every active shader input exactly once. Names are ASCII GLSL
-identifiers up to 63 bytes. Avoid the reserved `gl_` prefix. At link
+identifiers up to 63 bytes. Avoid the reserved `gl_` prefix. A vertex
+shader can read `gl_VertexID` without a declaration. At link
 time the renderer queries the actual locations, types and array sizes.
 A missing, extra or optimised-out input rejects the candidate. The
 portable limits here are 16 attributes, 64 uniform declarations and

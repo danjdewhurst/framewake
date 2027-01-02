@@ -42,11 +42,33 @@ priv fn record(mut out: [f32], at: u64, xyz: camera3d.Vec3, value: f64) {
     out[at+3] = value.to_f32()
 }
 
+// What each mesh is, for a tool that asks who drew a pixel.
+pub const SKY: u32 = 1
+pub const HARBOUR: u32 = 2
+pub const LIFT: u32 = 3
+pub const DOCK: u32 = 4
+pub const BEACON: u32 = 5
+pub const RIDER: u32 = 6
+
+pub fn part_name(kind: u32) -> str {
+    match kind {
+        SKY => "Sky", HARBOUR => "Harbour scenery", LIFT => "Lift", DOCK => "Landing pad"
+        BEACON => "Beacon", RIDER => "Pilot", _ => "Unknown"
+    }
+}
+
 // The first 32 floats match the shared GL/WebGL draw call. All vertices
 // use the same eye-relative coordinates. Time advances with the recording.
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 pub fn scene(m: skyhook.Moment, aspect: f64, yaw: f64, pitch: f64,
          follow: bool, mut out: [f32], coverage: geometry3d.Coverage = .Camera) -> Option<u64> {
+    parts(m,aspect,yaw,pitch,follow,mut out,coverage,mut geometry3d.Ledger.off())
+}
+
+/// The same scene, with a record of the object that wrote each corner.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn parts(m: skyhook.Moment, aspect: f64, yaw: f64, pitch: f64, follow: bool, mut out: [f32],
+             coverage: geometry3d.Coverage, mut ledger: geometry3d.Ledger) -> Option<u64> {
     if aspect < 0.25 || aspect > 6.0 || !aspect.is_finite() ||
        pitch < 0.12 || pitch > 1.44 || !pitch.is_finite() || !yaw.is_finite() { return .None }
     let feet = top(m.actor.bounds)
@@ -67,8 +89,13 @@ pub fn scene(m: skyhook.Moment, aspect: f64, yaw: f64, pitch: f64,
     harbour(mut w, mut out, time)
     w.coverage = coverage
     lift(mut w, mut out, m.lift.bounds)
+    ledger.mark(w,LIFT,m.lift.id)
     dock(mut w, mut out, m)
+    ledger.mark(w,DOCK,m.pad.id)
+    beacon(mut w, mut out, m.beacon.bounds, m.dwell)
+    ledger.mark(w,BEACON,m.beacon.id)
     rider(mut w, mut out, m, feet)
+    ledger.mark(w,RIDER)
     w.count()
 }
 

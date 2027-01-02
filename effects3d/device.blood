@@ -119,6 +119,11 @@ priv fn Program.reflect(mut p: Program, d: Draw, attribute: bool) needs { GL } f
     loop {
         let n = GL.input(p.objects[0],attribute,slot,mut bytes,mut shape)
         if n == 0 { break }
+        // A device also lists the vertex number of the pipeline. Nothing binds it.
+        if attribute && n > 3 && bytes[0] == 'g' && bytes[1] == 'l' && bytes[2] == '_' {
+            slot += 1
+            continue
+        }
         if n < 0 || n.to_u64() >= bytes.len() || shape[2] < 0 {
             fail Error { message: "${d.name} cannot resolve active input $slot (check name length or uniform blocks)" }
         }

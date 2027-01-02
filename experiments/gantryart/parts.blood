@@ -1,0 +1,19 @@
+namespace gantryart
+
+// What each mesh is, for a tool that asks who drew a pixel. A tile adds its
+// own kind to TILES and has its collision id.
+pub const COURIER: u32 = 1
+pub const GHOST: u32 = 2
+pub const MARKS: u32 = 3
+pub const YARD: u32 = 4
+pub const SKY: u32 = 5
+pub const TILES: u32 = 8
+
+pub fn part_name(kind: u32) -> str {
+    match kind {
+        COURIER => "Courier", GHOST => "Original courier", MARKS => "Movement marks"
+        YARD => "Yard scenery", SKY => "Sky"
+        8 => "Fixed deck", 9 => "Moving deck", 10 => "Power cell", 11 => "Hot vent", 12 => "Exit gate"
+        _ => "Unknown"
+    }
+}

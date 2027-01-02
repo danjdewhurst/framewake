@@ -1,0 +1,48 @@
+namespace lighting3d
+
+// Draw the number of each triangle instead of its colour. Place the vertices
+// by the same rule as the lighting pass. The sky fills the back of the view.
+const NUMBER_VERTEX: str = r#"in vec3 position;
+in float material;
+uniform mat4 uVP;
+flat out int triangle;
+void main() {
+    triangle = gl_VertexID/3 + 1;
+    gl_Position = (int(material) & 7) == 1 ? vec4(position.xy, 0.99999, 1.0)
+                                           : uVP * vec4(position, 1.0);
+}"#
+
+const NUMBER_FRAGMENT: str = r#"flat in int triangle;
+out vec4 pixel;
+void main() {
+    ivec3 bytes = ivec3(triangle, triangle >> 8, triangle >> 16) & 255;
+    pixel = vec4(vec3(bytes)/255.0, 1.0);
+}"#
+
+/// A separate picture for tools: each pixel holds the number of the triangle in
+/// front, as red + 256 green + 65,536 blue. Zero means no triangle, so the first
+/// one has number 1. Open a second renderer for it only while a tool needs it.
+/// It draws to the screen, so read it back and then draw the real frame again.
+pub fn numbers() -> effects3d.Effect {
+    let draw = effects3d.Draw {
+        name: "Triangle numbers", layout: .Stream
+        vertex: NUMBER_VERTEX.clone(), fragment: NUMBER_FRAGMENT.clone()
+        attributes: [
+            effects3d.Attribute { name: "position", field: .Position },
+            effects3d.Attribute { name: "material", field: .Custom }
+        ]
+        uniforms: [effects3d.Uniform { name: "uVP", binding: .Projection }]
+    }
+    effects3d.Effect { passes: [effects3d.Pass { output: .Screen, draws: [move draw] }] }
+}
+
+/// Draw the stream that `draw` takes. Needs the renderer of `numbers`.
+pub fn draw_numbers(r: effects3d.Renderer, words: [f32]) -> u64 needs { effects3d.GL } fails { effects3d.Error } {
+    r.draw([effects3d.Batch { geometry: .Stream(words) }])?
+}
+
+/// Read one pixel of that picture. None means that no triangle covered it.
+pub fn number(red: u8, green: u8, blue: u8) -> Option<u64> {
+    let n = red.to_u64()+256*green.to_u64()+65536*blue.to_u64()
+    if n == 0 { .None } else { .Some(n-1) }
+}

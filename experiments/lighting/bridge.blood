@@ -4,6 +4,9 @@ namespace relight
 // identical on phones and on the Linux verifier.
 struct Studio {
     project: Project
+    // What a trial is compared with. It changes only when somebody asks.
+    reference: Project
+    inspector: Inspector = Inspector {}
     route: Route
     words: Vec<f32>
     device: Option<effects3d.Renderer> = .None
@@ -63,7 +66,7 @@ priv fn Studio.configure(mut s: Studio, move next: Project) needs { effects3d.GL
 pub fn open(game: u32) -> u64 {
     let p = defaults(game) ?? return 0
     let route = Route.new(game) ?? return 0
-    let s = Studio { project: move p, route: move route, words: Vec.filled(gantryart.WORDS+4320,0.0f32) }
+    let s = Studio { reference: p.clone(), project: move p, route: move route, words: Vec.filled(gantryart.WORDS+4320,0.0f32) }
     let .Ok(id) = std.hot.try_box_new(move s) else { return 0 }
     id
 }
@@ -84,6 +87,8 @@ pub fn edit(id: u64, input: [u8], mut log: [u8]) -> u32 needs { effects3d.GL } {
     defer std.hot.box_put(id,move s)
     let p = Project.decode(s.project.game,input) ??
             return message("Expected a lighting file for this game with valid settings",mut log)
+    // The pictures of an inspection show the settings before this edit.
+    s.inspector.capture = Capture {}
     if (try s.configure(move p)) is .Err(err) { return message(err.message,mut log) }
     tier(s.quality)
 }
@@ -95,7 +100,7 @@ pub fn draw(id: u64, tick: u32, mut facts: [i32], mut log: [u8]) -> u32 needs { 
     let r = s.device ?? return message("Open a lighting file first",mut log)
     if facts.len() != 5 { return message("Expected five frame facts",mut log) }
     let t = tick.to_u64()
-    let view = s.route.frame(s.project,t,800.0/450.0,mut s.words) ??
+    let view = s.route.frame(s.project,t,800.0/450.0,mut s.words,mut geometry3d.Ledger.off()) ??
                return message("Cannot draw that boundary",mut log)
     let stream = s.words[..32+10*view.count]
     let amount = match try lighting3d.draw(r,s.quality,s.project.rig,stream,view.anchor,t) {
@@ -111,15 +116,91 @@ pub fn draw(id: u64, tick: u32, mut facts: [i32], mut log: [u8]) -> u32 needs { 
 pub fn lost(id: u64) -> bool needs { effects3d.GL } {
     let s = std.hot.try_box_take<Studio>(id) ?? return false
     defer std.hot.box_put(id,move s)
-    let r = s.device ?? return true
-    if (try r.lost()) is .Err(_) { return false }
+    let ok = true
+    for device in [s.device,s.inspector.device] {
+        let .Some(r) = device else { continue }
+        ok = (try r.lost()) is .Ok(_) && r.close() && ok
+    }
     s.device = .None
-    r.close()
+    s.inspector = Inspector {}
+    ok
 }
 
 @export("light_close")
 pub fn close(id: u64) -> bool needs { effects3d.GL } {
     let s = std.hot.try_box_into_inner<Studio>(id) ?? return false
-    let r = s.device ?? return true
-    r.close()
+    let ok = s.inspector.close()
+    let r = s.device ?? return ok
+    r.close() && ok
+}
+
+/// Compare later trials with these settings of the same game.
+@export("light_keep")
+pub fn keep(id: u64, input: [u8], mut log: [u8]) -> u32 {
+    let s = std.hot.try_box_take<Studio>(id) ?? return message("Closed project",mut log)
+    defer std.hot.box_put(id,move s)
+    let p = Project.decode(s.project.game,input) ??
+            return message("Expected a lighting file for this game with valid settings",mut log)
+    s.reference = move p
+    s.inspector.capture = Capture {}
+    1
+}
+
+/// Draw one of the four pictures of an inspection. The host reads it back and
+/// gives it to `light_store`. It draws the ordinary frame again at the end.
+@export("light_shoot")
+pub fn shoot(id: u64, tick: u32, slot: u32, mut log: [u8]) -> u32 needs { effects3d.GL } {
+    let s = std.hot.try_box_take<Studio>(id) ?? return message("Closed project",mut log)
+    defer std.hot.box_put(id,move s)
+    match try s.shoot(tick.to_u64(),slot.to_u64()) { .Ok(n) => n.to_u32(), .Err(e) => message(e.message,mut log) }
+}
+
+@export("light_store")
+pub fn store(id: u64, slot: u32, bytes: [u8]) -> bool {
+    let s = std.hot.try_box_take<Studio>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    s.store(slot.to_u64(),bytes)
+}
+
+/// Ask about a pixel, counted from the top left. Then call `light_next`, read
+/// that pixel and call `light_answer` until `light_next` gives 2.
+@export("light_ask")
+pub fn ask(id: u64, x: u32, y: u32) -> bool {
+    let s = std.hot.try_box_take<Studio>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    s.ask(x.to_u64(),y.to_u64())
+}
+
+@export("light_next")
+pub fn next(id: u64, mut log: [u8]) -> u32 needs { effects3d.GL } {
+    let s = std.hot.try_box_take<Studio>(id) ?? return message("Closed project",mut log)
+    defer std.hot.box_put(id,move s)
+    match try s.next() { .Ok(more) => if more { 1 } else { 2 }, .Err(e) => message(e.message,mut log) }
+}
+
+@export("light_answer")
+pub fn answer(id: u64, rgba: [u8]) -> bool {
+    let s = std.hot.try_box_take<Studio>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    rgba.len() == 4 && s.answer(rgba[0],rgba[1],rgba[2])
+}
+
+/// Write the finished answer as JSON. Return its length, or zero.
+@export("light_evidence")
+pub fn evidence(id: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.try_box_take<Studio>(id) ?? return 0
+    defer std.hot.box_put(id,move s)
+    let e = s.evidence() ?? return 0
+    let text = std.json.encode(e)
+    if out.len() <= text.len() { return 0 }
+    let _ = message(text,mut out)
+    text.len().to_u32()
+}
+
+/// Free the pictures and the second renderer.
+@export("light_leave")
+pub fn leave(id: u64) -> bool needs { effects3d.GL } {
+    let s = std.hot.try_box_take<Studio>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    s.inspector.close()
 }

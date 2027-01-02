@@ -1,0 +1,60 @@
+namespace geometry3d
+
+/// One run of corners that a game wrote for one of its objects. The game
+/// chooses the numbers: `kind` says which mesh it drew and `id` which object.
+/// Corners count from the first vertex after the camera header.
+@derive(Copy, Eq)
+pub struct Part { pub kind: u32 = 0, pub id: u32 = 0, pub first: u64 = 0, pub count: u64 = 0 }
+
+/// Which object wrote which corners of a frame. It lies beside the stream, so
+/// the vertices stay the same. A ledger without room records nothing, so the
+/// ordinary path can pass one at no cost.
+pub struct Ledger {
+    priv parts: Vec<Part> = []
+    priv used: u64 = 0
+    priv next: u64 = 0
+    priv full: bool = false
+}
+
+/// A ledger that records nothing.
+pub fn Ledger.off() -> Ledger { Ledger {} }
+
+/// Reserve all the room now. Marks allocate nothing.
+pub fn Ledger.new(room: u64) -> Ledger { Ledger { parts: Vec.filled(room,Part {}) } }
+
+/// Start another frame in the same room.
+pub fn Ledger.clear(mut l: Ledger) {
+    l.used = 0
+    l.next = 0
+    l.full = false
+}
+
+/// Give all corners since the last mark to one object. An object that wrote
+/// no corner gets no part. Any writer on the same stream can carry on.
+pub fn Ledger.mark(mut l: Ledger, w: Writer, kind: u32, id: u32 = 0) {
+    if l.parts.len() == 0 || w.failed || w.at < HEADER { return }
+    let end = (w.at-HEADER)/STRIDE
+    if end <= l.next { return }
+    if l.used == l.parts.len() {
+        l.full = true
+        return
+    }
+    l.parts[l.used] = Part { kind, id, first: l.next, count: end-l.next }
+    l.used += 1
+    l.next = end
+}
+
+/// None if the frame had more objects than room. A list that leaves some out
+/// would give their corners to the wrong object.
+pub fn Ledger.parts(l: Ledger) -> Option<Vec<Part>> {
+    if l.full { return .None }
+    .Some(l.parts[..l.used].to_vec())
+}
+
+/// Find the part that wrote a corner.
+pub fn owner(parts: [Part], corner: u64) -> Option<u64> {
+    for i in 0u64..parts.len() {
+        if corner >= parts[i].first && corner-parts[i].first < parts[i].count { return .Some(i) }
+    }
+    .None
+}

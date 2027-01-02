@@ -21,7 +21,7 @@ TIERS = ["", "Direct", "Standard", "High"]
 PATH = [*range(0, 241, 20), 120, 0]
 WARMUP = [0, 20, 140]
 CAPTURE = """tick => {
-    const c = document.querySelector('canvas'), gl = c.getContext("webgl2")
+    const c = document.getElementById('view'), gl = c.getContext("webgl2")
     const pixels = new Uint8Array(c.width*c.height*4)
     const slider = document.getElementById("tick")
     slider.value = tick
@@ -237,7 +237,7 @@ def variations(page, game):
     # Empty passes still clear their targets. Only the scene and one
     # full-screen triangle should reach the vertex buffer.
     frame(changed(dark,"rig.bloom",0),0)
-    counts = list(map(int,page.locator("canvas").get_attribute("data-frame").split()))
+    counts = list(map(int,page.locator("#view").get_attribute("data-frame").split()))
     assert counts[7] == 40*(counts[5]+3)
     assert frame(first,0) == start
     print("variants",game,"visible shadow samples per tick",list(map(len,masks)),flush=True)
@@ -249,7 +249,7 @@ def open_page(browser, game=0, **kwargs):
     p.on("pageerror",lambda err: errors.append(str(err)))
     p.on("request",lambda req: errors.append(req.url[:80]) if req.url.startswith(("http:", "https:")) else None)
     p.goto(PAGE)
-    expect(p.locator("canvas")).to_have_attribute("data-frame", re.compile(r"0 [123] .*"))
+    expect(p.locator("#view")).to_have_attribute("data-frame", re.compile(r"0 [123] .*"))
     if game:
         p.select_option("#game", index=game)
     return p
@@ -292,7 +292,7 @@ def editor(page):
     assert download(page) == latest and latest not in (initial,changed)
     before = web(page,42)
     page.evaluate("""() => {
-        window.loss = document.querySelector("canvas").getContext("webgl2").getExtension("WEBGL_lose_context")
+        window.loss = document.getElementById("view").getContext("webgl2").getExtension("WEBGL_lose_context")
         window.loss.loseContext()
     }""")
     expect(page.locator("#notice")).to_contain_text("Graphics paused")
@@ -314,7 +314,7 @@ def editor(page):
 def failures(page):
     page.select_option("#quality","Direct")
     page.evaluate("""() => {
-        const gl = document.querySelector("canvas").getContext("webgl2")
+        const gl = document.getElementById("view").getContext("webgl2")
         const create = gl.createFramebuffer.bind(gl)
         window.refuse = 1
         gl.createFramebuffer = () => window.refuse-- > 0 ? null : create()
@@ -340,7 +340,7 @@ def failures(page):
     assert before[0].split()[1] == "3"
     # Refuse every lower tier. The working High renderer must survive.
     page.evaluate("""() => {
-        const gl = document.querySelector("canvas").getContext("webgl2")
+        const gl = document.getElementById("view").getContext("webgl2")
         gl.createProgram = () => null
     }""")
     page.select_option("#quality","Standard")
@@ -356,7 +356,7 @@ def recovery(browser):
     page.add_init_script("""(() => {
         const install = WebAssembly.instantiate
         WebAssembly.instantiate = async (...args) => {
-            window.gl = document.querySelector("canvas").getContext("webgl2")
+            window.gl = document.getElementById("view").getContext("webgl2")
             window.loss = window.gl.getExtension("WEBGL_lose_context")
             window.loss.loseContext()
             return await install(...args)
@@ -365,7 +365,7 @@ def recovery(browser):
     page.goto(PAGE)
     expect(page.locator("#notice")).to_contain_text("Waiting for WebGL")
     page.evaluate("() => window.loss.restoreContext()")
-    expect(page.locator("canvas")).to_have_attribute("data-frame",re.compile("0 3 .*"))
+    expect(page.locator("#view")).to_have_attribute("data-frame",re.compile("0 3 .*"))
     page.locator("#rig-deck-metal").press("ArrowRight")
     before = web(page,77)
     saved = download(page)
@@ -405,6 +405,235 @@ def recovery(browser):
     print("Loss during startup, low depth, failed restoration and retry passed",flush=True)
 
 
+PIXELS = {0: [(0, 400, 225), (9, 262, 251), (9, 480, 260), (40, 130, 60), (120, 330, 380), (240, 700, 90)],
+          1: [(0, 281, 372), (9, 227, 320), (60, 400, 330), (100, 470, 250), (120, 60, 400), (240, 640, 60)]}
+PIXEL_TIMES = {}
+
+
+def explained(game, data, tick, x, y, original=None):
+    """Ask the Linux host about a pixel. Return the answer and its times."""
+    with tempfile.TemporaryDirectory() as folder:
+        files = []
+        for name, content in (("trial", data), ("original", original or data)):
+            files.append(Path(folder) / name)
+            files[-1].write_bytes(content)
+        run = subprocess.run([ROUTE, str(game), files[0], "--pixel", str(tick), str(x), str(y), files[1]],
+                             env=ENV, capture_output=True, timeout=90)
+    assert run.returncode == 0, run.stderr.decode()
+    times = next(line for line in run.stderr.decode().splitlines() if line.startswith("inspect "))
+    return json.loads(run.stdout), list(map(float, times.split()[1:]))
+
+
+def asked(page, tick, x, y):
+    """Ask the page. Use its own controls and its own saved answer."""
+    page.get_by_role("button", name="Pixel", exact=True).click()
+    page.locator("#tick").fill(str(tick))
+    page.locator("#pixel-x").fill(str(x))
+    page.locator("#pixel-y").fill(str(y))
+    page.locator("#pixel-y").press("Tab")
+    page.locator("#inspect").click()
+    with page.expect_download() as event:
+        page.get_by_role("button", name="Save this answer").click()
+    found = json.loads(event.value.path().read_bytes())
+    assert [found["evidence"][k] for k in ("boundary", "x", "y")] == [tick, x, y]
+    return found["evidence"], found["cost"]
+
+
+def colours(answer):
+    """Take the device colours out of an answer. All else must be the same on both hosts."""
+    found = [answer[side].pop("colour") for side in ("original", "trial")]
+    for side in ("original", "trial"):
+        found += [item.pop("colour") for item in answer[side]["without"]]
+    return found, answer.pop("change")
+
+
+def near(a, b, most=6):
+    return all(abs((a >> n & 255) - (b >> n & 255)) <= most for n in (0, 8, 16))
+
+
+def pixels(page, game):
+    """The same pixels on both hosts, and a check of the owners that does not use the triangle numbers."""
+    first = recipe(game)
+    load(page, first)
+    trial = json.loads(first)
+    trial["rig"]["key"]["power"] //= 2
+    trial["right"]["x"] += 30
+    trial = encode(trial)
+    times = []
+    for tick, x, y in PIXELS[game]:
+        load(page, trial)
+        before = web(page, tick)
+        a, cost = explained(game, trial, tick, x, y, first)
+        b, seen = asked(page, tick, x, y)
+        times.append((cost, [seen[k] for k in ("draw", "read", "steps", "step")]))
+        (left, changed), (right, moved) = colours(a), colours(b)
+        assert a == b, (game, tick, x, y, a, b)
+        assert len(left) == len(right) and all(near(m, n) for m, n in zip(left, right)), (tick, x, y, left, right)
+        assert abs(changed["pixels"]-moved["pixels"]) < 4000 and changed["owner"]["pixels"] == moved["owner"]["pixels"]
+        states = [layer["state"] for layer in a["trial"]["layers"]]
+        assert states[0] == "Front" and "Front" not in states[1:] and states
+        assert a["maker"] == (None if tick == 0 else dict(a["maker"], tick=tick-1))
+        # The question leaves the ordinary frame as it was.
+        assert web(page, tick) [::2] == before[::2]
+    PIXEL_TIMES[game] = times
+    # Draw each crate over a frame without it. Only its own pixels may change, and
+    # nearly all of them must. Without filters no pixel takes anything from others.
+    flat = json.loads(first)
+    flat["rig"].update(smooth=False, bloom=0)
+    for name, label in (("left", "Cargo A"), ("right", "Cargo B")):
+        with_it, without = (json.loads(encode(flat)) for _ in range(2))
+        with_it[name]["cast"] = False
+        without[name]["show"] = False
+        for tick in (0, 120):
+            e, _ = explained(game, encode(with_it), tick, 400, 225, encode(without))
+            (owner,) = e["change"]["owners"]
+            assert owner["owner"] == label and owner["pixels"]*.97 < owner["changed"] == e["change"]["pixels"], (game, tick, owner)
+    print("pixels", game, "same evidence on both hosts at", len(PIXELS[game]), "pixels", flush=True)
+
+
+def missing(game, good, bad, tick):
+    """Find a pixel that the fault changed a lot. Return its place from the top left."""
+    a, b = (next(native(game, data, [tick]))[2] for data in (good, bad))
+    at = max(range(22600), key=lambda i: sum(abs(a[4*i+k]-b[4*i+k]) for k in range(3)))
+    row, col = divmod(at, 200)
+    return 4*col+row % 4, 449-4*row
+
+
+def repairs(page):
+    """Two faults. Follow each pixel to what made it, repair that and look again."""
+    for game, tick in ((0, 9), (1, 60)):
+        page.select_option("#game", index=game)
+        good = json.loads(recipe(game))
+        good["rig"].update(smooth=False, bloom=0)
+        bad = json.loads(encode(good))
+        if game == 0:
+            bad["rig"]["paint"]["colour"] = 0xff00ff
+        else:
+            bad["left"]["cast"] = False
+        good, bad = encode(good), encode(bad)
+        x, y = missing(game, good, bad, tick)
+        load(page, good)
+        page.get_by_role("button", name="Pixel", exact=True).click()
+        page.get_by_role("button", name="Compare later edits with these settings").click()
+        load(page, bad)
+        e, _ = asked(page, tick, x, y)
+        assert e["original"]["colour"] != e["trial"]["colour"] and e["change"]["owner"]["changed"] > 0
+        expect(page.locator(".verdict")).to_contain_text("Different by up to")
+        if game == 0:
+            assert e["trial"]["coat"]["colour"] == 0xff00ff and e["trial"]["layers"][0]["material"] == "Cargo paint"
+            page.get_by_role("button", name="Edit cargo paint").click()
+            expect(page.locator("#rig-paint-colour")).to_be_focused()
+            page.locator("#rig-paint-colour").fill("#f29e46")
+        else:
+            # The pixel is on the lift, and the fault is in the crate beside it.
+            assert e["trial"]["layers"][0]["owner"].startswith("Lift")
+            assert dict(owner="Cargo A", kind=100, id=1, casts=False) in e["trial"]["key"]["between"]
+            assert dict(owner="Cargo A", kind=100, id=1, casts=True) in e["original"]["key"]["between"]
+            page.get_by_role("button", name="Cargo A, which casts no shadow").click()
+            expect(page.locator("#left-cast")).to_be_focused()
+            page.locator("#left-cast").press("Space")
+        assert download(page) == good
+        after, _ = asked(page, tick, x, y)
+        expect(page.locator(".verdict")).to_have_text("The same colour in both.")
+        assert after["change"]["pixels"] == 0 and after["trial"] == after["original"] == e["original"]
+        # Now against the fault: the repair changes that surface and no other one.
+        load(page, bad)
+        page.get_by_role("button", name="Pixel", exact=True).click()
+        page.get_by_role("button", name="Compare later edits with these settings").click()
+        load(page, good)
+        fixed, _ = asked(page, tick, x, y)
+        owners = {item["owner"]: item["changed"] for item in fixed["change"]["owners"]}
+        # A crate also casts a shadow on its own bands.
+        allowed = ("Cargo A", "Cargo B") if game == 0 else ("Cargo A", "Lift")
+        assert owners and all(name.startswith(allowed) for name in owners), owners
+        assert fixed["change"]["pixels"] == e["change"]["pixels"], "The repair changed other pixels than the fault"
+        assert fixed["trial"]["colour"] == e["original"]["colour"] != fixed["original"]["colour"]
+        # A pixel of another surface close to it stays the same.
+        other = (x, max(y-120, 0))
+        calm, _ = asked(page, tick, *other)
+        assert calm["trial"]["colour"] == calm["original"]["colour"]
+        page.get_by_role("button", name="Compare with the first settings").click()
+        print("repair", game, "pixel", (x, y), "changed", owners, flush=True)
+
+
+def optional(page):
+    """Nothing extra runs before the first question or after the tab closes."""
+    page.select_option("#game", index=0)
+    page.locator("#reset").click() if page.locator("#reset").is_enabled() else None
+    page.evaluate("""() => {
+        const gl = document.getElementById("view").getContext("webgl2")
+        window.calls = {}
+        for (const name of ["drawArrays", "readPixels", "createProgram", "deleteProgram", "createTexture"]) {
+            const original = gl[name].bind(gl)
+            window.calls[name] = 0
+            gl[name] = (...args) => { window.calls[name]++; return original(...args) }
+        }
+    }""")
+
+    def count(action):
+        page.evaluate("() => { for (const k in window.calls) window.calls[k] = 0 }")
+        action()
+        return page.evaluate("() => window.calls")
+
+    def seek(tick):
+        page.locator("#tick").fill(str(tick))
+
+    plain = dict(drawArrays=4, readPixels=0, createProgram=0, deleteProgram=0, createTexture=0)
+    page.get_by_role("button", name="Surfaces", exact=True).click()
+    assert count(lambda: seek(20)) == plain
+    assert count(lambda: page.get_by_role("button", name="Pixel", exact=True).click()) == dict(plain, drawArrays=0)
+    assert count(lambda: seek(21)) == plain
+    # This deck faces the key, so its answer also says what draws shadows.
+    for axis, value in (("x", 400), ("y", 225)):
+        page.locator("#pixel-" + axis).fill(str(value))
+    calls = count(lambda: page.locator("#inspect").click())
+    assert calls["createProgram"] == 1 and calls["createTexture"] == 0 and calls["readPixels"] > 8
+    # A second question needs no second program.
+    assert count(lambda: page.locator("#inspect").click())["createProgram"] == 0
+    # A new tick and an edit take the old answer away.
+    expect(page.locator(".pair")).to_have_count(1)
+    assert count(lambda: seek(22)) == plain
+    expect(page.locator(".pair")).to_have_count(0)
+    expect(page.locator("#inspect")).to_have_text("Inspect again")
+    page.locator("#inspect").click()
+    page.select_option("#quality", "Direct")
+    expect(page.locator(".pair")).to_have_count(0)
+    page.locator("#inspect").click()
+    expect(page.locator("#controls")).to_contain_text("This quality or these settings draw none")
+    page.locator("#undo").click()
+    assert count(lambda: page.get_by_role("button", name="Finish", exact=True).click())["deleteProgram"] == 1
+    assert count(lambda: seek(23)) == plain
+    # A device that refuses the second program loses only the answer.
+    before = web(page, 24)
+    page.get_by_role("button", name="Pixel", exact=True).click()
+    page.evaluate("() => { window.gl2 = document.getElementById('view').getContext('webgl2'); window.make = gl2.createProgram; gl2.createProgram = () => null }")
+    page.locator("#inspect").click()
+    expect(page.locator("#notice")).to_have_class("warn")
+    expect(page.locator(".pair")).to_have_count(0)
+    assert web(page, 24)[::2] == before[::2]
+    page.evaluate("() => { gl2.createProgram = window.make }")
+    page.locator("#inspect").click()
+    expect(page.locator(".pair")).to_have_count(1)
+    expect(page.locator("#notice")).to_have_text("")
+    # Lose the device with an answer on the screen.
+    page.evaluate("() => { window.loss = gl2.getExtension('WEBGL_lose_context'); window.loss.loseContext() }")
+    expect(page.locator("#notice")).to_contain_text("Graphics paused")
+    page.evaluate("() => window.loss.restoreContext()")
+    expect(page.locator("#notice")).to_contain_text("Graphics restored")
+    expect(page.locator(".pair")).to_have_count(0)
+    page.locator("#inspect").click()
+    expect(page.locator(".pair")).to_have_count(1)
+    print("An inspection costs nothing before or after it. Refusal and loss passed", flush=True)
+
+
+def costs():
+    """Draws and readbacks apart. Each row has medians in milliseconds."""
+    for game, rows in PIXEL_TIMES.items():
+        for host, values in zip(("Linux", "Chrome"), zip(*rows)):
+            a = [median(column) for column in zip(*values)]
+            print(f"cost {game} {host}: 4 pictures drawn {a[0]:.1f}, read {a[1]:.1f}, then {a[2]:.0f} draws {a[3]:.1f}", flush=True)
+
+
 def layout(browser,width,height,touch):
     page = open_page(browser, viewport=dict(width=width,height=height),has_touch=touch)
     def activate(selector):
@@ -434,6 +663,32 @@ def layout(browser,width,height,touch):
         expect(page.locator(control)).not_to_be_checked()
         activate("#undo")
         expect(page.locator(control)).to_be_checked()
+    activate("#tabs button:text-is('Pixel')")
+    fits()
+    view = page.locator("#view")
+    view.scroll_into_view_if_needed()
+    box = view.bounding_box()
+    scale = min(box["width"]/800, box["height"]/450)
+    corner = (box["width"]-800*scale)/2, (box["height"]-450*scale)/2
+    if touch:
+        view.tap(position=dict(x=corner[0]+300.5*scale, y=corner[1]+200.5*scale))
+        where = (300, 200)
+    else:
+        view.focus()
+        for key in ("ArrowLeft", "ArrowUp", "Shift+ArrowRight", "Shift+ArrowDown", "Enter"):
+            view.press(key)
+        where = (409, 234)
+    expect(page.locator(".pair")).to_have_count(1)
+    # A finger covers less than one picture pixel only on a large screen.
+    found = [int(page.locator("#pixel-"+k).input_value()) for k in "xy"]
+    assert all(abs(a-b) <= (2 if touch else 0) for a, b in zip(found, where)), (found, where)
+    assert page.locator("#now").inner_text() == "0", "The arrow keys moved the recording"
+    for name in ("Original", "Difference", "Trial"):
+        activate(f".views button:text-is('{name}')")
+        expect(page.locator(f".views button:text-is('{name}')")).to_have_attribute("aria-pressed", "true")
+    activate("button:text-matches('^Outline')")
+    expect(page.locator("button:text-is('Hide outline')")).to_have_count(1)
+    fits()
     page.select_option("#quality","Direct")
     page.select_option("#game",index=1)
     assert page.locator("#quality").input_value()=="High"
@@ -451,6 +706,11 @@ def interactions(browser):
     editor(page)
     failures(page)
     page.close()
+    page = open_page(browser)
+    repairs(page)
+    optional(page)
+    page.close()
+    costs()
     for w,h,touch in ((1366,900,False), (901,645,False), (390,844,True), (320,568,True),
                       (568,320,True), (768,1024,True), (844,390,True)):
         layout(browser,w,h,touch)
@@ -465,12 +725,13 @@ if __name__ == "__main__":
             page = open_page(browser,game)
             if game == 0:
                 print(page.evaluate("""() => {
-                    const gl=document.querySelector('canvas').getContext('webgl2')
+                    const gl=document.getElementById('view').getContext('webgl2')
                     const ext=gl.getExtension('WEBGL_debug_renderer_info')
                     return ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):'WebGL 2'
                 }"""),flush=True)
             path(page,game)
             variations(page,game)
+            pixels(page,game)
             page.close()
         interactions(browser)
         browser.close()
