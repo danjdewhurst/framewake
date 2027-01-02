@@ -62,7 +62,8 @@ page, and it works offline.
 1. Choose **Play** and move with the arrow keys or WASD. Space throws.
 2. Put **Delay each way** to 300 ms. You still move at once. The dashed ring is where the
    last snapshot has you.
-3. Turn off **Guess ahead**. Now each key shows only after it went to the server and back.
+3. Turn off **Guess ahead**. Now each key shows and sounds only after it went to the
+   server and back.
 4. Add jitter and loss, or go for the same apple as somebody else. Each wrong guess is in
    **Corrections**. Choose one to see what was guessed, what the server had, and how old
    your keys were when the answer came.
@@ -130,26 +131,29 @@ snapshot comes, it throws that away and does it again from there.
 | **What is guessed** | The own person, and all apples. An apple flies a known way. Everybody else stands where the last snapshot has them, as nobody knows their keys. |
 | **What is not** | Where the next apple falls. Only the server has the seed. |
 | **How far** | 64 ticks, a little over a second. If the newest snapshot is older, there is no guess, and the client shows that snapshot until the next one. |
-| **Keys that are older than that** | They are gone here. On the server, keys for a tick that is over never count, however late they come. |
+| **Keys** | The client keeps those of the last 64 ticks, also from before its first snapshot and from a gap. Older ones are gone here. On the server, keys for a tick that is over never count, however late they come. |
 | **Two people, one apple** | The server gives it to the nearest person, and to the lower seat if both are as near. Both can have guessed that it is theirs. One of them loses it again with the next snapshot. |
 | **A name for a guess** | A thrown apple has a name above 30,000 uses until the server names it. No server gives such a name. |
 
 **Corrections.** For each snapshot, the client compares its own person in that tick with
 the one of the server, all 12 words. If they differ, `Ahead.notes` gets a `Correction`:
-the tick, both rows, the first word that differs, the keys, how many ticks old they were
-(`age`) and how far the person jumped. The newest 32 are kept. The person jumps in one
-tick. A game can smooth that in its picture, but not in its state.
+the tick, the last tick that was shown, both rows, the first word that differs, the keys,
+how long ago they went out (`age`, in ticks of the client) and how far the person jumped.
+The newest 32 are kept. The person jumps in one tick. A game can smooth that in its
+picture, but not in its state.
 
 **Nothing counts twice.** Health, score and apples come from the snapshot each time, so a
 hit that is done again is still one hit. A sound belongs to a number in the row: how many
 apples somebody picked and threw, and how often they were hit. It plays when that number
 goes past the last one that was heard. If a correction takes the number back, the sound
 was wrong. That is counted, and the next one with that number plays. Nobody can unhear it.
-After a gap without snapshots, a sound that was guessed before it does not come again.
+After a gap without snapshots, a sound that was guessed before it does not come again. One
+person makes at most 8 sounds of a kind in a tick, so numbers from a bad server cannot
+make thousands.
 
 **Nothing gets out.** A guess is in no packet, no journal and no file of views. Without
 its guesses, a session is the same to the byte. A snapshot with rows that no game has,
-such as four apples in a hand, is shown but not gone on from.
+such as four apples in a hand, is shown as it came, and not gone on from.
 
 After each tick of the client:
 
@@ -159,15 +163,18 @@ for sound in ahead.follow(client,keys) { play(sound) }
 draw(ahead.rows())
 ```
 
-**Budget.** For each client, at most 64 steps, two games of 40 rows and 32 corrections:
-under 8 kB. The most that one snapshot can ask for is the whole window again. That took 8
-µs in the middle and 19 µs for 99 of 100, of the 16,667 µs of a frame. In a real client,
-all of it took 2 µs a tick in the middle and 11 µs for 99 of 100.
+**Budget.** Each client keeps 7.8 kB, and none of it grows: the 40 rows of a snapshot, its
+own person and its keys for 64 ticks, one game, and 32 corrections. Three more copies of
+40 rows come and go in a tick. The time was measured where a snapshot asks for the most:
+four people, 29 ticks of delay each way, so each one means up to 61 ticks again. All of
+that, from the comparison to the sounds, took 11 µs in the middle and 24 µs for 99 of
+100, of the 16,667 µs of a frame. In a real client on a good line it took 1.6 µs a tick in
+the middle and 9 µs for 99 of 100.
 
 | Two minutes, each client | Guesses right | Ticks done again | Wrong sounds |
 | --- | --- | --- | --- |
 | 2 clients | 99.0% or more | 16,793 | 5 to 12 of 326 to 333 |
-| 4 clients | 99.5% or more | 16,793 | 5 to 9 of 365 to 370 |
+| 4 clients | 99.4% or more | 16,793 | 5 to 9 of 365 to 370 |
 | 4 clients, bad line | 99.5% or more | 34,715 to 36,700 | 6 to 13 of 320 to 328 |
 
 ## Use it in your game
@@ -237,7 +244,8 @@ from another program and a mistake in a client. For five clients at once, a port
 taken and damaged files it looks at the answers only. It also replays a session with the
 network turned off, if the machine lets a program do that. The tests in Blood have the
 same cases and up to 40% loss on a line that is the same each time. They also compare each
-guess with the journal, and count each sound.
+guess with a replay of the journal, count each sound of each person, and send a client
+rows that no server has.
 
 ```sh
 python3 netplay/verify.py ./orchard

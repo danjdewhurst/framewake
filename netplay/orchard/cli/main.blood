@@ -155,6 +155,29 @@ priv fn play_on(a: Asked) -> Option<str> needs { std.sys.Net, std.sys.Clock, std
     let t = c.tally
     .Some("{\"line\":\"${line}\",\"seat\":${c.seat},\"tick\":${c.tick},\"snapshots\":${t.snapshots},\"full\":${t.full},\"useless\":${t.useless},\"late keys\":${t.late},\"apart\":${t.apart},\"first apart\":${t.first_apart},\"guessed\":${ahead.tally.asked},\"guessed right\":${ahead.tally.right},\"guess us\":${spread(mut costs)},\"bytes in\":${received},\"bytes out\":${up.bytes},\"unsent\":${unsent}}")
 }
+// The most that one snapshot asks for: four people on a line so slow that the guess is
+// nearly the whole window. It gives how many ticks that was, and the time of each.
+const FAR: u32 = 29
+priv fn worst(seed: u64) -> (u32, Vec<u64>) needs { std.sys.Clock } {
+    let plans: Vec<orchard.Plan> = []
+    for i in 0u64..4 { plans.push(orchard.Plan { token: i+1 }) }
+    let l = orchard.lab(seed,plans,netplay.Weather { delay: FAR })
+    l.run(600)
+    let (deepest, costs): (u32, Vec<u64>) = (0, [])
+    for t in 0u32..3_000 {
+        let keys = (t/37%16).to_u8()|(if t%50 < 3 { orchard.THROW } else { 0u8 })
+        l.players[0].hand = .Some(keys)
+        // The lab does this too. Here it is done once more from the same place, with a clock.
+        let (a, was) = (l.players[0].ahead.clone(), l.players[0].client.tick)
+        l.step()
+        if l.players[0].client.tick == was { continue }
+        let began = std.sys.Clock.now()
+        let _ = a.follow(l.players[0].client,keys)
+        costs.push(std.sys.Clock.now()-began)
+        deepest = std.num.max(deepest,a.tick()-a.from())
+    }
+    (deepest, move costs)
+}
 priv fn lab_on(a: Asked) -> Option<str> needs { std.sys.Clock, std.sys.Fs } {
     let o = a.o
     let plans: Vec<orchard.Plan> = []
@@ -164,9 +187,8 @@ priv fn lab_on(a: Asked) -> Option<str> needs { std.sys.Clock, std.sys.Fs } {
     l.run(o.ticks)
     let all = std.sys.Clock.now()-start
     if !save(a.journal,l.journal.bytes()) || !save(a.views,l.players[l.players.len()-1].views.bytes()) { return .None }
+    let (deepest, longest) = worst(o.seed)
     // The same ticks once more, for the cost of the game alone.
-    let longest: Vec<u64> = []
-    for _ in 0u32..1_000 { let t = std.sys.Clock.now(); if l.players[0].ahead.longest() { longest.push(std.sys.Clock.now()-t) } }
     let (costs, g): (Vec<u64>, orchard.Game) = ([], orchard.game(o.seed))
     for n in l.journal.ticks { let t = std.sys.Clock.now(); g.step(n.decision); costs.push(std.sys.Clock.now()-t) }
     let players: Vec<str> = []
@@ -177,12 +199,12 @@ priv fn lab_on(a: Asked) -> Option<str> needs { std.sys.Clock, std.sys.Fs } {
         let told = if p.views.shown.is_empty() { "unknown" } else { found(orchard.check(l.journal,p.views),l.journal,p.views) }
         // Who came first got the first seat, and that can be another one than in this list.
         let score = if c.line == .Playing && c.tick != 0 { "${orchard.row_at(l.game.rows(),c.seat.to_u64()).words[orchard.SCORE]}" } else { "null" }
-        let t = p.ahead.tally
-        let guesses = "{\"compared\":${t.asked},\"right\":${t.right},\"corrections kept\":${p.ahead.notes.len()},\"ticks again\":${t.again},\"ticks without\":${t.stale},\"sounds\":${t.sounds},\"wrong sounds\":${t.wrong}}"
+        let (t, ears) = (p.ahead.tally, p.ahead.ears.clone())
+        let guesses = "{\"compared\":${t.asked},\"right\":${t.right},\"corrections kept\":${p.ahead.notes.len()},\"ticks again\":${t.again},\"ticks without\":${t.stale},\"sounds\":${ears.played},\"wrong sounds\":${ears.wrong}}"
         players.push("{\"seat\":${c.seat},\"score\":${score},\"snapshots\":${c.tally.snapshots},\"full\":${c.tally.full},\"late keys\":${c.tally.late},\"apart\":${c.tally.apart},\"client\":\"${told}\",\"guesses\":${guesses},\"up B/s\":{\"sent\":${p.up.bytes.to_f64()/seconds},\"came\":${p.up.came_bytes.to_f64()/seconds}},\"down B/s\":{\"sent\":${p.down.bytes.to_f64()/seconds},\"came\":${p.down.came_bytes.to_f64()/seconds}}}")
     }
     let (made, apples, thrown) = (l.journal.ticks.len(), l.game.named(orchard.GROUND,orchard.AIR), l.game.named(orchard.AIR,netplay.ROWS))
-    .Some("{\"ticks\":${made},\"apples\":${apples},\"thrown\":${thrown},\"largest\":${l.largest},\"all us a tick\":${all.to_f64()/1000.0/made.to_f64()},\"game us\":${spread(mut costs)},\"longest guess us\":${spread(mut longest)},\"clients\":[${std.text.join(players,",")}]}")
+    .Some("{\"ticks\":${made},\"apples\":${apples},\"thrown\":${thrown},\"largest\":${l.largest},\"all us a tick\":${all.to_f64()/1000.0/made.to_f64()},\"game us\":${spread(mut costs)},\"longest guess\":{\"ticks\":${deepest},\"us\":${spread(mut longest)}},\"clients\":[${std.text.join(players,",")}]}")
 }
 priv fn read_journal(path: str) -> Option<netplay.Journal> needs { std.sys.Fs } { netplay.journal_of((std.sys.Fs.read_regular_bounded_nofollow(path,20_000_000) ?? return .None).view_of()) }
 // What is known about a client, and no more than that.

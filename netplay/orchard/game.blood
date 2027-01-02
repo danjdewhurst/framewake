@@ -62,25 +62,22 @@ pub struct Game {
 }
 /// From this use on, a name is the guess of a client, and no server has it.
 pub const GUESSED: u32 = 30_000
-/// The game as a client knows it, to go on from a snapshot. It has no seed, and each
-/// new name in it is a guess. Nothing if no game has such rows: they come
+/// Become the game as a client knows it, to go on from a snapshot. It has no seed, and
+/// each new name in it is a guess. It stays as it is if no game has such rows: they come
 /// from a line, and the rules count on what they made themselves.
-fn known(tick: u32, rows: [netplay.Row]) -> Option<Game> {
-    let g = game(0)
+fn Game.enter(mut g: Game, tick: u32, rows: [netplay.Row]) -> bool {
+    for r in rows { let i = netplay.slot_of(r.id); if i >= netplay.ROWS || !sound(i,r.words) || netplay.generation_of(r.id) > GUESSED { return false } }
+    g.seed = 0
     g.tick = tick
     g.most = 32_767
-    for i in 0u64..netplay.ROWS { g.uses[i] = GUESSED }
-    for r in rows {
-        let i = netplay.slot_of(r.id)
-        if i >= netplay.ROWS || !sound(i,r.words) || netplay.generation_of(r.id) > GUESSED { return .None }
-        g.slots[i] = r
-    }
-    .Some(move g)
+    for i in 0u64..netplay.ROWS { g.uses[i] = GUESSED; g.slots[i] = FREE }
+    for r in rows { g.slots[netplay.slot_of(r.id)] = r }
+    true
 }
 priv fn within(v: i16, low: i32, high: i32) -> bool { v.to_i32() >= low && v.to_i32() <= high }
 priv fn sound(slot: u64, w: [i16; 12]) -> bool {
     if !within(w[X],0,WIDE) || !within(w[Y],0,HIGH) { return false }
-    if slot < GROUND { return within(w[FACE_X],-1,1) && within(w[FACE_Y],-1,1) && within(w[HELD],0,3) && within(w[HEALTH],0,100) && within(w[DOWNED],0,90) && within(w[KEYS],0,255) }
+    if slot < GROUND { return within(w[FACE_X],-1,1) && within(w[FACE_Y],-1,1) && within(w[HELD],0,3) && within(w[HEALTH],0,100) && within(w[DOWNED],0,90) && within(w[KEYS],0,255) && w[PICKED] >= 0 && w[THROWN] >= 0 && w[STRUCK] >= 0 }
     slot < AIR || (within(w[FACE_X],-140,140) && within(w[FACE_Y],-140,140) && within(w[LIFE],1,60) && within(w[SEAT],0,3) && within(w[USE],1,GUESSED.to_i32()))
 }
 const FREE: netplay.Row = netplay.Row { id: 0, words: [0i16; 12] }

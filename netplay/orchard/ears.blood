@@ -1,0 +1,48 @@
+namespace orchard
+
+// Each pick, throw and hit has a number in the row of its person. A sound plays when that
+// number goes past what was heard. After a correction it can go back, and then the sound
+// was wrong, and the next one with this number is a new one.
+
+const KINDS: [u64; 3] = [PICKED, THROWN, STRUCK]
+pub const SOUNDS: [str; 3] = ["pick", "throw", "hit"]
+/// One person can make this many sounds of a kind in one tick. Rows come from a line, and
+/// their numbers can go up by anything.
+pub const LOUDEST: i32 = 8
+
+/// The kind, whose it is, and which one of theirs.
+@derive(Copy, Eq)
+pub struct Sound { pub id: u32, pub kind: u64, pub number: i32 }
+@derive(Copy)
+priv struct Heard { id: u32, counts: [i16; 3] }
+
+/// What somebody heard who watches one view of the game.
+pub struct Ears {
+    heard: Vec<Heard> = []
+    /// Sounds that were played, those of them that went back, and those left out.
+    pub played: u32 = 0, pub wrong: u32 = 0, pub left_out: u32 = 0
+}
+pub fn Ears.forget(mut e: Ears) { e.heard.clear() }
+/// The rows after a tick. It gives the sounds that start now. What a person did before
+/// they were in the view makes no sound.
+pub fn Ears.hear(mut e: Ears, rows: [netplay.Row]) -> Vec<Sound> {
+    let (out, heard): (Vec<Sound>, Vec<Heard>) = ([], [])
+    for r in rows {
+        if netplay.slot_of(r.id) >= GROUND { continue }
+        let counts = [r.words[PICKED],r.words[THROWN],r.words[STRUCK]]
+        for h in e.heard {
+            if h.id != r.id { continue }
+            for k in 0u64..3 {
+                let (was, is_now) = (h.counts[k].to_i32(), counts[k].to_i32())
+                if is_now < was { e.wrong += (was-is_now).to_u32(); continue }
+                let first = std.num.max(was,is_now-LOUDEST)
+                e.left_out += (first-was).to_u32()
+                for n in first..is_now { out.push(Sound { id: r.id, kind: k, number: n+1 }) }
+            }
+        }
+        heard.push(Heard { id: r.id, counts })
+    }
+    e.heard = move heard
+    e.played += out.len().to_u32()
+    out
+}

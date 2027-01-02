@@ -29,6 +29,8 @@ CLOCK = """(() => {
         Object.defineProperty(event, "timeStamp", {value: at})
         document.body.dispatchEvent(event)
     }
+    // Frames at this rate between two moments, with the last one at the end.
+    window.framesTo = (every, to) => { while (time < to) frameAt(Math.min(to, time + every)) }
 })()"""
 
 
@@ -80,7 +82,7 @@ def watch(browser, shots):
     expect(page.locator("#none")).to_be_hidden()
     first = page.locator("#list button").last
     first.click()
-    expect(page.locator("#what")).to_contain_text("Your keys were")
+    expect(page.locator("#what")).to_contain_text("Your keys for it were")
     wrong = page.locator("#one tr.apart").first
     name, guess, real = wrong.locator("th, td").all_inner_texts()
     assert guess != real and f"{name}: {guess} → {real}" in first.inner_text()
@@ -133,41 +135,85 @@ WHERE = """() => {
 def play(browser):
     """A key moves the person in the same tick, at any frame rate, and only with guesses."""
     ends = []
-    for frame in (1000 / 30, 1000 / 144):
+    for frame in (1000 / 30, 1000 / 60, 1000 / 144):
         orchard = Orchard(browser, 1100, 900, CLOCK)
         page = orchard.page
+        run = lambda to: page.evaluate("([every, to]) => framesTo(every, to)", [frame, to])
         orchard.slide("Delay each way", 20)
         orchard.slide("Jitter", 0)
         orchard.slide("Lost", 0)
         orchard.button("Play").click()
         # Long enough for the lead to settle on this line.
-        page.evaluate("async frame => { let at = 1000; while (at < 16000) { at = Math.min(16000, at + frame); frameAt(at) } }", frame)
+        run(16000)
         expect(page.locator("#goal")).to_contain_text("Move with the arrow keys")
         before = page.evaluate(WHERE)
         page.evaluate("keyAt(16001, 'keydown', 'KeyA')")
-        page.evaluate("frameAt(16101)")
+        run(16101)
         near = page.evaluate(WHERE)
         page.evaluate("keyAt(16102, 'keyup', 'KeyA')")
         page.evaluate("keyAt(16103, 'keydown', 'KeyD')")
-        page.evaluate("frameAt(16203)")
+        run(16203)
         moved = [k for k in before if near[k] - before[k] < -20]
         # Six ticks of five pixels each. The other two have no reason to keep step with that.
         assert moved, (before, near)
+        seen = orchard.fact("You see")
         # The server has not heard of it yet, so without guesses the person is where they were.
         page.get_by_label("Guess ahead").uncheck()
-        page.evaluate("frameAt(16204)")
+        run(16204)
         late = page.evaluate(WHERE)
         assert any(abs(late[k] - before[k]) < 1 for k in moved), (before, late)
+        # And the page does not say that they see more than that.
+        assert orchard.fact("You see").startswith("0 ticks") and not seen.startswith("0 ticks"), seen
         page.get_by_label("Guess ahead").check()
+        run(16300)
         page.evaluate("keyAt(16300, 'keyup', 'KeyD')")
-        page.evaluate("async frame => { let at = 16300; while (at < 20000) { at = Math.min(20000, at + frame); frameAt(at) } }", frame)
-        ends.append([orchard.fact(name) for name in ("Server tick", "Guesses right", "Ticks done again", "Datagrams lost", "Sounds")] + [page.evaluate(WHERE)])
+        # A tap that is over before the next frame still counts, and only once.
+        page.evaluate("keyAt(16301, 'keydown', 'KeyW')")
+        page.evaluate("keyAt(16302, 'keyup', 'KeyW')")
+        run(20000)
+        ends.append([orchard.fact(name) for name in ("Server tick", "You see", "Guesses right", "Ticks done again", "Datagrams lost", "Sounds")] + [near, late, page.evaluate(WHERE)])
         # Keys in a control do not move the person.
         page.get_by_label("Delay each way").focus()
         page.keyboard.press("ArrowRight")
         assert page.get_by_label("Delay each way").input_value() == "21"
         orchard.close()
-    assert ends[0] == ends[1], ends
+    assert ends[0] == ends[1] == ends[2], ends
+
+
+def stall(browser):
+    """The server does not wait for a page that stands still, however the time is cut."""
+    ends = []
+    for parts in ([1500], [750, 750], [100] * 15):
+        orchard = Orchard(browser, 1100, 900, CLOCK)
+        page, at = orchard.page, 5000
+        page.evaluate("framesTo(1000 / 60, 5000)")
+        was = orchard.number("Server tick")
+        for part in parts:
+            at += part
+            page.evaluate("at => frameAt(at)", at)
+        assert orchard.number("Server tick") == was + 90
+        ends.append([orchard.fact(name) for name in ("Server tick", "You see", "Guesses right", "Sounds")] + [page.evaluate(WHERE)])
+        # Two hours at once are only the rest of the session.
+        page.evaluate("frameAt(7200000)")
+        assert orchard.number("Server tick") == 36000
+        expect(page.locator("#goal")).to_have_text("Ten minutes are over. Start again.")
+        orchard.close()
+    assert ends[0] == ends[1] == ends[2], ends
+
+
+def listen(browser):
+    """Each sound plays, with guesses and without, and also two of them in one frame."""
+    for guess in (True, False):
+        orchard = Orchard(browser, 1100, 900, SOUNDS + ";" + CLOCK)
+        page = orchard.page
+        page.get_by_label("Guess ahead").set_checked(guess)
+        page.get_by_label("Sound").check()
+        # A slow page, so that more than one sound falls into a frame now and then.
+        page.evaluate("framesTo(250, 60000)")
+        assert page.evaluate("played") == orchard.number("Sounds") > 20
+        if not guess:
+            assert orchard.fact("Sounds").endswith(", 0 of them wrong")
+        orchard.close()
 
 
 def small(browser, shots):
@@ -196,6 +242,8 @@ def main():
         browser = play_.chromium.launch(channel="chrome", chromium_sandbox=True)
         watch(browser, shots)
         play(browser)
+        stall(browser)
+        listen(browser)
         small(browser, shots)
         browser.close()
     print("The Orchard page passed.")

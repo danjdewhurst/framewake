@@ -5,8 +5,8 @@ namespace orchard
 // newer snapshot comes, and it does all of that again from there. The server is always
 // right, and what was guessed before is gone.
 
-/// A client keeps its keys for this many ticks, a little over a second. If the snapshot
-/// is older than that, it guesses nothing until a newer one comes.
+/// A client keeps its keys and its guesses for this many ticks, a little over a second. If
+/// the snapshot is older than that, it guesses nothing until a newer one comes.
 pub const WINDOW: u32 = 64
 /// Corrections that it keeps, the newest ones.
 pub const NOTES: u64 = 32
@@ -19,33 +19,30 @@ pub struct Correction {
     pub guess: netplay.Row, pub real: netplay.Row, pub word: u64
     /// The keys that led to it here.
     pub keys: u8
+    /// How long ago the client sent them, in its own ticks. Nothing if it sent none for it.
+    pub age: Option<u32>
     /// How far the person jumped on the screen, in sixteenths of a pixel.
     pub jump: i32
 }
-/// How old the keys of that tick were when the answer came, in ticks.
-pub fn Correction.age(c: Correction) -> u32 { c.shown-c.tick }
 
-// The own person after a tick, and the keys for it.
+// The keys that make a tick, and when they went out, in ticks of the client.
 @derive(Copy)
-priv struct Step { keys: u8, me: netplay.Row }
-
-/// Sounds of one kind and one person, by the count in their row.
-@derive(Copy, Eq)
-priv struct Heard { id: u32, counts: [i16; 3] }
-const KINDS: [u64; 3] = [PICKED, THROWN, STRUCK]
-pub const SOUNDS: [str; 3] = ["pick", "throw", "hit"]
-@derive(Copy, Eq)
-pub struct Sound { pub id: u32, pub kind: u64 }
+priv struct Sent { tick: u32 = 0, keys: u8 = 0, at: u32 = 0 }
 
 pub struct Ahead {
-    // The newest snapshot, and then one step for each tick after it.
-    base: u32 = 0, rows: Vec<netplay.Row> = [], steps: Vec<Step> = []
-    // The game after the last step.
-    now: Game, id: u32 = 0
-    // These rows are not from this game, so nothing can be guessed from them.
-    odd: bool = false
-    heard: Vec<Heard> = []
-    pub notes: Vec<Correction> = []
+    // The newest snapshot, and the last tick that is shown. They are the same if there is
+    // no guess.
+    base: u32 = 0, last: u32 = 0, rows: Vec<netplay.Row> = []
+    // The game after the last tick, and the own person after each one since the snapshot.
+    now: Game, id: u32 = 0, steps: Vec<netplay.Row>
+    // The keys of the last ticks, by tick, also of those before the first snapshot. They
+    // go up to this tick, for this seat.
+    sent: Vec<Sent>, until: u32 = 0, clock: u32 = 0, welcomes: u32 = 0
+    // Nothing can be guessed before the next snapshot: this one is too old, or its rows are
+    // not from this game.
+    blind: bool = false
+    pub ears: Ears = Ears {}
+    pub notes: Vec<Correction>
     pub tally: Guesses = Guesses {}
 }
 @derive(Copy, Eq)
@@ -56,123 +53,105 @@ pub struct Guesses {
     pub stale: u32 = 0
     /// Ticks that were done again.
     pub again: u32 = 0
-    /// Sounds that were played, and those of them that the server did not have.
-    pub sounds: u32 = 0, pub wrong: u32 = 0
 }
-pub fn ahead() -> Ahead { Ahead { now: game(0) } }
+pub fn ahead() -> Ahead { Ahead { now: game(0), steps: Vec.filled(WINDOW.to_u64(),FREE), sent: Vec.filled(WINDOW.to_u64(),Sent {}), notes: Vec.with_capacity(NOTES) } }
 
 /// What the person at the client sees: themselves and all apples where the keys put them,
 /// and everybody else where the server had them last. An apple that flies there goes its
-/// known way, so it is as far as the person who wants to get away from it.
+/// known way, so it is as far as the person who wants to get away from it. Without a
+/// guess it is the snapshot, all of it.
 pub fn Ahead.rows(a: Ahead) -> Vec<netplay.Row> {
+    if a.last == a.base { return a.rows.clone() }
     let out: Vec<netplay.Row> = Vec.with_capacity(netplay.ROWS)
     for i in 0u64..netplay.ROWS {
-        let r = if i >= GROUND || a.owns(i) { a.now.slots[i] } else { row_at(a.rows,i) }
+        let r = if i >= GROUND || i == netplay.slot_of(a.id) { a.now.slots[i] } else { row_at(a.rows,i) }
         if r.id != 0 { out.push(r) }
     }
     out
 }
-priv fn Ahead.owns(a: Ahead, seat: u64) -> bool { a.id != 0 && seat == netplay.slot_of(a.id) }
 /// The row in a slot. Its name is zero if the slot is free.
 pub fn row_at(rows: [netplay.Row], slot: u64) -> netplay.Row { for r in rows { if netplay.slot_of(r.id) == slot { return r } }; FREE }
-/// The last tick that is shown.
-pub fn Ahead.tick(a: Ahead) -> u32 { a.base+a.steps.len().to_u32() }
+/// The slot of the own person.
+pub fn Ahead.seat(a: Ahead) -> u64 { netplay.slot_of(a.id) }
+/// The last tick that is shown, and the one of the snapshot that it goes on from.
+pub fn Ahead.tick(a: Ahead) -> u32 { a.last }
+pub fn Ahead.from(a: Ahead) -> u32 { a.base }
 
 /// After each tick of the client, with the keys that it just had. It gives the sounds
 /// that start now.
 pub fn Ahead.follow(mut a: Ahead, c: netplay.Client, keys: u8) -> Vec<Sound> {
-    if c.tick == 0 || c.line != .Playing {
-        // No game to go on from. What happens until there is one makes no sound.
-        a.base = 0
-        a.id = 0
-        a.rows.clear()
-        a.steps.clear()
-        a.heard.clear()
-        a.now = game(0)
-        return []
-    }
-    let mine = row_at(c.rows(),c.seat.to_u64())
-    if mine.id != a.id { a.steps.clear(); a.id = mine.id }
-    if c.tick != a.base { a.correct(c,mine) }
-    let to = c.ahead()
-    if a.odd || to > a.base+WINDOW {
+    if c.line != .Playing || c.tally.welcomes != a.welcomes { a.forget() }
+    a.welcomes = c.tally.welcomes
+    if c.line != .Playing { return [] }
+    a.remember(c.ahead(),keys)
+    // What happens before the first snapshot makes no sound.
+    if c.tick == 0 { return [] }
+    if c.tick != a.base { a.correct(c) }
+    if a.blind || c.ahead() > a.base+WINDOW {
         // Nothing to go on from. The sounds wait too: what was guessed and heard can still
         // turn out to be right.
         a.tally.stale += 1
-        a.steps.clear()
-        a.now = known(a.base,a.rows) ?? game(0)
+        a.blind = true
+        a.last = a.base
         return []
     }
-    if a.id != 0 {
-        // The keys for a tick make the game of the next one. A tick that the client left out
-        // has the keys before it, as on the server.
-        while a.tick() < to {
-            let k = if a.tick()+1 == to { keys } else if a.steps.is_empty() { mine.words[KEYS].to_u8() } else { a.steps[a.steps.len()-1].keys }
-            a.step(k)
-        }
-    }
-    a.sounds()
+    if a.id != 0 { while a.last < c.ahead() { a.step() } }
+    let shown = a.rows()
+    a.ears.hear(shown)
 }
-/// The most that one snapshot can ask for: the whole window again. Only to measure it.
-/// It changes nothing.
-pub fn Ahead.longest(a: Ahead) -> bool {
-    let .Some(g) = known(a.base,a.rows) else { return false }
-    let d = netplay.Decision {}
-    d.keys[netplay.slot_of(a.id)%netplay.SEATS] = RIGHT
-    for _ in 0u32..WINDOW { g.act(d) }
-    g.tick == a.base+WINDOW
+// Another seat, or none. What it sent and heard was for the one before.
+priv fn Ahead.forget(mut a: Ahead) {
+    a.base = 0
+    a.last = 0
+    a.id = 0
+    a.until = 0
+    a.blind = false
+    a.rows.clear()
+    a.ears.forget()
+    for i in 0u64..a.sent.len() { a.sent[i] = Sent {} }
 }
-priv fn Ahead.step(mut a: Ahead, keys: u8) {
-    let i = netplay.slot_of(a.id)
-    let d = netplay.Decision {}
-    d.keys[i] = keys
+// The keys go out for the tick before `to`, and that makes the game of `to`. A client that
+// takes a longer lead leaves ticks out, and sends the keys before them for those.
+priv fn Ahead.remember(mut a: Ahead, to: u32, keys: u8) {
+    a.clock += 1
+    if to <= a.until { return }
+    let before = if a.until == 0 { 0u8 } else { a.sent[(a.until%WINDOW).to_u64()].keys }
+    let first = if a.until == 0 { to } else if to-a.until > WINDOW { to-WINDOW+1 } else { a.until+1 }
+    for t in first..to+1 { a.sent[(t%WINDOW).to_u64()] = Sent { tick: t, keys: if t == to { keys } else { before }, at: a.clock } }
+    a.until = to
+}
+@budget(max_heap_allocs: 0)
+priv fn Ahead.step(mut a: Ahead) {
+    let (i, d) = (netplay.slot_of(a.id), netplay.Decision {})
+    let s = a.sent[((a.last+1)%WINDOW).to_u64()]
+    // The server goes on with the keys before, if none came.
+    d.keys[i] = if s.tick == a.last+1 { s.keys } else { a.now.slots[i].words[KEYS].to_u8() }
     a.now.act(d)
-    a.steps.push(Step { keys, me: a.now.slots[i] })
+    a.last += 1
+    a.steps[(a.last%WINDOW).to_u64()] = a.now.slots[i]
 }
 // A new snapshot. Was the guess for its tick right? Then go on from it.
-priv fn Ahead.correct(mut a: Ahead, c: netplay.Client, mine: netplay.Row) {
-    let old = a.now.slots[c.seat.to_u64()]
-    let shown = a.tick()
-    let (done, wrong) = ((c.tick-a.base).to_u64(), Option<Step>.None)
-    if a.id != 0 && c.tick > a.base && done <= a.steps.len() {
-        let s = a.steps[done-1]
-        a.tally.asked += 1
-        if s.me == mine { a.tally.right += 1 } else { wrong = .Some(s) }
-        a.steps = a.steps[done..].to_vec()
-    } else { a.steps.clear() }
-    a.base = c.tick
+priv fn Ahead.correct(mut a: Ahead, c: netplay.Client) {
+    let (seat, shown, place) = (c.seat.to_u64(), a.last, (c.tick%WINDOW).to_u64())
+    let (old, guess, compare) = (a.now.slots[seat], a.steps[place], a.id != 0 && c.tick > a.base && c.tick <= a.last)
     a.rows = c.rows()
-    if known(a.base,a.rows) is .Some(g) { a.now = move g; a.odd = false } else { a.odd = true; return }
-    let again: Vec<Step> = std.mem.take(mut a.steps)
-    for s in again { a.step(s.keys) }
-    a.tally.again += again.len().to_u32()
-    if wrong is .Some(s) {
-        let (new, word) = (a.now.slots[c.seat.to_u64()], 0u64)
-        while word+1 < netplay.WORDS && s.me.words[word] == mine.words[word] { word += 1 }
-        let jump = std.num.max((new.words[X].to_i32()-old.words[X].to_i32()).abs(),(new.words[Y].to_i32()-old.words[Y].to_i32()).abs())
-        if a.notes.len() == NOTES { a.notes = a.notes[1..].to_vec() }
-        a.notes.push(Correction { tick: c.tick, shown, guess: s.me, real: mine, word, keys: s.keys, jump })
-    }
-}
-// Each pick, throw and hit has a number in the row of its person. A sound plays when that
-// number goes past what was heard. After a correction it can go back, and then the sound
-// was wrong, and the next one with this number is a new one.
-priv fn Ahead.sounds(mut a: Ahead) -> Vec<Sound> {
-    let (out, heard): (Vec<Sound>, Vec<Heard>) = ([], [])
-    for i in 0u64..netplay.SEATS {
-        let r = if a.owns(i) { a.now.slots[i] } else { row_at(a.rows,i) }
-        if r.id == 0 { continue }
-        let counts = [r.words[PICKED],r.words[THROWN],r.words[STRUCK]]
-        // What a person did before this client knew them makes no sound.
-        for h in a.heard {
-            if h.id != r.id { continue }
-            for k in 0u64..3 {
-                if counts[k] > h.counts[k] { for _ in h.counts[k]..counts[k] { out.push(Sound { id: r.id, kind: k }); a.tally.sounds += 1 } }
-                if counts[k] < h.counts[k] { a.tally.wrong += (h.counts[k]-counts[k]).to_u32() }
-            }
-        }
-        heard.push(Heard { id: r.id, counts })
-    }
-    a.heard = move heard
-    out
+    a.base = c.tick
+    a.last = c.tick
+    let real = row_at(a.rows,seat)
+    let same = real.id == a.id
+    a.id = real.id
+    a.blind = !a.now.enter(a.base,a.rows)
+    if a.blind || a.id == 0 || !compare || !same { return }
+    while a.last < shown { a.step() }
+    a.tally.again += shown-a.base
+    a.tally.asked += 1
+    if guess == real { a.tally.right += 1; return }
+    let (new, word, s) = (a.now.slots[seat], 0u64, a.sent[place])
+    while word+1 < netplay.WORDS && guess.words[word] == real.words[word] { word += 1 }
+    let jump = std.num.max((new.words[X].to_i32()-old.words[X].to_i32()).abs(),(new.words[Y].to_i32()-old.words[Y].to_i32()).abs())
+    let age: Option<u32> = if s.tick == a.base { .Some(a.clock-s.at) } else { .None }
+    let note = Correction { tick: a.base, shown, guess, real, word, keys: guess.words[KEYS].to_u8(), age, jump }
+    if a.notes.len() < NOTES { a.notes.push(note); return }
+    for i in 1u64..NOTES { a.notes[i-1] = a.notes[i].clone() }
+    a.notes[NOTES-1] = note
 }

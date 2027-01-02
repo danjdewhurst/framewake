@@ -22,12 +22,38 @@ test "the page plays a session, shows its views and corrections, and checks it" 
     for i in 0u64..n {
         let at = i*NOTE
         let word = list[at+2].to_u64()
-        assert list[at] <= list[at+1] && list[at+5+word] != list[at+5+netplay.WORDS+word]
+        assert list[at] <= list[at+1] && list[at+5] >= 0 && list[at+6+word] != list[at+6+netplay.WORDS+word]
         if i > 0 { assert list[at] < list[at-NOTE] }
     }
     assert check(id) && state(id,15) == 900 && state(id,16) == state(id,17) && state(id,16) > 150
     let heard = [0u32; 64]
     assert sounds(id,mut heard) > 0 && sounds(id,mut heard) == 0
+}
+
+test "without guesses, the person sees and hears what the server said and no more" {
+    let id = new()
+    guess(id,false)
+    let (heard, played, mine) = ([0u32; 64], 0u32, [0u32; 3])
+    for _ in 0u32..1_500 {
+        let _ = step(id,0)
+        assert state(id,1) == state(id,2)
+        let n = sounds(id,mut heard)
+        played += n
+        for i in 0u64..n.to_u64() { if heard[i]&4 != 0 { mine[(heard[i]&3).to_u64()] += 1 } }
+    }
+    // The server never takes one back, so what was played is what its last rows say.
+    let all = Vec.filled(netplay.ROWS*ROW,0i32)
+    let _ = rows(id,1,mut all)
+    let seat = state(id,11).to_u64()
+    for k in 0u64..3 { assert all[seat*ROW+2+orchard.PICKED+k] == mine[k].to_i32() }
+    assert played == state(id,7) && state(id,8) == 0 && mine[0] > 0 && mine[1] > 0
+}
+
+test "a stall is as long as it was, in one part or in two" {
+    let (a, b) = (new(), new())
+    for _ in 0u32..120 { let _ = pass(a,16_667,2,0); let _ = pass(b,16_667,2,0) }
+    assert pass(a,1_500_000,2,0) == 90 && pass(b,750_000,2,0)+pass(b,750_000,2,0) == 90
+    for what in 0u32..18 { assert state(a,what) == state(b,what) }
 }
 
 test "a person takes over, and each tap counts once" {

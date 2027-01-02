@@ -3,7 +3,7 @@ const update = (node, text) => { text = String(text); if (node.textContent !== t
 
 function start(api) {
     api.__wasm_call_ctors()
-    const ROW = 14, NOTE = 29, ROOM = 16384
+    const ROW = 14, NOTE = 30, ROOM = 16384
     const WORDS = ["Left to right", "Top to bottom", "Faces across", "Faces down", "Apples held", "Health", "Score", "Ticks on the ground", "Keys", "Picked", "Thrown", "Hits taken"]
     const COLOURS = ["#2f6fb2", "#d9822b", "#7d4fa3", "#2b8a78"]
     const TREES = [[2000, 1500], [5100, 1100], [8200, 1600], [2300, 4200], [5300, 4500], [8000, 4000]]
@@ -22,8 +22,8 @@ function start(api) {
     function notes() {
         const n = api.orchard_notes(id, scratch, ROOM / 4) >>> 0, all = numbers(n * NOTE)
         return Array.from({length: n}, (_, i) => {
-            const [tick, shown, word, pressed, jump, ...rest] = all.subarray(i * NOTE, (i + 1) * NOTE)
-            return {tick, shown, word, pressed, jump, guess: rest.slice(0, 12), real: rest.slice(12)}
+            const [tick, shown, word, pressed, jump, age, ...rest] = all.subarray(i * NOTE, (i + 1) * NOTE)
+            return {tick, shown, word, pressed, jump, age, guess: rest.slice(0, 12), real: rest.slice(12)}
         })
     }
 
@@ -153,7 +153,7 @@ function start(api) {
         for (const row of item("list").children) row.firstChild.setAttribute("aria-pressed", String(!!n && Number(row.dataset.tick) === n.tick))
         item("one").hidden = !n
         if (!n) return
-        update(item("what"), "The answer for tick " + n.tick + " came when you saw tick " + n.shown + ". Your keys were " + plural(n.shown - n.tick, "tick") + " old, or " + ms(n.shown - n.tick) + ". The correction moved you by " + said(0, n.jump) + " pixels. In the picture, red is the guess and white is the server.")
+        update(item("what"), "The answer for tick " + n.tick + " came when you saw tick " + n.shown + ". " + (n.age < 0 ? "You sent no keys for it." : "Your keys for it were " + plural(n.age, "tick") + " old, or " + ms(n.age) + ".") + " The correction moved you by " + said(0, n.jump) + " pixels. In the picture, red is the guess and white is the server.")
         item("one").querySelector("tbody").replaceChildren(...WORDS.map((name, i) => {
             const row = document.createElement("tr")
             if (n.guess[i] !== n.real[i]) row.className = "apart"
@@ -174,10 +174,12 @@ function start(api) {
     let audio = null
     const TONES = [[520, 780, .09], [300, 140, .14], [150, 60, .2]]
     function hear() {
-        const n = api.orchard_sounds(id, scratch, 64) >>> 0, all = [...new Set(numbers(n))]
+        const n = api.orchard_sounds(id, scratch, 64) >>> 0, all = [...numbers(n)], same = {}
         if (!audio || !item("loud").checked) return
         for (const sound of all) {
-            const [from, to, long] = TONES[sound & 3], now = audio.currentTime, tone = audio.createOscillator(), gain = audio.createGain()
+            // Two of a kind at once would be one loud one, so they go one after the other.
+            const late = .06 * (same[sound] = (same[sound] ?? -1) + 1)
+            const [from, to, long] = TONES[sound & 3], now = audio.currentTime + late, tone = audio.createOscillator(), gain = audio.createGain()
             tone.type = "triangle"
             tone.frequency.setValueAtTime(from, now)
             tone.frequency.exponentialRampToValueAtTime(to, now + long)
@@ -198,9 +200,11 @@ function start(api) {
         const micros = Math.max(0, Math.floor(time * 1000) - before)
         before += micros
         if (away || paused) return
-        // After a long stall the session goes on from here. A minute of it would only be a jump.
-        api.orchard_pass(id, Math.min(micros, 1000000), keys, tapped)
-        tapped = 0
+        // The server did not wait, so after a stall all of it runs, in parts that fit.
+        for (let left = micros; left > 0; left -= 0xffffffff) {
+            api.orchard_pass(id, Math.min(left, 0xffffffff), keys, tapped)
+            tapped = 0
+        }
     }
     function show() {
         const now = state(0) + " " + [...document.querySelectorAll(".checks input")].map(n => n.checked).join()
@@ -257,6 +261,8 @@ function start(api) {
         // The keys go to the game and not to the button.
         document.activeElement?.blur()
     }
+    const guess = () => { until(performance.now()); api.orchard_guess(id, item("ahead").checked); drawn = "" }
+    item("ahead").onchange = guess
     item("play").onclick = () => play(0)
     item("demo").onclick = () => play(1)
     item("pause").onclick = () => {
@@ -285,6 +291,7 @@ function start(api) {
             : state(17) ? "The replay differs after tick " + state(15) + "." : "There is no snapshot to compare yet.")
     }
     line()
+    guess()
     item("boot").hidden = true
     requestAnimationFrame(frame)
 }
