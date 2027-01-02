@@ -7,8 +7,10 @@ namespace lamplighter
 const FIGURE: u64 = 12_288
 /// Each joint is a block and a bar to its parent.
 const JOINTS: u64 = 64
-/// A box shows three sides at most, so 18 corners. There are 162 for houses,
-/// ground and lamps, and then the prints and the dust.
+/// A box shows three sides, so 18 corners, or all six while it crosses the
+/// near plane. There are 162 for houses, ground and lamps, and then the prints
+/// and the dust. That leaves room for 129 of the 212 to cross it at once. The
+/// ground does when the camera is closest.
 const STREET: u64 = 6_144
 const PRINTS: u64 = 14
 const DUST: u64 = 6

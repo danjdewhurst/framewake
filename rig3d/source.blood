@@ -38,8 +38,8 @@ priv fn open(d: [u8]) -> Option<(std.json.Value, Source)> {
     if !gltf3d.array(views,MAX_ACCESSORS) || !gltf3d.array(accessors,MAX_ACCESSORS) || views.len() != accessors.len() { return .None }
     let (lists, widths): (Vec<List>, Vec<u32>) = ([], [])
     let taken = Vec.filled(views.len(),false)
-    // No two lists share bytes, so reading every list once is never more work
-    // than the file is long.
+    // Together the lists are no longer than the buffer, even if some overlap. So
+    // reading every list once is never more work than the file is long.
     let total = 0u64
     for i in 0u64..accessors.len() {
         let a = accessors.at_view(i)?
