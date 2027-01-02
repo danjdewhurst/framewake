@@ -1,0 +1,73 @@
+namespace extensions
+
+// Two small ones. The second counts what the first one says.
+@derive(Copy)
+priv struct First { ticks: u32 = 0 }
+impl Extension for First {
+    fn about(e: Self) -> About { About { name: "first", contract: CONTRACT, build: 1, schema: 1, content: 1 } }
+    fn fresh(mut t: Turn) -> Self { First {} }
+    fn load(at: inspection.Stamp, bytes: [u8]) -> Option<Self> { let src = std.bytes.Reader.new(bytes); let e = First { ticks: src.u32_le()? }; if src.remaining() == 0 { .Some(move e) } else { .None } }
+    fn save(e: Self, mut out: Vec<u8>) { out.push_u32_le(e.ticks) }
+    fn step(mut e: Self, mut t: Turn) -> bool { e.ticks += 1; if e.ticks%3 == 0 { t.tell(Signal { kind: 7, at: framewake.Vec2 {} }) }; true }
+    fn rows(e: Self, mut out: Vec<inspection.Row>) {}
+    fn close(mut e: Self, mut t: Turn) {}
+}
+@derive(Copy)
+priv struct Count { heard: u32 = 0 }
+impl Extension for Count {
+    fn about(e: Self) -> About { About { name: "count", contract: CONTRACT, build: 1, schema: 1, content: 1 } }
+    fn fresh(mut t: Turn) -> Self { Count {} }
+    fn load(at: inspection.Stamp, bytes: [u8]) -> Option<Self> { let src = std.bytes.Reader.new(bytes); let e = Count { heard: src.u32_le()? }; if src.remaining() == 0 { .Some(move e) } else { .None } }
+    fn save(e: Self, mut out: Vec<u8>) { out.push_u32_le(e.heard) }
+    fn step(mut e: Self, mut t: Turn) -> bool { for s in t.signals { if s.kind == 7 { e.heard += 1 } }; true }
+    fn rows(e: Self, mut out: Vec<inspection.Row>) {}
+    fn close(mut e: Self, mut t: Turn) {}
+}
+
+test "the order of the calls decides who hears whom, and the save has that order" {
+    let (t, a, b, late) = (turn(1,0,1), First {}, Count {}, Count {})
+    for tick in 1u64..10 {
+        t.begin(1,tick)
+        assert Extension.step(mut late,mut t) && Extension.step(mut a,mut t) && Extension.step(mut b,mut t)
+    }
+    assert b.heard == 3 && late.heard == 0
+    let out: Vec<u8> = []
+    shelve(mut out,2)
+    assert put(mut out,a) && put(mut out,b)
+    let src = std.bytes.Reader.new(out)
+    let .Some(all) = sections(mut src) else { assert false; return }
+    let at = inspection.Stamp { version: inspection.Version { game: 1, build: 1, schema: 1, content: 1 }, run: 1, boundary: 9, revision: 0 }
+    assert all.len() == 2 && all[0].label == (Label { name: "first", contract: CONTRACT, schema: 1, content: 1 }) && all[1].label.name == "count"
+    let back: Option<Count> = take(all[1],Extension.about(b),at)
+    assert back is .Some(c) && c.heard == 3
+    // Not from the place of somebody else.
+    let wrong: Option<Count> = take(all[0],Extension.about(b),at)
+    assert wrong is .None
+}
+
+test "a label is compared before its state, field by field" {
+    let want = About { name: "first", contract: 1, build: 9, schema: 1, content: 1 }
+    let own = Label { name: "first", contract: 1, schema: 1, content: 1 }
+    assert fits(own,want) is .None
+    for (have, why) in [(Label { name: "other", ..own.clone() }, Refusal.Other), (Label { contract: 2, ..own.clone() }, Refusal.Contract), (Label { schema: 2, ..own.clone() }, Refusal.Schema), (Label { content: 2, ..own.clone() }, Refusal.Content)] {
+        assert fits(have,want) == .Some(why)
+    }
+    for name in ["", "Streaks", "-a", "1a", "a b", "a/../b", "ä"] { assert !name_ok(name) }
+    assert name_ok("wind") && name_ok("a-2")
+}
+
+test "a shelf with two of a name, with too much or cut off anywhere is refused" {
+    let (out, e): (Vec<u8>, First) = ([], First { ticks: 5 })
+    shelve(mut out,1)
+    assert put(mut out,e)
+    for i in 0u64..out.len() { let src = std.bytes.Reader.new(out[..i]); assert sections(mut src) is .None }
+    let twice = out.clone()
+    twice[0] = 2
+    for b in out[1..] { twice.push(b) }
+    let src = std.bytes.Reader.new(twice)
+    assert sections(mut src) is .None
+    let many = std.bytes.Reader.new([9u8])
+    assert sections(mut many) is .None
+    let none = std.bytes.Reader.new([0u8])
+    assert sections(mut none) is .Some(all) && all.is_empty()
+}

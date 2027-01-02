@@ -1,0 +1,71 @@
+namespace extensions
+
+// A gameplay extension is an ordinary Blood package that a game links. The game calls it
+// once in each tick, after its own rules. It keeps its state to itself, and hands it over
+// only as bytes for a save.
+
+/// Change this with any rule in this file, so that older packages are refused.
+pub const CONTRACT: u32 = 1
+
+/// What a package says about itself. `schema` is the meaning of its bytes, and `content`
+/// stands for its rules and numbers. `build` is from 1 to 999. Two builds with the same
+/// schema and content must do the same, and a replay finds out whether they do. So a save
+/// has no build in it. The header of a recording has it.
+@derive(Eq, std.Json)
+pub struct About { pub name: str, pub contract: u32, pub build: u32, pub schema: u32, pub content: u32 }
+
+/// Something that happened in a tick, and where. The game gives each kind its meaning.
+@derive(Copy, Eq)
+pub struct Signal { pub kind: u32, pub at: framewake.Vec2 }
+
+/// One tick, on its way through the game and then through each extension in the order in
+/// which the game calls them. An extension hears what was said before it, and no more.
+pub struct Turn {
+    pub run: u64, pub tick: u64
+    // One counter for the game and all extensions, as a recording wants rising numbers.
+    next: u64
+    pub signals: Vec<Signal> = [], pub facts: Vec<recording.Fact> = []
+}
+pub fn turn(run: u64, tick: u64, next: u64) -> Turn { Turn { run, tick, next } }
+/// The next tick. What the last one said is gone.
+pub fn Turn.begin(mut t: Turn, run: u64, tick: u64) { t.run = run; t.tick = tick; t.signals.clear(); t.facts.clear() }
+/// The number that the next thing gets. It belongs into the save of the game.
+pub fn Turn.next(t: Turn) -> u64 { t.next }
+pub fn Turn.born(mut t: Turn) -> inspection.Entity {
+    let id = inspection.Entity { birth_run: t.run, serial: t.next }
+    t.next += 1
+    t.facts.push(.Created(id))
+    id
+}
+pub fn Turn.gone(mut t: Turn, id: inspection.Entity) { t.facts.push(.Removed(id)) }
+pub fn Turn.event(mut t: Turn, kind: u32, entity: inspection.Entity, value: i64) { t.facts.push(.Event { kind, entity: .Some(entity), value }) }
+pub fn Turn.tell(mut t: Turn, s: Signal) { t.signals.push(s) }
+
+/// The whole life of an extension: `fresh` at boundary zero or `load` from a save, one `step`
+/// in each tick, and one `close` at the end.
+pub trait Extension {
+    fn about(e: Self) -> About
+    fn fresh(mut t: Turn) -> Self
+    /// Take the state back. Say no to anything that no `save` can have written at this tick.
+    fn load(at: inspection.Stamp, bytes: [u8]) -> Option<Self> from {}
+    fn save(e: Self, mut out: Vec<u8>)
+    /// If it says no, the game throws the whole tick away.
+    fn step(mut e: Self, mut t: Turn) -> bool
+    /// What an inspector sees, sorted by entity and field.
+    fn rows(e: Self, mut out: Vec<inspection.Row>)
+    /// The game is over. Remove what is alive and forget what is still to come.
+    fn close(mut e: Self, mut t: Turn)
+}
+
+/// A game without any extension.
+@derive(Copy)
+pub struct Nothing {}
+impl Extension for Nothing {
+    fn about(e: Self) -> About { About { name: "", contract: CONTRACT, build: 1, schema: 1, content: 1 } }
+    fn fresh(mut t: Turn) -> Self { Nothing {} }
+    fn load(at: inspection.Stamp, bytes: [u8]) -> Option<Self> { if bytes.is_empty() { .Some(Nothing {}) } else { .None } }
+    fn save(e: Self, mut out: Vec<u8>) {}
+    fn step(mut e: Self, mut t: Turn) -> bool { true }
+    fn rows(e: Self, mut out: Vec<inspection.Row>) {}
+    fn close(mut e: Self, mut t: Turn) {}
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "streaks"
+    deps: [Dep { name: "extensions" }, Dep { name: "framewake" }, Dep { name: "inspection" }]
+    caps: []
+}

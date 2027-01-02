@@ -19,6 +19,7 @@ Workspace {
         "scaffold/builder", "author", "webexport", "live", "rebuild",
         "inspection", "inspector", "inspector/cli",
         "actions/map", "actions/bay", "actions/linux", "actions/web",
+        "extensions", "extensions/streaks", "extensions/games", "extensions/games/cli", "extensions/games/web", "extensions/tool",
         "netplay", "netplay/orchard",
         "studio/session", "studio/levels", "studio/projects", "studio/terrain", "studio/terrain/cli"
     ]

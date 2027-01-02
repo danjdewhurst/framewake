@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f2f4f8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Streaks · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<header>
+  <strong>
+    <svg viewBox="-63 -72 126 144" aria-hidden="true">
+      <path d="M0-72 63-36 0 0-63-36Z" fill="#ffa58a"/>
+      <path d="M-63-36 0 0V72L-63 36Z" fill="#ff665c"/>
+      <path d="M63-36 0 0V72L63 36Z" fill="#bd3244"/>
+    </svg>
+    Framewake
+  </strong>
+  <h1>Streaks</h1>
+  <button type="button" data-game="1">Mote</button>
+  <button type="button" data-game="2">Crossing</button>
+</header>
+<main>
+  <p id="boot" role="alert">Opening…</p>
+  <canvas id="field" width="960" height="540" role="img" aria-label="The game, with a ring where the streak last grew"></canvas>
+  <div id="pad" aria-label="Controls" role="group">
+    <button type="button" data-key="1" aria-label="Left">◀</button>
+    <button type="button" data-key="4" aria-label="Up or jump">▲</button>
+    <button type="button" data-key="8" aria-label="Down">▼</button>
+    <button type="button" data-key="2" aria-label="Right">▶</button>
+  </div>
+  <p id="goal" role="status"></p>
+  <label class="slide"><span>Look back</span><input type="range" id="at" min="0" max="0" value="0"><output for="at"></output></label>
+  <div class="actions">
+    <button id="play" type="button" class="primary">Play</button>
+    <button id="demo" type="button">Watch the built-in run</button>
+    <button id="on" type="button" disabled>Go on from here</button>
+    <button id="back" type="button" disabled>Back to the first run</button>
+  </div>
+  <div class="panels">
+    <section aria-labelledby="over">
+      <h2 id="over">Streaks that are over</h2>
+      <p id="none">None yet.</p>
+      <ol id="list"></ol>
+    </section>
+    <section aria-labelledby="package">
+      <h2 id="package">The package</h2>
+      <p>One Blood package counts lanterns in Mote and jumps in Crossing. Neither game knows of it.</p>
+      <dl id="facts"></dl>
+      <div class="actions">
+        <button id="bare" type="button">Play the same keys without it</button>
+        <button id="save" type="button">Save the recording</button>
+      </div>
+      <p id="same" role="status"></p>
+    </section>
+  </div>
+</main>
+<footer>
+  <p>Both games and the package are in this page. It works offline. Nothing is uploaded.</p>
+  <details>
+    <summary>Licences and notices</summary>
+    <pre id="credits" tabindex="0"></pre>
+  </details>
+</footer>
+<script id="module" type="application/octet-stream">@@WASM@@</script>
+<script id="manifest" type="application/json">@@MANIFEST@@</script>
+<script id="notices" type="text/plain">@@NOTICES@@</script>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>

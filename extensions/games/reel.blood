@@ -1,0 +1,56 @@
+namespace extended
+
+/// A game that somebody plays, its recording so far, and a place in that recording to look
+/// at. Going on from an older place makes a trial. The first recording waits until the
+/// trial is thrown away.
+pub struct Reel<G, E> {
+    live: Play<G, E>, run: recording.Run, longest: u64, trials: u64 = 1
+    past: Option<Play<G, E>> = Option<Play<G, E>>.None, first: Option<recording.Run> = Option<recording.Run>.None
+}
+pub fn reel<G: Base, E: extensions.Extension>(longest: u64) -> Option<Reel<G, E>> {
+    let live = start<G, E>(1)?
+    let run = recording.Run.start(recording.Header { version: version(live), run: 1, interval: INTERVAL },[],limits(longest),live.observed())?
+    .Some(Reel { live: move live, run: move run, longest })
+}
+/// One tick, if nobody looks back and the run is not at its end.
+pub fn Reel.tick<G: Base, E: extensions.Extension>(mut r: Reel<G, E>, keys: u8) -> bool {
+    r.past is .None && !r.live.over() && r.run.end() < r.longest && note(mut r.live,mut r.run,keys)
+}
+/// The game at the place that somebody looks at, or the newest one.
+pub fn Reel.shown<G, E>(r: Reel<G, E>) -> view Play<G, E> { if r.past is .Some(p) { p } else { r.live } }
+pub fn Reel.run<G, E>(r: Reel<G, E>) -> view recording.Run { r.run }
+pub fn Reel.looking<G, E>(r: Reel<G, E>) -> bool { r.past is .Some(_) }
+pub fn Reel.trial<G, E>(r: Reel<G, E>) -> bool { r.first is .Some(_) }
+/// Look at a boundary. The whole run is compared first. The newest boundary is the game.
+pub fn Reel.look<G: Base, E: extensions.Extension>(mut r: Reel<G, E>, at: u64) -> bool {
+    if at > r.run.end() { return false }
+    if at == r.run.end() { r.past = .None; return true }
+    let .Some(p) = open<G, E>(r.run) else { return false }
+    if !p.seek(at) { return false }
+    r.past = .Some(p.into_game())
+    true
+}
+/// Go on from the place that somebody looks at.
+pub fn Reel.again<G: Base, E: extensions.Extension>(mut r: Reel<G, E>) -> bool {
+    let .Some(past) = r.past else { return false }
+    let at = past.tick()
+    let .Some(p) = open<G, E>(r.run) else { return false }
+    if !p.seek(at) { return false }
+    let .Some(trial) = p.fork(r.trials+1,limits(r.longest)) else { return false }
+    r.live = p.into_game()
+    r.trials += 1
+    r.past = .None
+    let old = std.mem.replace(mut r.run,move trial)
+    if r.first is .None { r.first = .Some(move old) }
+    true
+}
+/// Throw the trial away. It loads the end of the first recording before it changes anything.
+pub fn Reel.back<G: Base, E: extensions.Extension>(mut r: Reel<G, E>) -> bool {
+    let .Some(first) = r.first else { return false }
+    let .Some(p) = open<G, E>(first) else { return false }
+    r.live = p.into_game()
+    r.past = .None
+    let kept = std.mem.replace(mut r.first,Option<recording.Run>.None)
+    if kept is .Some(run) { r.run = move run }
+    true
+}

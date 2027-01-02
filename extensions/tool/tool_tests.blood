@@ -1,0 +1,133 @@
+namespace extend
+
+const ROOT: str = "/game"
+const MANIFEST_TEXT: str = r#"{"format":1,"name":"wind","version":"1.0.0","contract":1,"build":1,"schema":1,"content":1,"capabilities":[],"targets":["linux-x86_64","web"],"licence":"MIT","licence_file":"LICENSE"}"#
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent("$ROOT/$path") ?? ROOT)?
+    std.sys.Fs.write("$ROOT/$path",std.bytes.of_str(text))?
+}
+// A game with one extension, its page, a tool of its editor and a package of the engine.
+priv fn project() needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("workspace.blood","Workspace { toolchain: \"0.0.25\", members: [\"engine\", \"wind\", \"game\", \"game/web\", \"studio/map\"] }")?
+    put("engine/package.blood","Package { name: \"engine\", caps: [] }")?
+    put("wind/package.blood","// The wind.\nPackage {\n    name: \"wind\" // blows\n    deps: [Dep { name: \"engine\" }]\n    test_deps: [Dep { name: \"map\" }]\n    caps: []\n}\n")?
+    put("wind/wind.blood","namespace wind\n")?
+    put("wind/LICENSE","MIT License\n")?
+    put("wind/$MANIFEST",MANIFEST_TEXT)?
+    put("game/package.blood","Package { name: \"game\", deps: [Dep { name: \"wind\", caps: [] }, Dep { name: \"engine\" }], caps: [.Stdio] }")?
+    put("game/web/package.blood","Package { name: \"page\", deps: [Dep { name: \"game\" }] }")?
+    put("studio/map/package.blood","Package { name: \"map\", deps: [Dep { name: \"game\" }], caps: [.Fs] }")?
+    put(PROJECT,r#"{"format":1,"extensions":["wind"],"editor":["studio"]}"#)?
+}
+priv fn told(args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { run(args)? } catch { Problem { message } => "no: $message", _ => ? }
+}
+priv fn edit(path: str, old: str, new: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text("$ROOT/$path")?
+    assert text.contains(old)
+    put(path,text.replace(old,new))?
+}
+
+test "a pinned package is checked file by file" {
+    provide { std.sys.MemFs } {
+        project()?
+        assert told(["check", ROOT])?.contains("$LOCK is missing")
+        assert told(["pin", ROOT])? == "Pinned wind 1.0.0."
+        let lock = std.sys.Fs.read("$ROOT/$LOCK")?
+        assert told(["check", ROOT])?.starts_with("As it was") && told(["pin", ROOT])?.starts_with("Pinned") && std.sys.Fs.read("$ROOT/$LOCK")? == lock
+        for (path, text, said) in [("wind/wind.blood", "namespace wind \n", "wind/wind.blood is not as it was pinned"), ("wind/more.blood", "namespace wind\n", "wind/more.blood is not as it was pinned")] {
+            project()?
+            put(path,text)?
+            assert told(["check", ROOT])? == "no: $said" && told(["export", ROOT, "game", "web"])? == "no: $said"
+            assert std.sys.Fs.read("$ROOT/$LOCK")? == lock
+        }
+        std.sys.Fs.remove("$ROOT/wind/more.blood")?
+        std.sys.Fs.remove("$ROOT/wind/wind.blood")?
+        assert told(["check", ROOT])? == "no: wind/wind.blood was pinned and is gone"
+        // Going back to the files is going back to the lock.
+        project()?
+        assert told(["check", ROOT])?.starts_with("As it was")
+        put(LOCK,std.sys.Fs.read_text("$ROOT/$LOCK")?.replace("\n  ","\n "))?
+        assert told(["check", ROOT])?.contains("not as this tool writes it")
+        put(LOCK,"{}")?
+        assert told(["check", ROOT])? == "no: $LOCK is damaged"
+    }
+}
+
+test "an export has what it needs, and nothing of the editor" {
+    provide { std.sys.MemFs } {
+        project()?
+        let _ = told(["pin", ROOT])?
+        assert told(["export", ROOT, "game/web", "web"])? == r#"{"entry":"game/web","target":"web","packages":["engine","game","game/web","wind"],"extensions":["wind"]}"#
+        assert told(["export", ROOT, "studio/map", "web"])? == "no: studio/map is for the editor only, and the export needs it: map"
+        assert told(["export", ROOT, "game", "windows"])?.starts_with("no: The targets are") && told(["export", ROOT, "other", "web"])? == "no: other is not in workspace.blood"
+        edit("game/package.blood","Dep { name: \"engine\" }","Dep { name: \"map\" }")?
+        for target in KNOWN { assert told(["export", ROOT, "game/web", target.clone()])? == "no: studio/map is for the editor only, and the export needs it: page > game > map" }
+        edit("game/package.blood","\"map\"","\"gone\"")?
+        assert told(["export", ROOT, "game/web", "web"])? == "no: gone is not in this project: page > game > gone"
+        project()?
+        edit("wind/$MANIFEST",",\"web\"","")?
+        let _ = told(["pin", ROOT])?
+        assert told(["export", ROOT, "game/web", "web"])? == "no: wind is not for web: page > game > wind" && told(["export", ROOT, "game", "linux-x86_64"])?.contains("\"extensions\":[\"wind\"]")
+        // An extension that needs the editor is wrong before any game uses it.
+        project()?
+        edit("wind/package.blood","\"engine\"","\"map\"")?
+        edit("wind/package.blood","test_deps: [Dep { name: \"map\" }]","")?
+        assert told(["pin", ROOT])? == "no: studio/map is for the editor only, and the export needs it: wind > map"
+    }
+}
+
+test "a package that says something wrong is refused, and the lock stays" {
+    provide { std.sys.MemFs } {
+        project()?
+        let _ = told(["pin", ROOT])?
+        let lock = std.sys.Fs.read("$ROOT/$LOCK")?
+        for (path, old, new, said) in [
+            ("wind/$MANIFEST", "\"contract\":1", "\"contract\":2", "wind is for contract 2, and this project has 1")
+            ("wind/$MANIFEST", "\"build\":1", "\"build\":1000", "The build of wind must be from 1 to 999")
+            ("wind/$MANIFEST", "\"format\":1", "\"format\":2", "format 2")
+            ("wind/$MANIFEST", "\"schema\":1,", "", "missing, unknown or wrong field")
+            ("wind/$MANIFEST", "{\"format\"", "{\"extra\":1,\"format\"", "missing, unknown or wrong field")
+            ("wind/$MANIFEST", "1.0.0", "1.0", "a version like 1.2.3")
+            ("wind/$MANIFEST", "\"web\"", "\"xbox\"", "the unknown target xbox")
+            ("wind/$MANIFEST", "\"licence\":\"MIT\"", "\"licence\":\" \"", "needs a licence")
+            ("wind/$MANIFEST", "\"LICENSE\"", "\"../LICENSE\"", "needs a licence")
+            ("wind/$MANIFEST", "\"LICENSE\"", "\"NONE\"", "wind/NONE is missing")
+            ("wind/$MANIFEST", "\"name\":\"wind\"", "\"name\":\"storm\"", "its manifest says storm")
+            ("wind/$MANIFEST", "\"capabilities\":[]", "\"capabilities\":[\".Fs\"]", "declares other capabilities")
+            ("wind/package.blood", "caps: []", "caps: [.Fs]", "declares other capabilities")
+            ("wind/package.blood", "caps: []", "", "must have caps")
+            ("wind/package.blood", "caps: []", "caps: [], ffi: Ffi { }", "wind uses ffi")
+            ("wind/package.blood", "Dep { name: \"engine\" }", "Dep { name: \"http\", source: .Blood }", "wind uses source of http")
+            ("wind/package.blood", "caps: []", "caps: [", "could not be read")
+            (PROJECT, "[\"wind\"]", "[\"../wind\"]", "../wind is not a folder of this project")
+            (PROJECT, "[\"wind\"]", "[\"wind\",\"wind\"]", "names an extension twice")
+            (PROJECT, "[\"wind\"]", "[\"engine\"]", "engine/$MANIFEST is missing")
+            ("workspace.blood", "\"wind\", ", "", "wind is not in workspace.blood")
+            ("workspace.blood", "\"wind\"", "\"*\"", "in full")
+        ] {
+            project()?
+            edit(path,old,new)?
+            let answer = told(["pin", ROOT])?
+            assert answer.starts_with("no: ") && answer.contains(said)
+            assert std.sys.Fs.read("$ROOT/$LOCK")? == lock
+        }
+        // With capabilities it can still be for a program.
+        project()?
+        edit("wind/package.blood","caps: []","caps: [.Fs]")?
+        edit("wind/$MANIFEST","\"capabilities\":[]","\"capabilities\":[\".Fs\"]")?
+        assert told(["pin", ROOT])?.contains("cannot have capabilities and the target web")
+        edit("wind/$MANIFEST",",\"web\"","")?
+        assert told(["pin", ROOT])?.starts_with("Pinned")
+    }
+}
+
+test "package files of this compiler are read, and damage is not a crash" {
+    let text = "Package { name: \"a\", entry: \"a.main\", deps: [Dep { name: \"b\", caps: [.Clock, .Fs] }], grants: [Grant { via: [\"b\", \"c\"], caps: [.Fs] }], caps: [.Env] }"
+    let bytes = std.bytes.of_str(text)
+    let .Some(p) = package_of(bytes) else { assert false; return }
+    assert p.name == "a" && p.deps == ["b"] && p.caps == .Some([".Env"]) && p.outside is .None
+    for i in 0u64..bytes.len() { assert package_of(bytes[..i]) is .None }
+    for bad in ["Package { name: \"a\", name: \"b\" }", "Package { name: a }", "Package { name: \"a\\n\" }", "Package { name: \"a\" } x", "Package { deps: [] }", "Package { name: \"a\", deps: [\"b\"] }", "Package { name: \"a\", x: [[[[[[[[[[[]]]]]]]]]]] }"] { assert package_of(std.bytes.of_str(bad)) is .None }
+}

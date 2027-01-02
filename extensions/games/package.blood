@@ -1,0 +1,9 @@
+Package {
+    name: "extended"
+    deps: [
+        Dep { name: "extensions" }, Dep { name: "framewake" }, Dep { name: "inspection" }, Dep { name: "recording" }
+        Dep { name: "mote" }, Dep { name: "crossing", caps: [.Stdio] }
+    ]
+    test_deps: [Dep { name: "streaks" }]
+    caps: [.Stdio]
+}

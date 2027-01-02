@@ -1,0 +1,8 @@
+{"format":1,"packages":[
+{"folder":"extensions/streaks","name":"streaks","version":"1.0.0","files":[
+  {"path":"extensions/streaks/LICENSE","size":1073,"blake3":"ba22c7a60686dfc0f37f97c9cdc5dbc6a06f87f81ffe2fd0195088d296c50ca6"},
+  {"path":"extensions/streaks/extension.json","size":232,"blake3":"85ecf599a1910b9d3b4b9f9c996b6e8135b9c860993cf11958a1a77a170889a0"},
+  {"path":"extensions/streaks/package.blood","size":139,"blake3":"c392e41548861a7a8d57132c96bdd2aee2d9c5028ab182ef2e6138ce6211b9d4"},
+  {"path":"extensions/streaks/streaks.blood","size":7245,"blake3":"60c407d7d70f92649b8877fcefc27b60ff9fba433bc7ba67c39ebacb5819a58a"}
+]}
+]}

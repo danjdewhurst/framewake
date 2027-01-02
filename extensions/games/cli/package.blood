@@ -1,0 +1,9 @@
+Package {
+    name: "stretch"
+    entry: "stretch.main"
+    deps: [
+        Dep { name: "extended", caps: [.Stdio] }, Dep { name: "extensions" }, Dep { name: "inspection" }, Dep { name: "recording" }
+        Dep { name: "streaks" }
+    ]
+    caps: [.Env, .Stdio]
+}

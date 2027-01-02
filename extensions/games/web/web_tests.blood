@@ -1,0 +1,45 @@
+namespace stretchweb
+
+test "both games play, look back, go on as a trial and come back" {
+    for (game, last, longest) in [(1u32, 124i32, 2i32), (2, 341, 3)] {
+        let id = new(game)
+        assert id != 0 && state(id,12) == 1
+        // Ten seconds are enough for both, and nothing comes after the end.
+        for _ in 0u32..10 { let _ = pass(id,1_000_000,0,0) }
+        assert state(id,0) == last && state(id,1) == last && state(id,7) == 1 && state(id,3) == longest && state(id,13) == -1
+        let first = Vec.filled(200_000,0u8)
+        let size = save(id,mut first)
+        assert size > 1_000 && size.to_u64() < first.len()
+        assert bare(id) == last+1 && state(id,13) == last+1
+        // The marker is on the screen while the time of the streak runs.
+        assert look(id,80) && state(id,8) == 1 && state(id,0) == 80 && state(id,1) == last
+        let (x, y) = (state(id,5), state(id,6))
+        assert state(id,2) > 0 && state(id,4) > 0 && x >= 0 && x < state(id,10) && y >= 0 && y < state(id,11)
+        assert pass(id,1_000_000,2,0) == 0 && !look(id,last.to_u32()+1)
+        let trial = Vec.filled(200_000,0u8)
+        assert again(id) && state(id,9) == 1 && state(id,8) == 0 && state(id,1) == 80 && pass(id,500_000,1,0) == 30 && state(id,1) == 110
+        let _ = save(id,mut trial)
+        assert trial != first && back(id) && state(id,9) == 0 && state(id,1) == last
+        let after = Vec.filled(200_000,0u8)
+        assert save(id,mut after) == size && after == first && !back(id) && !again(id)
+        let list = [0u32; 8]
+        assert ends(id,mut list) == (if game == 1 { 1u32 } else { 3 }) && list[1] > 0
+        let pixels = Vec.filled(480*270,0u32)
+        assert paint(id,mut pixels) && pixels[1_000] != 0
+        assert restart(id,game,false) && state(id,1) == 0 && state(id,12) == 0 && !restart(id,3,true)
+    }
+    assert new(3) == 0
+}
+test "time in any parts gives the same run" {
+    let sizes: Vec<Vec<u8>> = []
+    for part in [5_000_000u32, 16_667, 7_001] {
+        let id = new(2)
+        let left = 5_000_000u32
+        while left > 0 { let n = std.num.min(part,left); let _ = pass(id,n,0,0); left -= n }
+        let out = Vec.filled(200_000,0u8)
+        let n = save(id,mut out)
+        assert state(id,1) == 300
+        sizes.push(out[..n.to_u64()].to_vec())
+    }
+    assert sizes[0] == sizes[1] && sizes[1] == sizes[2]
+}

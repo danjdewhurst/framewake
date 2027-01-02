@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "name": "streaks",
+  "version": "1.0.0",
+  "contract": 1,
+  "build": 1,
+  "schema": 1,
+  "content": 1,
+  "capabilities": [],
+  "targets": ["linux-x86_64", "web"],
+  "licence": "MIT",
+  "licence_file": "LICENSE"
+}

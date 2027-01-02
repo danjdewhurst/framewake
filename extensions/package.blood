@@ -1,0 +1,5 @@
+Package {
+    name: "extensions"
+    deps: [Dep { name: "framewake" }, Dep { name: "inspection" }, Dep { name: "recording" }]
+    caps: []
+}

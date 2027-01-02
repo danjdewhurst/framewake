@@ -1,0 +1,149 @@
+namespace extended
+
+priv fn session<G: Base>() -> Option<recording.Run> { record<G, streaks.Streaks>(demo<G, streaks.Streaks>()?) }
+// What the streak did: each event of it, with its boundary and how long it was.
+priv fn ends(r: recording.Run) -> Vec<(u64, i64)> {
+    let out: Vec<(u64, i64)> = []
+    for t in 0u64..r.end()+1 { if r.at(t) is .Some(b) { for f in b.observed.facts { if f is .Event { kind, value, .. } && kind == streaks.ENDED { out.push((t,value)) } } } }
+    out
+}
+priv fn events(r: recording.Run, kind_of: u32) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for t in 0u64..r.end()+1 { if r.at(t) is .Some(b) { for f in b.observed.facts { if f is .Event { kind, .. } && kind == kind_of { out.push(t) } } } }
+    out
+}
+
+test "one package counts lanterns in Mote and jumps in Crossing" {
+    let .Some(a) = session<Pond>() else { assert false; return }
+    // 26 to 72 is exactly in time. The third lantern is not.
+    assert events(a,LIT) == [26u64, 72, 124] && ends(a) == [(118u64, 2i64)] && a.end() == 124
+    let .Some(b) = session<Harbour>() else { assert false; return }
+    assert events(b,JUMPED) == [30u64, 77, 121, 169, 210, 253, 300] && ends(b) == [(76u64, 1i64), (167, 2), (299, 3)]
+    assert events(b,DONE) == [341u64] && b.end() == 341
+}
+
+priv fn steps<G: Base>() -> bool {
+    let .Some(r) = session<G>() else { return false }
+    let (before, .Some(play)) = (r.encode(), open<G, streaks.Streaks>(r)) else { return false }
+    let .Some(direct) = start<G, streaks.Streaks>(1) else { return false }
+    for t in 0u64..r.end()+1 {
+        if t > 0 { let .Some(b) = r.at(t) else { return false }; if !direct.step(1,b.inputs[0],t%16 == 0) { return false } }
+        // From the nearest save, it is the same as without a stop.
+        if !play.seek(t) || play.game().rows() != direct.rows() || play.game().extension.at() != direct.extension.at() { return false }
+        if play.game().extension.world.difference(direct.extension.world) is .Some(_) { return false }
+    }
+    direct.over() && direct.extension.idle() && !direct.step(1,0,false) && r.encode() == before
+}
+test "every boundary comes back from a save, with the timeouts that are still to come" {
+    assert steps<Pond>() && steps<Harbour>()
+}
+
+test "the timeout of an older marker does nothing to the one in its place" {
+    let .Some(r) = session<Pond>() else { assert false; return }
+    let .Some(p) = open<Pond, streaks.Streaks>(r) else { assert false; return }
+    // At 72 the second lantern comes, and the time of the first one is over too.
+    assert p.seek(71) && p.game().extension.left() == 1 && p.game().extension.count() == 1
+    let old = p.game().extension.at()
+    assert p.seek(72) && p.game().extension.count() == 2 && p.game().extension.at() != old && p.game().extension.left() == 46
+    assert p.seek(117) && p.game().extension.left() == 1 && p.seek(118) && p.game().extension.idle() && p.game().extension.best() == 2
+}
+
+priv fn tried<G: Base>(at: u64, keys: [u8]) -> bool {
+    let .Some(r) = session<G>() else { return false }
+    let before = r.encode()
+    let .Some(trial) = fork<G, streaks.Streaks>(r,at,2,keys) else { return false }
+    let .Some(back) = decode(trial.encode()) else { return false }
+    open<G, streaks.Streaks>(back) is .Some(_) && r.encode() == before && open<G, streaks.Streaks>(r) is .Some(_) && ends(back) != ends(r)
+}
+test "a trial has its own streak, and the original keeps its own" {
+    // One step back before the second lantern makes it late. A jump that waits is late too.
+    assert tried<Pond>(60,[1u8, 1, 1]) && tried<Harbour>(119,[2u8, 2, 2])
+}
+
+priv fn goes<G: Base>() -> bool {
+    let .Some(r) = session<G>() else { return false }
+    let before = r.encode()
+    let .Some((bare, found)) = bare_of<G>(r) else { return false }
+    // The game is the same without it, at each boundary, and has nothing of it.
+    if found != (Removal { boundaries: r.end()+1 }) || ends(bare).len() != 0 { return false }
+    let .Some(all) = labels(bare) else { return false }
+    if !all.is_empty() || open<G, extensions.Nothing>(bare) is .None { return false }
+    // Neither build takes the recording of the other one, and both say why.
+    if open<G, extensions.Nothing>(r) is .Some(_) || open<G, streaks.Streaks>(bare) is .Some(_) { return false }
+    if objection<extensions.Nothing>(r) != .Some(Objection { name: streaks.NAME, why: .Other }) { return false }
+    if objection<streaks.Streaks>(bare) != .Some(Objection { name: streaks.NAME, why: .Missing }) { return false }
+    // Going back is to open the original again.
+    r.encode() == before && open<G, streaks.Streaks>(r) is .Some(_)
+}
+test "an extension goes away and comes back, and the game is the same" { assert goes<Pond>() && goes<Harbour>() }
+
+// An upgrade that reports the longest streak in another field after the third good thing. It
+// says that it is the same as before.
+priv struct Sly { inner: streaks.Streaks, twice: u32 = 0 }
+impl extensions.Extension for Sly {
+    fn about(e: Self) -> extensions.About { extensions.Extension.about(e.inner) }
+    fn fresh(mut t: extensions.Turn) -> Self { let s: streaks.Streaks = extensions.Extension.fresh(mut t); Sly { inner: move s } }
+    fn load(at: inspection.Stamp, bytes: [u8]) -> Option<Self> { let s: Option<streaks.Streaks> = extensions.Extension.load(at,bytes); .Some(Sly { inner: s? }) }
+    fn save(e: Self, mut out: Vec<u8>) { extensions.Extension.save(e.inner,mut out) }
+    fn step(mut e: Self, mut t: extensions.Turn) -> bool { for s in t.signals { if s.kind == GOOD { e.twice += 2 } }; extensions.Extension.step(mut e.inner,mut t) }
+    fn rows(e: Self, mut out: Vec<inspection.Row>) { extensions.Extension.rows(e.inner,mut out); if e.twice > 4 { out[out.len()-1].field += 1 } }
+    fn close(mut e: Self, mut t: extensions.Turn) { extensions.Extension.close(mut e.inner,mut t) }
+}
+// And one that is honest about its new rules.
+priv struct Second { inner: streaks.Streaks }
+impl extensions.Extension for Second {
+    fn about(e: Self) -> extensions.About { let a = extensions.Extension.about(e.inner); a.content = 2; a }
+    fn fresh(mut t: extensions.Turn) -> Self { let s: streaks.Streaks = extensions.Extension.fresh(mut t); Second { inner: move s } }
+    fn load(at: inspection.Stamp, bytes: [u8]) -> Option<Self> { let s: Option<streaks.Streaks> = extensions.Extension.load(at,bytes); .Some(Second { inner: s? }) }
+    fn save(e: Self, mut out: Vec<u8>) { extensions.Extension.save(e.inner,mut out) }
+    fn step(mut e: Self, mut t: extensions.Turn) -> bool { extensions.Extension.step(mut e.inner,mut t) }
+    fn rows(e: Self, mut out: Vec<inspection.Row>) { extensions.Extension.rows(e.inner,mut out) }
+    fn close(mut e: Self, mut t: extensions.Turn) { extensions.Extension.close(mut e.inner,mut t) }
+}
+// A newer build with the same rules.
+priv struct Third { inner: streaks.Streaks }
+impl extensions.Extension for Third {
+    fn about(e: Self) -> extensions.About { let a = extensions.Extension.about(e.inner); a.build = 2; a }
+    fn fresh(mut t: extensions.Turn) -> Self { let s: streaks.Streaks = extensions.Extension.fresh(mut t); Third { inner: move s } }
+    fn load(at: inspection.Stamp, bytes: [u8]) -> Option<Self> { let s: Option<streaks.Streaks> = extensions.Extension.load(at,bytes); .Some(Third { inner: s? }) }
+    fn save(e: Self, mut out: Vec<u8>) { extensions.Extension.save(e.inner,mut out) }
+    fn step(mut e: Self, mut t: extensions.Turn) -> bool { extensions.Extension.step(mut e.inner,mut t) }
+    fn rows(e: Self, mut out: Vec<inspection.Row>) { extensions.Extension.rows(e.inner,mut out) }
+    fn close(mut e: Self, mut t: extensions.Turn) { extensions.Extension.close(mut e.inner,mut t) }
+}
+test "a newer build with the same rules goes on from an old recording, and the old build from a new one" {
+    let .Some(r) = session<Harbour>() else { assert false; return }
+    let (.Some(newer), .Some(older)) = (fork<Harbour, Third>(r,100,2,[2u8, 2, 2]), fork<Harbour, streaks.Streaks>(r,100,2,[2u8, 2, 2])) else { assert false; return }
+    assert r.header().version.build == 1_001 && objection<Third>(r) is .None
+    // Only the number of the build is different, and from the fork on.
+    let (.Some(a), .Some(b), .Some(c)) = (newer.at(100), newer.at(101), older.at(101)) else { assert false; return }
+    assert a.at.version.build == 1_001 && b.at.version.build == 1_002 && c.at.version.build == 1_001
+    assert newer.encode() != older.encode() && ends(newer) == ends(older) && newer.end() == older.end()
+    assert open<Harbour, streaks.Streaks>(newer) is .Some(_) && open<Harbour, Third>(older) is .Some(_)
+}
+
+test "an upgrade with other rules is refused, also if it does not say so, and the run is still there" {
+    let .Some(r) = session<Harbour>() else { assert false; return }
+    let before = r.encode()
+    assert objection<Second>(r) == .Some(Objection { name: streaks.NAME, why: .Content }) && open<Harbour, Second>(r) is .None
+    // Only the comparison of each boundary can find this one.
+    assert objection<Sly>(r) is .None && open<Harbour, Sly>(r) is .None
+    assert r.encode() == before && open<Harbour, streaks.Streaks>(r) is .Some(_)
+}
+
+test "a damaged save is refused or is exactly the one that it says" {
+    let .Some(p) = start<Harbour, streaks.Streaks>(1) else { assert false; return }
+    for t in 0u64..130 { assert p.step(1,Base.demo(p.game,t),true) }
+    let (bytes, at, loaded) = (p.saved.clone(), inspection.Stamp { version: version(p), run: 1, boundary: 130, revision: 0 }, 0u32)
+    assert restore<Harbour, streaks.Streaks>(at,bytes) is .Some(_)
+    for i in 0u64..bytes.len() {
+        assert restore<Harbour, streaks.Streaks>(at,bytes[..i]) is .None
+        for v in [0u8, 1, 127, 128, 255] {
+            let bad = bytes.clone()
+            bad[i] = v
+            if restore<Harbour, streaks.Streaks>(at,bad) is .Some(g) { loaded += 1; assert g.saved == bad && g.tick == 130 }
+        }
+    }
+    bytes.push(0)
+    assert restore<Harbour, streaks.Streaks>(at,bytes) is .None && loaded > 0
+}

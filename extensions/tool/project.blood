@@ -1,0 +1,203 @@
+namespace extend
+
+// A project names its gameplay packages and its editor folders in extensions.json. The lock
+// beside it has the size and the digest of each file of those packages.
+
+pub const FORMAT: u32 = 1
+pub const PROJECT: str = "extensions.json"
+pub const LOCK: str = "extensions.lock.json"
+pub const MANIFEST: str = "extension.json"
+const MOST_FILES: u64 = 256
+const MOST_BYTES: u64 = 4_194_304
+const KNOWN: [str; 2] = ["linux-x86_64", "web"]
+
+pub struct Problem { pub message: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Project { pub format: u32, pub extensions: Vec<str>, pub editor: Vec<str> }
+
+/// What a gameplay package says about itself. The same numbers are in each save.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Manifest {
+    pub format: u32, pub name: str, pub version: str
+    pub contract: u32, pub build: u32, pub schema: u32, pub content: u32
+    pub capabilities: Vec<str>, pub targets: Vec<str>
+    pub licence: str, pub licence_file: str
+}
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct File { pub path: str, pub size: u64, pub blake3: str }
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Pinned { pub folder: str, pub name: str, pub version: str, pub files: Vec<File> }
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Lock { pub format: u32, pub packages: Vec<Pinned> }
+
+@derive(std.Json)
+pub struct Export { pub entry: str, pub target: str, pub packages: Vec<str>, pub extensions: Vec<str> }
+
+pub struct Member { pub folder: str, pub package: Package }
+pub struct Loaded { pub project: Project, pub members: Vec<Member>, pub manifests: Vec<Manifest>, pub files: Vec<Pinned> }
+
+priv fn read(root: str, path: str, limit: u64) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow("$root/$path",limit) else { fail Problem { message: "$path is missing, too large or not a file" } }
+    bytes.into_vec()
+}
+// A folder inside the project, written in one way only.
+priv fn folder_ok(path: str) -> bool {
+    if path.is_empty() || path.len() > 200 { return false }
+    for part in path.split("/") {
+        if part.is_empty() || part.byte(0) == '.' { return false }
+        for i in 0u64..part.len() { let c = part.byte(i); if c < 33 || c > 126 || c == '\\' || c == ':' || c == '*' { return false } }
+    }
+    true
+}
+priv fn version_ok(text: str) -> bool {
+    let parts = 0u32
+    for p in text.split(".") { parts += 1; if p.is_empty() || p.len() > 6 || (p.len() > 1 && p.byte(0) == '0') { return false }; for i in 0u64..p.len() { if p.byte(i) < '0' || p.byte(i) > '9' { return false } } }
+    parts == 3
+}
+priv fn inside(path: str, folder: str) -> bool { path == folder || path.starts_with("$folder/") }
+priv fn same(a: [str], b: [str]) -> bool { if a.len != b.len { return false }; for x in a { let there = false; for y in b { if x == y { there = true } }; if !there { return false } }; true }
+priv fn twice(all: [str]) -> bool { let seen = Set.new<str>(); for x in all { if !seen.insert(x.clone()) { return true } }; false }
+
+/// Read the project and each package in it, and check what they say. Nothing is written.
+pub fn load(root: str) -> Loaded needs { std.sys.Fs } fails { Problem } {
+    let .Ok(project) = try std.json.decode_bytes<Project>(read(root,PROJECT,SOURCE)?) else { fail Problem { message: "$PROJECT is not a list of extensions and editor folders" } }
+    if project.format != FORMAT { fail Problem { message: "$PROJECT has format ${project.format}, and this tool knows $FORMAT" } }
+    for path in project.extensions { if !folder_ok(path) { fail Problem { message: "$path is not a folder of this project" } } }
+    for path in project.editor { if !folder_ok(path) { fail Problem { message: "$path is not a folder of this project" } } }
+    if twice(project.extensions) { fail Problem { message: "$PROJECT names an extension twice" } }
+    let .Some(folders) = members_of(read(root,"workspace.blood",SOURCE)?) else { fail Problem { message: "workspace.blood could not be read" } }
+    let all = Loaded { project: move project, members: [], manifests: [], files: [] }
+    for folder in folders {
+        if !folder_ok(folder) { fail Problem { message: "Write the folder $folder of workspace.blood in full" } }
+        let .Some(package) = package_of(read(root,"$folder/package.blood",SOURCE)?) else { fail Problem { message: "$folder/package.blood could not be read" } }
+        if all.named(package.name) is .Some(_) { fail Problem { message: "Two packages have the name ${package.name}" } }
+        all.members.push(Member { folder: folder.clone(), package: move package })
+    }
+    for folder in all.project.extensions.clone() {
+        let m = manifest(root,folder,all)?
+        for other in all.manifests { if other.name == m.name { fail Problem { message: "Two extensions have the name ${m.name}" } } }
+        all.files.push(Pinned { folder: folder.clone(), name: m.name.clone(), version: m.version.clone(), files: files(root,folder)? })
+        all.manifests.push(move m)
+    }
+    all
+}
+/// The gameplay packages with their versions, for a person.
+pub fn Loaded.names(l: Loaded) -> str {
+    let all: Vec<str> = []
+    for p in l.files { all.push("${p.name} ${p.version}") }
+    if all.is_empty() { "no gameplay package" } else { std.text.join(all,", ") }
+}
+pub fn Loaded.named(l: Loaded, name: str) -> Option<u64> { for i in 0u64..l.members.len() { if l.members[i].package.name == name { return .Some(i) } }; .None }
+priv fn Loaded.at(l: Loaded, folder: str) -> Option<u64> { for i in 0u64..l.members.len() { if l.members[i].folder == folder { return .Some(i) } }; .None }
+
+priv fn manifest(root: str, folder: str, all: Loaded) -> Manifest needs { std.sys.Fs } fails { Problem } {
+    let path = "$folder/$MANIFEST"
+    let m = try { std.json.decode_bytes<Manifest>(read(root,path,SOURCE)?)? } catch {
+        std.json.Bad { .. } => fail Problem { message: "$path has a missing, unknown or wrong field" }
+        Problem { message } => fail Problem { message }
+    }
+    if m.format != FORMAT { fail Problem { message: "$path has format ${m.format}, and this tool knows $FORMAT" } }
+    if !extensions.name_ok(m.name) || !version_ok(m.version) { fail Problem { message: "$path needs a short name and a version like 1.2.3" } }
+    if m.contract != extensions.CONTRACT { fail Problem { message: "${m.name} is for contract ${m.contract}, and this project has ${extensions.CONTRACT}" } }
+    if m.build == 0 || m.build > 999 { fail Problem { message: "The build of ${m.name} must be from 1 to 999" } }
+    if m.targets.is_empty() || twice(m.targets) { fail Problem { message: "${m.name} must name each target once" } }
+    for t in m.targets { if t != KNOWN[0] && t != KNOWN[1] { fail Problem { message: "${m.name} names the unknown target $t" } } }
+    if m.licence.trim().is_empty() || !folder_ok(m.licence_file) { fail Problem { message: "${m.name} needs a licence and the file with its text" } }
+    if read(root,"$folder/${m.licence_file}",SOURCE)?.is_empty() { fail Problem { message: "The licence of ${m.name} is empty" } }
+    let .Some(i) = all.at(folder) else { fail Problem { message: "$folder is not in workspace.blood" } }
+    let p = all.members[i].package
+    if p.name != m.name { fail Problem { message: "$folder has the package ${p.name}, and its manifest says ${m.name}" } }
+    if p.outside is .Some(what) { fail Problem { message: "${m.name} uses $what. A gameplay package is Blood from this project only" } }
+    let .Some(caps) = p.caps else { fail Problem { message: "package.blood of ${m.name} must have caps, even if it is an empty list" } }
+    if !same(caps,m.capabilities) { fail Problem { message: "${m.name} declares other capabilities than its package.blood" } }
+    // An offline page gives a game no services, so it could not start there.
+    if m.targets.contains("web") && !caps.is_empty() { fail Problem { message: "${m.name} cannot have capabilities and the target web" } }
+    m
+}
+priv fn files(root: str, folder: str) -> Vec<File> needs { std.sys.Fs } fails { Problem } {
+    let (names, out, total): (Vec<str>, Vec<File>, u64) = ([], [], 0)
+    let waiting: Vec<str> = [folder.clone()]
+    while !waiting.is_empty() {
+        let dir = waiting[waiting.len()-1].clone()
+        waiting = waiting[..waiting.len()-1].to_vec()
+        let .Ok(list) = try std.sys.Fs.list("$root/$dir") else { fail Problem { message: "$dir could not be read" } }
+        for e in list {
+            let path = "$dir/${e.name}"
+            // Nothing in a package may point to another place, or be there without a pin.
+            if !folder_ok(path) { fail Problem { message: "$path cannot be pinned" } }
+            match e.kind { .File => names.push(move path), .Dir => waiting.push(move path), _ => fail Problem { message: "$path is not a plain file" } }
+        }
+        if names.len() > MOST_FILES || waiting.len() > MOST_FILES { fail Problem { message: "$folder has more than $MOST_FILES files" } }
+    }
+    names.sort()
+    for path in names {
+        let bytes = read(root,path,MOST_BYTES)?
+        total += bytes.len()
+        if total > MOST_BYTES { fail Problem { message: "$folder has more than $MOST_BYTES bytes" } }
+        out.push(File { path: path.clone(), size: bytes.len(), blake3: std.enc.hex_32(std.hash.blake3(bytes)) })
+    }
+    out
+}
+
+/// The lock as it should be, with one line for each file.
+pub fn Loaded.lock(l: Loaded) -> str {
+    let text = "{\"format\":$FORMAT,\"packages\":["
+    for i in 0u64..l.files.len() {
+        let p = l.files[i]
+        text.push("${if i == 0 { "" } else { "," }}\n{\"folder\":${std.json.encode(p.folder)},\"name\":${std.json.encode(p.name)},\"version\":${std.json.encode(p.version)},\"files\":[")
+        for k in 0u64..p.files.len() { text.push("${if k == 0 { "" } else { "," }}\n  ${std.json.encode(p.files[k])}") }
+        text.push("\n]}")
+    }
+    text.push("\n]}\n")
+    text
+}
+/// Say what is different from the lock. It must be the same before a build.
+pub fn Loaded.pinned(l: Loaded, bytes: [u8]) fails { Problem } {
+    let .Ok(old) = try std.json.decode_bytes<Lock>(bytes) else { fail Problem { message: "$LOCK is damaged" } }
+    if old.format != FORMAT { fail Problem { message: "$LOCK has format ${old.format}, and this tool knows $FORMAT" } }
+    for p in old.packages { if !l.project.extensions.contains(p.folder) { fail Problem { message: "${p.name} is in $LOCK and not in $PROJECT" } } }
+    for now in l.files {
+        let was: Option<Pinned> = .None
+        for p in old.packages { if p.folder == now.folder { was = .Some(Pinned { folder: p.folder.clone(), name: p.name.clone(), version: p.version.clone(), files: p.files.clone() }) } }
+        let .Some(before) = was else { fail Problem { message: "${now.name} is not in $LOCK" } }
+        for f in now.files { if !before.files.contains(f) { fail Problem { message: "${f.path} is not as it was pinned" } } }
+        for f in before.files { if !now.files.contains(f) { fail Problem { message: "${f.path} was pinned and is gone" } } }
+        if before.name != now.name || before.version != now.version { fail Problem { message: "${now.name} has another name or version than in $LOCK" } }
+    }
+    if std.bytes.of_str(l.lock()).view_of() != bytes { fail Problem { message: "$LOCK is not as this tool writes it" } }
+}
+
+/// All packages that go into a build of this folder for this target. Editor folders and
+/// extensions for other targets are refused, with the way that leads to them.
+pub fn Loaded.exported(l: Loaded, entry: str, target: str) -> Export fails { Problem } {
+    if target != KNOWN[0] && target != KNOWN[1] { fail Problem { message: "The targets are ${KNOWN[0]} and ${KNOWN[1]}" } }
+    let .Some(first) = l.at(entry) else { fail Problem { message: "$entry is not in workspace.blood" } }
+    let (found, ways): (Vec<u64>, Vec<str>) = ([first], [l.members[first].package.name.clone()])
+    let out = Export { entry: entry.clone(), target: target.clone(), packages: [], extensions: [] }
+    let i = 0u64
+    while i < found.len() {
+        let m = l.members[found[i]]
+        let way = ways[i].clone()
+        i += 1
+        for e in l.project.editor { if inside(m.folder,e) { fail Problem { message: "${m.folder} is for the editor only, and the export needs it: $way" } } }
+        for k in 0u64..l.files.len() {
+            if l.files[k].folder != m.folder { continue }
+            if !l.manifests[k].targets.contains(target) { fail Problem { message: "${m.package.name} is not for $target: $way" } }
+            out.extensions.push(m.package.name.clone())
+        }
+        out.packages.push(m.folder.clone())
+        for name in m.package.deps {
+            let .Some(next) = l.named(name) else { fail Problem { message: "$name is not in this project: $way > $name" } }
+            if !found.contains(next) { found.push(next); ways.push("$way > $name") }
+        }
+    }
+    out.packages.sort()
+    out.extensions.sort()
+    out
+}

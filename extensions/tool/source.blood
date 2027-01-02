@@ -1,0 +1,111 @@
+namespace extend
+
+// The small part of package.blood and workspace.blood that this tool needs: names, lists
+// and records. It reads them itself, so a check needs no compiler.
+
+const SOURCE: u64 = 65_536
+const DEEP: u32 = 8
+
+@derive(Eq)
+priv enum Token { Word(str), Text(str), Mark(u8), End }
+priv enum Node { Word(str), Text(str), List(Vec<Node>), Record(Vec<Field>) }
+priv struct Field { name: str, value: Node }
+
+priv struct Lexer { bytes: Vec<u8>, at: u64 = 0 }
+priv fn letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' }
+priv fn Lexer.word(mut l: Lexer, from: u64) -> Option<str> {
+    let text = std.text.from_utf8_slice(l.bytes[from..l.at]) ?? return .None
+    .Some(move text)
+}
+priv fn Lexer.next(mut l: Lexer) -> Option<Token> {
+    while l.at < l.bytes.len() {
+        let c = l.bytes[l.at]
+        if c == '/' && l.at+1 < l.bytes.len() && l.bytes[l.at+1] == '/' { while l.at < l.bytes.len() && l.bytes[l.at] != 10 { l.at += 1 }; continue }
+        if c != 32 && c != 9 && c != 10 && c != 13 && c != ',' { break }
+        l.at += 1
+    }
+    if l.at == l.bytes.len() { return .Some(.End) }
+    let (from, c) = (l.at, l.bytes[l.at])
+    l.at += 1
+    if c == '"' {
+        while l.at < l.bytes.len() && l.bytes[l.at] != '"' { if l.bytes[l.at] == '\\' || l.bytes[l.at] < 32 { return .None }; l.at += 1 }
+        if l.at == l.bytes.len() { return .None }
+        let text = l.word(from+1)?
+        l.at += 1
+        return .Some(.Text(move text))
+    }
+    if !letter(c) { return .Some(.Mark(c)) }
+    while l.at < l.bytes.len() && letter(l.bytes[l.at]) { l.at += 1 }
+    .Some(.Word(l.word(from)?))
+}
+priv fn value(mut l: Lexer, first: Token, depth: u32) -> Option<Node> {
+    if depth > DEEP { return .None }
+    match first {
+        .Text(t) => .Some(.Text(t.clone()))
+        .Word(w) => {
+            let back = l.at
+            if l.next()? != .Mark('{') { l.at = back; return .Some(.Word(w.clone())) }
+            .Some(.Record(fields(mut l,depth+1)?))
+        }
+        .Mark(m) => {
+            if m != '[' { return .None }
+            let out: Vec<Node> = []
+            loop { let t = l.next()?; if t == .Mark(']') { break }; out.push(value(mut l,t,depth+1)?) }
+            .Some(.List(move out))
+        }
+        .End => .None
+    }
+}
+priv fn fields(mut l: Lexer, depth: u32) -> Option<Vec<Field>> {
+    let out: Vec<Field> = []
+    loop {
+        let t = l.next()?
+        if t == .Mark('}') { break }
+        let .Word(name) = t else { return .None }
+        if l.next()? != .Mark(':') { return .None }
+        for f in out { if f.name == name { return .None } }
+        let first = l.next()?
+        out.push(Field { name: name.clone(), value: value(mut l,first,depth)? })
+    }
+    .Some(move out)
+}
+// A file is one record, for example Package { ... }.
+priv fn parsed(bytes: [u8], kind: str) -> Option<Vec<Field>> {
+    let l = Lexer { bytes: bytes.to_vec() }
+    if l.next()? != .Word(kind.clone()) || l.next()? != .Mark('{') { return .None }
+    let out = fields(mut l,0)?
+    if l.next()? != .End { return .None }
+    .Some(move out)
+}
+priv fn text_of(all: [Field], name: str) -> Option<str> { for f in all { if f.name == name { return if f.value is .Text(t) { .Some(t.clone()) } else { .None } } }; .None }
+priv fn texts(all: [Field], name: str) -> Option<Vec<str>> {
+    for f in all {
+        if f.name != name { continue }
+        let .List(list) = f.value else { return .None }
+        let out: Vec<str> = []
+        for n in list { match n { .Text(t) => out.push(t.clone()), .Word(w) => out.push(w.clone()), _ => return .None } }
+        return .Some(move out)
+    }
+    .None
+}
+
+/// What one package needs when it is built. What only its tests need is not in an export.
+pub struct Package { pub name: str, pub caps: Option<Vec<str>>, pub deps: Vec<str>, pub outside: Option<str> }
+pub fn package_of(bytes: [u8]) -> Option<Package> {
+    let all = parsed(bytes,"Package")?
+    let p = Package { name: text_of(all,"name")?, caps: .None, deps: [], outside: .None }
+    for f in all {
+        // C code is another way out of a package than the capabilities.
+        if f.name == "ffi" || f.name == "trust" { p.outside = .Some(f.name.clone()) }
+        if f.name == "caps" { p.caps = .Some(texts(all,"caps")?) }
+        if f.name != "deps" { continue }
+        let .List(list) = f.value else { return .None }
+        for n in list {
+            let .Record(dep) = n else { return .None }
+            p.deps.push(text_of(dep,"name")?)
+            for d in dep { if d.name == "source" || d.name == "allow_ffi" { p.outside = .Some("${d.name} of ${text_of(dep,"name")?}") } }
+        }
+    }
+    .Some(move p)
+}
+pub fn members_of(bytes: [u8]) -> Option<Vec<str>> { texts(parsed(bytes,"Workspace")?,"members") }

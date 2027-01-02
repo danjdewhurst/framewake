@@ -1,0 +1,142 @@
+namespace streaks
+
+// Do something good again before the time is up, and the streak grows. The game says what
+// is good: a lantern that lights, or a jump. A marker stands where it happened last.
+
+/// Ticks from one good thing to the next one. At this tick it is still in time.
+pub const WINDOW: u64 = 46
+pub const NAME: str = "streaks"
+/// The kind of signal that this package listens to. Other kinds are for others.
+pub const GOOD: u32 = 1
+/// What it says itself when a streak is over. The value is how long it was.
+pub const ENDED: u32 = 101
+/// What an inspector sees: of the streak, its length, the longest one and the ticks that
+/// are left, and of the marker its place.
+pub const COUNT: u32 = 1
+pub const BEST: u32 = 2
+pub const LEFT: u32 = 3
+/// One good thing for each tick at most, so no more than this are on their way.
+const WAITING: u64 = WINDOW+1
+
+pub fn about() -> extensions.About { extensions.About { name: NAME, contract: extensions.CONTRACT, build: 1, schema: 1, content: 1 } }
+
+@derive(Copy, Eq)
+priv struct Marker { handle: framewake.Entity, id: inspection.Entity }
+// The time of a marker runs out at a tick. By then another one can stand in its place. The
+// handle knows that, as it names this one and not the place.
+@derive(Copy, Eq)
+priv struct Timeout { due: u64, marker: framewake.Entity }
+
+pub struct Streaks {
+    id: inspection.Entity, now: u64
+    count: u32 = 0, best: u32 = 0
+    world: framewake.World, made: u32 = 0
+    marker: Option<Marker> = Option<Marker>.None
+    waiting: Vec<Timeout> = []
+    closed: bool = false
+}
+pub fn Streaks.count(s: Streaks) -> u32 { s.count }
+pub fn Streaks.best(s: Streaks) -> u32 { s.best }
+/// Where the last good thing was, while its time runs.
+pub fn Streaks.at(s: Streaks) -> Option<framewake.Vec2> { if s.marker is .Some(m) { s.world.position(m.handle) } else { .None } }
+/// Ticks until the streak is over.
+pub fn Streaks.left(s: Streaks) -> u32 { if s.marker is .Some(_) { (s.waiting[s.waiting.len()-1].due-s.now).to_u32() } else { 0 } }
+/// Is there nothing that lives or is still to come?
+pub fn Streaks.idle(s: Streaks) -> bool { s.marker is .None && s.waiting.is_empty() && s.world.len() == 0 }
+
+priv fn Streaks.clear(mut s: Streaks, mut t: extensions.Turn) -> bool {
+    let .Some(m) = s.marker else { return true }
+    if !s.world.despawn(m.handle) { return false }
+    t.gone(m.id)
+    s.marker = .None
+    true
+}
+priv fn Streaks.mark(mut s: Streaks, mut t: extensions.Turn, at: framewake.Vec2) -> bool {
+    if s.made == std.u32.MAX || s.waiting.len() == WAITING || !s.clear(mut t) { return false }
+    let .Some(handle) = s.world.spawn(at,.None) else { return false }
+    s.made += 1
+    s.marker = .Some(Marker { handle, id: t.born() })
+    s.waiting.push(Timeout { due: t.tick+WINDOW, marker: handle })
+    s.count += 1
+    s.best = std.num.max(s.best,s.count)
+    true
+}
+// First what is good in this tick, and then what runs out in it. So the last tick counts.
+priv fn Streaks.tick(mut s: Streaks, mut t: extensions.Turn) -> bool {
+    if s.closed || t.tick != s.now+1 { return false }
+    s.now = t.tick
+    let good = Option<framewake.Vec2>.None
+    for x in t.signals { if x.kind == GOOD { good = .Some(x.at) } }
+    if good is .Some(at) && !s.mark(mut t,at) { return false }
+    while !s.waiting.is_empty() && s.waiting[0].due <= t.tick {
+        let late = s.waiting[0]
+        s.waiting = s.waiting[1..].to_vec()
+        // Another marker took its place, so this time does not matter any more.
+        if s.world.position(late.marker) is .None { continue }
+        t.event(ENDED,s.id,s.count.to_i64())
+        s.count = 0
+        if !s.clear(mut t) { return false }
+    }
+    true
+}
+
+impl extensions.Extension for Streaks {
+    fn about(e: Self) -> extensions.About { about() }
+    fn fresh(mut t: extensions.Turn) -> Self { Streaks { id: t.born(), now: t.tick, world: framewake.World.new(1) } }
+    fn step(mut e: Self, mut t: extensions.Turn) -> bool { e.tick(mut t) }
+    fn close(mut e: Self, mut t: extensions.Turn) { let _ = e.clear(mut t); e.waiting.clear(); e.closed = true }
+    fn rows(e: Self, mut out: Vec<inspection.Row>) { e.show(mut out) }
+    fn save(e: Self, mut out: Vec<u8>) { e.write(mut out) }
+    fn load(at: inspection.Stamp, bytes: [u8]) -> Option<Self> { read(at,bytes) }
+}
+priv fn Streaks.show(s: Streaks, mut out: Vec<inspection.Row>) {
+    for (field, n) in [(COUNT,s.count), (BEST,s.best), (LEFT,s.left())] { out.push(inspection.Row { entity: s.id, field, value: .U32(n) }) }
+    let (.Some(m), .Some(p)) = (s.marker, s.at()) else { return }
+    out.push(inspection.Row { entity: m.id, field: 1, value: .I32(p.x) })
+    out.push(inspection.Row { entity: m.id, field: 2, value: .I32(p.y) })
+}
+
+priv fn Streaks.write(s: Streaks, mut out: Vec<u8>) {
+    for n in [s.id.birth_run, s.id.serial] { out.push_u64_le(n) }
+    for n in [s.count, s.best, s.made] { out.push_u32_le(n) }
+    out.push(if s.closed { 2 } else if s.marker is .Some(_) { 1 } else { 0 })
+    let (.Some(m), .Some(p)) = (s.marker, s.at()) else { return }
+    for n in [m.id.birth_run, m.id.serial] { out.push_u64_le(n) }
+    for n in [p.x, p.y] { out.push_u32_le(n.to_u32()) }
+    out.push(s.waiting.len().to_u8())
+    for w in s.waiting { out.push_u64_le(w.due) }
+}
+// Each timeout belongs to one of the last markers, and the newest one is alive. So the
+// bytes need no handle, and the world gets the same ones again.
+priv fn read(at: inspection.Stamp, bytes: [u8]) -> Option<Streaks> {
+    let (now, src) = (at.boundary, std.bytes.Reader.new(bytes))
+    let s = Streaks { id: inspection.Entity { birth_run: src.u64_le()?, serial: src.u64_le()? }, now, world: framewake.World.new(1) }
+    s.count = src.u32_le()?
+    s.best = src.u32_le()?
+    s.made = src.u32_le()?
+    let state = src.u8()?
+    s.closed = state == 2
+    if state > 2 || s.id.serial == 0 || s.id.birth_run == 0 || s.id.birth_run > at.run || s.made.to_u64() > now ||
+        s.best > s.made || s.count > s.best || (state == 0 && s.count != 0) || (state == 1 && s.count == 0) { return .None }
+    let (id, place, dues): (inspection.Entity, framewake.Vec2, Vec<u64>) = (s.id, framewake.Vec2 {}, [])
+    if state == 1 {
+        id = inspection.Entity { birth_run: src.u64_le()?, serial: src.u64_le()? }
+        place = framewake.Vec2 { x: src.u32_le()?.to_i32(), y: src.u32_le()?.to_i32() }
+        let many = src.u8()?.to_u64()
+        if id.birth_run < s.id.birth_run || id.birth_run > at.run || id.serial <= s.id.serial || many == 0 || many > std.num.min(WAITING,s.made.to_u64()) { return .None }
+        for i in 0u64..many {
+            let due = src.u64_le()?
+            if due <= now || due > now+WINDOW || (i > 0 && due <= dues[i-1]) { return .None }
+            dues.push(due)
+        }
+    }
+    if src.remaining() != 0 { return .None }
+    for i in 0u64..s.made.to_u64() {
+        let left = s.made.to_u64()-i
+        let handle = s.world.spawn(if left == 1 { place } else { framewake.Vec2 {} },.None)?
+        if left <= dues.len() { s.waiting.push(Timeout { due: dues[dues.len()-left], marker: handle }) }
+        if left == 1 && state == 1 { s.marker = .Some(Marker { handle, id }); continue }
+        if !s.world.despawn(handle) { return .None }
+    }
+    .Some(move s)
+}

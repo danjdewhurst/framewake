@@ -1,0 +1,125 @@
+namespace extended
+
+// Mote and Crossing, as an extension sees a game. Both run their own shipped rules. What
+// is good for a streak is the only thing that is new here: a lantern or a jump.
+
+/// Signals of both games. An extension listens to the kinds that it knows.
+pub const GOOD: u32 = 1
+/// Events of the games in a recording.
+pub const LIT: u32 = 1
+pub const JUMPED: u32 = 2
+pub const DONE: u32 = 3
+
+pub trait Base {
+    /// The number of the game, and its name for a person.
+    fn title(g: Self) -> (u32, str)
+    fn fresh(mut t: extensions.Turn) -> Option<Self>
+    fn load(at: inspection.Stamp, bytes: [u8]) -> Option<Self> from {}
+    fn save(g: Self, mut out: Vec<u8>)
+    /// One tick with a mask of keys. It says what happened to the turn.
+    fn step(mut g: Self, keys: u8, mut t: extensions.Turn) -> bool
+    fn rows(g: Self, mut out: Vec<inspection.Row>)
+    fn over(g: Self) -> bool
+    /// The keys of the built-in run.
+    fn demo(g: Self, tick: u64) -> u8
+}
+priv fn put_id(mut out: Vec<u8>, id: inspection.Entity) { out.push_u64_le(id.birth_run); out.push_u64_le(id.serial) }
+priv fn get_id(mut src: std.bytes.Reader, at: inspection.Stamp) -> Option<inspection.Entity> {
+    let id = inspection.Entity { birth_run: src.u64_le()?, serial: src.u64_le()? }
+    if id.birth_run == 0 || id.birth_run > at.run || id.serial == 0 { .None } else { .Some(id) }
+}
+priv fn get_place(mut src: std.bytes.Reader) -> Option<framewake.Vec2> { .Some(framewake.Vec2 { x: src.u32_le()?.to_i32(), y: src.u32_le()?.to_i32() }) }
+priv fn put_place(mut out: Vec<u8>, p: framewake.Vec2) { out.push_u32_le(p.x.to_u32()); out.push_u32_le(p.y.to_u32()) }
+priv fn place_rows(mut out: Vec<inspection.Row>, entity: inspection.Entity, p: framewake.Vec2) {
+    out.push(inspection.Row { entity, field: 1, value: .I32(p.x) })
+    out.push(inspection.Row { entity, field: 2, value: .I32(p.y) })
+}
+
+// --- Mote: 1 is left, 2 right, 4 up and 8 down ---------------------------------------
+
+/// The spirit has the first number, and the lanterns have the next three.
+@derive(Copy)
+pub struct Pond { id: inspection.Entity, pub player: mote.State }
+priv fn Pond.lantern(g: Pond, i: u64) -> inspection.Entity { inspection.Entity { serial: g.id.serial+1+i, ..g.id } }
+impl Base for Pond {
+    fn title(g: Self) -> (u32, str) { (1, "mote") }
+    fn fresh(mut t: extensions.Turn) -> Option<Self> { let id = t.born(); for _ in 0u64..mote.LAMPS { let _ = t.born() }; .Some(Pond { id, player: mote.start() }) }
+    fn over(g: Self) -> bool { g.player.won() }
+    fn demo(g: Self, tick: u64) -> u8 { let k = mote.demo(tick); bits([k.left, k.right, k.up, k.down]) }
+    fn save(g: Self, mut out: Vec<u8>) { put_id(mut out,g.id); put_place(mut out,g.player.position); out.push(g.player.lit.to_u8()) }
+    fn load(at: inspection.Stamp, bytes: [u8]) -> Option<Self> {
+        let src = std.bytes.Reader.new(bytes)
+        let (id, p, lit) = (get_id(mut src,at)?, get_place(mut src)?, src.u8()?.to_u64())
+        if src.remaining() != 0 || lit >= 1u64<<mote.LAMPS || p.x < mote.INSET || p.x > mote.WIDTH-mote.INSET || p.y < mote.INSET || p.y > mote.HEIGHT-mote.INSET { return .None }
+        .Some(Pond { id, player: mote.State { tick: at.boundary, position: p, lit } })
+    }
+    fn step(mut g: Self, keys: u8, mut t: extensions.Turn) -> bool {
+        let before = g.player.lit
+        if keys > 15 || !g.player.step(mote.Input { left: keys&1 != 0, right: keys&2 != 0, up: keys&4 != 0, down: keys&8 != 0 }) { return false }
+        for i in 0u64..mote.LAMPS {
+            if (g.player.lit^before)>>i&1 == 0 { continue }
+            t.event(LIT,g.lantern(i),1)
+            t.tell(extensions.Signal { kind: GOOD, at: mote.lamp(i) ?? g.player.position })
+        }
+        if g.player.won() { t.event(DONE,g.id,1) }
+        true
+    }
+    fn rows(g: Self, mut out: Vec<inspection.Row>) {
+        place_rows(mut out,g.id,g.player.position)
+        for i in 0u64..mote.LAMPS { out.push(inspection.Row { entity: g.lantern(i), field: 1, value: .Bool(g.player.lit>>i&1 == 1) }) }
+    }
+}
+priv fn bits(keys: [bool]) -> u8 { let b = 0u8; for i in 0u64..keys.len() { if keys[i] { b |= 1u8<<i.to_u8() } }; b }
+
+// --- Crossing: 1 is left, 2 right and 4 a jump ----------------------------------------
+
+pub struct Harbour { id: inspection.Entity, pub course: crossing.Course, pub player: crossing.Sample, jumps: u32 = 0 }
+priv fn rules() -> framewake.Movement { crossing.movement(3) }
+impl Base for Harbour {
+    fn title(g: Self) -> (u32, str) { (2, "crossing") }
+    fn fresh(mut t: extensions.Turn) -> Option<Self> {
+        let course = crossing.Course.harbour()
+        let player = course.initial()?
+        .Some(Harbour { id: t.born(), course: move course, player })
+    }
+    fn over(g: Self) -> bool { g.player.outcome != .Playing }
+    fn demo(g: Self, tick: u64) -> u8 { crossing.demonstration(tick).mask() }
+    fn save(g: Self, mut out: Vec<u8>) {
+        let c = g.player.controller
+        put_id(mut out,g.id)
+        put_place(mut out,g.player.position)
+        put_place(mut out,c.motion.velocity)
+        for n in [g.jumps, c.grace, c.pending] { out.push_u32_le(n) }
+        out.push(g.player.buttons.mask())
+        out.push(bits([c.motion.grounded, c.motion.ceiling, c.motion.wall, c.jumped]))
+    }
+    fn load(at: inspection.Stamp, bytes: [u8]) -> Option<Self> { harbour_of(at,bytes) }
+    fn step(mut g: Self, keys: u8, mut t: extensions.Turn) -> bool {
+        let .Some(buttons) = framewake.Buttons.from_mask(keys.to_u64()) else { return false }
+        if g.player.outcome != .Playing { return false }
+        let .Some(next) = g.course.advance(g.player,rules(),buttons) else { return false }
+        g.player = next
+        if next.controller.jumped { g.jumps += 1; t.event(JUMPED,g.id,1); t.tell(extensions.Signal { kind: GOOD, at: next.position }) }
+        if next.outcome != .Playing { t.event(DONE,g.id,if next.outcome == .Arrived { 1 } else { 0 }) }
+        true
+    }
+    fn rows(g: Self, mut out: Vec<inspection.Row>) {
+        place_rows(mut out,g.id,g.player.position)
+        out.push(inspection.Row { entity: g.id, field: 3, value: .Bool(g.player.controller.motion.grounded) })
+        out.push(inspection.Row { entity: g.id, field: 4, value: .U32(g.jumps) })
+    }
+}
+priv fn harbour_of(at: inspection.Stamp, bytes: [u8]) -> Option<Harbour> {
+    let src = std.bytes.Reader.new(bytes)
+    let (id, p, v) = (get_id(mut src,at)?, get_place(mut src)?, get_place(mut src)?)
+    let (jumps, grace, pending) = (src.u32_le()?, src.u32_le()?, src.u32_le()?)
+    let (buttons, flags, r, course) = (framewake.Buttons.from_mask(src.u8()?.to_u64())?, src.u8()?, rules(), crossing.Course.harbour())
+    if src.remaining() != 0 || flags > 15 || jumps.to_u64() > at.boundary || grace > r.grace || pending > r.buffer || v.x.abs() > r.speed || v.y < -r.jump_speed || v.y > 64 ||
+        p.x < -4_096 || p.x > 4_096 || p.y < 0 || p.y > 400 { return .None }
+    let motion = framewake.PlatformMotion { velocity: v, grounded: flags&1 != 0, ceiling: flags&2 != 0, wall: flags&4 != 0 }
+    // The contacts must be those of this place. The rest is checked by the replay.
+    let here = framewake.Controller.start(p,course.size,course.solids)?.motion
+    if here.grounded != motion.grounded || here.ceiling != motion.ceiling || here.wall != motion.wall { return .None }
+    let player = crossing.Sample { position: p, controller: framewake.Controller { motion, grace, pending, jumped: flags&8 != 0 }, buttons, outcome: if at.boundary == 0 { .Playing } else { course.outcome(p,motion.grounded) } }
+    .Some(Harbour { id, course: move course, player, jumps })
+}

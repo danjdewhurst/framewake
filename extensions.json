@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "extensions": ["extensions/streaks"],
+  "editor": [
+    "assetindex", "assettool", "author", "bench", "extensions/tool", "inspector",
+    "live", "rebuild", "scaffold", "studio", "tools", "webexport"
+  ]
+}

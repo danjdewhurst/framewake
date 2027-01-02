@@ -1,0 +1,6 @@
+Package {
+    name: "extend"
+    entry: "extend.main"
+    deps: [Dep { name: "extensions" }]
+    caps: [.Env, .Fs, .Stdio]
+}
