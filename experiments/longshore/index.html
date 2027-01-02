@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Longshore · Framewake</title>
+<style>
+/* STYLE */
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Longshore <span>Framewake</span></h1>
+  <div role="group" aria-label="Camera" class="choice">
+    <button data-route="0">Follow</button>
+    <button data-route="1">High</button>
+    <button data-route="2">Ahead</button>
+    <button data-route="3" title="Flies its own way, far from the courier">Drone</button>
+  </div>
+</header>
+<div class="work">
+  <section class="player" aria-label="Player">
+    <div class="stage">
+      <canvas id="view" width="960" height="540" tabindex="0" aria-label="A courier on a boardwalk along a coast. Drag to look around, and click a thing to choose it."></canvas>
+      <div id="wait" hidden>Waiting for region <b></b></div>
+      <div id="notice" role="alert" hidden><span></span><button id="retry">Try again</button></div>
+    </div>
+    <div class="transport">
+      <button id="play" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="go" d="M7 4.4v15.2L20 12Z"/><path class="wait" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg></button>
+      <button id="prev" aria-label="Previous tick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M18 5l-10 7 10 7z"/></svg></button>
+      <button id="next" aria-label="Next tick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M6 5l10 7-10 7z"/></svg></button>
+      <input id="tape" type="range" aria-label="Tick" min="0" value="0" max="1">
+      <label for="tape">Tick <output id="tick">0</output> / <span id="end">0</span></label>
+    </div>
+    <div class="chart">
+      <canvas id="map" role="img" aria-label="The regions of the level"></canvas>
+      <ul class="legend"><li class="here">Loaded</li><li class="comes">On its way</li><li class="awake">Awake, in order</li><li class="eye">Camera</li></ul>
+    </div>
+  </section>
+  <div class="side">
+    <section class="panel" aria-label="Drawing">
+      <h2>Drawing</h2>
+      <label class="check"><input id="batch" type="checkbox" checked> Draw equal shapes at once</label>
+      <label class="check"><input id="cull" type="checkbox" checked> Leave out what is not in view</label>
+      <label class="check"><input id="levels" type="checkbox" checked> Use fewer triangles far away</label>
+      <label class="field">Error allowed <select id="pixels"><option value="500">0.5 pixels</option><option value="1000" selected>1 pixel</option><option value="2000">2 pixels</option><option value="4000">4 pixels</option></select></label>
+      <dl>
+        <div><dt>Draws</dt><dd id="draws"></dd></div>
+        <div><dt>Triangles</dt><dd id="triangles"></dd></div>
+        <div><dt>List and send</dt><dd id="cost"></dd></div>
+      </dl>
+    </section>
+    <section class="panel" aria-label="Loading">
+      <h2>Loading</h2>
+      <label class="field">Disk <select id="disk"><option value="0">As fast as it can</option><option value="250">A quarter of a second</option><option value="1500">A second and a half</option></select></label>
+      <meter id="weight" min="0" max="1310720" aria-label="Budget in use"></meter>
+      <dl>
+        <div><dt>In memory</dt><dd id="memory"></dd></div>
+        <div><dt>Came and went</dt><dd id="moves"></dd></div>
+        <div><dt>Holes in view</dt><dd id="holes"></dd></div>
+      </dl>
+    </section>
+    <section class="panel" aria-label="Game">
+      <h2>Game</h2>
+      <p id="record" role="status"></p>
+      <ol id="awake"></ol>
+      <p id="chosen">Click a thing to choose it.</p>
+    </section>
+  </div>
+</div>
+<footer><span id="device"></span><span><kbd>Space</kbd> Play <kbd>←</kbd> <kbd>→</kbd> One tick <kbd>1</kbd> to <kbd>4</kbd> Camera</span></footer>
+</main>
+<script type="module">
+/* BUNDLE */
+</script>
+</body>
+</html>

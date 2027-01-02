@@ -1,0 +1,12 @@
+namespace shoremake
+
+/// The files of the level: `map.pack`, `take.pack` and a numbered pack for each
+/// region.
+pub struct Files { pub level: Vec<u8>, pub take: Vec<u8>, pub packs: Vec<Vec<u8>>, pub ticks: u64 }
+pub fn files() -> Option<Files> {
+    let (m, packs) = level()?
+    let take = record(m,packs)?
+    let d = m.encode()
+    let recorded = take.encode(std.bytes.load_u32_le(d,d.len()-4))
+    .Some(Files { level: move d, take: move recorded, packs: move packs, ticks: take.end() })
+}

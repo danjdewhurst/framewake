@@ -27,8 +27,10 @@ pub struct Options {
 @derive(Copy, Eq)
 pub struct Group { pub mesh: u32, pub first: u32, pub count: u32, pub row: u32, pub rows: u32 }
 
+/// `missing` are regions that this camera would see, but that are not loaded.
+/// They are the holes in the picture.
 @derive(Copy, Eq)
-pub struct Counts { pub regions: u64, pub things: u64, pub triangles: u64, pub unseen: u64 }
+pub struct Counts { pub regions: u64, pub things: u64, pub triangles: u64, pub unseen: u64, pub missing: u64 }
 
 @derive(Copy)
 priv struct Plane { n: camera3d.Vec3, d: f64 }
@@ -100,17 +102,22 @@ pub fn Lister.write(mut l: Lister, m: Map, s: Shelf, c: camera3d.Camera, o: Opti
     for i in 0u64..l.starts.len() { l.starts[i] = 0 }
     let eye = c.eye()
     let around = planes(c)
-    let out = Counts { regions: 0, things: 0, triangles: 0, unseen: 0 }
+    let out = Counts { regions: 0, things: 0, triangles: 0, unseen: 0, missing: 0 }
     let half = m.side.to_f64()*0.5/METRE
     let wide = half+m.margin.to_f64()/METRE
     for i in 0u32..m.regions() {
-        let .Some(g) = s.at(i) else { continue }
         let e = m.entries[i.to_u64()]
         let (w, n) = m.corner(i)
         let centre = camera3d.vec(w.to_f64()/METRE+half,0.0,n.to_f64()/METRE+half).sub(eye)
         let middle = (e.low.to_f64()+e.high.to_f64())*0.5/METRE
         let tall = (e.high.to_f64()-e.low.to_f64())*0.5/METRE
-        if o.cull && !sees_box(around,centre.add(camera3d.vec(0.0,middle,0.0)),camera3d.vec(wide,tall,wide)) { out.unseen += e.things.to_u64()+1; continue }
+        // The map has the box of every region, so this needs no file.
+        let seen = sees_box(around,centre.add(camera3d.vec(0.0,middle,0.0)),camera3d.vec(wide,tall,wide))
+        let .Some(g) = s.at(i) else {
+            if seen && m.away(i,(eye.x*METRE).to_i64(),(eye.z*METRE).to_i64()).to_f64() <= o.sight*o.sight*METRE*METRE { out.missing += 1 }
+            continue
+        }
+        if o.cull && !seen { out.unseen += e.things.to_u64()+1; continue }
         out.regions += 1
         // The ground has a mesh of its own, so it is a draw of its own.
         let ball = centre.add(camera3d.vec(0.0,g.ground.middle,0.0))

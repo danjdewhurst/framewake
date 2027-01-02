@@ -1,0 +1,78 @@
+namespace shoremake
+
+// The run that the level comes with. A simple player walks the boardwalk, jumps
+// where it must and waits for ferries. Only its inputs are kept.
+
+// Corners of the way: to the east end, and then back over the last ferry.
+priv fn way() -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for c in 1u32..COLUMNS { out.push((WEST+SIDE*c.to_f64(), LINE[c.to_u64()-1])); out.push((WEST+SIDE*c.to_f64(), LINE[c.to_u64()])) }
+    out.push((WEST+SIDE*COLUMNS.to_f64()-6.0,LINE[COLUMNS.to_u64()-1]))
+    for k in 1u32..9 { let c = COLUMNS-k; out.push((WEST+SIDE*c.to_f64(), LINE[c.to_u64()])); out.push((WEST+SIDE*c.to_f64(), LINE[c.to_u64()-1])) }
+    out.push((middle(15)+15.0,LINE[15]))
+    out
+}
+pub fn start() -> controller3d.V3 { spot(WEST+4.0,DECK,LINE[0]) }
+
+priv fn column(x: f64) -> u32 { std.num.clamp(((x-WEST)/SIDE).floor().to_i32(),0,COLUMNS.to_i32()-1).to_u32() }
+
+// What to press now on the way to a corner, along X or along Z.
+priv fn press(s: longshore.State, c: longshore.Courses, to: (f64, f64)) -> controller3d.Input {
+    let f = s.feet()
+    let (x, y, z) = (f.x.to_f64()/regions3d.METRE, f.y.to_f64()/regions3d.METRE, f.z.to_f64()/regions3d.METRE)
+    let (dx, dz) = (to.0-x, to.1-z)
+    let out = controller3d.Input { x: if dx > 0.35 { 1 } else if dx < -0.35 { -1 } else { 0 }, z: if dz > 0.35 { 1 } else if dz < -0.35 { -1 } else { 0 } }
+    if out.x == 0 { return out }
+    let go = out.x.to_f64()
+    let here = column(x)
+    let off = x-middle(here)
+    let ground = s.body.velocity.y == 0 && y < DECK+0.02
+    for (is, at) in [(has_crate(here), -9.0f64), (is_gap(here), 7.5)] {
+        let left = (at-off)*go
+        if is && ground && left > 1.7 && left < 2.1 { out.jump = true }
+    }
+    if !is_ferry(here) || off.abs() > 8.0 { return out }
+    // A ferry: wait on land, step on while it is here, and off while it is there.
+    let tile = COLUMNS*(if LINE[here.to_u64()] < 0.0 { 1u32 } else { 2 })+here
+    let .Some(course) = c.at(tile) else { return out }
+    let (.Some(boat), .Some(since)) = (course.ferry, s.since(tile)) else { return out }
+    let (age, round) = (s.tick-since, 2*(boat.hold+boat.cross).to_u64())
+    let deck = boat.offset(age).to_f64()/regions3d.METRE-4.0
+    // On the near side for at least this many ticks more.
+    let (early, late) = (age%round, boat.hold.to_u64()+boat.cross.to_u64())
+    let side = if early < boat.hold.to_u64()-30 { -1.0 } else if early >= late && early < late+boat.hold.to_u64()-30 { 1.0 } else { 0.0 }
+    let aboard = (off-deck).abs() < 1.9
+    if aboard { if side != go { out.x = if off-deck > 0.35 { -1 } else if off-deck < -0.35 { 1 } else { 0 } } }
+    else if off*go < 0.0 && off*go > -7.2 && side != -go { out.x = 0 }
+    out
+}
+
+/// Play the level once and record it.
+pub fn record(m: regions3d.Map, packs: [Vec<u8>]) -> Option<longshore.Take> {
+    let c = longshore.Courses.new(m.regions())
+    for i in 0u32..m.regions() {
+        let g = m.open(i,packs[i.to_u64()])?
+        if !c.set(i,longshore.Course.decode(g.extra)) { return .None }
+    }
+    let s = longshore.State.new(start(),m.regions())
+    let w = longshore.Work.new()
+    let t = longshore.Take { inputs: [], log: [], keys: [] }
+    let words: Vec<u32> = []
+    s.words(mut words)
+    t.keys.push(words.clone())
+    let corners = way()
+    let at = 0u64
+    while at < corners.len() {
+        let f = s.feet()
+        let (x, z) = corners[at]
+        if (f.x.to_f64()/regions3d.METRE-x).abs() < 0.5 && (f.z.to_f64()/regions3d.METRE-z).abs() < 0.5 { at += 1; continue }
+        let input = press(s,c,corners[at])
+        t.inputs.push(longshore.pack_input(input))
+        let tick = s.tick
+        if s.step(m,c,input,mut w) != .Done || s.feet().y < 0 || s.tick > 40_000 { return .None }
+        for a in w.changes() { t.log.push(longshore.Event { tick, tile: a.tile, on: a.on }) }
+        if s.tick%longshore.EVERY == 0 { s.words(mut words); t.keys.push(words.clone()) }
+    }
+    t.level_keys()
+    .Some(t)
+}

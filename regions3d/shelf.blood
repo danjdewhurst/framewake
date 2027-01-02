@@ -53,6 +53,8 @@ pub fn Shelf.at(s: Shelf, tile: u32) -> Option<view Region> {
     if s.slots[tile.to_u64()] is .Some(g) { .Some(g) } else { .None }
 }
 pub fn Shelf.has(s: Shelf, tile: u32) -> bool { s.at(tile) is .Some(_) }
+/// It was asked for and has not arrived.
+pub fn Shelf.comes(s: Shelf, tile: u32) -> bool { tile.to_u64() < s.asked.len() && s.asked[tile.to_u64()] }
 /// Bytes of all packs here and on their way.
 pub fn Shelf.bytes(s: Shelf) -> u64 { s.bytes }
 pub fn Shelf.broken(s: Shelf, tile: u32) -> bool { tile.to_u64() < s.tries.len() && s.tries[tile.to_u64()] >= TRIES }

@@ -54,3 +54,47 @@ fn Copies.submit(c: Copies, p: Program, stocks: [Stock]) -> u64 needs { GL } {
     }
     c.rows.len()*4
 }
+
+// These stay here because only this file can make a handle.
+priv fn fits(e: Effect, stocks: [Stock], runs: [Run], rows: [f32], head: [f32]) -> bool {
+    (try e.check_frame([Batch { geometry: .Copies(Copies { view: head, rows, runs }) }],0,stocks)) is .Ok(_)
+}
+priv fn problem(layout: Layout, field: Field) -> str {
+    let d = Draw { name: "Trees", layout, vertex: "v", fragment: "f", attributes: [Attribute { name: "a", field }] }
+    let e = Effect { passes: [Pass { output: .Screen, draws: [move d] }] }
+    match try e.validate() { .Ok(_) => "", .Err(p) => p.message }
+}
+
+test "every run of copies has a mesh of this device, whole triangles and its own rows" {
+    let d = Draw {
+        name: "Trees", layout: .Copies, vertex: "v", fragment: "f"
+        attributes: [Attribute { name: "position", field: .Position }, Attribute { name: "east", field: .Row(0) }, Attribute { name: "tint", field: .Row(3) }]
+        uniforms: [Uniform { name: "uVP", binding: .Projection }]
+    }
+    let e = Effect { passes: [Pass { output: .Screen, draws: [move d] }] }
+    e.validate()?
+    let stocks = [Stock { birth: 7, indices: 12, bytes: 1 }, Stock {}]
+    let view_words = [0.0f32; 32]
+    let rows = [0.5f32; 48]
+    let mesh = Kept { slot: 0, birth: 7 }
+    let good = Run { mesh, first: 6, count: 6, row: 1, rows: 2 }
+    assert fits(e,stocks,[good,Run { mesh, first: 0, count: 12, row: 0, rows: 3 }],rows,view_words)
+    assert fits(e,stocks,[],[],view_words)
+    assert !fits(e,stocks,[good],rows[..47],view_words)
+    assert !fits(e,stocks,[good],rows,view_words[..31])
+    for bad in [
+        // A gap in the list, another life of the slot, and one that never was.
+        Run { mesh: Kept { slot: 1, birth: 0 }, ..good }, Run { mesh: Kept { slot: 0, birth: 6 }, ..good }, Run { mesh: Kept { slot: 9, birth: 7 }, ..good }
+        Run { first: 5, ..good }, Run { count: 5, ..good }, Run { count: 0, ..good }, Run { count: 9, ..good }, Run { first: std.u32.MAX-2, ..good }
+        Run { rows: 0, ..good }, Run { rows: 3, ..good }, Run { row: std.u32.MAX, ..good }
+    ] { assert !fits(e,stocks,[good,bad],rows,view_words) }
+    rows[20] = std.f32.NAN
+    assert !fits(e,stocks,[good],rows,view_words)
+}
+
+test "rows belong to copies only, and a mesh to keep has no second coordinates" {
+    assert problem(.Copies,.Row(3)) == "" && problem(.Copies,.Custom) == ""
+    assert problem(.Copies,.Row(4)).contains("0 to 3")
+    for l in [Layout.Mesh,Layout.Stream] { assert problem(l,.Row(0)).contains("needs copies") }
+    for f in [Field.UV,Field.Tag] { assert problem(.Copies,f).contains("needs a mesh") }
+}

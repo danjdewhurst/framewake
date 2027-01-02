@@ -1,0 +1,10 @@
+Package {
+    name: "shoreview"
+    deps: [
+        Dep { name: "longshore" }, Dep { name: "regions3d" }, Dep { name: "effects3d", allow_ffi: true }
+        Dep { name: "geometry3d" }, Dep { name: "camera3d" }
+    ]
+    test_deps: [Dep { name: "shoremake" }, Dep { name: "framewake" }]
+    caps: []
+    ffi: Ffi { symbols: ["shore_*"] }
+}

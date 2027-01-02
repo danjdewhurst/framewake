@@ -1,0 +1,144 @@
+namespace longshore
+
+// Play a take while its level comes and goes. Time only moves when the regions of
+// the next tick are here, so a slow disk changes when you see a tick and never
+// what happens in it.
+
+/// What the seek bar asks for, and how far the game is.
+pub struct Player {
+    pub map: regions3d.Map
+    pub take: Take
+    pub shelf: regions3d.Shelf
+    pub state: State
+    priv courses: Courses
+    priv work: Work
+    priv words: Vec<u32>
+    priv around: Vec<regions3d.Change> = []
+    priv next: Vec<u32> = []
+    priv goal: u64 = 0
+    priv halt: bool = false
+    priv fault: Option<u64> = .None
+    /// Regions that came and went, for the numbers on the screen.
+    pub came: u32 = 0
+    pub went: u32 = 0
+}
+
+pub fn Player.new(level: [u8], take: [u8], budget: regions3d.Budget) -> Option<Player> {
+    let map = regions3d.Map.decode(level)?
+    let n = map.regions()
+    let recorded = Take.decode(take,std.bytes.load_u32_le(level,level.len()-4),n)?
+    let shelf = map.shelf(budget,MOST.to_u32())?
+    let state = State.new(controller3d.V3 {},n)
+    if !state.read(recorded.keys[0]) { return .None }
+    let words = recorded.keys[0].len()
+    .Some(Player { map: move map, take: move recorded, shelf: move shelf, state: move state, courses: Courses.new(n), work: Work.new(), words: Vec.with_capacity(words+2*MOST) })
+}
+
+pub fn Player.goal(p: Player) -> u64 { p.goal }
+/// The game cannot go on because a region is missing.
+pub fn Player.waits(p: Player) -> bool { p.halt }
+/// The first tick that was not as recorded.
+pub fn Player.fault(p: Player) -> Option<u64> { p.fault }
+pub fn Player.course(p: Player, tile: u32) -> Option<view Course> { p.courses.at(tile) }
+
+/// Ask for a tick. `run` leads there. A recorded state is the start if it is
+/// nearer than the tick that is shown now.
+pub fn Player.seek(mut p: Player, tick: u64) -> bool {
+    if tick > p.take.end() { return false }
+    p.goal = tick
+    let key = tick/EVERY
+    if tick < p.state.tick || key*EVERY > p.state.tick {
+        p.fault = .None
+        if !p.state.read(p.take.keys[key]) { return false }
+    }
+    p.halt = false
+    true
+}
+
+/// Play on to a later tick, without leaving out any.
+pub fn Player.play(mut p: Player, tick: u64) -> bool {
+    if tick > p.take.end() || tick < p.goal { return false }
+    p.goal = tick
+    true
+}
+
+/// Do at most this many ticks towards the goal. It stops at a tick that needs a
+/// region which is not here. False if the game differs from its recording.
+pub fn Player.run(mut p: Player, most: u32) -> bool {
+    p.halt = false
+    for _ in 0u32..most {
+        if p.fault is .Some(_) { return false }
+        let tick = p.state.tick
+        if tick >= p.goal { return true }
+        let from = p.state.changes.to_u64()
+        match p.state.step(p.map,p.courses,read_input(p.take.inputs[tick]),mut p.work) {
+            .Waiting => { p.halt = true; return true }
+            .Stuck => { p.fault = .Some(tick); return false }
+            .Done => {}
+        }
+        for i in 0u64..p.work.changes.len() {
+            let a = p.work.changes[i]
+            if from+i >= p.take.log.len() || p.take.log[from+i] != (Event { tick, tile: a.tile, on: a.on }) { p.fault = .Some(tick); return false }
+        }
+        if p.state.tick%EVERY == 0 {
+            p.state.words(mut p.words)
+            if p.words != p.take.keys[p.state.tick/EVERY] { p.fault = .Some(tick); return false }
+        }
+    }
+    true
+}
+
+/// Everything this near to the courier comes before what a camera sees. It is
+/// more than the next ticks need, so a good disk never stops the game.
+priv const AHEAD: regions3d.Reach = regions3d.Reach { on: 2_160_000, off: 2_160_000 }
+
+/// Decide what to load for these eyes.
+pub fn Player.plan(mut p: Player, eyes: [camera3d.Vec3]) {
+    let f = p.state.feet()
+    p.next.clear()
+    if p.map.changes([],f.x,f.z,AHEAD,mut p.around) { for a in p.around { p.next.push(a.tile) } }
+    p.shelf.plan(p.map,p.next,eyes)
+}
+/// Where the courier is, in metres.
+pub fn Player.place(p: Player) -> camera3d.Vec3 {
+    let f = p.state.feet()
+    let m = METRE.to_f64()
+    camera3d.vec(f.x.to_f64()/m,f.y.to_f64()/m,f.z.to_f64()/m)
+}
+/// Let a region go. The host frees what it keeps for it.
+pub fn Player.drop(mut p: Player) -> Option<u32> {
+    let g = p.shelf.drop(p.map)?
+    p.went += 1
+    let _ = p.courses.set(g.number,.None)
+    .Some(g.number)
+}
+pub fn Player.ask(mut p: Player) -> Option<u32> { p.shelf.ask(p.map) }
+pub fn Player.give(mut p: Player, tile: u32, pack: [u8]) -> regions3d.Arrival {
+    let what = p.shelf.arrive(p.map,tile,pack)
+    if what != .Shelved { return what }
+    p.came += 1
+    if p.shelf.at(tile) is .Some(g) {
+        let c = Course.decode(g.extra)
+        // The tool checks this. Without a course the game would wait for ever.
+        if c is .None { p.fault = .Some(p.state.tick) }
+        let _ = p.courses.set(tile,move c)
+    }
+    .Shelved
+}
+
+/// Which way the courier looks, in eighths of a circle from +X towards +Z, and
+/// how fast, from 0 to 1. Someone who stands looks where the last step went.
+pub fn Player.gait(p: Player) -> (u32, f64) {
+    let w = p.state.body.velocity
+    let speed = (w.x.to_f64()*w.x.to_f64()+w.z.to_f64()*w.z.to_f64()).sqrt()/RULES.speed.to_f64()
+    let i = p.state.tick
+    while i > 0 {
+        i -= 1
+        let a = read_input(p.take.inputs[i])
+        if a.x != 0 || a.z != 0 { return (EIGHTHS[(4+3*a.z+a.x).to_u64()], std.num.min(1.0,speed)) }
+    }
+    (0, 0.0)
+}
+const EIGHTHS: [u32; 9] = [5u32, 6, 7, 4, 0, 0, 3, 2, 1]
+/// Metres along the ground, for the steps of the legs.
+pub fn Player.stride(p: Player) -> f64 { let a = p.place(); a.x+a.z }

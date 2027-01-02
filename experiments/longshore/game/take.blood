@@ -1,0 +1,68 @@
+namespace longshore
+
+// A recorded run: the input of each tick, the order in which regions woke and
+// slept, and the whole state every few seconds. A seek starts at one of those, so
+// it needs only the regions from there on.
+
+pub const EVERY: u64 = 300
+const MAGIC: u32 = 0x4b415446
+
+pub struct Take { pub inputs: Vec<u8>, pub log: Vec<Event>, pub keys: Vec<Vec<u32>> }
+
+pub fn pack_input(i: controller3d.Input) -> u8 { ((i.x+1)+4*(i.z+1)+(if i.jump { 16 } else { 0 })).to_u8() }
+pub fn read_input(b: u8) -> controller3d.Input {
+    controller3d.Input { x: (b&3).to_i32()-1, z: ((b >> 2)&3).to_i32()-1, jump: b&16 != 0 }
+}
+pub fn Take.end(t: Take) -> u64 { t.inputs.len() }
+
+/// `level` is the checksum at the end of the map. A take of another level is
+/// refused.
+pub fn Take.encode(t: Take, level: u32) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for n in [MAGIC, 1u32, level, t.inputs.len().to_u32(), t.log.len().to_u32(), t.keys[0].len().to_u32()] { out.push_u32_le(n) }
+    for e in t.log { out.push_u32_le(e.tick.to_u32()); out.push_u32_le(2*e.tile+(if e.on { 1u32 } else { 0 })) }
+    for k in t.keys { for n in k { out.push_u32_le(n) } }
+    out.push_bytes(t.inputs)
+    out.push_u32_le(std.hash.crc32(out.view_of()))
+    out.into_vec()
+}
+pub fn Take.decode(d: [u8], level: u32, regions: u32) -> Option<Take> {
+    if d.len() < 32 || std.bytes.load_u32_le(d,0) != MAGIC || std.bytes.load_u32_le(d,4) != 1 || std.bytes.load_u32_le(d,8) != level ||
+       std.bytes.load_u32_le(d,d.len()-4) != std.hash.crc32(d[..d.len()-4]) { return .None }
+    let (ticks, events, words) = (std.bytes.load_u32_le(d,12).to_u64(), std.bytes.load_u32_le(d,16).to_u64(), std.bytes.load_u32_le(d,20).to_u64())
+    if ticks == 0 || ticks > 216_000 || events > 100_000 || words > 4096 { return .None }
+    let keys = ticks/EVERY+1
+    if d.len() != 28+8*events+4*keys*words+ticks { return .None }
+    let t = Take { inputs: [], log: [], keys: [] }
+    let at = 24u64
+    for _ in 0u64..events {
+        let (tick, what) = (std.bytes.load_u32_le(d,at).to_u64(), std.bytes.load_u32_le(d,at+4))
+        if tick >= ticks || what/2 >= regions { return .None }
+        t.log.push(Event { tick, tile: what/2, on: what&1 == 1 })
+        at += 8
+    }
+    let s = State.new(controller3d.V3 {},regions)
+    for i in 0u64..keys {
+        let k: Vec<u32> = Vec.with_capacity(words)
+        for _ in 0u64..words { k.push(std.bytes.load_u32_le(d,at)); at += 4 }
+        // States differ in length. Each ends where its own count says.
+        let n = size(k,regions)?
+        k.truncate(n)
+        if !s.read(k) || s.tick != i*EVERY || s.changes.to_u64() > events { return .None }
+        t.keys.push(move k)
+    }
+    for b in d[at..at+ticks] { if b&3 == 3 || (b >> 2)&3 == 3 || b > 31 { return .None } }
+    t.inputs = d[at..at+ticks].to_vec()
+    .Some(t)
+}
+priv fn size(k: [u32], regions: u32) -> Option<u64> {
+    if k.len() < 17 || k[16].to_u64() > MOST { return .None }
+    let n = 17+2*k[16].to_u64()+(regions.to_u64()+3)/4
+    if n > k.len() { .None } else { .Some(n) }
+}
+/// Fill the states up to one length, as the file needs.
+pub fn Take.level_keys(mut t: Take) {
+    let most = 0u64
+    for k in t.keys { most = std.num.max(most,k.len()) }
+    for i in 0u64..t.keys.len() { while t.keys[i].len() < most { t.keys[i].push(0) } }
+}

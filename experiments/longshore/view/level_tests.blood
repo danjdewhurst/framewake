@@ -1,0 +1,184 @@
+namespace shoreview
+
+// The real level, its recorded run and many ways to load it. No test has a device.
+
+priv fn files() -> shoremake.Files { let .Some(f) = shoremake.files() else { assert false }; f }
+priv fn open_it(f: shoremake.Files) -> Viewer {
+    let .Some(v) = Viewer.new(f.level,f.take,effects3d.Size { width: 960, height: 540 },BUDGET) else { assert false }
+    v
+}
+// The checksum of the game at every tick, with all regions there.
+priv fn whole(f: shoremake.Files) -> Vec<u64> {
+    let .Some(p) = longshore.Player.new(f.level,f.take,regions3d.Budget { bytes: 99_000_000, flight: 999, near: 5000.0, far: 5000.0 }) else { assert false }
+    p.plan([p.place()])
+    while p.ask() is .Some(i) { assert p.give(i,f.packs[i.to_u64()]) == .Shelved }
+    let out: Vec<u64> = []
+    let words: Vec<u32> = []
+    for t in 0u64..p.take.end()+1 {
+        assert p.seek(t) && p.run(1) && p.state.tick == t && !p.waits()
+        p.state.words(mut words)
+        out.push(longshore.sum(words))
+    }
+    out
+}
+priv fn all_here(mut v: Viewer, f: shoremake.Files) {
+    let .Some(c) = v.view_now() else { assert false }
+    v.player.plan([c.eye()])
+    while v.player.drop() is .Some(_) {}
+    while v.player.ask() is .Some(i) { assert v.player.give(i,f.packs[i.to_u64()]) == .Shelved; v.player.plan([c.eye()]) }
+}
+
+test "the recorded run crosses the level, comes back and repeats exactly" {
+    let f = files()
+    let sums = whole(f)
+    let .Some(p) = longshore.Player.new(f.level,f.take,BUDGET) else { assert false }
+    assert sums.len() == f.ticks+1 && sums.len() > 9000
+    // Regions slept and woke again on the way back. A row and its neighbour do so
+    // in the same tick, where the order is a matter of the rule.
+    let (again, pairs) = (0u32, 0u32)
+    for i in 1u64..p.take.log.len() {
+        let e = p.take.log[i]
+        if e.on && e.tick == p.take.log[i-1].tick && p.take.log[i-1].on { pairs += 1 }
+        if e.on { for k in 0u64..i { if p.take.log[k] == (longshore.Event { tick: p.take.log[k].tick, tile: e.tile, on: true }) { again += 1; break } } }
+    }
+    assert again >= 8 && pairs >= 1
+    let last = p.take.keys[p.take.keys.len()-1].clone()
+    assert p.state.read(last) && p.state.parcels() > 40
+}
+
+test "no camera, disk or seek changes a tick" {
+    let f = files()
+    let sums = whole(f)
+    let words: Vec<u32> = []
+    for way in 0u32..4 {
+        let v = open_it(f)
+        let .Some(r) = route(way) else { assert false }
+        v.route = r
+        let luck = framewake.Random.new(51+way.to_u64())
+        let (waits, holes, jumps) = (0u32, 0u32, 0u32)
+        let flying: Vec<(u32, u32)> = []
+        assert v.player.play(f.ticks)
+        let frame = 0u32
+        while v.player.state.tick < f.ticks {
+            frame += 1
+            assert frame < 60_000
+            // Now and then somebody seeks, also while regions are on their way.
+            if below(mut luck,200) == 0 && jumps < 12 { jumps += 1; assert v.player.seek(below(mut luck,f.ticks.to_u32()*3/4).to_u64()); let to = v.player.goal(); assert v.player.run(0) && to <= f.ticks }
+            let .Some(c) = v.view_now() else { assert false }
+            v.player.plan([c.eye()])
+            while v.player.drop() is .Some(_) {}
+            while v.player.ask() is .Some(i) { flying.push((i, frame+1+below(mut luck,if below(mut luck,20) == 0 { 400 } else { 50 }))) }
+            assert v.player.shelf.bytes() <= BUDGET.bytes && flying.len() <= BUDGET.flight.to_u64()
+            // They come back in any order, and some are damaged.
+            let k = 0u64
+            while k < flying.len() {
+                let (i, at) = flying[k]
+                if at > frame { k += 1; continue }
+                let pack = f.packs[i.to_u64()].clone()
+                let bad = below(mut luck,30) == 0
+                if bad { pack[below(mut luck,pack.len().to_u32()).to_u64()] ^= 4 }
+                assert v.player.give(i,pack) == (if bad { .Damaged } else { .Shelved })
+                flying[k] = flying[flying.len()-1]
+                flying.truncate(flying.len()-1)
+            }
+            if frame%600 == 0 { v.player.shelf.retry() }
+            for _ in 0u32..3 {
+                assert v.player.run(1)
+                v.player.state.words(mut words)
+                assert longshore.sum(words) == sums[v.player.state.tick]
+            }
+            if v.player.waits() { waits += 1 }
+            if frame%40 == 0 { assert v.write(); if v.counts.missing > 0 { holes += 1 } }
+            if v.player.state.tick == v.player.goal() { assert v.player.play(f.ticks) }
+        }
+        assert waits > 0 && holes > 0 && jumps > 3 && v.player.came > 50 && v.player.went > 30
+    }
+}
+priv fn below(mut r: framewake.Random, n: u32) -> u32 { r.below(n) ?? 0 }
+
+test "a good disk never stops the game, and leaves no holes near by" {
+    let f = files()
+    for way in 0u32..3 {
+        let v = open_it(f)
+        let .Some(r) = route(way) else { assert false }
+        v.route = r
+        all_here(mut v,f)
+        assert v.player.play(f.ticks)
+        let most = 0u64
+        while v.player.state.tick < f.ticks {
+            all_here(mut v,f)
+            assert v.player.run(7) && !v.player.waits() && v.write()
+            most = std.num.max(most,v.counts.missing)
+        }
+        assert most == 0
+    }
+}
+
+test "a tick that waits changes nothing, and a change of the order is found" {
+    let f = files()
+    let v = open_it(f)
+    assert v.player.seek(600) && v.player.seek(700)
+    let before: Vec<u32> = []
+    v.player.state.words(mut before)
+    assert v.player.run(50) && v.player.waits() && v.player.state.tick == 600
+    let after: Vec<u32> = []
+    v.player.state.words(mut after)
+    assert before == after
+    all_here(mut v,f)
+    assert v.player.run(100) && !v.player.waits() && v.player.state.tick == 700 && v.player.fault() is .None
+    // The same run, but the recording says that two regions woke the other way
+    // around. That is a difference, even if nothing else is one yet.
+    for i in 1u64..v.player.take.log.len() {
+        let (a, b) = (v.player.take.log[i-1], v.player.take.log[i])
+        if a.tick != b.tick || !a.on || !b.on || a.tick < 1000 { continue }
+        v.player.take.log[i-1].tile = b.tile
+        v.player.take.log[i].tile = a.tile
+        assert v.player.seek(a.tick-5)
+        all_here(mut v,f)
+        assert v.player.run(5000) && v.player.fault() is .None && v.player.seek(a.tick+10) && !v.player.run(5000) && v.player.fault() == .Some(a.tick)
+        // A seek clears it, and the next play finds it again.
+        assert v.player.seek(a.tick-5) && v.player.run(5000) && v.player.fault() is .None
+        return
+    }
+    assert false
+}
+
+test "damaged files and runs of another level are refused" {
+    let f = files()
+    let size = effects3d.Size { width: 64, height: 64 }
+    for i in 0u64..40 {
+        let (a, b) = (f.level.clone(), f.take.clone())
+        a[i*5003%a.len()] ^= 16
+        b[i*709%b.len()] ^= 16
+        assert Viewer.new(a,f.take,size,BUDGET) is .None && Viewer.new(f.level,b,size,BUDGET) is .None
+    }
+    let .Some(p) = longshore.Player.new(f.level,f.take,BUDGET) else { assert false }
+    p.take.level_keys()
+    let other = p.take.encode(7)
+    assert Viewer.new(f.level,other,size,BUDGET) is .None
+    // A budget that has no room for the four regions of one tick.
+    assert Viewer.new(f.level,f.take,size,regions3d.Budget { bytes: 60_000, ..BUDGET }) is .None
+}
+
+test "a chosen tree is the same tree after its region was away" {
+    let f = files()
+    let v = open_it(f)
+    assert v.player.seek(1200) && v.player.run(0)
+    all_here(mut v,f)
+    // The tree that the camera sees best is under its own place in the picture.
+    let found = Option<regions3d.Id>.None
+    for y in 0u32..40 { for x in 0u32..60 {
+        if found is .None { if v.pick(16.0*x.to_f64(),13.0*y.to_f64()) is .Some(id) { if v.player.shelf.find(v.player.map,id) is .Here(t) { if t.kind == shoremake.PINE { found = .Some(id) } } } }
+    } }
+    let .Some(id) = found else { assert false }
+    let before = v.player.shelf.find(v.player.map,id)
+    v.options.chosen = .Some(id)
+    assert v.write() && marked(v) == 1
+    assert v.player.seek(6000) && v.player.run(0)
+    all_here(mut v,f)
+    assert v.player.shelf.find(v.player.map,id) == .Away && v.write() && marked(v) == 0
+    assert v.player.seek(1200) && v.player.run(0)
+    all_here(mut v,f)
+    assert v.player.shelf.find(v.player.map,id) == before && v.write() && marked(v) == 1
+}
+priv fn marked(v: Viewer) -> u32 { let (n, r) = (0u32, v.lister.rows()); for i in 0u64..r.len()/regions3d.ROW { if r[i*regions3d.ROW+15] == 1.0 { n += 1 } }; n }

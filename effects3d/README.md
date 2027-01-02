@@ -62,6 +62,35 @@ mesh view alive only for the draw. Call `r.close()` before destroying
 the context. Use `try` to catch an `.Err(problem)` and show
 `problem.message` to the developer.
 
+## Draw many copies of a mesh
+
+A level can show one tree a thousand times. Keep the mesh on the device
+and send one row for each copy. Then one draw shows all of them.
+
+1. Call `r.keep(words,indices)?` once. The words are those of a
+   `geometry3d` vertex: position, normal, colour and a custom float. You
+   can free your own copy of them afterwards. It returns a `Kept` handle.
+2. Describe the draw with `layout: .Copies`. It can have a camera header
+   like a stream. `.Row(0)` to `.Row(3)` are the four `vec4` of a copy.
+   Their meaning is yours, such as three rows of a matrix and a tint.
+3. Draw with `.Copies(effects3d.Copies { view, rows, runs })`. Each
+   `Run` draws a range of indices of one kept mesh, for a range of rows.
+
+```blood
+let run = effects3d.Run { mesh: tree, first: 0, count: 36, row: 0, rows: 1000 }
+r.draw([effects3d.Batch { geometry: .Copies(effects3d.Copies { view: header, rows, runs: [run] }) }])?
+```
+
+Put runs of the same mesh next to each other, because a change of mesh
+binds its buffers again. All rows of a batch go to the device in one
+upload, and `draw` counts only these bytes. Levels of detail can be
+ranges of one mesh. An old handle fails before the first clear. This
+happens after `discard`, a context loss or `close`, also if the slot has
+a new mesh. Meshes do not come back by themselves after a loss. Keep them
+again. `replace` and `resize` leave them in place.
+`r.kept_bytes()` counts their payload. [regions3d](../regions3d/README.md)
+makes the rows and runs of a whole level.
+
 ## Bind the inputs
 
 Supply GLSL bodies without a version directive. Use the common subset
@@ -84,8 +113,9 @@ portable limits here are 16 attributes, 64 uniform declarations and
 
 | Attribute field | Shader type | Source |
 | --- | --- | --- |
-| `.Position`, `.Normal`, `.Colour` | `vec3` | Either layout |
+| `.Position`, `.Normal`, `.Colour` | `vec3` | Every layout |
 | `.Custom` | `float` | Mesh custom float or stream material |
+| `.Row(0)` to `.Row(3)` | `vec4` | A row of `.Copies`, the same for all corners of a copy |
 | `.UV` | `vec2` | Mesh UVs |
 | `.Tag` | `uint` | Mesh custom integer, kept at full 32-bit precision |
 
@@ -99,7 +129,7 @@ A header alone is a valid empty draw. Discard failed writer output.
 | --- | --- | --- |
 | `.Float`, `.Int` | `float`, `int` | Named `.Float(f32)` or `.Int(i32)` argument |
 | `.Vector`, `.Matrix` | `vec4`, `mat4` | Named array of 4 or 16 floats, column-major for matrices |
-| `.Projection`, `.Data` | `mat4`, `vec4[4]` | Stream header words 0–15 and 16–31 |
+| `.Projection`, `.Data` | `mat4`, `vec4[4]` | Words 0–15 and 16–31 of the camera header |
 | `.Sample(.Image(i))` | `sampler2D` | Image at zero-based index `i` in the effect |
 | `.Sample(.Colour(p))`, `.Sample(.Depth(p))` | `sampler2D` | RGBA8 colour or normalised depth24 from earlier pass `p` |
 
@@ -107,7 +137,7 @@ A header alone is a valid empty draw. Discard failed writer output.
 `position`, `normal`, `colour`, `material`, `uVP` and `uData`. Use
 `Draw` directly to change names or omit unused inputs. For `.Data`
 give the base name only and use all four vectors. Other arrays, uniform
-blocks, instancing and other sampler types are outside this interface.
+blocks and other sampler types are outside this interface.
 
 ## Draw another view
 
