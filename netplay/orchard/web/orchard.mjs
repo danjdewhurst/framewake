@@ -153,7 +153,7 @@ function start(api) {
         for (const row of item("list").children) row.firstChild.setAttribute("aria-pressed", String(!!n && Number(row.dataset.tick) === n.tick))
         item("one").hidden = !n
         if (!n) return
-        update(item("what"), "The answer for tick " + n.tick + " came when the guess was at tick " + n.last + ". " + (n.age < 0 ? "You sent no keys for it." : "Your keys for it were " + plural(n.age, "tick") + " old, or " + ms(n.age) + ".") + " The guess moved by " + said(0, n.jump) + " pixels." + (n.on ? "" : " The guesses were off, so you did not see that.") + " In the picture, red is the guess and white is the server.")
+        update(item("what"), "The answer for tick " + n.tick + " came when the guess was at tick " + n.last + ". " + (n.age < 0 ? "You sent no keys for it." : "Your keys for it were " + plural(n.age, "tick") + " old, or " + ms(n.age) + ".") + " The guess moved by " + said(0, n.jump) + " pixels." + (n.on ? "" : " Guess ahead was off when this answer came.") + " In the picture, red is the guess and white is the server.")
         item("one").querySelector("tbody").replaceChildren(...WORDS.map((name, i) => {
             const row = document.createElement("tr")
             if (n.guess[i] !== n.real[i]) row.className = "apart"

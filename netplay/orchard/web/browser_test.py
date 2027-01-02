@@ -215,7 +215,7 @@ def listen(browser):
         # what somebody saw.
         page.locator("#list button").first.click()
         expect(page.locator("#what")).to_contain_text("came when the guess was at tick")
-        assert ("you did not see that" in page.locator("#what").inner_text()) == (not guess)
+        assert ("Guess ahead was off" in page.locator("#what").inner_text()) == (not guess)
         if not guess:
             assert orchard.fact("Sounds").endswith(", 0 of them wrong")
         orchard.close()
