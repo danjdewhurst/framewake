@@ -1,9 +1,10 @@
 """Try the built app on a Mac as a player does: open it, play, leave it, resize it.
 
-python3 macos/check.py KIT NEW_FOLDER
+python3 macos/check.py KIT NEW_FOLDER [--retina]
 
 It presses keys with System Events, so the terminal needs the Accessibility and Screen Recording
 permissions. Do not touch the Mac meanwhile. The folder gets a report, pictures and the recording.
+--retina adds a virtual display with two pixels for each point and tries the game there.
 """
 
 import json
@@ -64,6 +65,33 @@ class App:
         return self.out.read_text(), self.err.read_text()
 
 
+def retina(app, out):
+    """The game on a display with two pixels for each point."""
+    tool = out / "retina"
+    done = run("clang", "-fobjc-arc", "-framework", "AppKit", Path(__file__).with_name("retina.m"), "-o", tool)
+    assert done.returncode == 0, done.stderr
+    display = subprocess.Popen([tool], stdout=subprocess.PIPE, text=True)
+    try:
+        line = display.stdout.readline()
+        assert line, "No virtual display"
+        about = json.loads(line)
+        assert about["pixels"] == [2 * v for v in about["points"]], about
+        game = App(app, out, "retina", "--record")
+        until(lambda: "Crossing |" in game.title(), "No window")
+        game.front()
+        events(f'set position of window 1 of process "Crossing" to {{{about["x"] + 100}, {about["y"] + 60}}}')
+        time.sleep(1)
+        number = events('get position of window 1 of process "Crossing"')
+        for screen in "1", "2":
+            run("screencapture", "-x", "-D", screen, out / f"retina-{screen}.png")
+        events(f"key code {ESCAPE}")
+        game.end()
+        return {**about, "window": number}
+    finally:
+        display.kill()
+        display.wait()
+
+
 def main():
     kit, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     out.mkdir()
@@ -88,12 +116,14 @@ def main():
     until(lambda: "Crossing |" in game.title(), "No window")
     game.front()
     picture("open")
-    events(f"key down {RIGHT}")
-    time.sleep(0.5)
-    events(f"key code {SPACE}")
-    time.sleep(0.4)
-    picture("running")
-    script('tell application "Finder" to activate')
+    # In one script, because each start of osascript takes longer than the jump may wait.
+    script(f'''tell application "System Events"
+        key down {RIGHT}
+        delay 0.3
+        key code {SPACE}
+        delay 0.3
+    end tell
+    tell application "Finder" to activate''')
     until(lambda: "Paused" in game.title(), "It does not pause without the focus")
     picture("paused")
     time.sleep(3)
@@ -123,6 +153,9 @@ def main():
     assert len(inputs) / 60 < wall - 3, "The time in the Finder counted"
     text, error = App(app, out, "replayed", "--replay", out / "played.json").end()
     report["replayed"] = text.strip()
+
+    if "--retina" in sys.argv:
+        report["retina"] = retina(app, out)
 
     # A Mac that is too busy for the game. It makes up for the time afterwards and loses no tick.
     game = App(app, out, "halted", "--record")

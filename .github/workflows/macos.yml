@@ -83,17 +83,8 @@ jobs:
           blood test --engine native
           blood run headless.main --release -- --demo > ../first.json
           cmp ../first.json ../linux/firefly.json
-      - name: Modes
-        continue-on-error: true
-        run: |
-          cat > "$RUNNER_TEMP/m.swift" <<'S'
-          import CoreGraphics
-          let d = CGMainDisplayID(), o = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
-          for m in CGDisplayCopyAllDisplayModes(d,o) as! [CGDisplayMode] { print(m.width,m.height,m.pixelWidth,m.pixelHeight,m.refreshRate) }
-          S
-          swift "$RUNNER_TEMP/m.swift" | sort -u | head -60
       - name: Play
-        run: python3 -IB macos/check.py "$RUNNER_TEMP/kit" "$RUNNER_TEMP/report"
+        run: python3 -IB macos/check.py "$RUNNER_TEMP/kit" "$RUNNER_TEMP/report" --retina
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
