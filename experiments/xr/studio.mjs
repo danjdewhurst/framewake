@@ -64,7 +64,7 @@ function watch() {
     const put = (l, ms) => { l.steps[Math.min(STEPS-1,Math.max(0,Math.floor(10*ms)))]++; l.count++; l.all = Math.max(l.all,ms) }
     const at = (l, part) => {
         let left = Math.floor(part*l.count)
-        for (let i = 0; i < STEPS; i++) { left -= l.steps[i]; if (left < 0) return Math.min(l.all,(i+1)/10) }
+        for (let i = 0; i < STEPS; i++) { left -= l.steps[i]; if (left < 0) return i < STEPS-1 ? (i+1)/10 : l.all }
         return l.all
     }
     const sum = l => ({half:at(l,.5),most:at(l,.95),all:l.all})
@@ -265,7 +265,7 @@ async function start() {
         // Words change a few times in a second, and not with each picture.
         if (!soon && time-told < 200) return
         told = time
-        const f = facts(), t = times.report(), now = t.rates[0], ms = n => n.toFixed(1)+" ms"
+        const f = facts(), t = times.report(), now = t.rates[0], ms = n => (Math.ceil(10*n-1e-6)/10).toFixed(1)+" ms"
         byId("stage").dataset.mode = f.mode
         byId("stage").dataset.state = [f.tick,f.hung,f.done,f.digest].join(" ")
         const score = f.done ? `All 4 lamps hang after ${(f.done/60).toFixed(1)} seconds` : `${f.hung} of 4 lamps hang`

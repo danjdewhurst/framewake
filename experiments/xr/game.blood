@@ -26,7 +26,7 @@ pub enum State { Drift, Held, Fall, Hung }
 pub struct Lamp { pub state: State, pub at: [i32; 3], pub speed: [i32; 3] = [0, 0, 0], pub phase: i32, pub place: i32 = 0 }
 
 @derive(Copy, Eq)
-struct Arm { down: bool = false, lost: u32 = 0, known: u64 = 0, trail: [[i32; 3]; 4] = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]] }
+struct Arm { down: bool = false, waits: bool = false, lost: u32 = 0, known: u64 = 0, trail: [[i32; 3]; 4] = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]] }
 
 @derive(Eq)
 pub struct Game { pub tick: u32 = 0, pub done: u32 = 0, pub lamps: [Lamp; 4], priv arms: [Arm; 2] = [Arm {}, Arm {}] }
@@ -73,10 +73,12 @@ pub fn Game.step(mut g: Game, input: Input) -> bool {
     for h in 0u64..2 {
         let (hand, arm) = (input.hands[h], g.arms[h])
         if input.fresh || !hand.here { arm.known = 0 }
+        // A button that went down in a pause is no new press, also if the hand comes back later than the game.
+        if input.fresh { arm.waits = true }
         if hand.here {
-            // A button that was down before the pause is no new press.
-            takes[h] = hand.grip && !arm.down && !input.fresh
+            takes[h] = hand.grip && !arm.down && !arm.waits
             arm.down = hand.grip
+            arm.waits = false
             arm.lost = 0
             for k in 1u64..TRAIL { arm.trail[TRAIL-k] = arm.trail[TRAIL-k-1] }
             arm.trail[0] = fine(hand.tip())
@@ -145,6 +147,7 @@ pub fn Game.digest(g: Game) -> u32 {
     }
     for a in g.arms {
         put(mut b,if a.down { 1 } else { 0 })
+        put(mut b,if a.waits { 1 } else { 0 })
         put(mut b,a.lost.to_i64())
         put(mut b,a.known.to_i64())
         // Older steps than these do not count any more.
