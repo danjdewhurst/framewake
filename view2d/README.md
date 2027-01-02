@@ -38,8 +38,9 @@ target/hollow cost
 
 ## Use it in a game
 
-Copy `view2d/` without its `fernway` and `hollow` folders next to your
-`draw` package. Add `view2d` to your workspace and dependencies.
+Copy `births/`, and `view2d/` without its `fernway` and `hollow` folders, next
+to your `draw` package. Add both to your workspace and `view2d` to your
+dependencies.
 [Fernway](fernway) shows each step. Its [rules](fernway/world.blood) do not
 mention the camera. Its [look](fernway/look.blood) holds the authored
 settings and its [stage](fernway/paint.blood) paints a boundary.

@@ -1,0 +1,42 @@
+namespace births
+
+// The timing of effects in 2D and 3D. A particle depends only on its emitter,
+// its birth and its age, so any tick can be shown without the ones before it.
+
+/// An independent stream for each index. A seek can ask for any index first.
+/// The seed is mixed before and after the index, so nested streams never cancel
+/// out when two indices swap or agree.
+pub fn stream(seed: u64, index: u64) -> framewake.Random {
+    let outer = framewake.Random.new(seed)
+    let inner = framewake.Random.new(outer.next() ^ index)
+    framewake.Random.new(inner.next())
+}
+
+/// A fair whole number from lo to hi, with both ends. `lo` is at most `hi`.
+pub fn between(mut r: framewake.Random, lo: i32, hi: i32) -> i32 {
+    let n = r.below((hi.to_i64()-lo.to_i64()+1).to_u32()) ?? 0
+    (lo.to_i64()+n.to_i64()).to_i32()
+}
+
+/// Births at `first`, then once in every `every` ticks, and none from `last` on.
+/// `life` is the longest life in ticks.
+@derive(Copy, Eq)
+pub struct Rhythm { pub first: u64, pub last: u64, pub every: u32, pub life: u32 }
+
+/// The most births that can be alive together.
+pub fn Rhythm.peak(r: Rhythm) -> u64 {
+    if r.every == 0 { 0 } else { (r.life.to_u64()+r.every.to_u64()-1)/r.every.to_u64() }
+}
+
+/// The numbers of the oldest and the newest birth that can be alive at a
+/// boundary.
+pub fn Rhythm.alive(r: Rhythm, boundary: u64) -> Option<(u64, u64)> {
+    if r.every == 0 || boundary < r.first || r.first >= r.last { return .None }
+    let (every, life) = (r.every.to_u64(), r.life.to_u64())
+    let newest = (std.num.min(boundary,r.last-1)-r.first)/every
+    // Skip births that even the longest life cannot carry to this boundary.
+    let oldest = if boundary-r.first < life { 0u64 } else { (boundary-r.first-life)/every+1 }
+    if oldest > newest { .None } else { .Some((oldest,newest)) }
+}
+
+pub fn Rhythm.born(r: Rhythm, index: u64) -> u64 { r.first+index*r.every.to_u64() }
