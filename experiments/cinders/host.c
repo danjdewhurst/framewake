@@ -36,12 +36,12 @@ static void choose(U next) {
     id=fresh;
     game=next;
 }
-static void seek(int take,int tick) {
-    if (take!=now[0]) need(cinders_seek(id,take,0) && cinders_read(id,now,20),"Take");
+static void seek(int tick) {
     if (tick>now[2]) tick=now[2];
     if (tick<0) tick=0;
-    need(cinders_seek(id,take,tick) && cinders_read(id,now,20),"Tick");
+    need(cinders_seek(id,now[0],tick) && cinders_read(id,now,20),"Tick");
 }
+static void other(int take) { need(cinders_take(id,take) && cinders_read(id,now,20),"Take"); }
 static void load(U which) {
     uint32_t values[18];
     need(cinders_values(id,which,values,18) && cinders_tune(id,values,18),"Values");
@@ -82,22 +82,22 @@ static void play(void) {
             int key=e.key.scan;
             redraw=1;
             if (key==ESC) return;
-            if (key==LEFT || key==RIGHT) { playing=0; seek(now[0],now[1]+(key==RIGHT?1:-1)); continue; }
+            if (key==LEFT || key==RIGHT) { playing=0; seek(now[1]+(key==RIGHT?1:-1)); continue; }
             if (e.key.repeat) continue;
             if (key==SPACE) {
                 playing=!playing;
-                if (playing && now[1]==now[2]) seek(now[0],0);
+                if (playing && now[1]==now[2]) seek(0);
                 from=now[1];
                 began=SDL_GetTicks64();
             } else if (key==KEY_1 || key==KEY_2) { playing=0; choose((U)(key-KEY_1)); need(cinders_read(id,now,20),"State"); }
-            else if (key==KEY_T) { playing=0; seek(!now[0],now[1]); }
+            else if (key==KEY_T) { playing=0; other(!now[0]); }
             else if (key==KEY_V) what=(what+1)%3;
             else if (key==KEY_L || key==KEY_O) load(key==KEY_L?2:1);
         }
         if (playing) {
             int to=from+(int)((SDL_GetTicks64()-began)*60/1000);
             if (to>=now[2]) { playing=0; to=now[2]; }
-            if (to!=now[1]) { seek(now[0],to); redraw=1; }
+            if (to!=now[1]) { seek(to); redraw=1; }
         }
         if (redraw && !(SDL_GetWindowFlags(window)&MINIMIZED)) { present(); redraw=0; }
         SDL_Delay(playing?2:8);
@@ -137,7 +137,18 @@ static void layers(U g,U limit) {
     printf("{\"game\":%u,\"limit\":%u,\"layers\":%llu,\"most\":%u,\"pixels\":%u}\n",g,limit,(unsigned long long)sum,most,drawn);
 }
 
-// The same steps as check.mjs: a checksum of each tick after it was seen,
+// One particle before or behind a wall, or so near that it fades a little.
+static void walls(void) {
+    static const int ahead[]={1000,-1000,90,60,30};
+    for (int parallel=0;parallel<2;parallel++) for (size_t i=0;i<sizeof ahead/sizeof *ahead;i++) {
+        need(cinders_probe(parallel,ahead[i],why,sizeof why),"Wall");
+        glReadPixels(0,0,WIDE,HIGH,RGBA,UNSIGNED_BYTE,pixels);
+        uint8_t *p=pixels+4*(32*WIDE+32);
+        printf("{\"parallel\":%d,\"ahead\":%d,\"red\":%d,\"blue\":%d}\n",parallel,ahead[i],p[0],p[2]);
+    }
+}
+
+// The same steps as check.mjs: a checksum of each tick after it was drawn,
 // pictures of a few, and the cost with and without particles in turns.
 static void check(const char *root) {
     size_t n=0;
@@ -150,15 +161,17 @@ static void check(const char *root) {
             need(cinders_seek(id,0,0) && cinders_read(id,now,20),"Start");
             int full=-1;
             for (int take=0;take<2;take++) {
-                seek(take,0);
+                other(take);
                 for (int t=0;t<=now[2];t+=limit?7:1) {
-                    seek(take,t);
+                    seek(t);
                     if (full<0 && now[4]==16384) full=t;
-                    need(n<sizeof sums/sizeof *sums && (sums[n++]=cinders_sum(id,.2))!=0,"Checksum");
+                    need(cinders_draw(id,.2,0,why,sizeof why)>0,"Picture");
+                    need(n<sizeof sums/sizeof *sums && (sums[n++]=cinders_sum(id))!=0,"Checksum");
                 }
             }
             int at=limit && full>=0 ? full : (int)cinders_first(g);
-            seek(0,at);
+            other(0);
+            seek(at);
             for (U kind=0;kind<3;kind++) {
                 picture(kind);
                 snprintf(name,sizeof name,"picture-%u-%u-%u.rgba",g,limit,kind);
@@ -185,8 +198,9 @@ static void check(const char *root) {
         load(1);
     }
     save(root,"sums.bin",sums,8*n);
+    walls();
     // A game without its pictures, a lost device, and the end of it all.
-    seek(0,(int)cinders_first(1));
+    seek((int)cinders_first(1));
     picture(0);
     static uint8_t before[BYTES];
     memcpy(before,pixels,sizeof before);

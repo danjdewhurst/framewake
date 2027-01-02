@@ -60,6 +60,26 @@ priv fn pilot(m: skyhook.Moment) -> Place {
     Place { smoke: scene3d.Point { x: b.hi.x-9000, y: b.hi.y, z: b.lo.z+12_000 }, feet: feet(m.actor.bounds), floor: if m.incoming is .Some(a) { a.trace.motion.y.low > 0 } else { true } }
 }
 
+/// What a game tells about its tick, in numbers for a checksum.
+fn Takes.state(g: Takes, take: u64) -> Option<[i32; 271]> {
+    let out = [0i32; 271]
+    if g.pilot.is_empty() {
+        let (state, tiles) = ([0i32; 64], [0i32; 207])
+        if !g.courier[take].snapshot(mut state,mut tiles) { return .None }
+        for i in 0u64..64 { out[i] = state[i] }
+        for i in 0u64..207 { out[64+i] = tiles[i] }
+        return .Some(out)
+    }
+    let m = g.pilot[take].moment()?
+    let saved = [0u32; 14]
+    if !m.actor.save(mut saved) { return .None }
+    for i in 0u64..14 { out[i] = saved[i].cast_signed() }
+    let b = m.lift.bounds
+    let rest = [b.lo.x, b.lo.y, b.lo.z, b.hi.x, b.hi.y, b.hi.z, m.lift.delta.x, m.lift.delta.y, m.lift.delta.z, m.dwell.to_i32(), m.grace.to_i32(), m.boundary.to_i32(), m.end.to_i32(), match m.status { .Flying => 0, .Fell => 1, .Docked => 2 }]
+    for i in 0u64..rest.len() { out[14+i] = rest[i] }
+    .Some(out)
+}
+
 /// The scene without particles. Its depth has to be right, so the glow cards of
 /// Gantry stay out: their clear corners would hide what is behind them.
 fn Takes.draw(g: Takes, take: u64, aspect: f64, yaw: f64, mut out: [f32]) -> Option<u64> {

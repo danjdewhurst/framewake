@@ -176,3 +176,92 @@ test "speed, drag and lift move a particle as the numbers say" {
     for t in 1u64..600 { assert p.fill([slow.clone()],still,none,t) is .Some(_); let a = p.live()[0]; assert a.x >= last && a.x <= 601_000; last = a.x }
     assert last > 599_000 && p.live()[0].dx < 2
 }
+
+test "a changed setting decides again which bursts have room" {
+    let p = must(Pool.new(40))
+    let still = [must(Way.still(place(0,0,0)))]
+    let base = Emitter { seed: 2, count: 2, life: Span { lo: 20, hi: 20 }, capacity: 4 }
+    let marks = [0u64, 3, 6, 9, 12, 21, 24, 40]
+    let list: Vec<(u64, u64)> = []
+    for k in 0u64..marks.len() { list.push((k,marks[k])) }
+    for from in [Overflow.KeepNew,Overflow.KeepOld] { for next in [
+        Emitter { overflow: .KeepNew, ..base }, Emitter { overflow: .KeepOld, ..base }
+        Emitter { overflow: .KeepOld, capacity: 2, ..base }, Emitter { overflow: .KeepOld, capacity: 40, ..base }
+        Emitter { overflow: .KeepOld, life: Span { lo: 5, hi: 5 }, ..base }, Emitter { overflow: .KeepOld, life: Span { lo: 30, hi: 30 }, ..base }
+        Emitter { overflow: .KeepOld, count: 1, ..base }
+    ] {
+        let first = [Emitter { overflow: from, ..base }]
+        let bursts = must(Bursts.new(20))
+        for at in marks { assert bursts.push(first,Burst { emitter: 0, boundary: at, at: place(0,0,0) }) }
+        assert p.fill(first,still,bursts,12) is .Some(_)
+        let before = p.live().to_vec()
+        // Until the bursts know, neither a picture nor a new burst uses the setting.
+        if next != first[0] {
+            assert p.fill([next.clone()],still,bursts,12) is .None && p.live().to_vec() == before
+            assert !bursts.push([next.clone()],Burst { emitter: 0, boundary: 50, at: place(0,0,0) })
+        }
+        assert bursts.admit([next.clone()])
+        for t in 0u64..80 {
+            let want = kept(next,list,t)
+            assert p.fill([next.clone()],still,bursts,t) is .Some(f) && f.live == want.len()*next.count.to_u64()
+            for a in p.live() { let ok = for k in want { if marks[k]+a.age.to_u64() == t { break true } } else { false }; assert ok }
+        }
+        // What cannot be leaves the old answer.
+        for bad in [Emitter { every: 1, ..base }, Emitter { capacity: 1, ..base }] { assert !bursts.admit([bad]) }
+        assert !bursts.admit([]) && p.fill([next.clone()],still,bursts,12) is .Some(_)
+        // A burst that is gone holds its emitter to nothing.
+        bursts.keep(5)
+        assert p.fill(first,still,bursts,12) is .Some(_) == (next == first[0])
+    } }
+    let none = must(Bursts.new(2))
+    assert none.push([base.clone()],Burst { emitter: 0, boundary: 9, at: place(0,0,0) })
+    none.keep(8)
+    assert p.fill([Emitter { overflow: .KeepOld, ..base }],still,none,12) is .Some(_) && none.push([Emitter { capacity: 2, ..base }],Burst { emitter: 0, boundary: 9, at: place(0,0,0) })
+}
+
+test "a local burst goes with its source and a world one stays" {
+    let p = must(Pool.new(100))
+    let bursts = must(Bursts.new(2))
+    let way = must(Way.moving(10,100))
+    for t in 0i32..30 { assert way.push(place(t*500,-t*40,7)) }
+    let ways = [move way]
+    let world = Emitter { seed: 4, count: 30, life: Span { lo: 15, hi: 25 }, capacity: 60, x: Span { lo: -9000, hi: 9000 }, drag: 30, lift: -50 }
+    let local = Emitter { space: .Local, ..world }
+    // The spark starts beside the source and keeps that distance.
+    assert bursts.push([world.clone()],Burst { emitter: 0, boundary: 5, at: place(0,0,0) })
+    bursts.keep(4)
+    assert bursts.push([world.clone()],Burst { emitter: 0, boundary: 12, at: place(9000,8000,7000) })
+    for t in 12u64..37 {
+        assert p.fill([world.clone()],ways,bursts,t) is .Some(f) && f.unknown == 0
+        let still = p.live().to_vec()
+        assert p.fill([local.clone()],ways,bursts,t) is .Some(g) && g.unknown == 0 && g.live == still.len()
+        let n = (t-12).to_i64()*1000
+        for i in 0u64..still.len() { let (a, b) = (still[i], p.live()[i]); assert b == Particle { x: a.x+500*n, y: a.y-40*n, ..a } }
+    }
+    // Without a place for the source now, or then, only the local one is unknown.
+    let late = must(Way.moving(13,100))
+    for t in 0i32..30 { assert late.push(place(t,0,0)) }
+    let other = [move late]
+    assert p.fill([local.clone()],other,bursts,20) is .Some(a) && a.live == 0 && a.unknown == 30
+    assert p.fill([world.clone()],other,bursts,20) is .Some(b) && b.live == 30 && b.unknown == 0
+    let short = must(Way.moving(10,100))
+    for t in 0i32..6 { assert short.push(place(t,0,0)) }
+    assert p.fill([local.clone()],[move short],bursts,20) is .Some(c) && c.live == 0 && c.unknown == 30
+}
+
+test "drag slows a particle and never turns it round" {
+    let p = must(Pool.new(1))
+    let none = must(Bursts.new(1))
+    let still = [must(Way.still(place(0,0,0)))]
+    for drag in [1u32, 22, 500, 998, 999] { for speed in [50_000_000i32, -50_000_000, 300] {
+        let e = Emitter { seed: 1, every: 1000, life: Span { lo: 600, hi: 600 }, x: Span { lo: speed, hi: speed }, drag, capacity: 1 }
+        let last = speed.to_i64().abs()
+        for t in 0u64..600 {
+            assert p.fill([e.clone()],still,none,t) is .Some(_)
+            let now = p.live()[0].dx.to_i64()
+            // A speed below one rounds down, so it can show as minus one.
+            assert (if speed > 0 { now >= 0 } else { now < 0 }) && now.abs() <= last
+            last = now.abs()
+        }
+    } }
+}

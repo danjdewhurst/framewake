@@ -47,6 +47,9 @@ place of two missing pictures.
    misses. This take has no landing and no sparks.
 4. Choose **It lands** again. The sparks are there once.
 
+A take that ends before your tick shows its end. The way back leads to the tick
+where you were.
+
 The two takes share their first ticks. [track.blood](track.blood) keeps the
 places and landings of those, forgets the rest, and adds what the other take
 does.
@@ -63,16 +66,25 @@ Playwright and Chrome, and no network. It prints the numbers below.
 
 - **Same particles.** Linux and Wasm agree on 2,329 ticks bit by bit. That is
   every tick of both takes of both games as made, and every seventh at the
-  limit. A checksum covers each particle and each word of its frame. Wasm also
-  goes backwards and in leaps.
-- **Same game.** The same checksums come from a program with no graphics calls
-  and from the two players after they drew. A test also plays both games with
-  and without particles, and compares all that each tells about a tick.
+  limit. A checksum covers numbers from the game, each field of each particle,
+  and each word of the scene and the particles in its frame. Wasm also goes
+  backwards and in leaps.
+- **Same without a device.** A program with no graphics calls writes those
+  checksums. The window and the page draw each of the same ticks and take the
+  checksum after that. All three lists are equal.
+- **Same game.** A test plays both games with and without particles. It compares
+  all that each tells about every tick as made, and every third at the limit. For
+  Skyhook that leaves out only the count of seeks.
 - **Same picture.** Linux and Chrome differ by at most 0.16 of 255 in the mean
   over eight views and the one with missing pictures.
-- **No trace.** Filling, sorting and drawing take nothing from the heap after the
-  warm-up. Twenty viewers open, draw and close in the page, and its memory stays
-  the same size. A lost device comes back with the same picture.
+- **Walls.** One particle is drawn before a wall, behind it and close to it, with a
+  perspective and with a parallel camera. It shows, hides and fades as it should.
+- **No trace.** Filling, sorting and drawing take nothing from the heap of Blood
+  after the warm-up, in a release build. The counters cover only the thread that
+  calls. They do not see the graphics driver, or the small views that the page
+  makes of the Wasm memory for each frame. Twenty viewers open, draw and close in
+  the page, and its Wasm memory stays the same size. A lost device comes back with
+  the same picture.
 
 ## What it costs
 
@@ -84,14 +96,14 @@ So they say nothing about a graphics card, and there was none to test.
 
 | Host, game and tick | Alive | Fill | Write and submit, without → with | Until the pixels are back, without → with |
 | --- | ---: | ---: | ---: | ---: |
-| Linux, Gantry 103 | 369 | 0.07 | 5.92 → 6.59 | 6.93 → 8.47 |
-| Linux, Skyhook 328 | 380 | 0.07 | 4.34 → 4.35 | 5.25 → 7.44 |
-| Linux, Gantry 322, limit | 16,384 | 1.83 | 6.37 → 9.65 | 7.48 → 13.24 |
-| Linux, Skyhook 322, limit | 16,384 | 1.85 | 5.11 → 13.53 | 6.14 → 187.34 |
-| Chrome, Gantry 103 | 369 | 0.10 | 0.90 → 1.00 | 39.50 → 39.75 |
-| Chrome, Skyhook 328 | 380 | 0.20 | 0.85 → 0.90 | 16.65 → 20.15 |
-| Chrome, Gantry 322, limit | 16,384 | 3.20 | 1.10 → 3.65 | 36.05 → 44.75 |
-| Chrome, Skyhook 322, limit | 16,384 | 3.20 | 0.80 → 3.50 | 14.55 → 127.60 |
+| Linux, Gantry 103 | 369 | 0.06 | 5.76 → 6.17 | 6.66 → 8.05 |
+| Linux, Skyhook 328 | 380 | 0.08 | 5.18 → 5.60 | 6.49 → 9.34 |
+| Linux, Gantry 322, limit | 16,384 | 1.91 | 6.79 → 10.83 | 8.09 → 14.69 |
+| Linux, Skyhook 322, limit | 16,384 | 2.04 | 5.55 → 14.03 | 6.60 → 190.27 |
+| Chrome, Gantry 103 | 369 | 0.10 | 1.20 → 1.30 | 36.75 → 37.50 |
+| Chrome, Skyhook 328 | 380 | 0.15 | 1.15 → 1.30 | 21.05 → 24.40 |
+| Chrome, Gantry 322, limit | 16,384 | 3.35 | 1.40 → 5.85 | 43.80 → 55.35 |
+| Chrome, Skyhook 322, limit | 16,384 | 3.90 | 1.05 → 5.95 | 22.65 → 218.85 |
 
 The last column with particles includes the fill. The one before it does not.
 
@@ -108,8 +120,9 @@ devices. So 16,384 is a limit for the pool and not a promise for a frame. Count
 layers with large particles, and measure on your own device.
 
 A viewer with a full pool keeps 7.7 MB for the scene, particles and their words,
-apart from the recording. The pictures and the depth of the scene take 1.7 MB on
-the device at this size. Particles send 240 bytes each in a frame, so 3.9 MB at
+apart from the recording. The pictures, and the colour and depth of the scene,
+take 1.7 MB on the device at this size. That counts their pixels, and not what
+the driver adds or its buffers for the corners. Particles send 240 bytes each in a frame, so 3.9 MB at
 the limit. These sizes do not grow while it plays.
 
 ## Not here

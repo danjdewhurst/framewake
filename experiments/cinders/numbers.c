@@ -21,7 +21,8 @@ int main(void) {
                 NEED(cinders_seek(id,take,0) && cinders_read(id,now,20));
                 for (int32_t t=0;t<=now[2];t+=limit?7:1) {
                     NEED(cinders_seek(id,take,(uint32_t)t));
-                    printf("%016" PRIx64 "\n",cinders_sum(id,.2));
+                    NEED(cinders_write(id,.2));
+                    printf("%016" PRIx64 "\n",cinders_sum(id));
                 }
             }
         }

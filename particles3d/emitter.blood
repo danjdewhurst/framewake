@@ -109,22 +109,28 @@ pub fn Way.at(w: Way, boundary: u64) -> Option<scene3d.Point> {
 @derive(Copy, Eq)
 pub struct Burst { pub emitter: u32, pub boundary: u64, pub at: scene3d.Point }
 
+// The settings that decided which bursts have room.
+@derive(Copy, Eq)
+priv struct Terms { emitter: u32, count: u32, every: u32, life: i32, capacity: u32, overflow: Overflow }
+priv fn Emitter.terms(e: Emitter, emitter: u32) -> Terms { Terms { emitter, count: e.count, every: e.every, life: e.life.hi, capacity: e.capacity, overflow: e.overflow } }
+
 /// The bursts of a run in order. A burst keeps its number for the whole run, and
-/// the number picks its random stream.
-pub struct Bursts { priv list: Vec<Burst>, priv room: Vec<bool>, priv limit: u64 }
+/// the number picks its random stream. Which bursts have room follows from the
+/// settings of their emitters. Call `admit` after you change one of those.
+pub struct Bursts { priv list: Vec<Burst>, priv room: Vec<bool>, priv terms: Vec<Terms>, priv limit: u64 }
 
 /// Bursts in the longest life. This bounds the work for each frame.
 pub const MAX_BURSTS: u64 = 4096
 
 pub fn Bursts.new(limit: u64) -> Option<Bursts> {
     if limit == 0 || limit > 1_048_576 { return .None }
-    .Some(Bursts { list: Vec.with_capacity(limit), room: Vec.with_capacity(limit), limit })
+    .Some(Bursts { list: Vec.with_capacity(limit), room: Vec.with_capacity(limit), terms: [], limit })
 }
 pub fn Bursts.list(b: Bursts) -> [Burst] { b.list.view_of() }
 
 /// False leaves the list as it was: a burst that is older than the last one, an
-/// emitter that is not valid or has steady births, a place too far away, or too
-/// many bursts.
+/// emitter that is not valid, has steady births or changed since its last burst, a
+/// place too far away, or too many bursts.
 pub fn Bursts.push(mut b: Bursts, emitters: [Emitter], next: Burst) -> bool {
     let n = b.list.len()
     if n >= b.limit || !near(next.at) || next.boundary >= FOREVER || next.emitter.to_u64() >= emitters.len() ||
@@ -132,7 +138,17 @@ pub fn Bursts.push(mut b: Bursts, emitters: [Emitter], next: Burst) -> bool {
        (n >= MAX_BURSTS && next.boundary-b.list[n-MAX_BURSTS].boundary < MAX_LIFE.to_u64()) { return false }
     let e = emitters[next.emitter.to_u64()]
     if !e.valid() || e.every != 0 { return false }
-    // With KeepOld the older bursts decide, once and for all.
+    let terms = e.terms(next.emitter)
+    let known = for t in b.terms { if t.emitter == next.emitter { if t != terms { return false }; break true } } else { false }
+    if !known { b.terms.push(terms) }
+    b.list.push(next)
+    b.room.push(b.fits(e,n))
+    true
+}
+
+// With KeepOld the older bursts decide if there is room for this one.
+priv fn Bursts.fits(b: Bursts, e: Emitter, n: u64) -> bool {
+    let next = b.list[n]
     let held = 0u64
     if e.overflow == .KeepOld {
         let i = n
@@ -141,8 +157,26 @@ pub fn Bursts.push(mut b: Bursts, emitters: [Emitter], next: Burst) -> bool {
             if b.room[i] && b.list[i].emitter == next.emitter { held += 1 }
         }
     }
-    b.list.push(next)
-    b.room.push(held < e.room())
+    held < e.room()
+}
+
+/// Decide again which of all bursts have room, after a setting has changed. False
+/// leaves the list as it was: an emitter with bursts that is not there any more,
+/// is not valid or has steady births now.
+pub fn Bursts.admit(mut b: Bursts, emitters: [Emitter]) -> bool {
+    for t in b.terms {
+        if t.emitter.to_u64() >= emitters.len() { return false }
+        let e = emitters[t.emitter.to_u64()]
+        if !e.valid() || e.every != 0 { return false }
+    }
+    for i in 0u64..b.terms.len() { b.terms[i] = emitters[b.terms[i].emitter.to_u64()].terms(b.terms[i].emitter) }
+    for i in 0u64..b.list.len() { b.room[i] = b.fits(emitters[b.list[i].emitter.to_u64()],i) }
+    true
+}
+// Steady births never look at a burst.
+fn Bursts.agrees(b: Bursts, e: Emitter, emitter: u32) -> bool {
+    if e.every != 0 { return true }
+    for t in b.terms { if t.emitter == emitter { return t == e.terms(emitter) } }
     true
 }
 
@@ -152,6 +186,14 @@ pub fn Bursts.keep(mut b: Bursts, boundary: u64) {
     let n = b.through(boundary)
     b.list.truncate(n)
     b.room.truncate(n)
+    // An emitter without bursts is free to change.
+    let i = 0u64
+    while i < b.terms.len() {
+        if for a in b.list { if a.emitter == b.terms[i].emitter { break true } } else { false } { i += 1 } else {
+            b.terms[i] = b.terms[b.terms.len()-1]
+            b.terms.truncate(b.terms.len()-1)
+        }
+    }
 }
 
 fn Bursts.through(b: Bursts, boundary: u64) -> u64 {

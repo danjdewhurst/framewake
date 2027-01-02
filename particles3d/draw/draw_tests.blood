@@ -87,3 +87,44 @@ test "a picture that is missing becomes the soft disc and is named" {
     let e = effects3d.Effect { images: [s.image()], passes: [effects3d.Pass { output: .Offscreen(1), draws: [move scene] }, effects3d.Pass { output: .Screen, draws: [draw(0,0)] }] }
     e.validate()?
 }
+
+priv fn flat_header(parallel: bool) -> Vec<f32> {
+    let out = Vec.filled(geometry3d.HEADER,0.0f32)
+    let (middle, pose) = (camera3d.vec(0.0,1.0,0.0), camera3d.Orbit { yaw: 0.4, pitch: 0.3, distance: 6.0 })
+    let .Some(camera) = (if parallel { camera3d.orthographic(middle,pose,camera3d.Orthographic { aspect: 1.5, half_height: 2.0, near: 0.01, far: 100.0 }) }
+        else { camera3d.orbit(middle,pose,camera3d.Perspective { aspect: 1.5, scale: 2.0, near: 0.01, far: 100.0 }) }) else { assert false }
+    assert geometry3d.write_view(mut out,camera,geometry3d.Uniforms {})
+    out
+}
+
+test "a particle near the eye stays in until all of it is behind" {
+    for parallel in [false,true] {
+        let h = flat_header(parallel)
+        let p = Painter.new(1) ?? { assert false }
+        let out = Vec.filled(words(1),0.0f32)
+        let (eye, ahead) = (vec_at(h,16), vec_at(h,24))
+        for (far, seen) in [(0.03f64, true), (0.011, true), (6.0, true), (-3.0, false)] {
+            let q = eye.add(ahead.mul(far))
+            assert p.write([bit(q.x,q.y,q.z,0)],[plain()],METRE,h,mut out) == .Some(if seen { 6u64 } else { 0 })
+        }
+        // A streak with its middle behind the eye and its tip in the picture.
+        let q = eye.sub(ahead.mul(0.02))
+        let fast = particles3d.Particle { dx: (ahead.x*36_000_000.0).to_i32(), dy: (ahead.y*36_000_000.0).to_i32(), dz: (ahead.z*36_000_000.0).to_i32(), ..bit(q.x,q.y,q.z,0) }
+        let thin = Look { streak: 2, size: particles3d.Span { lo: 10, hi: 10 }, ..plain() }
+        assert p.write([fast],[thin],METRE,h,mut out) == .Some(6)
+    }
+}
+
+test "a streak lies across the rays of its own camera" {
+    for parallel in [false,true] {
+        let h = flat_header(parallel)
+        let p = Painter.new(1) ?? { assert false }
+        let out = Vec.filled(words(1),0.0f32)
+        // Far to the side, where the two kinds of ray differ most.
+        let q = vec_at(h,16).add(vec_at(h,24).mul(6.0)).add(vec_at(h,28).mul(2.5))
+        assert p.write([bit(q.x,q.y,q.z,0)],[Look { streak: 10, size: particles3d.Span { lo: 10, hi: 10 }, ..plain() }],METRE,h,mut out) == .Some(6)
+        let (a, b, c) = (vec_at(out,32), vec_at(out,42), vec_at(out,52))
+        let ray = if parallel { vec_at(h,24) } else { a.add(c).mul(0.5) }
+        assert c.sub(b).dot(ray).abs() < 1e-6 && (c.sub(b).dot(c.sub(b)).sqrt()-0.02).abs() < 1e-5
+    }
+}

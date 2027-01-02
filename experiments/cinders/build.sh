@@ -48,9 +48,11 @@ bash stage.sh "$work/src"
     sed -i '/ffi: Ffi/s/\["cinders_\*"\]/["cinders_*"], common: Link { ld_flags: ["--allow-undefined"] }/' experiments/cinders/package.blood
     run blood build cinders --release --frozen --emit cdylib --target wasm32-unknown-unknown -o "$work/cinders.wasm"
 )
-if $numbers; then
+if $verify; then
     run cc -std=c11 -O2 -Wall -Wextra -Werror -I"$work" numbers.c "$work/cinders.a" -Wl,--unresolved-symbols=ignore-all -lm -lpthread -ldl -o "$work/numbers"
     run "$work/numbers" > "$work/linux.sums"
+fi
+if $numbers; then
     run node numbers.mjs "$work/cinders.wasm" "$work/linux.sums"
     exit
 fi

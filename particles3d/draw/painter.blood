@@ -56,15 +56,21 @@ pub fn Painter.write(mut p: Painter, list: [particles3d.Particle], looks: [Look]
     for i in 0u64..geometry3d.HEADER { if !header[i].is_finite() { return .None }; out[i] = header[i] }
     let (eye, ahead, right) = (vec_at(header,16), vec_at(header,24).unit(), vec_at(header,28).unit())
     let up = right.cross(ahead)
+    // The last word of the matrix is one only if all rays are parallel.
+    let parallel = header[15] == 1.0
     let scale = 1.0/(units*1000.0)
     let n = 0u64
     for i in 0u64..list.len() {
         let a = list[i]
         if a.emitter.to_u64() >= looks.len() { return .None }
         let depth = camera3d.vec(a.x.to_f64()*scale,a.y.to_f64()*scale,a.z.to_f64()*scale).sub(eye).dot(ahead)
-        // What is at the lens or behind it has no place in the picture.
-        if !(depth > 0.05) { continue }
-        p.keys[n] = Key { far: std.num.min(depth*4096.0,4294967295.0).to_u32(), row: i.to_u32() }
+        // Leave out only what is behind the eye with all its corners. The device
+        // clips the rest at the near plane.
+        let l = looks[a.emitter.to_u64()]
+        let speed = camera3d.vec(a.dx.to_f64(),a.dy.to_f64(),a.dz.to_f64())
+        let reach = std.num.max(l.size.lo,l.size.hi).to_f64()*0.002+speed.dot(speed).sqrt()*scale*l.streak.to_f64()
+        if !(depth+reach > 0.0) { continue }
+        p.keys[n] = Key { far: std.num.clamp(depth*4096.0,0.0,4294967295.0).to_u32(), row: i.to_u32() }
         n += 1
     }
     p.sort(n)
@@ -79,8 +85,8 @@ pub fn Painter.write(mut p: Painter, list: [particles3d.Particle], looks: [Look]
         if l.streak != 0 {
             // Along the way it goes, and as wide as it is.
             let way = camera3d.vec(a.dx.to_f64(),a.dy.to_f64(),a.dz.to_f64()).mul(scale*l.streak.to_f64()*0.5)
-            let side = way.cross(centre)
-            if side.dot(side) > 1e-16 { x = way.add(way.unit().mul(half)); y = side.unit().mul(half) }
+            let side = way.cross(if parallel { ahead } else { centre })
+            if side.dot(side) > 1e-20 { x = way.add(way.unit().mul(half)); y = side.unit().mul(half) }
         }
         let risen = if a.age >= l.rise { 1.0 } else { (a.age+1).to_f64()/(l.rise+1).to_f64() }
         let cover = l.strength.to_f64()*0.001*risen*(1.0-t*t)

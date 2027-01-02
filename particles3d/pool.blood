@@ -29,14 +29,15 @@ pub fn Pool.clear(mut p: Pool) { p.count = 0 }
 
 /// Show a boundary. The result depends only on the arguments and never on the
 /// fill before it, so playing, pausing, going back and a branch all agree. There
-/// is one way for each emitter. Nothing for a request that is not valid, and the
-/// pool then keeps what it had.
+/// is one way for each emitter. Nothing for a request that is not valid, or for an
+/// emitter that changed without `Bursts.admit`. The pool then keeps what it had.
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 pub fn Pool.fill(mut p: Pool, emitters: [Emitter], ways: [Way], bursts: Bursts, boundary: u64) -> Option<Filled> {
     if boundary >= FOREVER || ways.len() != emitters.len() { return .None }
     let need = 0u64
-    for e in emitters {
-        if !e.valid() { return .None }
+    for i in 0u64..emitters.len() {
+        let e = emitters[i]
+        if !e.valid() || !bursts.agrees(e,i.to_u32()) { return .None }
         need += e.capacity.to_u64()
         if need > p.slots.len() { return .None }
     }
@@ -53,8 +54,15 @@ pub fn Pool.fill(mut p: Pool, emitters: [Emitter], ways: [Way], bursts: Bursts, 
                 let b = bursts.list[n]
                 if b.emitter.to_u64() != i { continue }
                 let fits = if e.overflow == .KeepNew { held < room } else { bursts.room[n] }
-                if fits { held += 1; p.birth(e,i.to_u32(),b.boundary,(1u64 << 63)|n,(b.at,b.at),b.at,boundary) }
-                else { out.crowded += e.count.to_u64() }
+                if !fits { out.crowded += e.count.to_u64(); continue }
+                held += 1
+                // A local burst goes as far as its source went since then.
+                let shift = (0i64,0i64,0i64)
+                if e.space == .Local {
+                    let (.Some(was), .Some(now)) = (ways[i].at(b.boundary), ways[i].at(boundary)) else { out.unknown += e.count.to_u64(); continue }
+                    shift = (now.x.to_i64()-was.x.to_i64(),now.y.to_i64()-was.y.to_i64(),now.z.to_i64()-was.z.to_i64())
+                }
+                p.birth(e,i.to_u32(),b.boundary,(1u64 << 63)|n,(b.at,b.at),shift,boundary)
             }
             continue
         }
@@ -69,19 +77,20 @@ pub fn Pool.fill(mut p: Pool, emitters: [Emitter], ways: [Way], bursts: Bursts, 
             let .Some(to) = (if e.space == .Local { now } else { ways[i].at(born) }) else { out.unknown += e.count.to_u64(); continue }
             // Spread a birth over its tick, so that a fast source leaves no gaps.
             let from = if e.space == .Local || born == 0 { to } else { ways[i].at(born-1) ?? to }
-            p.birth(e,i.to_u32(),born,k,(from,to),to,boundary)
+            p.birth(e,i.to_u32(),born,k,(from,to),(0i64,0i64,0i64),boundary)
         }
     }
     out.live = p.count
     .Some(out)
 }
 
-// The distance after `age` ticks for a speed of 2^20, with drag.
-priv fn coast(drag: u32, age: u32) -> i64 {
-    if drag == 0 { return age.to_i64() << 20 }
+// The distance after `age` ticks for a speed of 2^20 with drag, and the speed
+// that is left then.
+priv fn coast(drag: u32, age: u32) -> (i64, i64) {
+    if drag == 0 { return (age.to_i64() << 20,1i64 << 20) }
     let (left, way) = (1i64 << 20, 0i64)
     for _ in 0u32..age { way += left; left -= left*drag.to_i64()/1000 }
-    way
+    (way, left)
 }
 
 priv fn root(n: i64) -> i64 {
@@ -93,11 +102,11 @@ priv fn root(n: i64) -> i64 {
 priv fn part(r: i64, whole: i64, way: i64) -> i64 { r*way/whole }
 
 priv fn Pool.birth(mut p: Pool, e: Emitter, emitter: u32, born: u64, index: u64,
-                   way: (scene3d.Point, scene3d.Point), at: scene3d.Point, boundary: u64) {
+                   way: (scene3d.Point, scene3d.Point), shift: (i64, i64, i64), boundary: u64) {
     let (from, to) = way
     let age = (boundary-born).to_i64()
     let batch = births.stream(e.seed,index).state
-    let gone = coast(e.drag,age.to_u32())
+    let (gone, left) = coast(e.drag,age.to_u32())
     let pull = e.lift.to_i64()*age*(age+1)/2
     for i in 0u64..e.count.to_u64() {
         let r = births.stream(batch,i)
@@ -113,10 +122,9 @@ priv fn Pool.birth(mut p: Pool, e: Emitter, emitter: u32, born: u64, index: u64,
         let vz = births.between(mut r,e.z.lo,e.z.hi).to_i64()+if length == 0 { 0 } else { part(az,length,speed) }
         // Later particles of a birth are nearer to the end of its tick.
         let (k, n) = (i.to_i64()+1, e.count.to_i64())
-        let x = at.x.to_i64()*PARTS-(to.x.to_i64()-from.x.to_i64())*(n-k)*PARTS/n+e.reach.x.to_i64()*rx
-        let y = at.y.to_i64()*PARTS-(to.y.to_i64()-from.y.to_i64())*(n-k)*PARTS/n+e.reach.y.to_i64()*ry
-        let z = at.z.to_i64()*PARTS-(to.z.to_i64()-from.z.to_i64())*(n-k)*PARTS/n+e.reach.z.to_i64()*rz
-        let left = (1i64 << 20)-if e.drag == 0 { 0 } else { gone*e.drag.to_i64()/1000 }
+        let x = (to.x.to_i64()+shift.0)*PARTS-(to.x.to_i64()-from.x.to_i64())*(n-k)*PARTS/n+e.reach.x.to_i64()*rx
+        let y = (to.y.to_i64()+shift.1)*PARTS-(to.y.to_i64()-from.y.to_i64())*(n-k)*PARTS/n+e.reach.y.to_i64()*ry
+        let z = (to.z.to_i64()+shift.2)*PARTS-(to.z.to_i64()-from.z.to_i64())*(n-k)*PARTS/n+e.reach.z.to_i64()*rz
         p.slots[p.count] = Particle {
             x: x+((vx*(gone >> 10)) >> 10), y: y+((vy*(gone >> 10)) >> 10)+pull, z: z+((vz*(gone >> 10)) >> 10)
             dx: ((vx*left) >> 20).to_i32(), dy: std.num.clamp(((vy*left) >> 20)+e.lift.to_i64()*age,-2_000_000_000,2_000_000_000).to_i32(), dz: ((vz*left) >> 20).to_i32()

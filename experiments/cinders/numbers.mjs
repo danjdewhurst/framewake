@@ -15,7 +15,7 @@ const random = most => (seed = Math.imul(seed,48271)>>>0)%most
 for (let game=0;game<2;game++) {
     const id = a.cinders_open(game,640,360)
     assert(id)
-    const sum = (take,t) => { assert(a.cinders_seek(id,take,t)); return BigInt.asUintN(64,a.cinders_sum(id,.2)).toString(16).padStart(16,"0") }
+    const sum = (take,t) => { assert(a.cinders_seek(id,take,t)); assert(a.cinders_write(id,.2)); return BigInt.asUintN(64,a.cinders_sum(id)).toString(16).padStart(16,"0") }
     for (let limit=0;limit<2;limit++) {
         assert(a.cinders_values(id,limit+1,data,18) && a.cinders_tune(id,data,18))
         for (let take=0;take<2;take++) {
@@ -32,4 +32,4 @@ for (let game=0;game<2;game++) {
     assert(a.cinders_close(id) && !a.cinders_close(id))
 }
 assert.equal(n,expected.length)
-console.log(`Linux and Wasm have the same ${n} ticks bit by bit: every particle and every word of its frame, forwards, backwards and in leaps.`)
+console.log(`Linux and Wasm have the same ${n} ticks bit by bit: the game, every particle and every word of its frame, forwards, backwards and in leaps.`)

@@ -17,6 +17,7 @@ async function player(gl,encoded) {
     new Uint8Array(a.memory.buffer,log,1)[0] = 0
     return {
         api: a,
+        probe: (parallel,ahead) => check(a.cinders_probe(+parallel,ahead,log,LOG)),
         open(game,w,h) {
             const id = a.cinders_open(game,w,h)
             check(id,"The recording did not open.")
@@ -24,6 +25,7 @@ async function player(gl,encoded) {
                 id, first: a.cinders_first(game),
                 install: pictures => check(a.cinders_install(id,+pictures,log,LOG)),
                 seek: (take,tick) => check(a.cinders_seek(id,take,tick),"There is no tick "+tick+"."),
+                take: take => check(a.cinders_take(id,take)),
                 read() { check(a.cinders_read(id,data,20)); return new Int32Array(a.memory.buffer,data,20).slice() },
                 values(which) { check(a.cinders_values(id,which,data,18)); return new Uint32Array(a.memory.buffer,data,18).slice() },
                 tune(list) { new Uint32Array(a.memory.buffer,data,18).set(list); return Boolean(a.cinders_tune(id,data,18)) },

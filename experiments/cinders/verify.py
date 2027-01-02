@@ -26,8 +26,16 @@ def compare(page, root):
     lines = [json.loads(x) for x in (files / "rows.jsonl").read_text().splitlines()]
     linux, counts, kept = [x for x in lines if isinstance(x, list)], [x for x in lines if "layers" in x], lines[-1]
     raw = (files / "sums.bin").read_bytes()
-    assert [f"{x:016x}" for x in struct.unpack(f"<{len(raw) // 8}Q", raw)] == web["sums"]
-    print(f"Linux and Chrome have the same {len(web['sums'])} ticks bit by bit after they were on a screen.")
+    alone = (root / "linux.sums").read_text().split()
+    assert [f"{x:016x}" for x in struct.unpack(f"<{len(raw) // 8}Q", raw)] == alone and web["sums"] == alone
+    print(f"{len(alone)} ticks are the same bit by bit without a device, and on Linux and in Chrome after each was drawn.")
+    walls = [x for x in lines if "ahead" in x]
+    assert len(walls) == len(web["walls"]) == 10
+    for w in walls + web["walls"]:
+        # A particle fades over the last 120 mm before a wall.
+        want = 255 * min(1, max(0, w["ahead"] / 120))
+        assert abs(w["red"] - want) < 5 and abs(w["blue"] - (255 - want)) < 5, w
+    print("A wall hides what is behind it and softens what is near, for a perspective and for a parallel camera.")
     worst = 0
     for name, data in web["pictures"].items():
         mine, theirs = base64.b64decode(data), (files / f"{name}.rgba").read_bytes()
@@ -129,6 +137,23 @@ def burst(page):
         press(page, "It lands")
         seek(page, low)
         assert (pixels(page), text(page, "#live"), int(text(page, "#landings"))) == (*at, total)
+
+
+def back(page):
+    """The steps of the README, and a take that ends before this tick."""
+    press(page, "Skyhook")
+    press(page, "It lands")
+    seek(page, 321)
+    assert text(page, "#landings") == "0"
+    page.click("#next")
+    assert text(page, "#landings") == "1"
+    at = pixels(page), text(page, "#live")
+    press(page, "It falls")
+    last = text(page, "#tick")
+    assert int(last) < 322 and last == text(page, "#end") and text(page, "#landings") == "0"
+    press(page, "It lands")
+    assert (text(page, "#tick"), text(page, "#landings")) == ("322", "1")
+    assert (pixels(page), text(page, "#live")) == at
 
 
 def panel(page):
@@ -266,6 +291,7 @@ def main():
         page.goto((root / "bin/cinders.html").as_uri())
         page.wait_for_selector("body[data-ready]", state="attached")
         burst(page)
+        back(page)
         panel(page)
         hands(page)
         device(page)

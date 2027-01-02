@@ -6,7 +6,7 @@ window.check = async () => {
     const need = (ok,what) => { if (!ok) throw Error(what+" failed") }
     const read = () => { gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,pixels); need(!gl.getError(),"Readback") }
     const text = () => { let s = ""; for (let i=0;i<pixels.length;i+=16384) s += String.fromCharCode(...pixels.subarray(i,i+16384)); return btoa(s) }
-    const sums = [], rows = [], layers = [], pictures = {}
+    const walls = [], sums = [], rows = [], layers = [], pictures = {}
     let view
     for (let game=0;game<2;game++) {
         view?.close()
@@ -21,7 +21,8 @@ window.check = async () => {
                 for (let t=0;t<=end;t+=limit?7:1) {
                     view.seek(take,t)
                     if (full<0 && view.read()[4] === 16384) full = t
-                    sums.push(BigInt.asUintN(64,wasm.api.cinders_sum(view.id,.2)).toString(16).padStart(16,"0"))
+                    view.draw(.2,0)
+                    sums.push(BigInt.asUintN(64,wasm.api.cinders_sum(view.id)).toString(16).padStart(16,"0"))
                 }
             }
             const at = limit && full>=0 ? full : view.first
@@ -42,6 +43,11 @@ window.check = async () => {
             }
         }
         view.tune(view.values(1))
+    }
+    for (const parallel of [0,1]) for (const ahead of [1000,-1000,90,60,30]) {
+        wasm.probe(parallel,ahead); read()
+        const at = 4*(32*W+32)
+        walls.push({parallel,ahead,red:pixels[at],blue:pixels[at+2]})
     }
     view.seek(0,view.first)
     view.draw(0,0); read()
@@ -73,5 +79,5 @@ window.check = async () => {
     need(!wrong,"Device error "+wrong+" after disposal. That")
     need(view.close(),"Close")
     const info = gl.getExtension("WEBGL_debug_renderer_info")
-    return {sums,rows,layers,pictures,end,renderer:String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))}
+    return {walls,sums,rows,layers,pictures,end,renderer:String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))}
 }

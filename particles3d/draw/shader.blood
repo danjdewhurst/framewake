@@ -42,8 +42,10 @@ float cover(vec2 uv) {
 void main() {
     if (layers != 0) { pixel = vec4(1.0, 8.0, 0.0, 0.0) / 255.0; return; }
     float z = texelFetch(distances, ivec2(gl_FragCoord.xy), 0).r;
-    float wall = lens.x * lens.y / (lens.y - z * (lens.y - lens.x));
-    float own = 1.0 / gl_FragCoord.w;
+    // Window depth is linear only if all rays are parallel.
+    bool parallel = lens.w != 0.0;
+    float wall = parallel ? lens.x + z * (lens.y - lens.x) : lens.x * lens.y / (lens.y - z * (lens.y - lens.x));
+    float own = parallel ? lens.x + gl_FragCoord.z * (lens.y - lens.x) : 1.0 / gl_FragCoord.w;
     float a = cover(at.xy) * at.z * clamp((wall - own) / lens.z, 0.0, 1.0);
     pixel = vec4(colour * a, a * (1.0 - look.y));
 }
@@ -65,8 +67,14 @@ pub fn draw(depth: u32, sheet: u32) -> effects3d.Draw {
     }
 }
 
-/// The two planes of the camera, and whether to count layers in place of colour:
-/// one step of red for each, and eight of green to see them.
-pub fn arguments(near: f32, far: f32, layers: bool) -> [effects3d.Argument; 2] {
-    [effects3d.Argument { name: "lens", value: .Vector([near,far,SOFTNESS,0.0]) }, effects3d.Argument { name: "layers", value: .Int(if layers { 1 } else { 0 }) }]
+/// The near and far plane of the camera that the scene was drawn with, in metres.
+/// Use `Parallel` for an orthographic one.
+@derive(Copy, Eq)
+pub enum Lens { Perspective(f32, f32), Parallel(f32, f32) }
+
+/// `layers` counts layers in place of colour: one step of red for each, and eight
+/// of green to see them.
+pub fn arguments(lens: Lens, layers: bool) -> [effects3d.Argument; 2] {
+    let v = match lens { .Perspective(near,far) => [near,far,SOFTNESS,0.0f32], .Parallel(near,far) => [near,far,SOFTNESS,1.0f32] }
+    [effects3d.Argument { name: "lens", value: .Vector(v) }, effects3d.Argument { name: "layers", value: .Int(if layers { 1 } else { 0 }) }]
 }

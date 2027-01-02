@@ -1,6 +1,6 @@
 namespace cinders
 
-priv fn text(words: str, mut out: [u8]) {
+fn text(words: str, mut out: [u8]) {
     if out.is_empty() { return }
     let n = std.num.min(words.len(),out.len()-1)
     for i in 0u64..n { out[i] = words.byte(i) }
@@ -21,7 +21,15 @@ pub fn opening(game: u32) -> u32 { first(game) }
 pub fn seek(id: u64, take: u32, tick: u32) -> bool {
     let v = std.hot.try_box_take<Viewer>(id) ?? return false
     defer std.hot.box_put(id,move v)
-    (take.to_u64() == v.take || v.other(take.to_u64())) && v.seek(tick.to_u64())
+    v.seek(take.to_u64(),tick.to_u64())
+}
+/// The same tick of a take, or its end if that comes before. To go back leads to
+/// the tick from before.
+@export("cinders_take")
+pub fn take(id: u64, take: u32) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.other(take.to_u64())
 }
 
 /// Six numbers for each part: seed, births, life, capacity, goes with its
@@ -73,19 +81,20 @@ pub fn read(id: u64, mut out: [i32]) -> bool {
     true
 }
 
-/// A checksum of every particle and of all words of the frame, for a test that
-/// compares two hosts. It needs no device. Zero is a failure.
+/// Everything for a frame but the drawing of it. This needs no device.
+@export("cinders_write")
+pub fn write(id: u64, yaw: f64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.write(yaw,.All) is .Some(_)
+}
+/// A checksum of the tick and of the last frame, drawn or only written. Zero is a
+/// failure.
 @export("cinders_sum")
-pub fn sum(id: u64, yaw: f64) -> u64 {
+pub fn sum(id: u64) -> u64 {
     let v = std.hot.try_box_take<Viewer>(id) ?? return 0
     defer std.hot.box_put(id,move v)
-    if v.write(yaw,.All) is .None { return 0 }
-    let h = 0xcbf29ce484222325u64
-    for a in v.pool.live() {
-        for n in [a.x.cast_unsigned(), a.y.cast_unsigned(), a.z.cast_unsigned(), (a.dx^a.dy^a.dz).cast_unsigned().to_u64(), (a.age.to_u64() << 32)|a.life.to_u64(), (a.emitter.to_u64() << 32)|a.tint.to_u64()] { h = (h^n).wrapping_mul(0x100000001b3) }
-    }
-    for x in v.words[..geometry3d.HEADER+v.drawn*geometry3d.STRIDE] { h = (h^x.to_bits().to_u64()).wrapping_mul(0x100000001b3) }
-    std.num.max(h,1)
+    v.sum() ?? 0
 }
 
 /// Fill the pool again for the same tick. Nothing changes. The check takes the

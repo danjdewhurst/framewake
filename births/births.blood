@@ -14,8 +14,10 @@ pub fn stream(seed: u64, index: u64) -> framewake.Random {
 
 /// A fair whole number from lo to hi, with both ends. `lo` is at most `hi`.
 pub fn between(mut r: framewake.Random, lo: i32, hi: i32) -> i32 {
-    let n = r.below((hi.to_i64()-lo.to_i64()+1).to_u32()) ?? 0
-    (lo.to_i64()+n.to_i64()).to_i32()
+    let width = hi.to_i64()-lo.to_i64()+1
+    // All of i32 is one more than `below` can take, and then any word will do.
+    let n = if width > std.u32.MAX.to_i64() { (r.next() >> 32).to_i64() } else { (r.below(width.to_u32()) ?? 0).to_i64() }
+    (lo.to_i64()+n).to_i32()
 }
 
 /// Births at `first`, then once in every `every` ticks, and none from `last` on.

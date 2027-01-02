@@ -72,7 +72,7 @@ async function start() {
         form()
         draw()
     }
-    function other(to) { stop(); const at = tick; view.seek(to,0); view.seek(to,Math.min(at,view.read()[2])); draw() }
+    function other(to) { stop(); view.take(to); draw() }
     function play() {
         if (loop) return stop()
         if (tick === end) seek(0)

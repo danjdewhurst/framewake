@@ -1,16 +1,17 @@
 namespace cinders
 
-// All that a game tells about a tick, also what the effect never asks for.
-priv fn Takes.whole(g: Takes, take: u64) -> Vec<i32> {
-    let (state, tiles) = (Vec.filled(64,0i32), Vec.filled(207,0i32))
-    if g.pilot.is_empty() { assert g.courier[take].snapshot(mut state,mut tiles); state.append_copy(tiles); return state }
-    let .Some(m) = g.pilot[take].moment() else { assert false }
-    let saved = [0u32; 14]
-    assert m.actor.save(mut saved)
-    for i in 0u64..14 { state[i] = saved[i].cast_signed() }
-    state[20] = m.lift.bounds.hi.y
-    state[21] = m.dwell.to_i32()
-    state
+// Everything that a game tells about a tick, also what the effect never asks for.
+priv fn same(a: Takes, b: Takes, take: u64) -> bool {
+    if a.state(take) != b.state(take) || a.state(take) is .None { return false }
+    if a.pilot.is_empty() {
+        let x = a.courier[take]
+        let y = b.courier[take]
+        return x.trace() == y.trace() && x.actor() == y.actor() && x.end() == y.end() && x.length() == y.length() && x.grace() == y.grace() && x.rejected() == y.rejected() && x.last_support() == y.last_support()
+    }
+    let (.Some(x), .Some(y)) = (a.pilot[take].moment(), b.pilot[take].moment()) else { return false }
+    // The revision counts the seeks, and the viewer makes more of them.
+    x.revision = y.revision
+    x == y
 }
 
 const SMALL: effects3d.Size = effects3d.Size { width: 64, height: 36 }
@@ -25,15 +26,15 @@ test "both games show one effect, and every seek gives the same particles" {
         assert marks.len() >= 1
         let all: Vec<Vec<particles3d.Particle>> = []
         for t in 0u64..v.places[0].len() {
-            assert v.seek(t) && v.filled.unknown == 0 && v.filled.crowded == 0
+            assert v.seek(0,t) && v.filled.unknown == 0 && v.filled.crowded == 0
             all.push(v.pool.live().to_vec())
         }
-        for t in 0u64..all.len() { let back = all.len()-1-t; assert v.seek(back) && v.pool.live().to_vec() == all[back] }
+        for t in 0u64..all.len() { let back = all.len()-1-t; assert v.seek(0,back) && v.pool.live().to_vec() == all[back] }
         for at in marks {
             // One landing, one burst, and only from its tick on.
             assert young(all[at-1]) == 0 && young(all[at]) == 120
         }
-        assert !v.seek(all.len()) && v.pool.live().to_vec() == all[0]
+        assert !v.seek(0,all.len()) && v.pool.live().to_vec() == all[0]
     }
 }
 
@@ -42,35 +43,77 @@ test "the other take keeps the past and has no burst of the first one" {
         let (v, fresh) = (opened(game), opened(game))
         let fork = shared(v.places[0],v.places[1])
         assert fork > 30 && fork < v.places[1].len()
-        assert v.seek(fork-1)
+        assert v.seek(0,fork-1)
         let before = v.pool.live().to_vec()
         assert v.other(1) && v.tick == fork-1 && v.pool.live().to_vec() == before
         // A track that only ever saw the second take.
         fresh.track = Track.new(MOST) ?? { assert false }
         fresh.take = 1
         assert fresh.track.follow(fresh.places[1],fresh.list)
-        for t in 0u64..v.places[1].len() { assert v.seek(t) && fresh.seek(t) && v.pool.live() == fresh.pool.live() }
+        for t in 0u64..v.places[1].len() { assert v.seek(1,t) && fresh.seek(1,t) && v.pool.live() == fresh.pool.live() }
         assert landings(v) == landings(fresh) && v.other(0) && landings(v) == landings(opened(game)) && !v.other(2)
+    }
+}
+
+test "a tick past the end of a take is there again on the way back" {
+    let v = opened(1)
+    let (long, short) = (v.places[0].len()-1, v.places[1].len()-1)
+    assert short < long && v.seek(0,long)
+    let there = v.pool.live().to_vec()
+    for _ in 0u64..2 {
+        assert v.other(1) && v.take == 1 && v.tick == short
+        assert v.other(0) && v.take == 0 && v.tick == long && v.pool.live().to_vec() == there
+    }
+    // A step in the short take is a new place to go back to.
+    assert v.other(1) && v.seek(1,short-1) && v.other(0) && v.tick == short-1
+    // A request for what is not there changes nothing.
+    let here = v.pool.live().to_vec()
+    for (take, tick) in [(1u64,short+1),(0,long+1),(2,0)] { assert !v.seek(take,tick) && v.take == 0 && v.tick == short-1 && v.wish == short-1 && v.pool.live().to_vec() == here }
+    assert !v.other(2) && v.take == 0
+}
+
+test "sparks of a landing go with the jumper only in local space" {
+    for game in [0u32,1] {
+        let v = opened(game)
+        let at = landings(v)[0]
+        let sparks: Vec<Vec<particles3d.Particle>> = []
+        for local in [false,true] {
+            assert v.tune([OWN[0],Tuning { local, ..OWN[1] },OWN[2]]) && v.seek(0,at+10)
+            let some: Vec<particles3d.Particle> = []
+            for a in v.pool.live() { if a.emitter == 1 { some.push(a) } }
+            sparks.push(move some)
+        }
+        let (was, now) = (v.places[0][at].feet, v.places[0][at+10].feet)
+        assert was != now && sparks[0].len() > 60 && sparks[1].len() == sparks[0].len()
+        for i in 0u64..sparks[0].len() {
+            let (a, b) = (sparks[0][i], sparks[1][i])
+            assert b.x-a.x == 1000*(now.x-was.x).to_i64() && b.y-a.y == 1000*(now.y-was.y).to_i64() && b.z-a.z == 1000*(now.z-was.z).to_i64()
+        }
     }
 }
 
 test "a game plays the same with and without particles" {
     for game in [0u32,1] {
         let (v, alone) = (opened(game), Takes.open(game) ?? { assert false })
-        assert v.tune(LIMIT)
-        for take in [0u64,1] { for t in 0u64..v.places[take].len() {
-            if t%7 == 0 { assert (if take == v.take { true } else { v.other(take) }) && v.seek(t) && v.write(0.3,.All) is .Some(_) }
-            else { assert v.game.seek(take,t) }
-            assert alone.seek(take,t)
-            let (a, b) = (v.game.place(take), alone.place(take))
-            assert a == b && a == .Some(v.places[take][t]) && v.game.whole(take) == alone.whole(take)
-        } }
+        // All 16,384 in every third tick, and the effect as made in the others.
+        for limit in [false,true] {
+            assert v.tune(if limit { LIMIT } else { OWN })
+            for take in [0u64,1] { for t in 0u64..v.places[take].len() {
+                if limit && t%3 != 0 { continue }
+                assert v.seek(take,t)
+                assert v.write(0.3,.All) is .Some(_)
+                assert v.sum() is .Some(_)
+                assert alone.seek(take,t)
+                assert same(v.game,alone,take)
+                assert v.game.place(take) == alone.place(take) && alone.place(take) == .Some(v.places[take][t])
+            } }
+        }
     }
 }
 
 test "the panel changes one thing at a time and keeps what worked" {
     let v = opened(1)
-    assert v.seek(300)
+    assert v.seek(0,300)
     let (own, n) = (v.pool.live().to_vec(), v.filled)
     for bad in [Tuning { life: 0, ..OWN[0] }, Tuning { life: 601, ..OWN[0] }, Tuning { births: 0, ..OWN[0] }, Tuning { capacity: 20_000, ..OWN[0] }, Tuning { births: 131, ..OWN[0] }] {
         assert !v.tune([bad,OWN[1],OWN[2]]) && v.pool.live().to_vec() == own && v.tuning == OWN
@@ -83,5 +126,5 @@ test "the panel changes one thing at a time and keeps what worked" {
         let fresh = for a in v.pool.live() { if a.emitter == 0 && a.age == 0 { break true } } else { false }
         assert fresh == young
     }
-    assert v.tune(LIMIT) && v.seek(v.places[0].len()-1) && v.filled.live > 10_000
+    assert v.tune(LIMIT) && v.seek(0,v.places[0].len()-1) && v.filled.live > 10_000
 }

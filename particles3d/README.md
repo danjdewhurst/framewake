@@ -39,7 +39,7 @@ effects, without them, and with no screen.
 | --- | --- |
 | `seed` | Picks all random numbers of a part. Each birth has its own stream. |
 | `life` | Shortest and longest life, 1 to 600 ticks. |
-| `space` | `World` particles stay where they were born. `Local` ones go with the source. |
+| `space` | `World` particles stay where they were born. `Local` ones go with the source. A local burst keeps its distance from it. |
 | `capacity` | Room for this part only. Other parts never take it. |
 | `overflow` | `KeepNew` ends the oldest births early. `KeepOld` leaves new births out. |
 | `reach` | Half the size of the box where particles are born. |
@@ -57,6 +57,9 @@ scene. It reads the depth of the scene, so walls hide particles and smoke fades
 softly where it meets a floor. Particles do not hide each other by depth, and
 they take no light from the scene.
 
+Tell `particledraw.arguments` which camera drew the scene: `.Perspective` or
+`.Parallel`, with its near and far plane. The two keep depth in different ways.
+
 Add pictures to a `Sheet` by name. Each is 64 × 64 bytes of cover. A `Look`
 names its picture with `Sheet.find`. If it is not there, you get a soft disc and
 the name is in `Sheet.missing`. So a missing file never stops a game.
@@ -69,10 +72,14 @@ Close the renderer to free the picture on the device. `Sheet`, `Pool` and
 A seek costs the same as the next tick. It gives the same particles, bit by bit,
 as if you had played up to there. This has limits:
 
-- A `World` particle needs the place of its source at its birth. If your way
-  starts later, those particles are left out, and `Filled.unknown` counts them.
+- A steady `World` particle needs the place of its source at its birth. A `Local`
+  one needs it now, and a local burst both. If your way does not go that far,
+  those particles are left out, and `Filled.unknown` counts them.
 - Particles know nothing of walls. They fly through a floor until they fade.
-- A changed setting applies to the whole recording, the past too.
+- A changed setting applies to the whole recording, the past too. Call
+  `Bursts.admit` after you change the count, life, capacity or overflow of a part
+  with bursts. It decides again which ones have room. Until then `fill` and `push`
+  refuse that part.
 - Each birth keeps its room for the longest life of its part, even when its own
   particles end sooner. So a pool can look less than full.
 - `Filled.crowded` counts the particles of births without room. It includes
@@ -100,5 +107,6 @@ bash experiments/cinders/build.sh --regression
 
 The tests show ticks in every order and compare them. They play a branch against
 a run that only ever went that way. A slow list of births checks which ones a
-full pool keeps. Others cover both spaces, the numbers for speed, and values
-that are refused.
+full pool keeps, also after a setting has changed. Others cover both spaces, the
+numbers for speed, and values that are refused. `build.sh --check` draws one
+particle before and behind a wall with both kinds of camera.
