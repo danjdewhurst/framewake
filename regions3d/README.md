@@ -59,6 +59,8 @@ each frame do this:
    your order. Then come those within `near` metres of an eye, the nearest
    first. A region that is here stays until it is beyond `far`, if there
    is room. If one of `must` has to wait for room, nothing else is asked for.
+   Let `near` be at least `sight` and one and a half times the margin. Things
+   beyond a corner of their square are that far from it.
 2. Take `shelf.drop(map)` until it is empty. Free what you keep for each
    region.
 3. Take `shelf.ask(map)` until it is empty, and start to read each pack.

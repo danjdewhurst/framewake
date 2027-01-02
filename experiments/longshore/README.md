@@ -58,7 +58,7 @@ file, with each square as a compressed pack of its own.
   A tick that needs a missing region does not happen yet.
 - [player.blood](game/player.blood) plays [the recording](game/take.blood)
   and asks for regions. All within 60 metres of the courier come first,
-  then all within 176 metres of the camera. A seek starts at a saved state,
+  then all within 182 metres of the camera. A seek starts at a saved state,
   so it needs only the regions from there.
 - [viewer.blood](view/viewer.blood) keeps the ground of each region on the
   device, and draws. It reads the game and does not change it.

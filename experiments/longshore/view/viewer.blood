@@ -5,7 +5,10 @@ namespace shoreview
 
 /// Packs that are loaded or on their way weigh at most this. The whole level has
 /// 2.6 MB. A region comes when it is within `near` metres of the camera.
-pub const BUDGET: regions3d.Budget = regions3d.Budget { bytes: 1_310_720, flight: 6, near: 176.0, far: 212.0 }
+// Things in sight can stand beyond a corner of their square, by the margin of six
+// metres on both sides. That is 178.5 metres. The camera also moves a little
+// between the plan and the picture.
+pub const BUDGET: regions3d.Budget = regions3d.Budget { bytes: 1_310_720, flight: 6, near: 182.0, far: 212.0 }
 const COPIES: u64 = 30_000
 const MOVERS: u64 = 768
 
