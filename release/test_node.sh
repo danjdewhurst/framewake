@@ -59,6 +59,7 @@ native() { echo "blood build $2.main --release -o target/$1"; }
     wasm windpost postweb
     wasm tidewatch tidewatch_web
     native wake wake
+    native assettool assettool
     native watchtrace watchtrace
     native poses poses
     native terrainctl terrainctl
@@ -82,6 +83,7 @@ node studio/build_test.mjs
 node studio/project_test.mjs
 node studio/frames_test.mjs
 node studio/levels_test.mjs
+python3 -IB tools/merge_verify.py target/wake target/assettool --studio
 node studio/projects_test.mjs target/wake target/mote target/inspector.wasm
 node studio/animation/engine_test.mjs
 node studio/causes/test.mjs

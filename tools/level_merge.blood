@@ -1,0 +1,158 @@
+namespace wake
+
+// The files of wake level split, join, merge and reserve. All rules are in the package
+// levels. An input is one project file, or a folder that split made.
+
+priv struct Level { project: levels.Project, folder: bool }
+priv fn bad_part(path: str, why: str) -> StudioProblem { StudioProblem { code: "project", message: "$path: $why", status: 2 } }
+
+priv fn list_in(dir: str, path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { StudioProblem } {
+    std.sys.Fs.list("$dir/$path") ?? fail bad_part(path,"Cannot list this folder.")
+}
+// Read all that is there. The package says which file is missing or does not belong here.
+priv fn read_parts(dir: str) -> Vec<levels.Part> needs { std.sys.Fs } fails { StudioProblem } {
+    let (out, paths): (Vec<levels.Part>, Vec<str>) = ([], [])
+    let all = std.sys.Fs.list(dir) ?? fail StudioProblem { code: "read", message: "Cannot list this project folder.", status: 2 }
+    for e in all {
+        if e.name != "scenes" { paths.push(e.name.clone()); continue }
+        if e.kind != .Dir { fail bad_part(e.name,"This must be a folder.") }
+        for scene in list_in(dir,"scenes")? {
+            let path = "scenes/${scene.name}"
+            if scene.kind != .Dir { paths.push(path); continue }
+            for file in list_in(dir,path)? { paths.push("$path/${file.name}") }
+            if paths.len() > levels.MAX_PARTS { fail bad_part(path,"There are too many files.") }
+        }
+    }
+    let left = 2*levels.MAX_FILE
+    for path in paths {
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/$path",left) ?? fail bad_part(path,"Expected a readable file, and not more than 2 MiB in all.")
+        left -= bytes.len()
+        out.push(levels.Part { path: path.clone(), text: std.text.from_utf8_slice(bytes) ?? fail bad_part(path,"This is not UTF-8.") })
+    }
+    move out
+}
+priv fn joined(dir: str) -> levels.Project needs { std.sys.Fs } fails { StudioProblem } {
+    let list = read_parts(dir)?
+    try { levels.join(list)? } catch { levels.Problem { path, message } => fail bad_part(path,message) }
+}
+priv fn read_any(path: str) -> Level needs { std.sys.Fs } fails { StudioProblem } {
+    let folder = if (try std.sys.Fs.lstat(path)) is .Ok(stat) { stat.kind == .Dir } else { false }
+    Level { project: if folder { joined(path)? } else { read_level(path)? }, folder }
+}
+
+// A new name in a folder that exists. It gives the folder.
+priv fn new_name(out: str) -> str needs { std.sys.Fs } fails { StudioProblem } {
+    let name = std.path.file_name(out) ?? fail no_directory()
+    if name == "." || name == ".." || out.ends_with("/") { fail no_directory() }
+    let parent = std.path.parent(out) ?? "."
+    std.sys.Fs.resolve(if parent.is_empty() { "." } else { parent }) ?? fail no_directory()
+}
+priv fn no_write() -> StudioProblem { StudioProblem { code: "write", message: "Write failed. The project that was there is still there.", status: 2 } }
+
+// Write all files of a project into a folder that only this command has.
+priv fn write_parts(dir: str, p: levels.Project) needs { std.sys.Fs } fails { StudioProblem } {
+    let list = p.parts() ?? fail StudioProblem { code: "project", message: "Cannot write this scene project.", status: 2 }
+    std.sys.Fs.create_dir_mode(dir,0o755) ?? fail no_write()
+    std.sys.Fs.create_dir_mode("$dir/scenes",0o755) ?? fail no_write()
+    for s in p.scenes { std.sys.Fs.create_dir_mode("$dir/scenes/${s.id}",0o755) ?? fail no_write() }
+    for one in list { write_studio_file("$dir/${one.path}",one.text)? }
+}
+
+// Write a project under a new name, or in place of one that the caller has read. An old one
+// stays until the new one is complete and has been read back.
+priv fn write_any(out: str, p: levels.Project, folder: bool, old: Option<levels.Project>) needs { std.sys.Fs } fails { StudioProblem } {
+    let home = new_name(out)?
+    if old is .None { check_unused(out)? }
+    // A rename would take the place of a file that somebody else makes now.
+    if old is .None && !folder { write_studio_file(out,encode_level(p)?)?; return }
+    let stage = std.r#test.TempDir.new_in(home,"level") ?? fail no_directory()
+    defer { stage.close_quiet() }
+    let ready = stage.join("next") ?? fail no_directory()
+    if folder { write_parts(ready,p)? } else { write_studio_file(ready,encode_level(p)?)? }
+    if read_any(ready)?.project != p { fail no_write() }
+    let .Some(was) = old else {
+        check_unused(out)?
+        std.sys.Fs.rename(ready,out) ?? fail no_directory()
+        return
+    }
+    let now = read_any(out)?
+    if now.folder != folder || now.project != was { fail StudioProblem { code: "changed", message: "The project changed during the merge. Nothing was written.", status: 2 } }
+    if !folder { std.sys.Fs.rename(ready,out) ?? fail no_write(); return }
+    // A folder cannot take the place of another one in one step. In between, the old one has
+    // a name that says what it is. If the second step fails, it goes back.
+    let aside = "$out.before-merge"
+    check_unused(aside) ?? fail StudioProblem { code: "create", message: "$aside is there from an earlier merge. Look at it, and move it away.", status: 2 }
+    std.sys.Fs.rename(out,aside) ?? fail no_write()
+    if (try std.sys.Fs.rename(ready,out)) is .Err(_) {
+        std.sys.Fs.rename(aside,out) ?? fail StudioProblem { code: "write", message: "Write failed. The old project is whole, and it is at $aside now.", status: 2 }
+        fail no_write()
+    }
+    std.sys.Fs.rename(aside,stage.join("old") ?? fail no_directory()) ?? fail StudioProblem { code: "write", message: "The merge is done. The old project is still at $aside.", status: 2 }
+}
+
+// The three versions, and a picture of each scene with a conflict in each of them.
+priv fn write_preview(dir: str, report: levels.MergeReport, json: str, sides: [(str, levels.Project)]) needs { std.sys.Fs } fails { StudioProblem } {
+    let home = new_name(dir)?
+    check_unused(dir)?
+    let stage = std.r#test.TempDir.new_in(home,"level") ?? fail no_directory()
+    defer { stage.close_quiet() }
+    let ready = stage.join("preview") ?? fail no_directory()
+    std.sys.Fs.create_dir_mode(ready,0o755) ?? fail no_directory()
+    write_studio_file("$ready/report.json","$json\n")?
+    for (name, p) in sides {
+        write_studio_file("$ready/$name.fwproject.json",encode_level(p)?)?
+        for id in report.scenes {
+            let .Some(pixels) = p.picture(id,report) else { continue }
+            write_studio_file("$ready/scene-$id-$name.png",draw.encode_png(levels.WIDTH,levels.HEIGHT,pixels) ?? fail no_write())?
+        }
+    }
+    check_unused(dir)?
+    std.sys.Fs.rename(ready,dir) ?? fail no_directory()
+}
+
+priv fn merge_level(args: [str]) -> StudioReply needs { std.sys.Fs } fails { StudioProblem } {
+    let (choices, preview, replace, i): (Vec<threeway.Choice>, Option<str>, bool, u64) = ([], .None, false, 5)
+    while i < args.len() {
+        if args[i] == "--replace" && !replace { replace = true; i += 1; continue }
+        if i+1 >= args.len() { fail level_usage() }
+        if args[i] == "--take" { choices.push(threeway.choice(args[i+1]) ?? fail level_usage()) }
+        else if args[i] == "--preview" && preview is .None { preview = .Some(args[i+1].clone()) }
+        else { fail level_usage() }
+        i += 2
+    }
+    let (base, ours, theirs, out) = (read_any(args[1])?, read_any(args[2])?, read_any(args[3])?, args[4].clone())
+    let old: Option<levels.Project> = .None
+    if replace {
+        // Only a version that went into the merge can be replaced, so nothing else is lost.
+        let now = read_any(out)?
+        if now.project != ours.project && now.project != theirs.project || now.folder != ours.folder {
+            fail StudioProblem { code: "other", message: "The project to replace is not one of the two versions.", status: 2 }
+        }
+        old = .Some(move now.project)
+    } else { let _ = new_name(out)?; check_unused(out)? }
+    let merged = levels.merge(base.project,ours.project,theirs.project,choices)
+    let json = std.json.encode(merged.report)
+    if preview is .Some(dir) { write_preview(dir,merged.report,json,[("base", base.project.clone()), ("ours", ours.project.clone()), ("theirs", theirs.project.clone())])? }
+    let .Some(p) = merged.project else { return StudioReply { status: 1, json } }
+    write_any(out,p,ours.folder,old)?
+    StudioReply { status: 0, json }
+}
+
+// Give out numbers from here on. Two people with two ranges never make the same one.
+priv fn reserve_level(args: [str]) -> StudioReply needs { std.sys.Fs } fails { StudioProblem } {
+    let from = read_any(args[1])?
+    let first = number(args[3])?
+    if first < from.project.next_id.to_u64() || first >= std.u32.MAX.to_u64() {
+        fail StudioProblem { code: "number", message: "Choose a number from ${from.project.next_id} to ${std.u32.MAX-1}.", status: 2 }
+    }
+    let p = from.project.clone()
+    p.next_id = first.to_u32()
+    write_any(args[2],p,from.folder,.None)?
+    success("{\"next_id\":$first}")
+}
+priv fn convert_level(args: [str], folder: bool) -> StudioReply needs { std.sys.Fs } fails { StudioProblem } {
+    let from = read_any(args[1])?
+    if from.folder == folder { fail StudioProblem { code: "project", message: if folder { "This is a folder already." } else { "This is one file already." }, status: 2 } }
+    write_any(args[2],from.project,folder,.None)?
+    success("{\"scenes\":${from.project.scenes.len()}}")
+}

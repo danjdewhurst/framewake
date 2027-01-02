@@ -1,0 +1,110 @@
+namespace threeway
+
+// Combine two versions of something that both come from one base. The caller names each
+// value with a path that stays the same, such as "object/12/x". The answer does not depend
+// on which version is called ours, except where a person has to choose.
+
+@derive(Copy, Eq, std.Json, Show)
+pub enum Side { Ours, Theirs }
+fn Side.other(s: Side) -> Side { if s == .Ours { .Theirs } else { .Ours } }
+
+/// Both versions changed the same thing, each in its own way. The values are JSON, and none
+/// means that the thing is not there. `chosen` is what a person decided.
+@derive(Eq, std.Json)
+pub struct Conflict {
+    pub at: str, pub name: str
+    pub base: Option<str>, pub ours: Option<str>, pub theirs: Option<str>
+    pub chosen: Option<Side>
+}
+@derive(Eq, std.Json)
+pub struct Choice { pub at: str, pub side: Side }
+/// Say where the choices come from in a list like "object/12/x=theirs".
+pub fn choice(text: str) -> Option<Choice> {
+    let parts = text.split("=")
+    if parts.len() != 2 || parts[0].is_empty() { return .None }
+    let side: Side = match parts[1] { "ours" => .Ours, "theirs" => .Theirs, _ => return .None }
+    .Some(Choice { at: parts[0].clone(), side })
+}
+
+pub struct Merge {
+    priv choices: Vec<Choice>
+    priv list: Vec<Conflict> = []
+    /// How many things only this version changed, or both in the same way.
+    pub ours: u64 = 0
+    pub theirs: u64 = 0
+    pub both: u64 = 0
+}
+pub fn start(choices: [Choice]) -> Merge { Merge { choices: choices.to_vec() } }
+
+pub fn Merge.conflicts(m: Merge) -> [Conflict] { m.list.view_of() }
+/// True if nobody has to decide anything more.
+pub fn Merge.settled(m: Merge) -> bool { !(m.list.any { c => c.chosen is .None }) }
+/// The first choice for something that is no conflict. It is a slip, or it is for an older
+/// version of these files.
+pub fn Merge.stray(m: Merge) -> Option<str> {
+    for i in 0u64..m.choices.len() {
+        let c = m.choices[i]
+        if !(m.list.any { k => k.at == c.at }) { return .Some(c.at.clone()) }
+        for k in 0u64..i { if m.choices[k].at == c.at { return .Some(c.at.clone()) } }
+    }
+    .None
+}
+/// Count a change that only one version made and that needs no name, such as a new thing.
+pub fn Merge.count(mut m: Merge, ours: bool) { if ours { m.ours += 1 } else { m.theirs += 1 } }
+/// Note that both versions changed one thing, and say which one to go on with. Until
+/// somebody decides, that is the one without the thing, or the lower text, so that the
+/// rest can be looked at and the answer is the same whichever version is called ours.
+pub fn Merge.conflict(mut m: Merge, at: str, name: str, move base: Option<str>, move ours: Option<str>, move theirs: Option<str>) -> Side {
+    let chosen: Option<Side> = .None
+    for c in m.choices { if c.at == at { chosen = .Some(c.side) } }
+    let first = if ours is .Some(a) && theirs is .Some(b) { a <= b } else { ours is .None }
+    m.list.push(Conflict { at: at.clone(), name: name.clone(), base, ours, theirs, chosen })
+    chosen ?? (if first { .Ours } else { .Theirs })
+}
+
+/// Whose value to take. None means that it is not there in this version.
+pub fn Merge.side<T: Eq + std.Json>(mut m: Merge, at: str, name: str, base: Option<T>, ours: Option<T>, theirs: Option<T>) -> Side {
+    if ours == theirs { if ours != base { m.both += 1 }; return .Ours }
+    if theirs == base { m.ours += 1; return .Ours }
+    if ours == base { m.theirs += 1; return .Theirs }
+    m.conflict(at,name,text(base),text(ours),text(theirs))
+}
+priv fn text<T: std.Json>(value: Option<T>) -> Option<str> { if value is .Some(v) { .Some(std.json.encode(v)) } else { .None } }
+pub fn Merge.value<T: Eq + Clone + std.Json>(mut m: Merge, at: str, name: str, base: T, ours: T, theirs: T) -> T {
+    if m.side<T>(at,name,.Some(base.clone()),.Some(ours.clone()),.Some(theirs.clone())) == .Ours { ours.clone() } else { theirs.clone() }
+}
+
+priv fn index(list: [u64], id: u64) -> Option<u64> { for i in 0u64..list.len { if list[i] == id { return .Some(i) } }; .None }
+priv fn common(list: [u64], a: [u64], b: [u64]) -> Vec<u64> { [id for id in list if index(a,id) is .Some(_) && index(b,id) is .Some(_)] }
+/// Put the things of `keep` in order. Things that are in both versions follow the version
+/// that changed their order. A thing that only one version has goes behind the one that it
+/// followed there. If both do that at one place, the lower number goes first.
+pub fn Merge.order(mut m: Merge, at: str, name: str, base: [u64], ours: [u64], theirs: [u64], keep: [u64]) -> Vec<u64> {
+    let (mine, yours) = (common(ours,theirs,keep), common(theirs,ours,keep))
+    // Only things that all three have can say who changed the order.
+    let (a, b, old) = (common(mine,base,keep), common(yours,base,keep), common(base,mine,keep))
+    let side: Side = if mine == yours || b == old { .Ours } else if a == old { .Theirs }
+                     else { m.conflict(at,name,.Some(std.json.encode(old)),.Some(std.json.encode(a)),.Some(std.json.encode(b))) }
+    // A new thing that both have, at two places, has no base. The lower order is as good.
+    let (spine, other) = if side == .Ours { (move mine, move yours) } else { (move yours, move mine) }
+    if a == b && other != spine && less(other,spine) { spine = move other }
+    let out: Vec<u64> = []
+    for i in 0u64..spine.len()+1 {
+        let behind: Option<u64> = if i == 0 { .None } else { .Some(spine[i-1]) }
+        if behind is .Some(id) { out.push(id) }
+        let (x, y) = (run(ours,behind,spine,keep), run(theirs,behind,spine,keep))
+        let first = y.is_empty() || (!x.is_empty() && x[0] <= y[0])
+        for list in if first { [move x, move y] } else { [move y, move x] } { for id in list { out.push(id) } }
+    }
+    out
+}
+priv fn less(a: [u64], b: [u64]) -> bool { for i in 0u64..std.num.min(a.len,b.len) { if a[i] != b[i] { return a[i] < b[i] } }; a.len < b.len }
+// The things that only this version has, between one thing of the spine and the next.
+priv fn run(list: [u64], behind: Option<u64>, spine: [u64], keep: [u64]) -> Vec<u64> {
+    let (out, here): (Vec<u64>, bool) = ([], behind is .None)
+    for id in list {
+        if index(spine,id) is .Some(_) { here = behind == .Some(id); continue }
+        if here && index(keep,id) is .Some(_) { out.push(id) }
+    }
+    out
+}

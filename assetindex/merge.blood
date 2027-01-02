@@ -1,0 +1,126 @@
+namespace assetindex
+
+// Two versions of one asset project become one. Files are told apart by their IDs, and packs
+// and licences by their names. What a file is, how it is imported and where it comes from
+// are one thing, so a licence never ends up with the bytes of another file.
+
+/// A project, and the BLAKE3 digest of each of its files in the same order.
+pub struct Version { pub project: Project, pub digests: Vec<str> }
+
+@derive(Eq, std.Json)
+priv struct Revision { blake3: str, settings: Settings, source: str, licence: str, attribution: str }
+@derive(Eq, std.Json)
+priv struct Whole { path: str, revision: Revision }
+
+@derive(Eq, std.Json)
+pub struct MergeReport {
+    pub schema: u32 = 1
+    pub project: u64
+    /// Values that only one version changed, or both in the same way.
+    pub ours: u64
+    pub theirs: u64
+    pub both: u64
+    pub conflicts: Vec<threeway.Conflict>
+    /// Why there is no result, when no choice can help.
+    pub refused: Option<str> = .None
+}
+/// For each file of the project, `bytes` has the version that its bytes come from.
+pub struct Merged { pub report: MergeReport, pub project: Option<Project>, pub bytes: Vec<threeway.Side> }
+
+priv fn Version.file(v: Version, id: u64) -> Option<Whole> {
+    for i in 0u64..v.project.files.len() {
+        let f = v.project.files[i]
+        if f.id != id { continue }
+        return .Some(Whole { path: f.path.clone(), revision: Revision { blake3: v.digests[i].clone(), settings: f.settings, source: f.source.clone(), licence: f.licence.clone(), attribution: f.attribution.clone() } })
+    }
+    .None
+}
+priv fn Version.inputs(v: Version, name: str) -> Option<Vec<u64>> { for t in v.project.packs { if t.name == name { return .Some(t.inputs.clone()) } }; .None }
+priv fn Version.terms(v: Version, name: str) -> Option<str> { for l in v.project.licences { if l.name == name { return .Some(l.text.clone()) } }; .None }
+
+priv fn Project.akin(a: Project, b: Project) -> bool { a.schema == 1 && b.schema == 1 && a.project == b.project && a.game == b.game }
+
+// Names have no number of their own. Their place in this list stands for them.
+priv fn places(names: [str], all: [str]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for n in names { for i in 0u64..all.len { if all[i] == n { out.push(i) } } }
+    out
+}
+priv fn names(lists: [Vec<str>]) -> Vec<str> {
+    let out: Vec<str> = []
+    for list in lists { for n in list { if !out.contains(n) { out.push(n.clone()) } } }
+    out.sort()
+    out
+}
+
+/// The project is there if nobody has to choose any more. Put it into a new folder with the
+/// bytes that it names, and load it there. Only that shows that all of it fits.
+pub fn merge(base: Version, ours: Version, theirs: Version, choices: [threeway.Choice]) -> Merged {
+    let report = MergeReport { project: ours.project.project, ours: 0, theirs: 0, both: 0, conflicts: [] }
+    if !base.project.akin(ours.project) || !theirs.project.akin(ours.project) { report.refused = .Some("These are not three versions of one project."); return Merged { report, project: .None, bytes: [] } }
+    let m = threeway.start(choices)
+    let p = Project { schema: 1, project: ours.project.project, game: ours.project.game.clone(), licences: [], files: [], packs: [] }
+
+    let bytes = Map.new<u64,threeway.Side>()
+    let made = Map.new<u64,Source>()
+    let ids: Vec<u64> = []
+    for list in [[f.id for f in base.project.files], [f.id for f in ours.project.files], [f.id for f in theirs.project.files]] { for id in list { if !ids.contains(id) { ids.push(id) } } }
+    ids.sort()
+    for id in ids {
+        let (x, y, z) = (base.file(id), ours.file(id), theirs.file(id))
+        let name = if y is .Some(f) { f.path.clone() } else if z is .Some(f) { f.path.clone() } else { "" }
+        let (path, from): (threeway.Side, threeway.Side) = if x is .Some(f) && y is .Some(g) && z is .Some(h) {
+            (m.side<str>("asset/$id/path","$name · path",.Some(f.path.clone()),.Some(g.path.clone()),.Some(h.path.clone())),
+             m.side<Revision>("asset/$id/revision","$name · content, settings and credits",.Some(f.revision.clone()),.Some(g.revision.clone()),.Some(h.revision.clone())))
+        } else {
+            let why = if x is .Some(_) { "removed in one version and changed in the other" } else { "two new files with one number. To keep both, give one of them another number first" }
+            let side = m.side<Whole>("asset/$id","$name · $why",x,y,z)
+            (side, side)
+        }
+        let (.Some(at), .Some(what)) = (if path == .Ours { y.clone() } else { z.clone() }, if from == .Ours { y.clone() } else { z.clone() }) else { continue }
+        made.insert(id,Source { id, path: at.path.clone(), settings: what.revision.settings, source: what.revision.source.clone(), licence: what.revision.licence.clone(), attribution: what.revision.attribution.clone() })
+        bytes.insert(id,from)
+    }
+    for id in m.order("project/files","Order of the files",[f.id for f in base.project.files],[f.id for f in ours.project.files],[f.id for f in theirs.project.files],[id for id in ids if made.lookup(id) is .Some(_)]) {
+        if made.lookup(id) is .Some(f) { p.files.push(f.clone()) }
+    }
+
+    let packs = names([[k.name.clone() for k in base.project.packs], [k.name.clone() for k in ours.project.packs], [k.name.clone() for k in theirs.project.packs]])
+    let inputs = Map.new<u64,Vec<u64>>()
+    for i in 0u64..packs.len() {
+        let name = packs[i]
+        let (x, y, z) = (base.inputs(name), ours.inputs(name), theirs.inputs(name))
+        if x is .Some(f) && y is .Some(g) && z is .Some(h) && f.len() == g.len() && f.len() == h.len() {
+            inputs.insert(i,[m.value<u64>("pack/$name/$k","$name · input $k",f[k],g[k],h[k]) for k in 0u64..f.len()])
+        } else {
+            let side = m.side<Vec<u64>>("pack/$name","$name · all inputs",x.clone(),y.clone(),z.clone())
+            if (if side == .Ours { y } else { z }) is .Some(list) { inputs.insert(i,list.clone()) }
+        }
+    }
+    for i in m.order("project/packs","Order of the packs",places([k.name.clone() for k in base.project.packs],packs),places([k.name.clone() for k in ours.project.packs],packs),places([k.name.clone() for k in theirs.project.packs],packs),[i for i in 0u64..packs.len() if inputs.lookup(i) is .Some(_)]) {
+        if inputs.lookup(i) is .Some(list) { p.packs.push(Target { name: packs[i].clone(), inputs: list.clone() }) }
+    }
+
+    let licences = names([[l.name.clone() for l in base.project.licences], [l.name.clone() for l in ours.project.licences], [l.name.clone() for l in theirs.project.licences]])
+    let terms = Map.new<u64,str>()
+    for i in 0u64..licences.len() {
+        let name = licences[i]
+        let (x, y, z) = (base.terms(name), ours.terms(name), theirs.terms(name))
+        // A licence that a file still needs stays, even if one version had no more use for it.
+        let needed = p.files.any { f => f.licence == name }
+        let text = if needed && y is .None { z } else if needed && z is .None { y } else if m.side<str>("licence/$name","$name · text",x.clone(),y.clone(),z.clone()) == .Ours { y } else { z }
+        if text is .Some(body) { terms.insert(i,body.clone()) }
+    }
+    for i in m.order("project/licences","Order of the licences",places([l.name.clone() for l in base.project.licences],licences),places([l.name.clone() for l in ours.project.licences],licences),places([l.name.clone() for l in theirs.project.licences],licences),[i for i in 0u64..licences.len() if terms.lookup(i) is .Some(_)]) {
+        if terms.lookup(i) is .Some(text) { p.licences.push(Licence { name: licences[i].clone(), text: text.clone() }) }
+    }
+
+    report.ours = m.ours
+    report.theirs = m.theirs
+    report.both = m.both
+    report.conflicts = m.conflicts().to_vec()
+    if m.stray() is .Some(at) { report.refused = .Some("There is nothing to choose at $at. Look at the conflicts again."); return Merged { report, project: .None, bytes: [] } }
+    if !m.settled() { return Merged { report, project: .None, bytes: [] } }
+    let from = [bytes.lookup(f.id) ?? .Ours for f in p.files]
+    Merged { report, project: .Some(move p), bytes: move from }
+}

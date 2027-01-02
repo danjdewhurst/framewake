@@ -1,0 +1,242 @@
+namespace levels
+
+// Merge both ways round. They have to agree on all but the names of the two sides.
+priv fn pair(base: Project, x: Project, y: Project, choices: [threeway.Choice] = []) -> Merged {
+    let turned = [threeway.Choice { at: c.at.clone(), side: if c.side == .Ours { .Theirs } else { .Ours } } for c in choices]
+    let (a, b) = (merge(base,x,y,choices), merge(base,y,x,turned))
+    assert [a.report.ours, a.report.theirs, a.report.both] == [b.report.theirs, b.report.ours, b.report.both]
+    assert [c.at.clone() for c in a.report.conflicts] == [c.at.clone() for c in b.report.conflicts]
+    assert a.report.refused == b.report.refused
+    assert a.report.blocked == b.report.blocked
+    for i in 0u64..a.report.conflicts.len() {
+        let (c, d) = (a.report.conflicts[i].clone(), b.report.conflicts[i].clone())
+        assert c.at == d.at && c.base == d.base && c.ours == d.theirs && c.theirs == d.ours
+    }
+    assert a.report.renumbered.len() == b.report.renumbered.len()
+    for i in 0u64..a.report.renumbered.len() { assert a.report.renumbered[i].from == b.report.renumbered[i].from && a.report.renumbered[i].side != b.report.renumbered[i].side }
+    assert (a.project is .Some(_)) == (b.project is .Some(_))
+    if a.project is .Some(p) && b.project is .Some(q) { assert p.encode() is .Some(_) && p.encode() == q.encode() }
+    move a
+}
+priv fn edited(base: Project, ops: [Edit]) -> Project {
+    let .Some(text) = base.encode() else { assert false; return base.clone() }
+    let .Some(s) = Editor.open(text,1,false) else { assert false; return base.clone() }
+    for op in ops {
+        // The editor changes the open scene. Find the one that has this object.
+        let id: u32 = match op { .Inspect { id, .. } => id, .Rename { id, .. } => id, .Lock { id, .. } => id, .Transfer { id, .. } => id, .Delete { id } => id, .Detach { id } => id, _ => 0 }
+        for scene in base.scenes { if scene.index(id) is .Some(_) { assert act(mut s,.Scene { id: scene.id }) } }
+        if !edit(mut s,op.clone()) { assert std.json.encode(op) == "" }
+    }
+    s.project().to_owned()
+}
+priv fn thing(p: Project, id: u32) -> Option<Entity> { let at = p.addresses().lookup(id)?; .Some(p.object(at).to_owned()) }
+priv fn sure(p: Project, id: u32) -> Entity { thing(p,id) ?? Entity { id: 0, parent: 0, name: "nothing", kind: .Group, rect: Kind.Group.size() } }
+priv fn Merged.encoded(m: Merged) -> Option<str> { if m.project is .Some(p) { p.encode() } else { .None } }
+priv fn Merged.scenes_of(m: Merged) -> Vec<Scene> { if m.project is .Some(p) { p.scenes.clone() } else { [] } }
+priv fn into(id: u32, parent: u32) -> Edit { .Inspect { id, name: if id == 2 { "Group" } else { "Group 2" }, parent, rect: .None } }
+priv fn moved(id: u32, kind: Kind, name: str, x: i32, y: i32, parent: u32 = 0) -> Edit { .Inspect { id, name: name.clone(), parent, rect: .Some(kind.place(x,y,1)) } }
+priv fn take(text: str) -> Vec<threeway.Choice> { [threeway.choice(t) ?? continue for t in text.split(" ")] }
+
+// Scene 1: player 2, wall 3, group 4 with tree 5, crystal 6.
+priv fn yard() -> Option<Project> {
+    let s = Editor.new("Yard",1)?
+    assert add(mut s,.Player,16,40) && add(mut s,.Wall,80,80) && add(mut s,.Group,0,0) && add(mut s,.Tree,120,32,4) && add(mut s,.Crystal,200,40)
+    .Some(s.project().to_owned())
+}
+
+test "two people change other things, and both changes are there" {
+    let .Some(base) = yard() else { assert false; return }
+    let x = edited(base,[moved(3,.Wall,"Long wall",64,96), .Rename { id: 5, name: "Oak" }])
+    let y = edited(base,[moved(6,.Crystal,"Crystal",160,48), .Add { kind: .Thorns, x: 40, y: 120, parent: 4 }])
+    let m = pair(base,x,y)
+    assert m.report.conflicts.is_empty() && m.report.renumbered.is_empty() && m.report.refused is .None && m.report.blocked.is_empty()
+    let .Some(p) = m.project else { assert false; return }
+    assert thing(p,3) == thing(x,3) && thing(p,5) == thing(x,5) && thing(p,6) == thing(y,6) && thing(p,7) == thing(y,7) && p.next_id == y.next_id
+    // One side alone is that side, to the byte.
+    for side in [x.clone(), y.clone(), base.clone()] {
+        let one = pair(base,side,base)
+        assert one.report.both == 0 && one.encoded() == side.encode()
+        let same = pair(base,side,side)
+        assert same.report.ours == 0 && same.encoded() == side.encode()
+    }
+}
+test "two fields of one object go together, and the same field asks" {
+    let .Some(base) = yard() else { assert false; return }
+    let x = edited(base,[moved(3,.Wall,"Wall",64,80)])
+    let .Some(p) = pair(base,x,edited(base,[moved(3,.Wall,"Wall",80,120)])).project else { assert false; return }
+    let .Some(e) = thing(p,3) else { assert false; return }
+    assert e.rect.x == 64 && e.rect.y == 120
+    let y = edited(base,[moved(3,.Wall,"Fence",48,80)])
+    let m = pair(base,x,y)
+    assert m.project is .None && m.report.conflicts.len() == 1
+    let c = m.report.conflicts[0].clone()
+    assert c.at == "object/3/x" && c.base == .Some("80") && c.ours == .Some("64") && c.theirs == .Some("48") && c.name.contains("Wall")
+    for (choice, want) in [("object/3/x=ours", 64i32), ("object/3/x=theirs", 48)] {
+        let .Some(q) = pair(base,x,y,take(choice)).project else { assert false; return }
+        let .Some(e) = thing(q,3) else { assert false; return }
+        assert e.rect.x == want && e.name == "Fence"
+    }
+    // A choice for something else is refused. So is one that nobody has to make.
+    for bad in ["object/3/y=ours", "object/3/x=ours object/3/name=theirs", "object/3/x=ours object/3/x=theirs"] {
+        let r = merge(base,x,y,take(bad))
+        assert r.project is .None && r.report.refused is .Some(_)
+    }
+}
+test "a place and a size that leave the scene together ask for one of them" {
+    let .Some(base) = yard() else { assert false; return }
+    let wall = sure(base,3)
+    let far = edited(base,[.Inspect { id: 3, name: "Wall", parent: 0, rect: .Some(Rect { x: WIDTH-wall.rect.width, y: wall.rect.y, width: wall.rect.width, height: wall.rect.height }) }])
+    let long = edited(base,[.Inspect { id: 3, name: "Wall", parent: 0, rect: .Some(Rect { x: wall.rect.x, y: wall.rect.y, width: wall.rect.width+40, height: wall.rect.height }) }])
+    let m = pair(base,far,long)
+    assert m.project is .None && m.report.conflicts.len() == 1 && m.report.conflicts[0].at == "object/3/box"
+    assert pair(base,far,long,take("object/3/box=theirs")).encoded() == long.encode()
+}
+test "a thing that one removed and the other changed asks, and an untouched one goes" {
+    let .Some(base) = yard() else { assert false; return }
+    let x = edited(base,[.Delete { id: 4 }])
+    let m = pair(base,x,edited(base,[.Rename { id: 6, name: "Gem" }]))
+    let .Some(p) = m.project else { assert false; return }
+    assert thing(p,4) is .None && thing(p,5) is .None && sure(p,6).name == "Gem"
+    // Its tree was renamed. Keep the tree and its group, or let both go.
+    let y = edited(base,[.Rename { id: 5, name: "Oak" }])
+    let asked = pair(base,x,y)
+    assert asked.project is .None && [c.at.clone() for c in asked.report.conflicts] == ["object/5"]
+    assert pair(base,x,y,take("object/5=ours")).encoded() == x.encode()
+    // Who keeps the tree keeps its group.
+    assert pair(base,x,y,take("object/5=theirs")).encoded() == y.encode()
+    // Something new went into the group that is gone.
+    let z = edited(base,[.Add { kind: .Crystal, x: 40, y: 40, parent: 4 }])
+    let held = pair(base,x,z)
+    assert held.project is .None && [c.at.clone() for c in held.report.conflicts] == ["object/4"]
+    assert pair(base,x,z,take("object/4=ours")).scenes_of() == x.scenes
+    let .Some(kept) = pair(base,x,z,take("object/4=theirs")).project else { assert false; return }
+    assert sure(kept,7).parent == 4 && thing(kept,5) is .None
+}
+test "both gave out the same number, and one new thing gets another" {
+    let .Some(base) = yard() else { assert false; return }
+    let x = edited(base,[.Add { kind: .Group, x: 0, y: 0, parent: 0 }, .Add { kind: .Tree, x: 40, y: 40, parent: 7 }])
+    let y = edited(base,[.Add { kind: .Crystal, x: 40, y: 120, parent: 0 }])
+    let m = pair(base,x,y)
+    assert !m.report.renumbered.is_empty() && m.report.conflicts.is_empty()
+    let .Some(p) = m.project else { assert false; return }
+    assert p.scenes[0].entities.len() == 8
+    let trees = [e.clone() for e in p.scenes[0].entities if e.kind == .Tree && e.parent != 4]
+    assert trees.len() == 1 && sure(p,trees[0].parent).kind == .Group
+    // The same new thing in both is one thing.
+    let .Some(q) = pair(base,y,edited(y,[.Rename { id: 3, name: "Fence" }])).project else { assert false; return }
+    assert q.scenes[0].entities.len() == 6
+}
+test "a group that went into another one, and the other into it, asks once for each" {
+    let .Some(s) = Editor.new("Rings",1) else { assert false; return }
+    assert add(mut s,.Group,0,0) && add(mut s,.Group,0,0)
+    let base = s.project().to_owned()
+    let (x, y) = (edited(base,[into(2,3)]), edited(base,[into(3,2)]))
+    let m = pair(base,x,y)
+    assert m.project is .None && [c.at.clone() for c in m.report.conflicts] == ["object/2/place", "object/3/place"]
+    assert pair(base,x,y,take("object/2/place=ours object/3/place=ours")).encoded() == x.encode()
+    let r = pair(base,x,y,take("object/2/place=ours object/3/place=theirs"))
+    assert r.project is .None && r.report.refused is .Some(_)
+}
+test "linked copies follow their source after a merge, and own values stay" {
+    let .Some(s) = gates() else { assert false; return }
+    let base = s.project().to_owned()
+    let x = edited(base,[moved(2,.Gate,"Dawn",120,48)])
+    let y = edited(base,[.Inspect { id: 8, name: "Gate", parent: 7, rect: .Some(Kind.Gate.place(96,64,1)) }, .Lock { id: 12, locked: true }])
+    let .Some(p) = pair(base,x,y).project else { assert false; return }
+    let (pier, ferry) = (sure(p,8), sure(p,12))
+    assert pier.name == "Dawn" && pier.rect.x == 120 && pier.rect.y == 64 && pier.kind == .Gate
+    assert ferry.name == "Dawn" && ferry.rect.x == 120 && ferry.rect.y == 48 && ferry.kind == .SealedGate
+    assert p.framewake_project == 3 && p.links_valid(true)
+    // A copy can also become an object of its own.
+    let .Some(free) = pair(base,x,edited(base,[.Detach { id: 11 }])).project else { assert false; return }
+    assert sure(free,12).name != "Dawn" && free.library.instances.len() == base.library.instances.len()-1
+}
+test "scenes, names and the first scene" {
+    let .Some(base) = yard() else { assert false; return }
+    let x = edited(base,[.AddScene { name: "Cellar" }, .Add { kind: .Player, x: 16, y: 40, parent: 0 }])
+    let y = edited(base,[.AddScene { name: "Attic" }, .Add { kind: .Crystal, x: 16, y: 40, parent: 0 }])
+    let m = pair(base,x,y)
+    assert m.report.conflicts.is_empty() && !m.report.renumbered.is_empty()
+    let .Some(p) = m.project else { assert false; return }
+    assert p.scenes.len() == 3 && (p.scenes.any { s => s.name == "Cellar" }) && (p.scenes.any { s => s.name == "Attic" })
+    // A player that one removes and a wall that the other puts there.
+    let blocked = pair(base,edited(base,[moved(3,.Wall,"Wall",80,40)]),edited(base,[moved(2,.Player,"Player",80,40)]))
+    assert blocked.report.blocked == [1u32] && blocked.project is .Some(_)
+}
+test "too many things, and a file that is no project, are refused" {
+    let .Some(base) = yard() else { assert false; return }
+    let (x, y) = (base.clone(), base.clone())
+    while x.scenes[0].entities.len() < MAX_ENTITIES-1 {
+        x.scenes[0].entities.push(Entity { id: x.next_id, parent: 0, name: "Crystal", kind: .Crystal, rect: Kind.Crystal.place(200,40,1) })
+        x.next_id += 1
+    }
+    y = edited(base,[.Add { kind: .Crystal, x: 40, y: 40, parent: 0 }, .Add { kind: .Crystal, x: 40, y: 40, parent: 0 }])
+    let m = pair(base,x,y)
+    assert m.project is .None && m.report.refused is .Some(_)
+    y.scenes[0].entities[0].id = 3
+    assert merge(base,x,y,[]).report.refused is .Some(_)
+}
+
+// Many small edits by a fixed random source, on both sides at once.
+priv fn random_edit(mut s: Editor, mut seed: u64) {
+    seed = seed*48_271 % 2_147_483_647
+    let n = seed/16
+    let scene = s.project().scenes[n % s.project().scenes.len()].id
+    let _ = act(mut s,.Scene { id: scene })
+    let list = [e.clone() for e in s.scene().entities]
+    let pick = if list.is_empty() { 0u32 } else { list[n/8 % list.len()].id }
+    let (x, y) = ((n % 40 * 8).to_i32(), (n/64 % 20 * 8).to_i32())
+    let groups = [e.id for e in list if e.kind == .Group]
+    let parent = if groups.is_empty() || n % 3 == 0 { 0u32 } else { groups[n % groups.len()] }
+    let op: Edit = match seed % 8 {
+        0 => .Add { kind: if n % 2 == 0 { .Group } else { .Tree }, x, y, parent }
+        1 => .Rename { id: pick, name: "N$n" }
+        2 => .Delete { id: pick }
+        3 => .Publish { id: pick, enabled: n % 3 != 0 }
+        4 => .Instantiate { source: if s.project().library.templates.is_empty() { 0 } else { s.project().library.templates[n % s.project().library.templates.len()] }, parent }
+        5 => .Detach { id: pick }
+        6 => .AddScene { name: "S$n" }
+        _ => {
+            let .Some(i) = s.scene().index(pick) else { return }
+            let e = s.scene().entities[i].clone()
+            .Inspect { id: pick, name: e.name.clone(), parent: if n % 5 == 0 { parent } else { e.parent }, rect: if e.kind == .Group { .None } else { .Some(e.kind.place(x,y,1)) } }
+        }
+    }
+    let _ = edit(mut s,move op)
+}
+test "any two projects merge the same way round, and the result is a whole project" {
+    let .Some(start) = gates() else { assert false; return }
+    let .Some(text) = start.project().encode() else { assert false; return }
+    let (seed, clean, asked, refused): (u64, u64, u64, u64) = (11, 0, 0, 0)
+    for round in 0u64..400 {
+        let .Some(s) = Editor.open(text,1,false) else { assert false; return }
+        for _ in 0u64..6 { random_edit(mut s,mut seed) }
+        let base = s.project().to_owned()
+        let .Some(from) = base.encode() else { assert false; return }
+        let sides: Vec<Project> = []
+        for _ in 0u64..2 {
+            let .Some(e) = Editor.open(from,1,false) else { assert false; return }
+            for _ in 0u64..1+round%4 { random_edit(mut e,mut seed) }
+            sides.push(e.project().to_owned())
+        }
+        let m = pair(base,sides[0],sides[1])
+        if m.report.refused is .Some(_) { refused += 1 } else if m.project is .Some(_) { clean += 1 } else {
+            asked += 1
+            // Each side as the answer to all questions. New questions can come up, so go on until there are none.
+            for side in [threeway.Side.Ours, .Theirs] {
+                let choices: Vec<threeway.Choice> = []
+                for _ in 0u64..20 {
+                    let r = merge(base,sides[0],sides[1],choices)
+                    if r.project is .Some(_) || r.report.refused is .Some(_) { break }
+                    let open = [c.at.clone() for c in r.report.conflicts if c.chosen is .None]
+                    assert !open.is_empty()
+                    for at in open { choices.push(threeway.Choice { at: at.clone(), side }) }
+                }
+                let r = pair(base,sides[0],sides[1],choices)
+                assert r.project is .Some(_) || r.report.refused is .Some(_)
+            }
+        }
+        for side in sides { assert merge(base,side,base,[]).encoded() == side.encode() }
+    }
+    assert clean > 100 && asked > 20 && refused < 40
+}

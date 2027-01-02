@@ -99,6 +99,11 @@ pack a sprite atlas and check the runner's landing on a one-way bridge.
 [Browse and reimport project assets](../assettool/README.md) to see which
 packs use a file and keep its credits when you move it.
 
+### Merge the work of two designers
+
+[Merge two versions of a level](merging.md) by object and field, with or without git.
+See each conflict before you choose, and replay the playtests of both sides.
+
 ### Export a game for three targets
 
 [Build named presets](../profiles/README.md) in Studio or the CLI.

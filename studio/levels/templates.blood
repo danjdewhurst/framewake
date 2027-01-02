@@ -69,7 +69,7 @@ fn Property.same(key: Property, a: Entity, b: Entity) -> bool {
     }
 }
 
-priv fn Entity.assign(mut a: Entity, b: Entity, key: Property) {
+fn Entity.assign(mut a: Entity, b: Entity, key: Property) {
     match key {
         .Name => a.name = b.name.clone()
         .X => a.rect.x = b.rect.x

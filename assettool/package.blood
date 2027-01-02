@@ -2,7 +2,7 @@ Package {
     name: "assettool"
     entry: "assettool.main"
     deps: [
-        Dep { name: "assetindex" }, Dep { name: "assets" },
+        Dep { name: "assetindex" }, Dep { name: "assets" }, Dep { name: "threeway" },
         Dep { name: "postscene" }, Dep { name: "tidewatch" }
     ]
     caps: [.Clock, .Env, .Fs, .Stdio]

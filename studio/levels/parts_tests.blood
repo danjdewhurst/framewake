@@ -1,0 +1,54 @@
+namespace levels
+
+priv fn refused(list: [Part]) -> str { try { let _ = join(list)?; "" } catch { Problem { path, .. } => path } }
+priv fn with(list: [Part], path: str, text: str) -> Vec<Part> { [if one.path == path { Part { path: path.clone(), text: text.clone() } } else { one.clone() } for one in list] }
+priv fn whole(list: [Part]) -> Option<str> { try { join(list)?.encode() } catch { Problem { .. } => .None } }
+
+test "a project goes into a folder and comes back to the byte" {
+    for p in [garden(), Project.empty("Nothing") ?? garden()] {
+        let .Some(list) = p.parts() else { assert false; return }
+        assert whole(list) == p.encode() && list[0].path == "level.json"
+    }
+    let .Some(s) = gates() else { assert false; return }
+    let p = s.project().to_owned()
+    let .Some(list) = p.parts() else { assert false; return }
+    assert whole(list) == p.encode() && p.framewake_project == 3
+    // The order of the files in a folder does not matter.
+    let turned = [one.clone() for one in list]
+    turned.reverse()
+    assert whole(turned) == p.encode()
+}
+test "a change in one region changes one file, and one line of it" {
+    let .Some(s) = gates() else { assert false; return }
+    let before = s.project().to_owned()
+    assert act(mut s,.Scene { id: 5 }) && edit(mut s,.Inspect { id: 8, name: "Gate", parent: 7, rect: .Some(Kind.Gate.place(96,64,1)) })
+    let (.Some(a), .Some(b)) = (before.parts(), s.project().parts()) else { assert false; return }
+    assert a.len() == b.len()
+    let files = [i for i in 0u64..a.len() if a[i] != b[i]]
+    assert files.len() == 1 && a[files[0]].path == "scenes/5/7.json"
+    let (x, y) = (a[files[0]].text.split("\n"), b[files[0]].text.split("\n"))
+    assert x.len() == y.len()
+    // The object has a line, and so has its link, because the copy has a value of its own now.
+    assert [i for i in 0u64..x.len() if x[i] != y[i]].len() == 2
+}
+test "a folder that does not fit is refused, and the file is named" {
+    let .Some(s) = gates() else { assert false; return }
+    let .Some(list) = s.project().parts() else { assert false; return }
+    assert refused([one.clone() for one in list if one.path != "scenes/5/7.json"]) == "scenes/5/7.json"
+    assert refused(with(list,"scenes/5/7.json","<<<<<<< ours\n{}\n")) == "scenes/5/7.json"
+    assert refused(with(list,"scenes/5/7.json","{\"objects\": [], \"links\": []}")) == "scenes/5/7.json"
+    assert refused(with(list,"scenes/5/7.json","{\"objects\": [], \"links\": [], \"more\": 1}")) == "scenes/5/7.json"
+    let extra = [one.clone() for one in list]
+    extra.push(Part { path: "scenes/5/99.json", text: "{}" })
+    assert refused(extra) == "scenes/5/99.json"
+    for one in list {
+        // The same number in two files.
+        if one.path == "scenes/9/11.json" { assert refused(with(list,"scenes/5/7.json",one.text)) == "scenes/5/7.json" }
+        // A thing in a region has a number from another file.
+        if one.path == "scenes/9/11.json" { assert refused(with(list,"scenes/9/11.json",one.text.replace("{\"id\":12,","{\"id\":8,"))) == "scenes/9/11.json" }
+        if one.path == "level.json" {
+            assert refused(with(list,"level.json",one.text.replace("\"framewake_parts\": 1","\"framewake_parts\": 2"))) == "level.json"
+            assert refused(with(list,"level.json",one.text.replace("\"next_id\": ","\"next_id\": 1, \"old\": "))) == "level.json"
+        }
+    }
+}

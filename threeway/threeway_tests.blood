@@ -1,0 +1,65 @@
+namespace threeway
+
+test "a value follows the version that changed it" {
+    let m = start([])
+    assert m.value("a","A",1u32,1,1) == 1 && m.value("b","B",1u32,2,1) == 2 && m.value("c","C",1u32,1,3) == 3 && m.value("d","D",1u32,4,4) == 4
+    assert m.settled() && m.ours == 1 && m.theirs == 1 && m.both == 1
+    assert m.value("e","E",1u32,2,3) == 2 && !m.settled()
+    assert m.conflicts()[0] == (Conflict { at: "e", name: "E", base: .Some("1"), ours: .Some("2"), theirs: .Some("3"), chosen: .None })
+    assert m.side<i32>("f","F",.Some(1),.None,.Some(1)) == .Ours && m.side<i32>("g","G",.Some(1),.None,.Some(2)) == .Ours && m.conflicts().len() == 2
+}
+test "a choice settles its conflict, and one for anything else is refused" {
+    let .Some(c) = choice("object/12/x=theirs") else { assert false; return }
+    let m = start([c.clone()])
+    assert m.value("object/12/x","X",1u32,2,3) == 3 && m.settled() && m.stray() is .None
+    let n = start([c.clone()])
+    assert n.value("object/12/x","X",1u32,1,3) == 3 && n.stray() == .Some("object/12/x")
+    let twice = start([c.clone(), c.clone()])
+    assert twice.value("object/12/x","X",1u32,2,3) == 3 && twice.stray() is .Some(_)
+    for bad in ["", "x", "x=mine", "=ours", "x=ours=theirs"] { assert choice(bad) is .None }
+}
+test "an order follows the version that changed it, and new things stay behind their neighbour" {
+    for (base, ours, theirs, keep, want) in [
+        ([1u64, 2, 3].to_vec(), [1u64, 2, 3].to_vec(), [3u64, 1, 2].to_vec(), [1u64, 2, 3].to_vec(), [3u64, 1, 2].to_vec()),
+        ([1, 2, 3], [1, 2, 9, 3], [1, 8, 2, 3], [1, 2, 3, 8, 9], [1, 8, 2, 9, 3]),
+        ([1, 2], [1, 2, 9], [1, 2, 8], [1, 2, 8, 9], [1, 2, 8, 9]),
+        ([1, 2, 3], [3, 1, 2, 9], [1, 3], [1, 3, 9], [3, 1, 9]),
+        ([], [7, 5], [6], [5, 6, 7], [6, 7, 5]), ([1, 2, 3], [2, 3], [1, 2], [2], [2]), ([], [], [], [], [])
+    ] {
+        let (m, n) = (start([]), start([]))
+        assert m.order("o","O",base,ours,theirs,keep) == want && n.order("o","O",base,theirs,ours,keep) == want && m.settled()
+    }
+    let m = start([Choice { at: "o", side: .Theirs }])
+    assert m.order("o","O",[1,2,3],[2,1,3],[1,3,2],[1,2,3]) == [1,3,2] && m.conflicts().len() == 1 && m.settled()
+}
+// Small edits by a fixed random source. Nothing is lost, nothing is there twice, and both
+// ways round give the same.
+test "any two versions merge the same way round" {
+    let seed = 7u64
+    for round in 0u64..2_000 {
+        let base = [1u64, 2, 3, 4, 5].to_vec()
+        let sides: Vec<Vec<u64>> = []
+        for who in 0u64..2 {
+            let list = base.clone()
+            for k in 0u64..3 {
+                seed = seed*48_271 % 2_147_483_647
+                let (at, kind) = (seed/8%list.len(), seed%3)
+                if kind == 0 && list.len() > 1 { let _ = list.remove(at)? } else if kind == 1 { list.insert(at,10+who*10+k)? }
+                // One version also moves things. If both do, somebody has to choose.
+                else if kind == 2 && who == round%2 { let id = list.remove(at)?; list.push(id) }
+            }
+            sides.push(move list)
+        }
+        let keep: Vec<u64> = []
+        for id in 1u64..30 {
+            let (a, b, o) = (sides[0].contains(id), sides[1].contains(id), base.contains(id))
+            if (a && b) || ((a || b) && !o) { keep.push(id) }
+        }
+        let (m, n) = (start([]), start([]))
+        let (x, y) = (m.order("o","O",base,sides[0],sides[1],keep), n.order("o","O",base,sides[1],sides[0],keep))
+        assert x == y && m.settled()
+        let sorted = x.clone()
+        sorted.sort()
+        assert sorted == keep
+    }
+}

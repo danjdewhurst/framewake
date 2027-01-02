@@ -1,0 +1,46 @@
+namespace assettool
+
+priv struct Opened { version: assetindex.Version, data: Vec<std.bytes.Bytes> }
+priv fn open_version(path: str) -> Opened needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+    if std.sys.Fs.lstat(path)?.kind != .Dir { fail assetindex.Problem { message: "expected a project directory at $path" } }
+    let dir = std.sys.Fs.resolve(path)?
+    let project = assetindex.Project.decode(read_project(dir)?.view_of())?
+    // Load all of it. A version that does not fit by itself cannot give a merge that does.
+    let _ = load(dir,project)?
+    let (seen, data): (Vec<std.sys.FileId>, Vec<std.bytes.Bytes>) = ([], [])
+    for file in project.files { data.push(read_source(dir,file.path,mut seen)?) }
+    let digests = [std.enc.hex_32(std.hash.blake3(one.view_of())) for one in data]
+    Opened { version: assetindex.Version { project, digests }, data }
+}
+
+// Write the result into a new folder. All three versions stay as they are, and a result that
+// does not load is thrown away.
+priv fn merge(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { assetindex.Problem, std.sys.IoError } {
+    let choices: Vec<threeway.Choice> = []
+    let i = 5u64
+    while i < args.len() {
+        let wrong = assetindex.Problem { message: "expected --take AT=ours or --take AT=theirs" }
+        if args[i] != "--take" || i+1 == args.len() { fail wrong }
+        choices.push(threeway.choice(args[i+1]) ?? fail wrong)
+        i += 2
+    }
+    let (base, ours, theirs) = (open_version(args[1])?, open_version(args[2])?, open_version(args[3])?)
+    let tmp = new_dir(args[4])?
+    defer { tmp.close_quiet() }
+    let merged = assetindex.merge(base.version,ours.version,theirs.version,choices)
+    let .Some(p) = merged.project else { std.sys.Stdio.write_out("${std.json.encode(merged.report)}\n")?; return 2 }
+    let dir = tmp.join("project")?
+    std.sys.Fs.make_dir_all("$dir/sources")?
+    for i in 0u64..p.files.len() {
+        let (path, id) = ("$dir/sources/${p.files[i].path}", p.files[i].id)
+        let from = if merged.bytes[i] == .Ours { ours } else { theirs }
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? dir)?
+        for k in 0u64..from.data.len() { if from.version.project.files[k].id == id { std.sys.Fs.write_atomic(path,from.data[k])? } }
+    }
+    write_project(dir,p)?
+    let _ = load(dir,assetindex.Project.decode(read_project(dir)?.view_of())?)?
+    unused(args[4])?
+    std.sys.Fs.rename(dir,args[4])?
+    std.sys.Stdio.write_out("${std.json.encode(merged.report)}\n")?
+    0
+}

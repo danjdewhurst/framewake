@@ -2,7 +2,7 @@ Package {
     name: "assetindex"
     deps: [
         Dep { name: "assets" }, Dep { name: "draw" }, Dep { name: "sound" },
-        Dep { name: "inspection" }
+        Dep { name: "inspection" }, Dep { name: "threeway" }
     ]
     caps: []
 }

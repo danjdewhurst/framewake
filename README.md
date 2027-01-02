@@ -34,7 +34,7 @@ From a [local Studio build](studio/README.md#build), choose **Export → Problem
 
 In the same local build, choose [**Game projects**](studio/PROJECTS.md) to inspect Mote and Crossing. Pause when a lantern lights or the courier leaves a pier. Try a change and save both runs together. [Explain a tick and export evidence](studio/PROJECTS.md#explain-a-tick-and-export-evidence) in Studio or [use `wake studio` offline](docs/authoring.md#investigate-a-studio-game-project).
 
-Choose [**Scene builder**](studio/LEVELS.md) to start a blank 2D project. Reuse [nested templates](studio/LEVELS.md#change-every-door-except-one), keep local overrides and replay an earlier playtest after the level changes. [Check your edits](studio/LEVELS.md#check-edits-before-you-save-them) against kept playtests before you save. Save the complete project offline.
+Choose [**Scene builder**](studio/LEVELS.md) to start a blank 2D project. Reuse [nested templates](studio/LEVELS.md#change-every-door-except-one), keep local overrides and replay an earlier playtest after the level changes. [Check your edits](studio/LEVELS.md#check-edits-before-you-save-them) against kept playtests before you save. Save the complete project offline. [Merge the changes of two designers](docs/merging.md), and look at each conflict before you choose.
 
 [Embed a recording in your own page](embed/README.md) or search an offline catalogue of four games. Compare the jump input at tick 29 and the courier's height at boundary 30.
 

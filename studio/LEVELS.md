@@ -99,6 +99,8 @@ wake level check saved.fwproject.json edited.fwproject.json playtests
 wake level accept saved.fwproject.json edited.fwproject.json playtests revision-2
 ```
 
+`wake level help` also lists `merge`, `split`, `join` and `reserve`, for [the work of two people](../docs/merging.md).
+
 `walk.json` holds `{"version":1,"scene":SCENE_ID,"inputs":[2,2,2]}` with one mask for each tick. Studio's playtest files work too.
 
 ## Keep only the fields you choose
@@ -125,7 +127,7 @@ If two tabs open the same save, the second writer must still have the exact vers
 
 | File | How to use it |
 | --- | --- |
-| `*.fwproject.json` | Commit this complete UTF-8 file to source control. Use **Open** in Studio or in Scene builder. The project preserves all scene and object IDs. |
+| `*.fwproject.json` | Commit this complete UTF-8 file to source control. Use **Open** in Studio or in Scene builder. The project preserves all scene and object IDs. Two people can [merge their versions](../docs/merging.md). |
 | `scene-<id>.fwscene.json` | Use **Scene options → Import a scene** to add a copy to a project. The importer gives it fresh IDs and rewrites group references together. |
 
 Projects without templates or locked gates keep `framewake_project: 2`, a project name, `next_id`, a start scene ID and an ordered `scenes` array. Each scene contains an ID, name and ordered `entities`. Each entity has an ID, parent ID, name, kind and rectangle. Parent `0` means scene root. A group stores a zero rectangle and precedes its contiguous descendants. An individual scene file wraps a scene in `framewake_scene: 2` and `scene`.

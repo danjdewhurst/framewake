@@ -1,0 +1,123 @@
+namespace wake
+
+priv fn level_file(path: str, move p: levels.Project) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.write_text(path,p.encode() ?? "")? }
+priv fn garden_with(from: str, to: str) -> levels.Project {
+    let text = levels.garden().encode() ?? ""
+    assert text.split(from).len() == 2
+    levels.Project.decode(text.replace(from,to)) ?? levels.garden()
+}
+// Base, and two versions of it: one renames the willow and one the cedar. The last one
+// renames the willow too.
+priv fn three() needs { std.sys.Fs } fails { std.sys.IoError } {
+    level_file("/base",levels.garden())?
+    level_file("/a",garden_with("\"Willow\"","\"Old willow\""))?
+    level_file("/b",garden_with("\"Cedar\"","\"Old cedar\""))?
+    level_file("/c",garden_with("\"Willow\"","\"New willow\""))?
+}
+priv fn files_under(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? { if e.kind == .Dir { for f in files_under("$dir/${e.name}")? { out.push("${e.name}/$f") } } else { out.push(e.name.clone()) } }
+    out.sort()
+    out
+}
+
+test "merge writes one file with both changes, and a conflict writes none" {
+    provide { std.sys.MemFs } {
+        three()?
+        assert level(["merge", "/base", "/a", "/b", "/ab"]).status == 0 && level(["merge", "/base", "/b", "/a", "/ba"]).status == 0
+        let both = text_of("/ab")
+        assert both == text_of("/ba") && both.contains("Old willow") && both.contains("Old cedar")
+        let entries = std.sys.Fs.list("/")?.len()
+        let asked = level(["merge", "/base", "/a", "/c", "/ac"])
+        assert asked.status == 1 && asked.json.contains("\"at\":\"object/3/name\"") && asked.json.contains("\"scenes\":[1]")
+        assert !std.sys.Fs.exists("/ac")? && std.sys.Fs.list("/")?.len() == entries
+        assert level(["merge", "/base", "/a", "/c", "/ac", "--take", "object/3/name=theirs"]).status == 0 && text_of("/ac") == text_of("/c")
+        // A choice for something else, a name that is taken, and words that are no options.
+        assert level(["merge", "/base", "/a", "/c", "/x", "--take", "object/4/name=theirs"]).status == 1 && !std.sys.Fs.exists("/x")?
+        for bad in [["/ab"].to_vec(), ["/x", "--take", "object/3/name"], ["/x", "--take"], ["/x", "--preview"], ["/x", "--more", "1"], ["/x", "--replace", "--replace"], ["/missing/x"]] {
+            let args: Vec<str> = ["merge", "/base", "/a", "/b"]
+            for word in bad { args.push(word.clone()) }
+            assert level(args).status == 2
+        }
+        assert text_of("/ab") == both && !std.sys.Fs.exists("/x")?
+    }
+}
+test "a preview has all three versions and a picture of each scene that needs a choice" {
+    provide { std.sys.MemFs } {
+        three()?
+        assert level(["merge", "/base", "/a", "/c", "/ac", "--preview", "/look"]).status == 1
+        assert files_under("/look")? == ["base.fwproject.json", "ours.fwproject.json", "report.json", "scene-1-base.png", "scene-1-ours.png", "scene-1-theirs.png", "theirs.fwproject.json"]
+        for (name, from) in [("base", "/base"), ("ours", "/a"), ("theirs", "/c")] { assert text_of("/look/$name.fwproject.json") == text_of(from) }
+        // The frame around the willow is no part of the scene.
+        let .Some(image) = draw.decode_png(std.sys.Fs.read("/look/scene-1-ours.png")?,100_000) else { assert false; return }
+        assert image.width == levels.WIDTH && image.pixels[((16-2)*levels.WIDTH+10).to_u64()] == 0xff4de1ffu32
+        assert level(["merge", "/base", "/a", "/b", "/ab", "--preview", "/look"]).status == 2 && !std.sys.Fs.exists("/ab")?
+    }
+}
+test "a folder has one file for each region, and merges like one file" {
+    provide { std.sys.MemFs } {
+        three()?
+        for name in ["base", "a", "b", "c"] { assert level(["split", "/$name", "/$name.parts"]).status == 0 }
+        assert level(["split", "/a", "/a.parts"]).status == 2 && level(["split", "/a.parts", "/again"]).status == 2 && level(["join", "/a", "/again"]).status == 2
+        assert level(["join", "/a.parts", "/a.back"]).status == 0 && text_of("/a.back") == text_of("/a")
+        let (x, y) = (files_under("/base.parts")?, files_under("/a.parts")?)
+        assert x == y && [f.clone() for f in x if text_of("/base.parts/$f") != text_of("/a.parts/$f")] == ["scenes/1/2.json"]
+        // Each input can have its own form. The result has the one of ours.
+        assert level(["merge", "/base", "/a.parts", "/b", "/ab.parts"]).status == 0 && level(["merge", "/base.parts", "/b", "/a.parts", "/ba"]).status == 0
+        assert level(["join", "/ab.parts", "/ab"]).status == 0 && text_of("/ab") == text_of("/ba")
+        std.sys.write_text("/ab.parts/scenes/1/2.json.orig","{}")?
+        let left = level(["join", "/ab.parts", "/no"])
+        assert left.status == 2 && left.json.contains("scenes/1/2.json.orig") && !std.sys.Fs.exists("/no")?
+        std.sys.Fs.symlink("/a","/b.parts/scenes/1/99.json")?
+        assert level(["join", "/b.parts", "/no"]).status == 2
+    }
+}
+test "replace puts the result in the place of a version that it has, and of nothing else" {
+    provide { std.sys.MemFs } {
+        three()?
+        assert level(["merge", "/base", "/a", "/c", "/a", "--replace"]).status == 1 && text_of("/a").contains("Old willow")
+        let other = text_of("/c")
+        assert level(["merge", "/base", "/a", "/b", "/c", "--replace"]).status == 2 && text_of("/c") == other
+        assert level(["merge", "/base", "/a", "/b", "/a", "--replace"]).status == 0 && text_of("/a").contains("Old cedar")
+        let entries = std.sys.Fs.list("/")?.len()
+        assert level(["split", "/a", "/p"]).status == 0 && level(["merge", "/base", "/p", "/c", "/p", "--replace", "--take", "object/3/name=theirs"]).status == 0
+        assert level(["join", "/p", "/p.back"]).status == 0 && text_of("/p.back").contains("New willow") && std.sys.Fs.list("/")?.len() == entries+2
+    }
+}
+// A rename from one of these names fails.
+priv layer Stuck(names: Vec<str>): std.sys.Fs needs { std.sys.Fs } {
+    fn rename(r#from: str, to: str) fails { std.sys.IoError } {
+        for name in names { if r#from.ends_with(name) { fail std.sys.IoError { kind: .Other { code: std.os.ENOSPC }, path: to.clone() } } }
+        std.sys.Fs.rename(r#from,to)?
+    }
+    ..
+}
+test "a write that fails leaves the last working project where it was" {
+    provide { std.sys.MemFs } {
+        three()?
+        assert level(["split", "/a", "/p"]).status == 0
+        let (entries, whole) = (std.sys.Fs.list("/")?.len(), text_of("/a"))
+        for to in ["/a", "/p"] {
+            let args = ["merge", "/base", to.clone(), "/b", to.clone(), "--replace"]
+            provide { FullDisk("Old cedar") } { assert level(args).status == 2 }
+            provide { Stuck(["/next"]) } { assert level(args).status == 2 }
+            provide { Stuck(["/p"]) } { if to == "/p" { assert level(args).status == 2 } }
+            assert text_of("/a") == whole && level(["join", "/p", "/check"]).status == 0 && text_of("/check") == whole
+            std.sys.Fs.remove("/check")?
+            assert std.sys.Fs.list("/")?.len() == entries
+        }
+        provide { FullDisk("Old cedar") } { assert level(["merge", "/base", "/p", "/b", "/new"]).status == 2 }
+        assert !std.sys.Fs.exists("/new")? && std.sys.Fs.list("/")?.len() == entries
+        // Even if it cannot go back, it is whole, and the answer says where it is.
+        provide { Stuck(["/next", ".before-merge"]) } { assert level(["merge", "/base", "/p", "/b", "/p", "--replace"]).json.contains("/p.before-merge") }
+        assert level(["join", "/p.before-merge", "/check"]).status == 0 && text_of("/check") == whole
+    }
+}
+test "two ranges of numbers never meet, and a used one is refused" {
+    provide { std.sys.MemFs } {
+        three()?
+        assert level(["reserve", "/a", "/a1000", "1000"]).status == 0 && text_of("/a1000").contains("\"next_id\": 1000")
+        assert level(["reserve", "/a", "/no", "47"]).status == 2 && level(["reserve", "/a", "/no", "4294967295"]).status == 2 && level(["reserve", "/a", "/no", "x"]).status != 0
+        assert !std.sys.Fs.exists("/no")? && level(["merge", "/base", "/a1000", "/b", "/ab"]).status == 0 && text_of("/ab").contains("\"next_id\": 1000")
+    }
+}
