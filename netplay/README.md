@@ -43,7 +43,7 @@ process, and the same arguments give the same session each time:
 ./orchard lab --ticks 1500 --spoil 900
 ```
 
-The second one puts a mistake into a client. The answer is
+The second one puts a mistake into its last client, which is also the one of `--views`. The answer is
 `tick 903: score of person 1/1 is 12 on the client and 5 on the server`.
 
 There is no window. A page that shows a session is the work of
@@ -65,7 +65,8 @@ with a decision. It can change the decision itself, and that is in the journal.
 last 16 ticks each time, so one lost datagram costs nothing. The first keys for a tick
 count, and no later ones. Keys for a tick that is over change nothing. The client hears
 how many came late and how early the newest ones were. One that is too late moves its
-lead up at once. Only a second of keys that are all too early moves it back. If no keys
+lead up at once. After a change it waits for a second to see what that did. Only a second of keys that
+are all too early moves it back. If no keys
 came, a person goes on with the last ones for 6 ticks and then lets go.
 
 **Names.** A thing has a slot and the number of times that the slot was used, such as
@@ -79,7 +80,8 @@ If a client gets another seal, it notes the tick and asks for everything again.
 
 **Coming and going.** A question for a seat changes nothing. The server answers it with a
 session, and the first keys with that session take the seat. So a question that comes late
-or twice cannot bring somebody back who left, and cannot take a seat from its owner.
+or twice cannot bring somebody back who left, and cannot take a seat from its owner. The
+keys of an earlier start cannot do that either.
 
 | What happens | What the server does |
 | --- | --- |

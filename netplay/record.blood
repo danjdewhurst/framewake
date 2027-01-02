@@ -35,7 +35,7 @@ pub fn journal_of(bytes: [u8]) -> Option<Journal> {
     let j = Journal { rules: r.word(), seed: r.long() }
     let n = r.word().to_u64()
     if !r.ok || n > LONGEST || r.bytes.len()-r.at != n*14 { return .None }
-    let (taken, last, missing) = (0u8, [0u8; 4], [0u32; 4])
+    let (taken, last, missing, used) = (0u8, [0u8; 4], [0u32; 4], [0u32; 4])
     for _ in 0u64..n {
         let who = r.byte()
         let d = Decision { leaves: who&15, joins: who>>4, guessed: r.byte() }
@@ -46,6 +46,8 @@ pub fn journal_of(bytes: [u8]) -> Option<Journal> {
         for k in 0u64..SEATS {
             let bit = 1u8<<k.to_u8()
             if taken&bit == 0 || d.joins&bit != 0 { last[k] = 0; missing[k] = 0 }
+            if d.joins&bit != 0 { used[k] += 1 }
+            if used[k] > USES { return .None }
             if d.guessed&bit == 0 { if taken&bit == 0 && d.keys[k] != 0 { return .None }; last[k] = d.keys[k]; missing[k] = 0; continue }
             // What the server makes up is the keys before, and nothing after a while.
             missing[k] += 1

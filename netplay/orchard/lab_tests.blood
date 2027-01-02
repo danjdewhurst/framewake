@@ -142,6 +142,19 @@ test "a fifth client is refused, and so is one with other rules" {
     assert c.line == .Refused(.Rules)
 }
 
+test "five who start at once get four seats, and the fifth hears it" {
+    for seed in 1u64..9 {
+        let plans: Vec<Plan> = []
+        for k in 1u64..6 { plans.push(Plan { token: k }) }
+        let l = lab(seed,plans,netplay.Weather { delay: 3, jitter: 4, twice: 200 })
+        l.run(60)
+        assert wrong(l) == ""
+        let (playing, refused) = (0u32, 0u32)
+        for p in l.players { if p.client.line == .Playing && p.client.tick > 30 { playing += 1 }; if p.client.line == .Refused(.Full) { refused += 1 } }
+        assert playing == 4 && refused == 1
+    }
+}
+
 test "a mistake in a client is found at its first tick, and the client gets over it" {
     let l = lab(7,[Plan { token: 11 }, Plan { token: 12, spoil: 902 }],GOOD)
     l.run(1_500)

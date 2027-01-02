@@ -16,7 +16,7 @@ pub enum Packet {
     Hello { rules: u32, token: u64, attempt: u32 }
     /// An answer to that attempt. It counts once keys come back with its session.
     Welcome { attempt: u32, session: u32, tick: u32 }
-    Refused { why: Why }
+    Refused { attempt: u32, why: Why }
     /// The keys for some ticks from `first` on, and the last snapshot that arrived.
     Keys { session: u32, ack: u32, first: u32, keys: Vec<u8> }
     Snapshot(Snapshot)
@@ -46,7 +46,7 @@ pub fn Packet.bytes(p: Packet) -> Vec<u8> {
     match p {
         .Hello { rules, token, attempt } => { out.push(1); out.push_u32_le(rules); out.push_u64_le(token); out.push_u32_le(attempt) }
         .Welcome { attempt, session, tick } => { out.push(2); for v in [attempt,session,tick] { out.push_u32_le(v) } }
-        .Refused { why } => { out.push(3); out.push(if why == .Full { 1 } else { 2 }) }
+        .Refused { attempt, why } => { out.push(3); out.push_u32_le(attempt); out.push(if why == .Full { 1 } else { 2 }) }
         .Keys { session, ack, first, keys } => { out.push(4); for v in [session,ack,first] { out.push_u32_le(v) }; out.push(keys.len().to_u8()); out.push_bytes(keys) }
         .Snapshot(s) => {
             out.push(5)
@@ -76,7 +76,7 @@ pub fn packet_of(bytes: [u8]) -> Option<Packet> {
             if tick > LAST { return .None }
             Packet.Welcome { attempt, session, tick }
         }
-        3 => Packet.Refused { why: match r.byte() { 1 => .Full, 2 => .Rules, _ => return .None } }
+        3 => Packet.Refused { attempt: r.word(), why: match r.byte() { 1 => .Full, 2 => .Rules, _ => return .None } }
         4 => {
             let (session, ack, first, n) = (r.word(), r.word(), r.word(), r.byte())
             if n.to_u64() > AGAIN || ack > LAST || first > LAST { return .None }

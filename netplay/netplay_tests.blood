@@ -50,7 +50,7 @@ test "a datagram is a packet as a whole or not at all" {
     let r = framewake.Random.new(7)
     let all = [
         Packet.Hello { rules: 9, token: 77, attempt: 3 }.bytes(), Packet.Welcome { attempt: 3, session: 5, tick: 900 }.bytes()
-        Packet.Refused { why: .Full }.bytes(), Packet.Bye { session: 4 }.bytes()
+        Packet.Refused { attempt: 4, why: .Full }.bytes(), Packet.Bye { session: 4 }.bytes()
         Packet.Keys { session: 4, ack: 6, first: 10, keys: [1u8,2,3] }.bytes()
         Packet.Snapshot(Snapshot { session: 1, seat: 3, tick: 9, base: 3, margin: -4, late: 2, seal: 8, changes: [0u8] }).bytes()
     ]
@@ -166,6 +166,63 @@ test "a question alone gives no seat, and an old one takes none" {
     for _ in 0u32..5 { let d = s.decide(); assert d.joins == 0 && d.keys[0] == 0 }
 }
 
+test "keys of an earlier start never win against a later one, in any order" {
+    for same in [false, true] { for goodbye in [false, true] {
+        let s = server(1)
+        let (from, mail): (u64, Vec<Mail>) = (if same { 100 } else { 101 }, [])
+        let (one, two) = (hello(mut s,100,5,1), hello(mut s,from,5,2))
+        keys(mut s,from,two,2,[1u8,1,1,1])
+        assert s.decide().joins == 1
+        if goodbye { s.receive(from,Packet.Bye { session: two }.bytes(),mut mail); assert s.decide().leaves == 1 }
+        // The first keys of the earlier one were on the way all the time.
+        keys(mut s,100,one,2,[9u8,9,9,9])
+        let d = s.decide()
+        assert d.joins == 0 && d.keys[0] == (if goodbye || s.tick < 3 { 0 } else { 1 })
+        assert s.decide().keys[0] == (if goodbye { 0 } else { 1 }) && s.state(0) == (if goodbye { .Empty } else { .Live })
+        // In the order in which they were sent, the later one takes over.
+        let s = server(1)
+        let (one, two) = (hello(mut s,100,5,1), hello(mut s,from,5,2))
+        keys(mut s,100,one,0,[9u8,9,9,9])
+        assert s.decide().keys[0] == 9
+        keys(mut s,from,two,1,[1u8,1,1,1])
+        assert s.decide().keys[0] == 1
+        // A goodbye before its own first keys.
+        let s = server(1)
+        let one = hello(mut s,100,5,1)
+        s.receive(100,Packet.Bye { session: one }.bytes(),mut mail)
+        keys(mut s,100,one,0,[9u8,9])
+        assert s.decide().joins == 0
+    } }
+}
+
+test "only the refusal of this attempt counts" {
+    let c = client(1,5,8)
+    let out: Vec<Vec<u8>> = []
+    c.step(0,mut out)
+    c.receive(Packet.Refused { attempt: 7, why: .Full }.bytes())
+    assert c.line == .Asking
+    c.receive(Packet.Welcome { attempt: 8, session: 2, tick: 5 }.bytes())
+    c.receive(Packet.Refused { attempt: 7, why: .Full }.bytes())
+    assert c.line == .Playing
+    c.receive(Packet.Refused { attempt: 8, why: .Full }.bytes())
+    assert c.line == .Refused(.Full)
+}
+
+test "a line that gets slower after a good while is answered at once" {
+    let c = client(1,5,1)
+    let out: Vec<Vec<u8>> = []
+    c.step(0,mut out)
+    c.receive(Packet.Welcome { attempt: 1, session: 2, tick: 0 }.bytes())
+    for k in 1u32..90 {
+        c.step(1,mut out)
+        let (was, tick) = (c.next, k*3)
+        let margin = if k < 21 { 5i32 } else { -6 }
+        c.receive(Packet.Snapshot(Snapshot { session: 2, seat: 0, tick, base: 0, margin, late: 0, seal: seal_rows(tick,[]), changes: [0u8] }).bytes())
+        // And then it looks for a second at what that did, before it moves again.
+        assert (c.next > was) == (k == 21 || k == 42 || k == 63 || k == 84)
+    }
+}
+
 test "an old copy of keys does not change what the server says about the line" {
     let s = server(1)
     let one = joined(mut s,100,5)
@@ -227,6 +284,12 @@ test "a journal that no server could write is refused" {
         let j = Journal { rules: 1, seed: 2, ticks: base.ticks.clone() }
         j.ticks[i].decision = d
         assert journal_of(j.bytes()) is .None
+    }
+    // A seat that was given more often than a server does.
+    for more in [0u32, 1] {
+        let j = Journal { rules: 1, seed: 2 }
+        for _ in 0u32..USES+more { j.ticks.push(Noted { decision: Decision { joins: 4 }, seal: 0 }); j.ticks.push(Noted { decision: Decision { leaves: 4 }, seal: 0 }) }
+        assert (journal_of(j.bytes()) is .Some(_)) == (more == 0)
     }
     // Good sums over a file that ends too soon.
     let whole = base.bytes()

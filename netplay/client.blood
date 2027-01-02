@@ -99,7 +99,8 @@ pub fn Client.receive(mut c: Client, bytes: [u8]) {
             c.next = tick+LEAD
             c.tally.welcomes += 1
         }
-        .Some(.Refused { why }) => if c.line == .Asking { c.line = .Refused(why) }
+        // Somebody else can take the last seat between the answer and the first keys.
+        .Some(.Refused { attempt, why }) => if attempt == c.attempt && (c.line == .Asking || (c.line == .Playing && c.tick == 0)) { c.line = .Refused(why) }
         .Some(.Snapshot(s)) => {
             if c.line != .Playing || s.session != c.session { c.tally.strays += 1; return }
             c.heard = c.now
@@ -143,22 +144,22 @@ priv fn Client.pace(mut c: Client, s: Snapshot) {
     c.least = std.num.min(c.least,s.margin)
     c.looked += 1
     if s.margin < EARLY[0] {
+        c.settle = LOOK
         let from = c.next
         c.next = std.num.max(c.next,s.tick)+(EARLY[0]+2-std.num.max(s.margin,-30)).to_u32()
         // What was down stays down in the ticks between.
         let last = if c.sent.is_empty() { 0u8 } else { c.sent[c.sent.len()-1] }
         for _ in 0u32..std.num.min(c.next-from,AGAIN.to_u32()) { c.send(last) }
-    } else if c.looked < LOOK { return } else if c.least > EARLY[1] { c.wait = (c.least-EARLY[0]-3).to_u32() }
-    c.settle = LOOK
+    } else if c.looked < LOOK { return } else if c.least > EARLY[1] { c.wait = (c.least-EARLY[0]-3).to_u32(); c.settle = LOOK }
     c.looked = 0
     c.least = 100
 }
 priv fn Client.send(mut c: Client, keys: u8) { c.sent.push(keys); if c.sent.len() > AGAIN { c.sent = c.sent[1..].to_vec() } }
 
-/// Change a word of the newest rows, as a mistake in a client would. Only to try what
-/// happens then.
-pub fn Client.spoil(mut c: Client, id: u32, word: u64, by: i16) -> bool {
+/// Change a word of the newest row in the own seat, as a mistake in a client would. Only
+/// to try what happens then.
+pub fn Client.spoil(mut c: Client, word: u64, by: i16) -> bool {
     let .Some(k) = kept_at(c.kept,c.tick) else { return false }
-    for i in 0u64..c.kept[k].rows.len() { if c.kept[k].rows[i].id == id { c.kept[k].rows[i].words[word] += by; return true } }
+    for i in 0u64..c.kept[k].rows.len() { if slot_of(c.kept[k].rows[i].id) == c.seat.to_u64() { c.kept[k].rows[i].words[word] += by; return true } }
     false
 }

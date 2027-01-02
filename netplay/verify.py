@@ -161,6 +161,13 @@ def main():
         assert own["strays"] > 0.9 * sent and end["line"] == "playing" and end["apart"] == 0, (own, end)
         report["rubbish"] = {"sent": sent, "strays": own["strays"], "tick us": own["tick us"]}
 
+        # Five at once. Four play, and the fifth hears that no seat is free.
+        w = place("five")
+        s = server(w, 240)
+        ends = [c.end() for c in [client(s, w, 20 + k, 100) for k in range(5)]]
+        s.end()
+        assert sorted(e["line"] for e in ends) == ["playing"] * 4 + ["refused: no seat is free"], ends
+
         # A mistake in one client is found at its tick, and the server is right.
         w = place("mistake")
         s = server(w, 600, "--rate", 240)

@@ -55,7 +55,7 @@ pub fn Lab.step(mut l: Lab) {
         let open = now < p.cut || now >= p.joined
         for m in l.players[i].down.arrive(now) { if open && m.to == l.players[i].address { l.players[i].client.receive(m.bytes) } }
         // In the first snapshot after that tick.
-        if p.spoil != 0 && now >= p.spoil && !l.players[i].spoiled && l.players[i].views.last() != l.players[i].client.tick { l.players[i].spoiled = l.players[i].client.spoil(netplay.name_of(l.players[i].client.seat.to_u64(),1),SCORE,7) }
+        if p.spoil != 0 && now >= p.spoil && !l.players[i].spoiled && l.players[i].views.last() != l.players[i].client.tick { l.players[i].spoiled = l.players[i].client.spoil(SCORE,7) }
         l.players[i].views.note(l.players[i].client)
         let out: Vec<Vec<u8>> = []
         if p.leave != 0 && now == p.leave { if l.players[i].client.leave() is .Some(bye) { for _ in 0u32..BYES { out.push(bye.clone()) } } }

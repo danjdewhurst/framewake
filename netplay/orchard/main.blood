@@ -9,6 +9,7 @@ orchard client --port P --token T --ticks N [--views FILE] [--leave] [--spoil TI
 orchard lab --ticks N [--seed S] [--clients 1..4] [--journal FILE] [--views FILE]
 orchard replay JOURNAL [VIEWS]
 orchard show JOURNAL TICK
+The views and the mistake of a lab are those of its last client.
 A server, a client and a lab take a bad line: --delay TICKS --jitter TICKS --loss N --twice N --old N (of 1000).
 A server and a client take --rate HZ, 60 if you do not say.\n"
 
@@ -136,7 +137,7 @@ priv fn play_on(a: Asked) -> Option<str> needs { std.sys.Net, std.sys.Clock, std
         let _ = wait_for(start,tick,o.rate)
         for _ in 0u32..64 { let .Some(port) = take_one(fd,mut bytes) else { break }; if port.to_u32() == o.port { received += bytes.len(); c.receive(bytes) } }
         if c.line is .Refused(_) { break }
-        if o.spoil != 0 && c.tick >= o.spoil && !spoiled && views.last() != c.tick { spoiled = c.spoil(netplay.name_of(c.seat.to_u64(),1),SCORE,7) }
+        if o.spoil != 0 && c.tick >= o.spoil && !spoiled && views.last() != c.tick { spoiled = c.spoil(SCORE,7) }
         views.note(c)
         let out: Vec<Vec<u8>> = []
         if o.leave && tick+1 == o.ticks { if c.leave() is .Some(bye) { for _ in 0u32..BYES { out.push(bye.clone()) } } }
@@ -146,14 +147,14 @@ priv fn play_on(a: Asked) -> Option<str> needs { std.sys.Net, std.sys.Clock, std
         for m in up.arrive(if tick+1 == o.ticks { std.u32.MAX } else { tick }) { unsent += give(fd,m.to,m.bytes) }
     }
     if !shut(move fd) || !save(a.views,views.bytes()) { return .None }
-    let line = match c.line { .Asking => "asking", .Playing => "playing", .Refused(_) => "refused", .Closed => "left" }
+    let line = match c.line { .Asking => "asking", .Playing => "playing", .Refused(why) => if why == .Full { "refused: no seat is free" } else { "refused: other rules" }, .Closed => "left" }
     let t = c.tally
     .Some("{\"line\":\"${line}\",\"seat\":${c.seat},\"tick\":${c.tick},\"snapshots\":${t.snapshots},\"full\":${t.full},\"useless\":${t.useless},\"late keys\":${t.late},\"apart\":${t.apart},\"first apart\":${t.first_apart},\"bytes in\":${received},\"bytes out\":${up.bytes},\"unsent\":${unsent}}")
 }
 priv fn lab_on(a: Asked) -> Option<str> needs { std.sys.Clock, std.sys.Fs } {
     let o = a.o
     let plans: Vec<Plan> = []
-    for i in 0u32..o.clients { plans.push(Plan { token: (i+1).to_u64(), spoil: if i == 1 { o.spoil } else { 0 } }) }
+    for i in 0u32..o.clients { plans.push(Plan { token: (i+1).to_u64(), spoil: if i+1 == o.clients { o.spoil } else { 0 } }) }
     let l = lab(o.seed,plans,o.weather)
     let start = std.sys.Clock.now()
     l.run(o.ticks)

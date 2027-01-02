@@ -88,6 +88,8 @@ pub fn Server.receive(mut s: Server, from: u64, bytes: [u8], mut out: Vec<Mail>)
             s.take_keys(i,first,keys)
         }
         .Some(.Bye { session }) => {
+            // It can come before its own first keys.
+            for a in s.asks { if a.from == from && a.session == session { s.drop(a.token,session); return } }
             let .Some(i) = s.owner(from,session) else { s.strays += 1; return }
             if s.seats[i].state == .Joining { s.seats[i] = Seat { used: s.seats[i].used } } else { s.seats[i].state = .Leaving }
         }
@@ -102,12 +104,12 @@ priv fn Server.owner(s: Server, from: u64, session: u32) -> Option<u64> {
 // So a question alone changes nothing. It gets a session of its own, and only the first
 // keys with that session from that address give it a seat.
 priv fn Server.hello(mut s: Server, a: Ask, rules: u32, mut out: Vec<Mail>) {
-    if rules != s.rules || a.token == 0 { out.push(Mail { to: a.from, bytes: Packet.Refused { why: .Rules }.bytes() }); return }
+    if rules != s.rules || a.token == 0 { out.push(Mail { to: a.from, bytes: Packet.Refused { attempt: a.attempt, why: .Rules }.bytes() }); return }
     let same = Option<u32>.None
     for o in s.seats { if o.ask.from == a.from && o.ask.token == a.token && o.ask.attempt == a.attempt && o.state != .Empty && o.state != .Leaving { same = .Some(o.ask.session) } }
     for o in s.asks { if o.from == a.from && o.token == a.token && o.attempt == a.attempt { same = .Some(o.session) } }
     if same is .None {
-        if s.seat_for(a.token) is .None || s.next_session == std.u32.MAX { out.push(Mail { to: a.from, bytes: Packet.Refused { why: .Full }.bytes() }); return }
+        if s.seat_for(a.token) is .None || s.next_session == std.u32.MAX { out.push(Mail { to: a.from, bytes: Packet.Refused { attempt: a.attempt, why: .Full }.bytes() }); return }
         let new = a
         new.session = s.next_session
         s.next_session += 1
@@ -123,14 +125,20 @@ priv fn Server.seat_for(s: Server, token: u64) -> Option<u64> {
     for i in 0u64..SEATS { if s.seats[i].state == .Empty && s.seats[i].used < USES { return .Some(i) } }
     .None
 }
+// Forget this question and all older ones with its token. Their keys can still be on the
+// way, and count for nothing then.
+priv fn Server.drop(mut s: Server, token: u64, session: u32) {
+    let rest: Vec<Ask> = []
+    for a in s.asks { if a.token != token || a.session > session { rest.push(a) } }
+    s.asks = move rest
+}
 // The first keys of a session. From now on nothing of the one before it counts.
 priv fn Server.sit(mut s: Server, from: u64, session: u32, mut out: Vec<Mail>) {
-    let rest: Vec<Ask> = []
     let found = Option<Ask>.None
-    for a in s.asks { if a.from == from && a.session == session { found = .Some(a) } else { rest.push(a) } }
+    for a in s.asks { if a.from == from && a.session == session { found = .Some(a) } }
     let .Some(a) = found else { return }
-    s.asks = move rest
-    let .Some(i) = s.seat_for(a.token) else { out.push(Mail { to: from, bytes: Packet.Refused { why: .Full }.bytes() }); return }
+    s.drop(a.token,session)
+    let .Some(i) = s.seat_for(a.token) else { out.push(Mail { to: from, bytes: Packet.Refused { attempt: a.attempt, why: .Full }.bytes() }); return }
     if s.seats[i].state == .Empty { s.seats[i] = Seat { state: .Joining, used: s.seats[i].used+1 } }
     s.seats[i].ask = a
     s.seats[i].ack = 0
