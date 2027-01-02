@@ -219,7 +219,7 @@ def games(browser, base, trace):
 def main():
     out, names = Path(sys.argv[1]).resolve(), sys.argv[2:] or ["chrome", "firefox", "webkit"]
     out.mkdir()
-    trace = (TARGET / "trace.jsonl").read_bytes()
+    trace, failed = (TARGET / "trace.jsonl").read_bytes(), []
     with sync_playwright() as playwright:
         for name in names:
             for delivery in ("file", "hosted", "kept"):
@@ -242,12 +242,16 @@ def main():
                         if delivery != "kept":
                             assert games(browser, base, trace)
                         (out / f"{name}-linux-{delivery}.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n")
+                        failed += [f"{name} {delivery}: {k}, {v.get('note')}" for k, v in report["steps"].items() if v["result"] == "fail"]
                         words = ", ".join(f"{k} {v['result']}" for k, v in report["steps"].items())
                         print(f"{name} {browser.context.browser.version if browser.context.browser else ''} {delivery}: {words}", flush=True)
                     finally:
                         browser.context.close()
                         if delivery != "kept":
                             site.stop()
+    # The reports stay. They say what does not work.
+    if failed:
+        sys.exit("\n".join(["Failed:", *failed]))
 
 
 if __name__ == "__main__":
