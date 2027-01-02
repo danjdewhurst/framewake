@@ -40,7 +40,7 @@ class Site:
                 status, body = site.instead
                 self.send_response(status)
                 if status == 302:
-                    self.send_header("Location", "/")
+                    self.send_header("Location", "/crossing.html")
                 self.send_header("Content-Type", "text/html")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -150,11 +150,16 @@ def wrong(browser, url):
     page.keyboard.up("ArrowRight")
     page.wait_for_timeout(600)
     assert page.evaluate(none, "keys"), (browser.name, "no jump, and still a result")
-    # On into the water, and then a jump at the start of the next try.
+    # On into the water, and then a jump at the start of the next try, before it runs.
     page.keyboard.down("ArrowRight")
     browser.until("() => document.querySelector('#news').textContent.startsWith('Try again')")
     page.keyboard.up("ArrowRight")
-    page.keyboard.press("Space")
+    page.wait_for_timeout(300)
+    page.keyboard.down("ArrowRight")
+    page.keyboard.down("Space")
+    page.wait_for_timeout(60)
+    page.keyboard.up("Space")
+    page.keyboard.up("ArrowRight")
     page.wait_for_timeout(900)
     assert page.evaluate(none, "keys"), (browser.name, "two tries made one result")
     browser.step("focus")

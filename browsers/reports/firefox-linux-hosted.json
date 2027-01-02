@@ -33,8 +33,8 @@
  "steps": {
   "start": {
    "result": "pass",
-   "note": "WebAssembly started in 49 ms.",
-   "ms": 49
+   "note": "WebAssembly started in 62 ms.",
+   "ms": 62
   },
   "same": {
    "result": "pass",
@@ -68,7 +68,7 @@
   },
   "file": {
    "result": "pass",
-   "note": "1138 bytes, out and in again."
+   "note": "1014 bytes, out and in again."
   },
   "saves": {
    "result": "pass",
