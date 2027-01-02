@@ -10,7 +10,7 @@ enum { ACTIVE_ATTRIBUTES=0x8b89, ACTIVE_UNIFORMS=0x8b86, ELEMENTS=0x8893,
        DEPTH24=0x81a6, DEPTH_COMPONENT=0x1902, WRAP_S=0x2802, WRAP_T=0x2803,
        MIN_FILTER=0x2801, MAG_FILTER=0x2800, CLAMP_EDGE=0x812f, NEAREST=0x2600,
        COLOUR_ATTACHMENT=0x8ce0, DEPTH_ATTACHMENT=0x8d00, COMPLETE=0x8cd5,
-       VEC4=0x8b52, MAT4=0x8b5c };
+       VEC4=0x8b52, MAT4=0x8b5c, STATIC_DRAW=0x88e4 };
 void glGetActiveAttrib(U,U,int,int *,int *,U *,char *);
 void glGetActiveUniform(U,U,int,int *,int *,U *,char *);
 int glGetAttribLocation(U,const char *);
@@ -28,6 +28,7 @@ U glCheckFramebufferStatus(U);
 void glDeleteFramebuffers(int,const U *);
 void glUniform1f(int,float);
 void glDrawElements(U,int,U,const void *);
+void glDrawElementsInstanced(U,int,U,const void *,int);
 
 static bool stage(U program,U kind,const uint8_t *code,size_t bytes,char *log,int room) {
     const char *text[]={"#version 330 core\n#line 1\n",(const char *)code};
@@ -184,6 +185,40 @@ void fwfx_draw(const U *o,size_t n,U vertices,const float *words,size_t count,co
     }
     if (ni) glDrawElements(TRIANGLES,(int)ni,UNSIGNED_INT,NULL);
     else glDrawArrays(TRIANGLES,0,(int)vertices);
+}
+
+bool fwfx_keep(const float *words,size_t count,const U *indices,size_t ni,U *stock,size_t n) {
+    if (n!=2) return false;
+    glGenBuffers(2,stock);
+    if (!stock[0] || !stock[1]) return false;
+    // No program owns the index binding of a mesh that is only stored.
+    glBindVertexArray(0);
+    glBindBuffer(ARRAY,stock[0]);
+    glBufferData(ARRAY,(ptrdiff_t)count*4,words,STATIC_DRAW);
+    glBindBuffer(ARRAY,stock[1]);
+    glBufferData(ARRAY,(ptrdiff_t)ni*4,indices,STATIC_DRAW);
+    return true;
+}
+void fwfx_discard(const U *stock,size_t n) { if (n==2) glDeleteBuffers(2,stock); }
+void fwfx_rows(const U *o,size_t n,const float *words,size_t count) { if (n==6) upload(ARRAY,o[2],words,count*4); }
+
+// GL 3.3 and WebGL 2 have no first instance. Move the row pointers instead.
+void fwfx_copies(const U *stock,size_t ns,const U *o,size_t n,const int *fields,size_t nf,bool fresh,const U *run,size_t nr) {
+    if (ns!=2 || n!=6 || nr!=4) return;
+    for (int row=0;row<2;row++) {
+        if (!row && !fresh) continue;
+        glBindBuffer(ARRAY,row?o[2]:stock[0]);
+        for (size_t i=0;i+3<nf;i+=4) {
+            const int *f=fields+i;
+            if (f[3]!=row) continue;
+            size_t at=(size_t)f[2]+(row?(size_t)run[2]*64:0);
+            glEnableVertexAttribArray(f[0]);
+            glVertexAttribPointer(f[0],f[1],FLOAT,0,row?64:40,(const void *)at);
+            glVertexAttribDivisor(f[0],row);
+        }
+    }
+    if (fresh) glBindBuffer(ELEMENTS,stock[1]);
+    glDrawElementsInstanced(TRIANGLES,(int)run[1],UNSIGNED_INT,(const void *)((size_t)run[0]*4),(int)run[3]);
 }
 
 void fwfx_redraw(U vertices) { glDrawArrays(TRIANGLES,0,(int)vertices); }

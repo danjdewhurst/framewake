@@ -1,0 +1,121 @@
+namespace regions3d
+
+// A level in equal squares. The map is small and always there. It says what each
+// square weighs, so a game can plan before it loads anything.
+
+pub const MAX_REGIONS: u64 = 4096
+pub const MAX_THINGS: u64 = 8192
+/// Lengths are units of the simulation, 36,000 in a metre.
+pub const METRE: f64 = 36_000.0
+const FAR: i32 = 1_800_000_000
+
+/// A thing keeps this name for as long as the map has it: through unloading,
+/// loading again, and seeks. Regions count from zero, row after row.
+@derive(Copy, Eq)
+pub struct Id { pub tile: u32, pub thing: u32 }
+
+/// What the map knows of a square. `low` and `high` bound the height of all in
+/// it. `sum` is the CRC-32 at the end of its pack.
+@derive(Copy, Eq)
+pub struct Entry { pub bytes: u32, pub sum: u32, pub things: u32, pub low: i32, pub high: i32 }
+
+/// Squares of `side` from the corner (west, north) along X and Z. What stands in
+/// a square can reach over its edge by `margin`.
+pub struct Map {
+    pub side: i32
+    pub margin: i32
+    pub west: i32
+    pub north: i32
+    pub columns: u32
+    pub entries: Vec<Entry>
+    /// Shapes that all squares share, in one mesh.
+    pub words: Vec<f32>
+    pub indices: Vec<u32>
+    pub kinds: Vec<Kind>
+    /// For the game. The package does not read it.
+    pub extra: Vec<u8>
+}
+
+pub fn Map.regions(m: Map) -> u32 { m.entries.len().to_u32() }
+
+pub fn Map.valid(m: Map) -> bool {
+    let n = m.entries.len()
+    if m.side < 36_000 || m.side > 36_000_000 || m.margin < 0 || m.margin > m.side || n == 0 || n > MAX_REGIONS || m.columns == 0 || n%m.columns.to_u64() != 0 { return false }
+    for (low, count) in [(m.west, m.columns.to_u64()), (m.north, n/m.columns.to_u64())] {
+        if low < -FAR || low.to_i64()+count.to_i64()*m.side.to_i64() > FAR.to_i64() { return false }
+    }
+    for e in m.entries { if e.low > e.high || e.low < -FAR || e.high > FAR || e.bytes.to_u64() > PACK_LIMIT || e.things.to_u64() > MAX_THINGS { return false } }
+    if m.kinds.is_empty() || m.kinds.len() > 256 || !mesh_valid(m.words,m.indices) { return false }
+    for k in m.kinds { if !k.valid(m.indices.len()) { return false } }
+    true
+}
+
+fn mesh_valid(words: [f32], indices: [u32]) -> bool {
+    if words.is_empty() || words.len()%geometry3d.STRIDE != 0 || indices.is_empty() || indices.len()%3 != 0 { return false }
+    for x in words { if !(x.abs() <= 1e6) { return false } }
+    for i in indices { if (i.to_u64()+1)*geometry3d.STRIDE > words.len() { return false } }
+    true
+}
+
+/// The north-west corner of a square.
+pub fn Map.corner(m: Map, tile: u32) -> (i32, i32) {
+    (m.west+(tile%m.columns).to_i32()*m.side, m.north+(tile/m.columns).to_i32()*m.side)
+}
+priv fn square(n: i32) -> i64 { n.to_i64()*n.to_i64() }
+// Whole division that rounds down, also below zero.
+priv fn down(a: i64, b: i64) -> i64 { let q = a/b; if a < 0 && q*b != a { q-1 } else { q } }
+
+/// The square of a place. Each place on a shared edge belongs to one square only.
+pub fn Map.at(m: Map, x: i32, z: i32) -> Option<u32> {
+    let (c, r) = (down(x.to_i64()-m.west.to_i64(),m.side.to_i64()), down(z.to_i64()-m.north.to_i64(),m.side.to_i64()))
+    let rows = (m.entries.len()/m.columns.to_u64()).to_i64()
+    if c < 0 || r < 0 || c >= m.columns.to_i64() || r >= rows { .None } else { .Some((r*m.columns.to_i64()+c).to_u32()) }
+}
+/// The square of the distance from a place to a region, across the ground.
+pub fn Map.away(m: Map, tile: u32, x: i64, z: i64) -> i64 {
+    let (w, n) = m.corner(tile)
+    let dx = std.num.max(0i64,std.num.max(w.to_i64()-x,x-w.to_i64()-m.side.to_i64()))
+    let dz = std.num.max(0i64,std.num.max(n.to_i64()-z,z-n.to_i64()-m.side.to_i64()))
+    dx*dx+dz*dz
+}
+
+/// A rule of the game: a region wakes when an actor is within `on`, and sleeps
+/// again beyond `off`. It reads only the state of the simulation, never the
+/// camera or what is loaded.
+@derive(Copy, Eq)
+pub struct Reach { pub on: i32, pub off: i32 }
+@derive(Copy, Eq)
+pub struct Change { pub tile: u32, pub on: bool }
+
+fn listed(list: [u32], tile: u32) -> bool { for a in list { if a == tile { return true } }; false }
+
+/// Every change of this tick in the order to apply them. First those that go to
+/// sleep, in the order in which they woke. Then those that wake, the nearest
+/// first, and the lower number first if two are as near. `awake` is the list
+/// until now, in the order in which they woke.
+pub fn Map.changes(m: Map, awake: [u32], x: i32, z: i32, reach: Reach, mut out: Vec<Change>) -> bool {
+    out.clear()
+    if reach.on < 0 || reach.off < reach.on || reach.off > 180_000_000 { return false }
+    let (px, pz) = (x.to_i64(), z.to_i64())
+    for r in awake {
+        if r >= m.regions() { return false }
+        if m.away(r,px,pz) > square(reach.off) { out.push(Change { tile: r, on: false }) }
+    }
+    let first = out.len()
+    let rows = (m.entries.len()/m.columns.to_u64()).to_i64()
+    let side = m.side.to_i64()
+    // A place on an edge is as near to the square before it, so look one unit more.
+    let (c0, c1) = (std.num.max(0i64,down(px-reach.on.to_i64()-1-m.west.to_i64(),side)), std.num.min(m.columns.to_i64()-1,down(px+reach.on.to_i64()-m.west.to_i64(),side)))
+    let (r0, r1) = (std.num.max(0i64,down(pz-reach.on.to_i64()-1-m.north.to_i64(),side)), std.num.min(rows-1,down(pz+reach.on.to_i64()-m.north.to_i64(),side)))
+    for r in r0..r1+1 { for c in c0..c1+1 {
+        let tile = (r*m.columns.to_i64()+c).to_u32()
+        let d = m.away(tile,px,pz)
+        if d > square(reach.on) || listed(awake,tile) { continue }
+        // Keep the new ones in order as they come. There are only a few.
+        let i = out.len()
+        out.push(Change { tile, on: true })
+        while i > first && m.away(out[i-1].tile,px,pz) > d { out[i] = out[i-1]; i -= 1 }
+        out[i] = Change { tile, on: true }
+    } }
+    true
+}

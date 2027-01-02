@@ -2,7 +2,9 @@ namespace effects3d
 
 // Shared device contract for GL 3.3 core and WebGL 2. Slices are borrowed
 // for one call. A program owns [program, VAO, vertex, UV, tag, index].
-// Locations belong to one linked program. Zero object names mean failure.
+// Locations belong to one linked program. Zero object names mean failure. A
+// program for copies has its rows in the vertex buffer. A kept mesh owns
+// [vertex, index], and a field is [location, components, offset, 1 for a row].
 pub extern service GL {
     fn compile(vertex: [u8], fragment: [u8], mesh: bool, mut objects: [u32], mut log: [u8]) -> bool = "fwfx_compile";
     fn input(program: u32, attribute: bool, index: u32, mut name: [u8], mut shape: [i32]) -> i32 = "fwfx_input";
@@ -19,6 +21,10 @@ pub extern service GL {
     fn sample(location: i32, unit: u32, texture: u32) = "fwfx_sample";
     fn draw(objects: [u32], vertices: u32, words: [f32], uv: [[f32;2]], tags: [u32], indices: [u32]) = "fwfx_draw";
     fn redraw(vertices: u32) = "fwfx_redraw";
+    fn keep(words: [f32], indices: [u32], mut stock: [u32]) -> bool = "fwfx_keep";
+    fn discard(stock: [u32]) = "fwfx_discard";
+    fn rows(objects: [u32], words: [f32]) = "fwfx_rows";
+    fn copies(stock: [u32], objects: [u32], fields: [i32], fresh: bool, run: [u32]) = "fwfx_copies";
     fn error() -> u32 = "fwfx_error";
 }
 
@@ -86,13 +92,15 @@ priv fn Field.channel(f: Field) -> Channel {
         .Colour => Channel { kind: VEC3, components: 3, offset: 24 },
         .Custom => Channel { kind: FLOAT, components: 1, offset: 36 },
         .UV => Channel { kind: VEC2, components: 2, buffer: 3, stride: 8 },
-        .Tag => Channel { kind: UINT, components: 1, buffer: 4, stride: 4 }
+        .Tag => Channel { kind: UINT, components: 1, buffer: 4, stride: 4 },
+        .Row(n) => Channel { kind: VEC4, components: 4, offset: 16*n, stride: ROW.to_u32()*4 }
     }
 }
 
 struct Program {
     objects: [u32;6] = [0u32;6]
     locations: Vec<i32>
+    fields: Vec<i32> = []
 }
 
 priv fn expect(draw: str, name: str, required: Format, actual: Format) fails { Error } {
@@ -123,7 +131,10 @@ priv fn Program.reflect(mut p: Program, d: Draw, attribute: bool) needs { GL } f
                 if a.name != name { continue }
                 let c = a.field.channel()
                 expect(d.name,name,Format { kind: c.kind },actual)?
-                GL.attribute(p.objects,shape[2],c.buffer,c.components,c.stride,c.offset,c.kind == UINT)
+                if d.layout == .Copies {
+                    // Each mesh has its own buffer, so bind these for each run.
+                    for n in [shape[2],c.components.to_i32(),c.offset.to_i32(),if a.field is .Row(_) { 1 } else { 0 }] { p.fields.push(n) }
+                } else { GL.attribute(p.objects,shape[2],c.buffer,c.components,c.stride,c.offset,c.kind == UINT) }
                 seen[i] = true
                 found = true
                 break
