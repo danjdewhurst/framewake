@@ -7,11 +7,12 @@ const late = (work, ms) => Promise.race([work,wait(ms).then(() => { throw Error(
 
 // Where the page came from. Only the service worker knows if it gave the page that it kept. Without
 // its answer nobody knows, and a report says so. `network` is null if the server was too slow to tell.
+// A server that says no is there too.
 async function origin() {
     const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches
     // Android opens a local file with an address that starts with content:.
     if (!location.protocol.startsWith("http")) return {delivery:"file",installed}
-    const network = await Promise.race([fetch("./?probe="+Date.now(),{cache:"no-store"}).then(r => r.ok,() => false),wait(3000).then(() => null)])
+    const network = await Promise.race([fetch("./?probe="+Date.now(),{cache:"no-store"}).then(() => true,() => false),wait(3000).then(() => null)])
     const worker = navigator.serviceWorker?.controller
     const kept = worker ? await late(new Promise(done => {
         const {port1,port2} = new MessageChannel()
@@ -35,10 +36,11 @@ async function facts() {
 }
 
 async function check() {
-    const build = "@@BUILD@@", begin = performance.now()
+    const build = "@@BUILD@@"
     const place = await origin(), about = await facts()
     // The report comes first. A browser that does not start the game has one too.
     let engine, slot, doc, native, W, started, broken
+    const begin = performance.now()
     try {
         engine = await createEngine(unpack64(el("engine").textContent))
         started = performance.now()-begin
@@ -103,16 +105,22 @@ async function check() {
     // then jump while both are down, and all of it in one try.
     function controls(source) {
         const downs = new Map()
-        let from, tick, hold, jumped
-        const fresh = () => { from = undefined; tick = player.tick; hold = jumped = false }
+        let from, tick, hold, pressed, jumped
+        const fresh = () => { from = undefined; tick = player.tick; hold = pressed = jumped = false }
         const down = mask => [...downs.values()].includes(mask)
-        hooks.down = (id, mask, kind) => { if (kind !== source) return; downs.set(id,mask); if (mask === 2) from = at()[0] }
+        hooks.down = (id, mask, kind) => {
+            // The game takes all of them together, so another one would help.
+            if (kind !== source) { downs.clear(); live(); fresh(); news(source === "touch" ? "Only with your fingers. Try again." : "Only with the keys. Try again."); return }
+            downs.set(id,mask)
+            if (mask === 2) from = at()[0]
+            if (mask === 4 && hold && down(2)) pressed = true
+        }
         hooks.up = id => downs.delete(id)
         hooks.end = () => { live(); fresh(); news("Try again.") }
         hooks.frame = () => {
             if (down(2) && from !== undefined && at()[0]-from > 20 && !hold) { hold = true; news("It runs. Hold on and jump.") }
             // A picture can be more than one tick after the last one.
-            for (let i = tick+1; i <= player.tick; i++) if (hold && down(2) && player.run.at(i)[5]) jumped = true
+            for (let i = tick+1; i <= player.tick; i++) if (pressed && down(2) && player.run.at(i)[5]) jumped = true
             tick = player.tick
             if (jumped && !downs.size && at()[2] === 0 && at()[4]) done("pass",source === "touch" ? "It ran and jumped with two fingers." : "It ran and jumped with two keys.")
         }
@@ -187,7 +195,7 @@ async function check() {
             hooks.blur = e => {
                 if (document.hidden || tick !== undefined) return
                 // Without a button that is held there is nothing to let go of.
-                idle = player.tick < 15 || player.run.at(player.tick)[0]-player.run.at(player.tick-15)[0] < 6
+                idle = !holds(2) || player.tick < 4 || player.run.at(player.tick)[0] === player.run.at(player.tick-4)[0]
                 if (!idle) { tick = player.tick; when = performance.now(); real = e.isTrusted }
             }
             hooks.hidden = () => { if (tick !== undefined) { tick = undefined; live(); news("The page was hidden. That is the next step.") } }
@@ -242,12 +250,13 @@ async function check() {
             if (!slot) { done("fail","The part that saves did not start."); return }
             forget()
             // A new name each time, so a save of a game at the same address stays as it is.
-            state.slot = "check-"+Date.now().toString(36)
+            const name = "check-"+Date.now().toString(36)
             const game = slot.slot_reset(), progress = slots(slot,game)
             slot.slot_play(game)
-            const good = progress.create(state.slot)
+            const good = progress.create(name)
             slot.slot_drop_session(game)
             if (!good) { done("fail","The browser did not take it."); return }
+            state.slot = name
             state.saving = true
             try { sessionStorage.setItem("framewake.check","here") } catch {}
             keep()
@@ -335,17 +344,26 @@ async function check() {
     }
     function next() { return engine && steps.find(s => !state.steps[s.id]) }
 
+    // What is down now. Some systems take a finger away just before they show something in front.
+    const held = new Map()
+    let taken = {}
+    const holds = mask => [...held.values()].includes(mask) || taken.mask === mask && performance.now()-taken.when < 500
+    window.addEventListener("blur",e => { hooks.blur?.(e); held.clear(); taken = {} })
     // The player code listens too. These only watch.
     for (const b of el("pad").children) if (b.dataset.mask) {
-        b.addEventListener("pointerdown",e => hooks.down?.(e.pointerId,Number(b.dataset.mask),e.pointerType))
-        for (const type of ["pointerup","pointercancel"]) b.addEventListener(type,e => hooks.up?.(e.pointerId))
+        const mask = Number(b.dataset.mask)
+        b.addEventListener("pointerdown",e => { held.set(e.pointerId,mask); hooks.down?.(e.pointerId,mask,e.pointerType) })
+        for (const type of ["pointerup","pointercancel"]) b.addEventListener(type,e => {
+            if (type === "pointercancel" && held.has(e.pointerId)) taken = {mask,when:performance.now()}
+            held.delete(e.pointerId)
+            hooks.up?.(e.pointerId)
+        })
     }
     const codes = {ArrowRight:2,KeyD:2,Space:4,ArrowUp:4,KeyW:4}
     if (player) bindGameKeys(player,el("pad"),() => false)
-    window.addEventListener("keydown",e => { if (codes[e.code] && !e.repeat) hooks.down?.(e.code,codes[e.code],"key") })
-    window.addEventListener("keyup",e => hooks.up?.(e.code))
+    window.addEventListener("keydown",e => { if (codes[e.code] && !e.repeat) { held.set(e.code,codes[e.code]); hooks.down?.(e.code,codes[e.code],"key") } })
+    window.addEventListener("keyup",e => { held.delete(e.code); hooks.up?.(e.code) })
     window.addEventListener("resize",() => hooks.resize?.())
-    window.addEventListener("blur",e => hooks.blur?.(e))
     window.addEventListener("focus",() => hooks.focus?.())
     document.addEventListener("visibilitychange",e => { if (document.hidden) hooks.hidden?.(e); else hooks.visible?.(e) })
     el("file").onchange = e => { const [file] = e.target.files; e.target.value = ""; if (file) hooks.file?.(file) }
@@ -356,9 +374,11 @@ async function check() {
     el("again").onclick = () => { forget(); state = {who,steps:{},device:state.device}; keep(); open(wasm); if (engine) { open(same); open(next()) } }
 
     player?.load(engine.run(doc))
-    if (state.saving || location.hash === "#saves") { loaded(); render() }
-    if (!state.steps.start) open(wasm)
-    if (!state.steps.same && engine) open(same)
+    // These two are about this start of the page. Without the game the rest is not worth much.
+    if (!engine) state.steps = {}
+    open(wasm)
+    if (engine) open(same)
+    if (engine && (state.saving || location.hash === "#saves")) { loaded(); render() }
     const first = next()
     if (first && !state.saving && active !== "saves") open(first)
     else if (engine) { el("title").textContent = first ? "Choose the next step" : "All steps have a result"; el("how").textContent = first ? "" : "Save the report." }

@@ -1,6 +1,6 @@
 {
  "version": 1,
- "build": "bac4786d09f5",
+ "build": "e0dcd2f5ef5b",
  "delivery": "kept",
  "network": false,
  "installed": false,
@@ -66,8 +66,8 @@
  "steps": {
   "start": {
    "result": "pass",
-   "note": "WebAssembly started in 68 ms.",
-   "ms": 68
+   "note": "WebAssembly started in 31 ms.",
+   "ms": 31
   },
   "same": {
    "result": "pass",
@@ -105,7 +105,7 @@
   },
   "file": {
    "result": "pass",
-   "note": "1070 bytes, out and in again."
+   "note": "998 bytes, out and in again."
   },
   "saves": {
    "result": "pass",

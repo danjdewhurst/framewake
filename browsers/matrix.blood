@@ -100,6 +100,9 @@ pub fn read(name: str, data: [u8]) -> Report fails { Problem } {
     let doc = std.json.Value.parse_bytes(data) ?? fail Problem { message: "is no JSON" }
     if count(doc,"version") != 1 { fail Problem { message: "has another version than 1" } }
     let (delivery, build, agent) = (text(doc,"delivery")?, text(doc,"build")?, text(doc,"agent")?)
+    let known = false
+    for (id, _) in deliveries() { if id == delivery { known = true } }
+    if !known { fail Problem { message: "does not know where the page came from" } }
     let target = ""
     for t in targets() { if name == "${t.id}-$delivery" { target = t.id.clone() } }
     if target.is_empty() { fail Problem { message: "needs a name such as chrome-android-$delivery.json" } }

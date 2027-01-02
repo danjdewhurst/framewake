@@ -67,7 +67,7 @@ test "a page that was kept has to start without a network" {
         let result = got("chrome-android-kept",Made { agent: PHONE, delivery: "kept", network: network.clone(), steps: each(PASS,"","") })
         assert result == if good { "Works" } else { "was made with a network, or nobody knows" }
     }
-    assert got("chrome-android-file",Made { agent: PHONE, delivery: "unknown" }).starts_with("needs a name")
+    for name in ["chrome-android-file", "chrome-android-unknown"] { assert got(name,Made { agent: PHONE, delivery: "unknown" }) == "does not know where the page came from" }
 }
 test "a report that is not right is refused" {
     let good = Made { agent: PHONE }

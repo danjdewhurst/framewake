@@ -1,6 +1,6 @@
 {
  "version": 1,
- "build": "bac4786d09f5",
+ "build": "e0dcd2f5ef5b",
  "delivery": "file",
  "installed": false,
  "device": "Ubuntu 26.04 on x86-64, without a screen",
@@ -65,8 +65,8 @@
  "steps": {
   "start": {
    "result": "pass",
-   "note": "WebAssembly started in 42 ms.",
-   "ms": 42
+   "note": "WebAssembly started in 37 ms.",
+   "ms": 37
   },
   "same": {
    "result": "pass",
@@ -104,7 +104,7 @@
   },
   "file": {
    "result": "pass",
-   "note": "980 bytes, out and in again."
+   "note": "1042 bytes, out and in again."
   },
   "saves": {
    "result": "pass",

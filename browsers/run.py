@@ -35,7 +35,7 @@ class Site:
                 pass
 
             def do_GET(self):
-                if site.instead is None or self.path != "/game.html":
+                if site.instead is None or not site.always and self.path != "/game.html":
                     return super().do_GET()
                 status, body = site.instead
                 self.send_response(status)
@@ -45,7 +45,7 @@ class Site:
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
-        self.folder, self.age, self.instead = folder, time.time(), None
+        self.folder, self.age, self.instead, self.always = folder, time.time(), None, False
         shutil.copytree(ROOT / "browsers/app", folder)
         shutil.copy(TARGET / "check.html", folder / "game.html")
         for name in ("crossing.html", "pocket.html"):
@@ -71,7 +71,7 @@ class Browser:
 
     def __init__(self, playwright, name, profile):
         self.kind, self.name, self.profile = getattr(playwright, "chromium" if name == "chrome" else name), name, profile
-        self.errors = []
+        self.errors, self.saves = [], {}
         self.open()
 
     def open(self):
@@ -130,7 +130,14 @@ def newer(browser, site):
             assert page.evaluate(marked), (browser.name, "another page replaced the game", other[0], len(other[1]))
     site.instead = None
     report = json.loads(page.locator("#report").inner_text())
-    assert report["delivery"] == "kept" and report["network"], report
+    assert report["delivery"] == "kept" and report["network"] is True, report
+    # A server that says no to everything is a network too.
+    site.instead = 503, b"Later"
+    site.always = True
+    browser.go(site.url + "/game.html")
+    site.instead, site.always = None, False
+    report = json.loads(page.locator("#report").inner_text())
+    assert report["delivery"] == "kept" and report["network"] is True, report
     site.put(old)
     for _ in range(40):
         browser.go(site.url + "/game.html")
@@ -169,21 +176,42 @@ def wrong(browser, url):
     page.evaluate("dispatchEvent(new Event('focus'))")
     page.wait_for_timeout(900)
     assert page.evaluate(none, "focus"), (browser.name, "nothing was held, and still a result")
+    page.keyboard.down("ArrowRight")
+    page.wait_for_timeout(500)
+    page.keyboard.up("ArrowRight")
+    page.evaluate("dispatchEvent(new Event('blur'))")
+    page.wait_for_timeout(1200)
+    page.evaluate("dispatchEvent(new Event('focus'))")
+    page.wait_for_timeout(900)
+    assert page.evaluate(none, "focus"), (browser.name, "the key was up, and still a result")
+    # One button with a key and the other one with the mouse.
+    browser.step("keys")
+    page.keyboard.down("ArrowRight")
+    browser.until("() => document.querySelector('#news').textContent.startsWith('It runs')")
+    page.locator("[data-mask='4']").click(delay=60)
+    page.keyboard.up("ArrowRight")
+    page.wait_for_timeout(900)
+    assert page.evaluate(none, "keys"), (browser.name, "the mouse helped the keys")
     browser.step("file")
     page.set_input_files("#file", {"name": "old.json", "mimeType": "application/json", "buffer": page.evaluate("atob(document.querySelector('#recording').textContent)").encode()})
     page.wait_for_timeout(300)
     assert page.evaluate(none, "file"), (browser.name, "an old file, and still a result")
     # Another game at this address has a save with the name that the check had.
     page.evaluate("localStorage.setItem('framewake.progress.check.0','00')")
+    browser.saves = {"framewake.progress.check.0": "00"}
     page.click("#again")
 
 
 def broken(browser, work, url):
-    """A browser that cannot start the game still makes a report."""
+    """A browser that cannot start the game still makes a report, also if it could before."""
     page = browser.page
     source = (TARGET / "check.html").read_text()
     at = source.index('id="engine"')
     (work / "site/broken.html").write_text(source[:at] + source[at:].replace("AGFzbQ", "AGFzbR", 1))
+    browser.go(url)
+    changed = page.evaluate("""() => { let n = 0; for (const k of Object.keys(localStorage)) if (k.startsWith("framewake.check.")) {
+        const s = JSON.parse(localStorage[k]); s.steps = {start:{result:"pass"},same:{result:"pass"},touch:{result:"pass"}}; localStorage[k] = JSON.stringify(s); n++ } return n }""")
+    assert changed, (browser.name, "no results to change")
     browser.go(url)
     with page.expect_download() as got:
         page.click("#save")
@@ -258,8 +286,8 @@ def drive(browser, work, url):
     browser.again()
     browser.go(url)
     browser.result("saves")
-    left = browser.page.evaluate("Object.keys(localStorage).filter(k => k.startsWith('framewake.progress.'))")
-    assert left in ([], ["framewake.progress.check.0"]), (browser.name, left)
+    left = browser.page.evaluate("Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.startsWith('framewake.progress.')))")
+    assert left == browser.saves, (browser.name, left)
     return json.loads(browser.page.locator("#report").inner_text())
 
 
