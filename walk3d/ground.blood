@@ -218,18 +218,25 @@ fn Ground.hit(g: Ground, b: controller3d.Bounds, decks: [controller3d.Body], wal
 priv fn least(a: Option<u32>, b: u32) -> u32 { if a is .Some(v) && v < b { v } else { b } }
 
 /// The room from the feet of somebody up to what is over them, or `most`.
-pub fn Ground.headroom(g: Ground, feet: controller3d.V3, most: i32) -> i32 {
-    let b = g.walker.body(feet)
+pub fn Ground.headroom(g: Ground, feet: controller3d.V3, most: i32) -> i32 { g.ceiling(g.walker.body(feet),most) }
+// The same for all of a stride, from the lower side of its room.
+fn Ground.ceiling(g: Ground, b: controller3d.Bounds, most: i32) -> i32 {
     let (p, out) = (g.area.patch(b), most)
     for j in p.j0..p.j1+1 { for i in p.i0..p.i1+1 {
         let k = (j*g.area.columns.to_i64()+i).to_u64()
         for n in g.starts[k]..g.starts[k+1] {
             let s = g.solids[g.near[n.to_u64()].to_u64()]
-            let room = s.ramp.bounds.lo.y.to_i64()-feet.y.to_i64()
-            if s.under(b) && room >= 0 && room < out.to_i64() && s.top(b) > feet.y { out = room.to_i32() }
+            let room = s.ramp.bounds.lo.y.to_i64()-b.lo.y.to_i64()
+            if s.under(b) && room >= 0 && room < out.to_i64() && s.top(b) > b.lo.y { out = room.to_i32() }
         }
     } }
     out
+}
+
+// The room of a stride. It goes up first, then across and then down.
+fn Walker.room(w: Walker, a: controller3d.V3, b: controller3d.V3) -> controller3d.Bounds {
+    let y = high(a.y,b.y)
+    joined(joined(w.body(at(a.x,y,a.z)),w.body(at(b.x,y,b.z))),w.body(b))
 }
 
 /// One stride from `feet` to (x, z). First up to the higher of both floors, then
@@ -268,8 +275,18 @@ fn along(a: controller3d.V3, b: controller3d.V3, k: i64, n: i64) -> (i32, i32) {
 }
 /// All strides of a straight way. The result is where they end.
 pub fn Ground.walk(g: Ground, from: controller3d.V3, to: controller3d.V3, decks: [controller3d.Body], walls: [controller3d.Body]) -> controller3d.V3 fails { Stopped } {
-    let n = g.walker.strides(from,to)
-    let feet = from
-    for k in 1i64..n+1 { let (x, z) = along(from,to,k,n); feet = g.stride(feet,x,z,decks,walls)? }
-    feet
+    let (end, _) = g.passed(from,to,0,g.walker.strides(from,to),from,decks,walls)?
+    end
+}
+// The rest of a straight way after `done` of `n` strides, and all the room that it
+// needs. On a step this can be higher than at both ends.
+fn Ground.passed(g: Ground, from: controller3d.V3, to: controller3d.V3, done: i64, n: i64, here: controller3d.V3, decks: [controller3d.Body], walls: [controller3d.Body]) -> (controller3d.V3, controller3d.Bounds) fails { Stopped } {
+    let (feet, room) = (here, g.walker.body(here))
+    for k in done+1..n+1 {
+        let (x, z) = along(from,to,k,n)
+        let next = g.stride(feet,x,z,decks,walls)?
+        room = joined(room,g.walker.room(feet,next))
+        feet = next
+    }
+    (feet, room)
 }

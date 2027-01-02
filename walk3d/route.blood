@@ -61,7 +61,9 @@ priv fn Mesh.paced(m: Mesh, mut g: Gauge, from: controller3d.V3, to: controller3
         if rise.abs().to_i64() > (high(before,floor.slope).to_i64()*w.stride.to_i64()+99)/100+2 { g.step = high(g.step,rise.abs()) }
         before = floor.slope
         g.slope = high(g.slope,floor.slope)
-        g.headroom = low(g.headroom,m.ground.headroom(next,most))
+        // On a step the head is higher than before or after it.
+        let y = high(here.y,next.y)
+        g.headroom = low(g.headroom,m.ground.ceiling(joined(w.body(at(here.x,y,here.z)),w.body(at(next.x,y,next.z))),most))
         here = next
     }
     g.distance += apart(from,to)
@@ -138,10 +140,9 @@ priv fn Planner.ready(mut p: Planner, m: Mesh, walls: [controller3d.Body]) {
 
 // Is a wall between two places that are near each other?
 priv fn barred(w: Walker, a: controller3d.V3, b: controller3d.V3, walls: [controller3d.Body]) -> bool {
-    let room = joined(w.body(a),w.body(b))
-    for d in walls { if meets(room,d.bounds) { return true } }
-    false
+    blocked(joined(w.body(a),w.body(b)),walls)
 }
+priv fn blocked(room: controller3d.Bounds, walls: [controller3d.Body]) -> bool { for d in walls { if meets(room,d.bounds) { return true } }; false }
 
 // The cell to begin at. It can be a few strides away.
 priv fn Planner.start(p: Planner, m: Mesh, feet: controller3d.V3, walls: [controller3d.Body]) -> Option<(u32, u32)> {
@@ -165,7 +166,10 @@ priv fn Planner.start(p: Planner, m: Mesh, feet: controller3d.V3, walls: [contro
 /// The quickest way from a place to a cell, if one starts at this tick. `walls`
 /// are what is in the way now, such as a door that is shut.
 pub fn Planner.plan(mut p: Planner, m: Mesh, feet: controller3d.V3, goal: u32, tick: u64, walls: [controller3d.Body]) -> Option<Route> {
-    let met = m.ground.walker.met(walls)
+    p.planned(m,feet,goal,tick,m.ground.walker.met(walls))
+}
+// The same for walls that all count.
+fn Planner.planned(mut p: Planner, m: Mesh, feet: controller3d.V3, goal: u32, tick: u64, met: [controller3d.Body]) -> Option<Route> {
     if goal.to_u64() >= m.cells.len() || m.cells[goal.to_u64()].verdict != .Open { return .None }
     p.ready(m,met)
     if p.shut[goal.to_u64()] { return .None }
@@ -196,12 +200,12 @@ pub fn Planner.plan(mut p: Planner, m: Mesh, feet: controller3d.V3, goal: u32, t
         for d in m.docks {
             if d.cell != k { continue }
             let f = m.ferries[d.ferry.to_u64()]
-            if p.close[k.to_u64()] && barred(w,c,top_of(f.at_stop(d.stop).bounds),met) { continue }
+            if blocked(d.room,met) { continue }
             let .Some(go) = f.ready(tick+g.to_u64(),d.stop,d.strides.to_u64()) else { continue }
             let .Some((_, rest)) = f.docked(go) else { continue }
             for e in m.docks {
                 if e.ferry != d.ferry || e.stop == d.stop || p.shut[e.cell.to_u64()] { continue }
-                if p.close[e.cell.to_u64()] && barred(w,top_of(f.at_stop(e.stop).bounds),m.cells[e.cell.to_u64()].feet,met) { continue }
+                if blocked(e.room,met) { continue }
                 let n = (go+rest-tick).to_u32()+f.ride+e.strides
                 if n < p.cost[e.cell.to_u64()] { p.reach(e.cell,n,k,1+2*d.ferry+d.stop,guess(w,m.cells[e.cell.to_u64()].feet,end,n,fast)) }
             }

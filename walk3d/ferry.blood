@@ -64,9 +64,9 @@ pub fn Ferry.at_stop(f: Ferry, stop: u32) -> controller3d.Body { controller3d.Bo
 pub fn Ferry.deck(f: Ferry, tick: u64) -> controller3d.V3 { top_of(f.body(tick).bounds) }
 fn top_of(b: controller3d.Bounds) -> controller3d.V3 { at(b.lo.x+(b.hi.x-b.lo.x)/2,b.hi.y,b.lo.z+(b.hi.z-b.lo.z)/2) }
 
-// All the room that it takes on its way, with somebody on it.
+// All the room that it takes on its way, with somebody on it. They can be wider
+// than the platform.
 fn Ferry.room(f: Ferry, w: Walker) -> controller3d.Body {
-    let b = joined(f.bounds,moved(f.bounds,f.way))
-    b.hi.y += w.height
-    controller3d.Body { id: f.id, bounds: b }
+    let (a, b) = (f.at_stop(0).bounds, f.at_stop(1).bounds)
+    controller3d.Body { id: f.id, bounds: joined(joined(a,w.body(top_of(a))),joined(b,w.body(top_of(b)))) }
 }

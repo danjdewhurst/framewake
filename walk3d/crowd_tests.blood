@@ -420,3 +420,73 @@ test "a walker meets only what its filter accepts" {
     for tick in 0u64..400 { c.tick(m,mut p,tick,[controller3d.Body { filter: ghost, ..block(60,20,0,0,24,40,32) }],mut log) }
     assert c.agents[0].goal is .None && !(log.any { e => e.what == .Wait })
 }
+
+test "a door over a lip stops who gets on and who gets off a ferry" {
+    // Both shores are as high as the platform. A lip of 10 cm is between them, so
+    // that a head is higher on the way than at both ends of it.
+    let l = floor()
+    l.boxes.push(block(2,0,0,0,20,4,32))
+    l.boxes.push(block(3,19,0,0,20,8,32))
+    l.boxes.push(block(4,24,100,0,48,104,32))
+    l.boxes.push(block(5,24,100,0,25,108,32))
+    l.ferries.push(Ferry { id: 9, bounds: block(9,20,0,12,24,4,16).bounds, way: at(0,90_000,0), wait: 60, ride: 90 })
+    let (m, t) = (baked(l), judge(l))
+    let q = t.query()
+    for (x, y) in [(19i32,70_000i32),(24,160_000)] {
+        let (c, p, log) = (Crowd.new(m), Planner.new(), Vec.new<Event>())
+        assert c.add(m,1,spot(2,6,4)) && c.send(m,1,spot(20,6,104))
+        for tick in 0u64..1_500 {
+            // It trembles, so that it is not a thing that stands.
+            let d = (tick%2).to_i32()
+            let door = controller3d.Body { id: 60, bounds: controller3d.Bounds { lo: at(x*9_000,y+d,0), hi: at((x+1)*9_000,y+d+20_000,288_000) }, delta: at(0,1-2*d,0) }
+            let all: Vec<controller3d.Body> = if tick < 900 { [door] } else { [] }
+            c.tick(m,mut p,tick,all,mut log)
+            fair(l,m,c,t,mut q,tick+1,all)
+            // It waits on this side of the door.
+            if tick < 900 { assert c.agents[0].feet.x <= (if x == 19 { 171_000 } else { 198_000 }) }
+            if tick == 899 { assert (c.riders[0] == 1) == (x == 24) }
+        }
+        assert c.agents[0].goal is .None && c.agents[0].feet == spot(20,6,104)
+    }
+    // A planner knows it too.
+    let p = Planner.new()
+    for (x, y) in [(19i32,70_000i32),(24,160_000)] {
+        let door = controller3d.Body { id: 60, bounds: controller3d.Bounds { lo: at(x*9_000,y,0), hi: at((x+1)*9_000,y+20_000,288_000) } }
+        let .Some(k) = m.nearest(spot(20,6,104)) else { assert false }
+        assert p.plan(m,spot(2,6,4),k,0,[]) is .Some(_)
+        assert p.plan(m,spot(2,6,4),k,0,[door]) is .None
+        door.bounds.lo.y += 2_000
+        assert p.plan(m,spot(2,6,4),k,0,[door]) is .Some(_)
+    }
+}
+
+test "a walker of another layer finds its way around things and others" {
+    let own = controller3d.Filter { layer: 2 }
+    let l = floor()
+    l.boxes[0].filter = own
+    let .Ok(m) = try bake(l,Walker { filter: controller3d.Filter { mask: 2 } }) else { assert false }
+    // Something of its layer that stands, with a way around it.
+    let (c, p, log) = (Crowd.new(m), Planner.new(), Vec.new<Event>())
+    assert c.add(m,1,spot(2,4,0)) && c.send(m,1,spot(20,4,0))
+    let crate = controller3d.Body { filter: own, ..block(60,20,0,0,24,40,24) }
+    for tick in 0u64..600 {
+        let all: Vec<controller3d.Body> = if tick < 30 { [] } else { [crate] }
+        c.tick(m,mut p,tick,all,mut log)
+        assert !meets(m.ground.walker.body(c.agents[0].feet),crate.bounds)
+    }
+    assert c.agents[0].goal is .None && c.agents[0].feet == spot(20,4,0)
+    // And somebody who stands in the way.
+    assert c.add(m,2,spot(10,4,0)) && c.send(m,1,spot(2,4,0))
+    for tick in 600u64..1_000 { c.tick(m,mut p,tick,[],mut log); assert !meets(m.ground.walker.body(c.agents[0].feet),m.ground.walker.body(c.agents[1].feet)) }
+    assert c.agents[0].goal is .None && c.agents[0].feet == spot(2,4,0)
+}
+
+test "a crowd does not go on with the mesh of other walkers" {
+    let l = floor()
+    let m = baked(l)
+    let c = Crowd.new(m)
+    assert c.add(m,1,spot(6,4,0))
+    let old = c.clone()
+    let .Ok(wide) = try bake(l,Walker { width: 20_000 }) else { assert false }
+    assert (try c.adopt(m,wide)) is .Err(e) && e.reason.contains("walkers") && c == old
+}

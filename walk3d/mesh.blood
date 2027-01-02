@@ -20,9 +20,10 @@ pub enum Verdict {
 @derive(Copy, Eq)
 pub struct Cell { pub feet: controller3d.V3, pub floor: u32, pub verdict: Verdict }
 
-/// From this cell somebody gets on a ferry at a stop, and off it to here.
+/// From this cell somebody gets on a ferry at a stop, and off it to here. `room` is
+/// what they need for both.
 @derive(Copy, Eq)
-pub struct Dock { pub ferry: u32, pub stop: u32, pub cell: u32, pub strides: u32 }
+pub struct Dock { pub ferry: u32, pub stop: u32, pub cell: u32, pub strides: u32, pub room: controller3d.Bounds }
 
 /// No way in this direction.
 pub const NO_WAY: u32 = 0xffffffff
@@ -231,9 +232,9 @@ priv fn Mesh.land(mut m: Mesh) {
                     if c.verdict != .Open { continue }
                     let strides = m.ground.walker.strides(c.feet,middle)
                     if strides > f.wait.to_i64() { continue }
-                    let .Ok(a) = try m.ground.walk(c.feet,middle,[deck],walls) else { continue }
-                    let .Ok(b) = try m.ground.walk(middle,c.feet,[deck],walls) else { continue }
-                    if a == middle && b == c.feet { found.push(Dock { ferry: n.to_u32(), stop, cell: k, strides: strides.to_u32() }) }
+                    let .Ok(a) = try m.ground.passed(c.feet,middle,0,strides,c.feet,[deck],walls) else { continue }
+                    let .Ok(b) = try m.ground.passed(middle,c.feet,0,strides,middle,[deck],walls) else { continue }
+                    if a.0 == middle && b.0 == c.feet { found.push(Dock { ferry: n.to_u32(), stop, cell: k, strides: strides.to_u32(), room: joined(a.1,b.1) }) }
                 }
             } }
             found.sort_by { a, b => if a.strides != b.strides { a.strides.cmp(b.strides) } else { a.cell.cmp(b.cell) } }

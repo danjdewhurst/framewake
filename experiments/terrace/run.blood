@@ -179,7 +179,7 @@ priv fn Take.act(mut t: Take, n: u64, mut s: State) fails { walk3d.Invalid } {
     try {
         let (m, renewed) = t.stages[last].mesh.rebake(t.stages[last].level,l)?
         let redo = s.crowd.adopt(t.stages[last].mesh,m)?
-        for b in s.still() { if !clear(l,b.bounds) { fail refuse("The gate and the cart need their place.") } }
+        for b in s.still() { if !clear(l,b.bounds) || !s.crowd.free(m,b.bounds) { fail refuse("The gate and the cart need their place.") } }
         t.stages.push(stage(a.tick,move tiles,move l,move m,renewed,move redo)?)
     } catch { walk3d.Invalid { reason } => fail refuse("At tick ${a.tick}: ${named(reason)}") }
 }

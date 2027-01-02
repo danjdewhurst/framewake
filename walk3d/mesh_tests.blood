@@ -242,3 +242,41 @@ test "a level can be as large as the world" {
         assert (try bake(more,Walker {})) is .Err(_)
     }
 }
+
+test "on a step the head is higher than before and after it" {
+    // A step of 15 cm. The beam ends over the back of who goes up, so that they are
+    // not under it any more when they stand on the step.
+    let l = floor()
+    l.boxes.push(block(2,20,0,0,48,6,32))
+    l.boxes.push(controller3d.Body { id: 3, bounds: controller3d.Bounds { lo: at(100_000,70_200,0), hi: at(163_000,80_000,288_000) } })
+    let m = baked(l)
+    let (a, b) = (at(63_000,0,81_000), at(243_000,5_400,81_000))
+    assert m.gauge(a,[Leg { to: b }],90_000) is .Some(g) && g.headroom == 64_800 && g.step == 5_400
+    assert m.gauge(b,[Leg { to: a }],90_000) is .Some(g) && g.headroom == 64_800 && g.step == 5_400
+    // A little lower, and nobody gets through.
+    l.boxes[2].bounds.lo.y -= 1
+    let m = baked(l)
+    assert m.gauge(a,[Leg { to: b }],90_000) is .None && m.gauge(b,[Leg { to: a }],90_000) is .None
+}
+
+// A platform of 33 cm that goes up 2.5 metres.
+fn narrow(id: u32, x: i32) -> Ferry {
+    Ferry { id, bounds: controller3d.Bounds { lo: at(x-6_000,0,120_000), hi: at(x+6_000,3_600,132_000) }, way: at(0,90_000,0), wait: 60, ride: 90 }
+}
+
+test "a ferry has room for somebody who is wider than it" {
+    let l = floor()
+    l.ferries.push(narrow(8,198_000))
+    let m = baked(l)
+    // Beside the platform, and where the arm of a rider comes by.
+    let c = Crowd.new(m)
+    for (x, can) in [(188_900i32,true),(189_100,false),(206_900,false),(207_000,true)] {
+        let room = controller3d.Bounds { lo: at(if x < 198_000 { x-500 } else { x },40_000,120_000), hi: at(if x < 198_000 { x } else { x+500 },50_000,132_000) }
+        assert c.free(m,room) == can
+    }
+    // Two riders need more room than two platforms.
+    l.ferries.push(narrow(9,198_000+17_900))
+    assert (try bake(l,Walker {})) is .Err(e) && e.reason.contains("need the same room")
+    l.ferries[1] = narrow(9,198_000+18_000)
+    assert (try bake(l,Walker {})) is .Ok(_)
+}
