@@ -139,9 +139,8 @@ snapshot comes, it throws that away and does it again from there.
 the one of the server, all 12 words. If they differ, `Ahead.notes` gets a `Correction`:
 the tick, the last tick that was shown, both rows, the first word that differs, the keys,
 how long ago the client got them from the person (`age`, in its own ticks), and how far the
-person jumped.
-The newest 32 are kept. The person jumps in one tick. A game can smooth that in its
-picture, but not in its state.
+person jumped. The newest 32 are kept. The person jumps in one tick. A game can smooth
+that in its picture, but not in its state.
 
 **Nothing counts twice.** Health, score and apples come from the snapshot each time, so a
 hit that is done again is still one hit. A sound belongs to a number in the row: how many
@@ -169,9 +168,9 @@ draw(ahead.rows())
 own person and its keys for 64 ticks, one game, and 32 corrections. Four more copies of
 40 rows come and go in a tick. The time was measured where a snapshot asks for the most:
 four people, 29 ticks of delay each way, so each one means up to 61 ticks again. All of
-that, from the comparison to the sounds, took 11 µs in the middle and 24 µs for 99 of
-100, of the 16,667 µs of a frame. In a real client on a good line it took 1.6 µs a tick in
-the middle and 9 µs for 99 of 100.
+that, from the comparison to the sounds, took 11 to 16 µs in the middle of three runs, and
+up to 28 µs for 99 of 100. A frame has 16,667 µs. In a real client on a good line it took
+1.6 µs a tick in the middle and 9 µs for 99 of 100.
 
 | Two minutes, each client | Guesses right | Ticks done again | Wrong sounds |
 | --- | --- | --- | --- |
