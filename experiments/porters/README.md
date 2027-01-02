@@ -41,7 +41,8 @@ network. Or run `porters`.
 | Axes of all sockets | Axes | J |
 | Look around, come nearer | Drag, wheel | Drag, wheel |
 
-A button is pale if it would do nothing here. To give something you must be near
+A button is pale if it would do nothing here. That is so for all of them while the
+list shows rest poses or a clip. To give something you must be near
 each other, and the other one must be free.
 
 ## Move a socket
@@ -59,8 +60,8 @@ each other, and the other one must be free.
    [the](lamplighter.sockets.json) [files](ferryman.sockets.json)
    [here](wares.json), and build again.
 5. Export a character again from Blender and open its new pack. Both takes play
-   again with it. If a joint of a socket is gone, the page names it and keeps the
-   old one.
+   again with it. If a joint of a socket is gone, or if a take cannot start with the
+   new one, the page says so and keeps the old one.
 
 ## Try these
 

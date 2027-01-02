@@ -8,6 +8,7 @@ pub const LIMIT: u64 = 3600
 /// Everything that a game is made of. Each can come again alone.
 pub struct Files { pub packs: [Vec<u8>; 2], pub outfits: [rig3d.Outfit; 2], pub wares: rig3d.Wares }
 
+/// Your own take has no states until you play or open a save.
 pub struct Take { pub inputs: Vec<u8> = [], pub states: Vec<State> = [], pub log: Vec<Note> = [] }
 
 /// The socket that the page marks, and the item to show there. `who` is 1 or 2,
@@ -53,7 +54,7 @@ priv fn skin(c: rig3d.Character) -> Vec<geometry3d.Vertex> {
 pub fn session(move files: Files) -> Session fails { rig3d.Invalid } {
     let s = prepared(move files)?
     let start = s.quay.start()?
-    for t in 0u64..2 { s.takes[t].states.push(start.clone()) }
+    s.takes[0].states.push(move start)
     for (input, ticks) in RECORDED { for _ in 0u32..ticks { if !s.append(0,input) { fail refuse("The recording does not fit these characters.") } } }
     s
 }
@@ -92,8 +93,12 @@ pub fn Session.with(s: Session, file: Again) -> Session fails { rig3d.Invalid } 
     }
     let next = prepared(move files)?
     for t in 0u64..2 {
+        if s.takes[t].states.is_empty() { continue }
         if (try s.takes[t].states[0].gear.check(next.quay.goods,next.quay.racks)) is .Err(rig3d.Refused { why }) { fail refuse("Something would have no place: $why") }
-        next.takes[t].states.push(s.takes[t].states[0].clone())
+        // A take can start at a save, in the middle of a step. So its start has to
+        // pass what a save has to pass.
+        let first = next.quay.load(s.takes[t].states[0].save()) ?? fail refuse("With this file the start of a take is not possible.")
+        next.takes[t].states.push(move first)
         for input in s.takes[t].inputs { if !next.append(t,input.to_u32()) { fail refuse("A take does not fit these files.") } }
         for i in 0u64..s.takes[t].states.len() { if next.takes[t].states[i].gear != s.takes[t].states[i].gear { fail refuse("With this file somebody would hold another thing at tick $i.") } }
     }
@@ -110,7 +115,7 @@ pub fn Session.end(s: Session) -> u64 { s.takes[s.take].inputs.len() }
 fn Session.now(s: Session) -> State { s.takes[s.take].states[s.tick].clone() }
 
 pub fn Session.seek(mut s: Session, take: u64, tick: u64) -> bool {
-    if take > 1 || tick > s.takes[take].inputs.len() { return false }
+    if take > 1 || tick >= s.takes[take].states.len() { return false }
     s.take = take
     s.tick = tick
     true

@@ -189,6 +189,8 @@ priv fn Quay.hands(q: Quay, mut s: State, who: u64, tick: u32, mut log: Vec<Note
 }
 
 const MARK: u32 = 0x31524f50
+/// Slots for items. A save has exactly these.
+const SLOTS: u32 = 8
 priv fn word(v: i32) -> u32 { (v.to_i64()&0xffffffff).to_u32() }
 priv fn number(v: u32) -> i32 { (if v > 0x7fffffff { v.to_i64()-0x100000000 } else { v.to_i64() }).to_i32() }
 priv const MAN: u64 = 14
@@ -223,6 +225,7 @@ fn Quay.load(q: Quay, bytes: [u8]) -> Option<State> {
         men[who] = p
     }
     if men[1].x-men[0].x < APART { return .None }
+    if end != 3+2*MAN+6*SLOTS.to_u64() { return .None }
     let gear = rig3d.Gear.from_words(w[1+2*MAN..end],q.goods,q.racks)?
     let s = State { men, gear: move gear }
     // Things that lie somewhere lie on a peg or a stand, one on each.
@@ -241,7 +244,7 @@ fn Quay.load(q: Quay, bytes: [u8]) -> Option<State> {
 
 /// Where everything is at the start.
 fn Quay.start(q: Quay) -> State fails { rig3d.Invalid } {
-    let gear = rig3d.Gear.new(8)
+    let gear = rig3d.Gear.new(SLOTS)
     for (kind, place) in [(1u32, peg(0)), (2, peg(2)), (1, peg(3)), (3, stand_of(0)), (4, stand_of(1)), (4, stand_of(2))] {
         let _ = try { gear.add(q.goods,q.racks,kind,place)? } catch { rig3d.Refused { why } => fail refuse("An item of the quay does not fit: $why") }
     }

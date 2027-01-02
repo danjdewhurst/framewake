@@ -102,7 +102,7 @@ static int play(void) {
                 mode=STILL;
                 once=0;
                 if (por_load(run,saved,(uint64_t)kept)) { take=1; tick=0; }
-            } else if (key==TAB && (take || por_end(run,1))) {
+            } else if (key==TAB && (take || por_end(run,1)>=0)) {
                 mode=STILL;
                 once=0;
                 take=!take;

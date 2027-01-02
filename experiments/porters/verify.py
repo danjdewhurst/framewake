@@ -153,6 +153,34 @@ def watch(page):
     assert shown(page) == there
 
 
+def still(page):
+    """No button and no key plays on from a pose that is shown alone."""
+    page.click("#take0")
+    seek(page, 560)
+    end = page.evaluate("document.querySelector('#take1').disabled")
+    page.select_option("#show", "1")
+    before = pixels(page)
+    for name in ('[data-act="3"]', '[data-act="5"]', '[data-hold="1"]'):
+        assert page.locator(name).get_attribute("aria-disabled") == "true"
+        page.tap(name, force=True)
+    page.locator("canvas").focus()
+    for key in "ghad":
+        page.keyboard.press(key)
+    page.wait_for_timeout(200)
+    expect(page.locator("#title")).to_have_text("Rest poses")
+    assert pixels(page) == before
+    page.select_option("#show", "0")
+    expect(page.locator("#tick")).to_have_text("560")
+    assert page.evaluate("document.querySelector('#take1').disabled") == end
+
+
+def end_of_mine(page):
+    page.click("#take1")
+    expect(page.locator("#title")).to_have_text("Your run")
+    seek(page, 560)
+    return number(page, "#end"), shown(page)
+
+
 def act(page, name):
     return page.locator(f'[data-act="{name}"]')
 
@@ -318,6 +346,12 @@ def sockets(page, root, where):
     expect(page.locator("#title")).to_have_text("Your run")
     expect(page.locator("#end")).to_have_text("0")
     assert table(page) == HAVE and not log(page)
+    # It is there to come back to, also before its first tick.
+    page.click("#take0")
+    expect(page.locator("#title")).to_have_text("Recording")
+    page.click("#take1")
+    expect(page.locator("#title")).to_have_text("Your run")
+    assert table(page) == HAVE
     page.click("#close")
     expect(page.locator("#fit")).to_be_hidden()
     settled(page)
@@ -392,7 +426,12 @@ def main():
         page.wait_for_selector("body[data-ready]", state="attached")
         pictures(page, root)
         watch(page)
+        assert page.locator("#take1").is_disabled()
+        still(page)
         take_over(page)
+        mine = end_of_mine(page)
+        still(page)
+        assert end_of_mine(page) == mine
         sockets(page, root, Path(temporary))
         device(page)
         sizes(page)

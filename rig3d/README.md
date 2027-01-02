@@ -264,8 +264,10 @@ gear.move_to(goods,racks,lamp,.Hung { on: basket, socket: 1 })?
   itself, and a chain of more than four items. The gear stays as it was.
 - An `Item` has a slot and a generation. The name of an item that is gone never
   names the next one in its slot.
-- `words` and `from_words` are for a save. Words that are damaged, or that do not
-  fit these files, give nothing.
+- `words` and `from_words` are for a save. Words that do not fit together, or that do
+  not fit these files, give nothing. They have no checksum, so one wrong word can
+  still make another gear that is possible. Put a checksum in your save, as
+  [Porters](../experiments/porters/quay.blood) does.
 
 For the picture, after `show` and `reach`:
 

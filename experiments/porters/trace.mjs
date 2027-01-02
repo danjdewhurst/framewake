@@ -208,7 +208,7 @@ function forge(edit) {
     let h = 2166136261
     for (const v of w.slice(0,-1)) h = Math.imul(h^v,16777619)>>>0
     w[w.length-1] = h
-    const out = Buffer.alloc(good.length)
+    const out = Buffer.alloc(4*w.length)
     w.forEach((v,i)=>out.writeUInt32LE(v>>>0,4*i))
     return out
 }
@@ -220,6 +220,7 @@ for (const [why,edit] of [
     ["two in one hand",set=>{ put(set,0,1,0,1,0); put(set,2,1,0,1,0) }],["an item that is gone",set=>put(set,0,2,3,7,1)],
     ["a circle",set=>{ put(set,4,2,5,1,2); put(set,5,2,4,1,2) }],["on itself",set=>put(set,4,2,4,1,2)],["an empty slot",set=>put(set,0,2,7,1,1)],
     ["an unknown kind",set=>set(0,1,99)],["a place that is not on the quay",set=>put(set,0,0,1234,1,0)],["a place of no sort",set=>put(set,0,3,0,0,0)],
+    ["more slots than the quay has",(_,w)=>{ w[30]++; w.splice(-1,0,0,0,0,0,0,0) }],["fewer slots",(_,w)=>{ w[30]--; w.splice(-7,6) }],
     ["a porter off the quay",(_,w)=>{ w[1] = 200000 }],["an act that is not there",(_,w)=>{ w[4] = 6 }]
 ]) refuse(forge(edit),why)
 
@@ -289,7 +290,37 @@ rig("build",target+".glb",target+".lost")
 assert(change(0,readFileSync(target+".lost")).includes("The socket back needs a joint chest"))
 held_by = files.slice(2).map(f=>JSON.parse(f))
 assert(look().equals(before))
-execFileSync("rm",[".json",".arms",".glb",".lost"].map(e=>target+e))
+
+// A save can start a take in the middle of a step. An idle loop of half the length
+// has no such tick, so the old one stays and plays on. At the start of the loop it
+// fits.
+{
+    const glb = readFileSync(models+"/lamplighter.glb"), size = glb.readUInt32LE(12), j = JSON.parse(glb.subarray(20,20+size))
+    for (const n of new Set(j.animations.find(x=>x.name === "idle").samplers.map(s=>s.input))) {
+        const c = j.accessors[n], from = 28+size+(j.bufferViews[c.bufferView].byteOffset ?? 0)+(c.byteOffset ?? 0)
+        for (let i=0;i<c.count;i++) glb.writeFloatLE(glb.readFloatLE(from+4*i)/2,from+4*i)
+        c.max = [c.max[0]/2]
+    }
+    const json = Buffer.from(JSON.stringify(j))
+    assert(json.length<=size)
+    glb.fill(" ",20,20+size)
+    json.copy(glb,20)
+    writeFileSync(target+".glb",glb)
+    rig("build",target+".glb",target+".short")
+    const short = readFileSync(target+".short"), late = open(files), early = open(files)
+    assert(a.por_end(late,1) === -1 && !a.por_seek(late,1,0))
+    assert(a.por_seek(late,0,560) && load(late,save(late)))
+    assert(a.por_end(late,1) === 0 && a.por_seek(late,1,0))
+    const there = look(late)
+    assert(lend([short],(at,n)=>a.por_change(late,0,at,n,text,room))>0 && look(late).equals(there))
+    for (let i=0;i<90;i++) assert(a.por_drive(late,0))
+    look(late)
+    assert.equal(lend([short],(at,n)=>a.por_change(early,0,at,n,text,room)),0)
+    look(early)
+    a.por_drop(late)
+    a.por_drop(early)
+}
+execFileSync("rm",[".json",".arms",".glb",".lost",".short"].map(e=>target+e))
 
 // Each clip on its own, with every item in every socket, leaves the game alone.
 for (let what=1;what<5;what++) for (const who of [1,2]) for (const socket of [1,2,3]) for (const kind of [1,2,3,4]) {

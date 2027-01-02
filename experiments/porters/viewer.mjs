@@ -227,10 +227,12 @@ async function startPorters({wasm,vert,frag,first,second,sockets1,sockets2,items
         el("prev").disabled = !at
         el("next").disabled = at === last
         for (const t of [0,1]) el("take"+t).setAttribute("aria-pressed",String(!alone && take === t))
-        el("take1").disabled = !a.por_end(id,1)
+        el("take1").disabled = a.por_end(id,1)<0
         el("lines").setAttribute("aria-pressed",String(lines))
         const can = alone ? 0 : a.por_can(id,me)
         for (const b of document.querySelectorAll("[data-act]")) b.setAttribute("aria-disabled",String(!(can>>Number(b.dataset.act)&1)))
+        // A pose on its own has no tick to play on from.
+        for (const b of document.querySelectorAll("[data-hold]")) b.setAttribute("aria-disabled",String(Boolean(alone)))
         told(state)
     }
     function stop() {
@@ -309,16 +311,20 @@ async function startPorters({wasm,vert,frag,first,second,sockets1,sockets2,items
     }
     function home() { alone = 0; el("show").value = 0 }
     function live() {
-        if (lost || mode === "live") return
+        if (lost || alone || mode === "live") return
         el("message").hidden = true
-        home()
         start("live")
     }
-    function hold(key,bits) { held.set(key,bits); if (bits&(LEFT|RIGHT)) live(); show() }
+    function hold(key,bits) {
+        if (alone && bits&(LEFT|RIGHT)) return
+        held.set(key,bits)
+        if (bits&(LEFT|RIGHT)) live()
+        show()
+    }
     function free(key) { if (held.delete(key)) show() }
     // One act at a time. A porter that is busy does not hear the next one.
     function press(act) {
-        if (lost || once.length || !(a.por_can(id,me)>>act&1)) return
+        if (lost || alone || once.length || !(a.por_can(id,me)>>act&1)) return
         live()
         once.push(ACT*act)
     }

@@ -171,8 +171,9 @@ pub fn Gear.words(g: Gear, mut out: Vec<u32>) {
         for v in [h.generation, h.kind, what, a, b, c] { out.push(v) }
     }
 }
-/// The gear of a save. Nothing if one word is wrong, or if these goods and racks
-/// have no place for an item. Keep the gear that you have then.
+/// The gear of a save. Nothing if the words do not fit together, or if these goods
+/// and racks have no place for an item. Keep the gear that you have then. Words
+/// that changed into another possible gear pass, so give your save a checksum.
 pub fn Gear.from_words(words: [u32], goods: Goods, racks: [Rack]) -> Option<Gear> {
     if words.len() < 2 || words[0] != GEAR || words[1] > 4096 || words.len() != 2+6*words[1].to_u64() { return .None }
     let g = Gear.new(words[1])
