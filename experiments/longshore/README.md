@@ -78,9 +78,10 @@ and measure there before you set a budget.
 
 Each row has the median of 60 frames, half a second apart, and the 95th
 percentile in brackets. "Sent" ends when the calls return. "Read back" ends
-when the picture is in memory, so it has all of the drawing.
+when the picture is in memory, so it has all of the drawing. The
+triangles are those of the regions, without the sea, the sky and what moves.
 
-| Follow camera | Draws | Triangles | Linux sent | Linux read back | Chrome sent | Chrome read back |
+| Follow camera | Draws | Region triangles | Linux sent | Linux read back | Chrome sent | Chrome read back |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | All three | 50 | 55,378 | 6.6 (8.2) ms | 17.3 (20.3) ms | 1.1 (3.2) ms | 41.4 (53.5) ms |
 | No batches | 1,604 | 55,378 | 7.6 (8.9) ms | 18.7 (21.6) ms | 3.6 (4.9) ms | 44.2 (52.3) ms |
