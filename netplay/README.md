@@ -62,7 +62,8 @@ count, seat 0 first. The order in which datagrams arrive never changes what a ti
 with a decision. It can change the decision itself, and that is in the journal.
 
 **Keys.** A client sends its keys for a tick before the server gets there, and sends the
-last 16 ticks each time, so one lost datagram costs nothing. The first keys for a tick
+last 16 ticks each time, so the next datagram has what a lost one had. If that comes in
+time, nothing is lost. If not, the tick is over, and the client takes a longer lead. The first keys for a tick
 count, and no later ones. Keys for a tick that is over change nothing. The client hears
 how many came late and how early the newest ones were. One that is too late moves its
 lead up at once. After a change it waits for a second to see what that did. Only a second of keys that

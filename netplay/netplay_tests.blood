@@ -50,7 +50,7 @@ test "a datagram is a packet as a whole or not at all" {
     let r = framewake.Random.new(7)
     let all = [
         Packet.Hello { rules: 9, token: 77, attempt: 3 }.bytes(), Packet.Welcome { attempt: 3, session: 5, tick: 900 }.bytes()
-        Packet.Refused { attempt: 4, why: .Full }.bytes(), Packet.Bye { session: 4 }.bytes()
+        Packet.Refused { attempt: 4, session: 9, why: .Full }.bytes(), Packet.Bye { session: 4 }.bytes()
         Packet.Keys { session: 4, ack: 6, first: 10, keys: [1u8,2,3] }.bytes()
         Packet.Snapshot(Snapshot { session: 1, seat: 3, tick: 9, base: 3, margin: -4, late: 2, seal: 8, changes: [0u8] }).bytes()
     ]
@@ -199,13 +199,55 @@ test "only the refusal of this attempt counts" {
     let c = client(1,5,8)
     let out: Vec<Vec<u8>> = []
     c.step(0,mut out)
-    c.receive(Packet.Refused { attempt: 7, why: .Full }.bytes())
-    assert c.line == .Asking
+    for (attempt, session) in [(7u32, 0u32), (7, 2), (8, 2)] { c.receive(Packet.Refused { attempt, session, why: .Full }.bytes()); assert c.line == .Asking }
     c.receive(Packet.Welcome { attempt: 8, session: 2, tick: 5 }.bytes())
-    c.receive(Packet.Refused { attempt: 7, why: .Full }.bytes())
-    assert c.line == .Playing
-    c.receive(Packet.Refused { attempt: 8, why: .Full }.bytes())
+    for (attempt, session) in [(7u32, 0u32), (7, 2), (8, 0), (8, 1)] { c.receive(Packet.Refused { attempt, session, why: .Full }.bytes()); assert c.line == .Playing }
+    c.receive(Packet.Refused { attempt: 8, session: 2, why: .Full }.bytes())
     assert c.line == .Refused(.Full)
+}
+
+test "a seat that comes free between two copies of a question" {
+    for first in [0u64, 1] {
+        let (s, c, out, mail): (Server, Client, Vec<Vec<u8>>, Vec<Mail>) = (server(1), client(1,50,3), [], [])
+        let ones: Vec<u32> = []
+        for k in 0u64..SEATS { ones.push(joined(mut s,100+k,5+k)) }
+        let _ = s.decide()
+        c.step(0,mut out)
+        s.receive(200,out[0],mut mail)
+        s.receive(100,Packet.Bye { session: ones[0] }.bytes(),mut mail)
+        let _ = s.decide()
+        s.receive(200,out[0],mut mail)
+        // No, and then yes. They arrive in both orders.
+        assert mail.len() == 2
+        c.receive(mail[first].bytes)
+        c.receive(mail[1-first].bytes)
+        assert c.line == (if first == 1 { .Playing } else { .Refused(.Full) })
+        out.clear()
+        for _ in 0u32..2 { c.step(0,mut out) }
+        for b in out { s.receive(200,b,mut mail) }
+        // Who took the no has no seat, so it is free for the next one.
+        assert s.decide().joins == (if first == 1 { 1 } else { 0 })
+        if first == 0 { assert joined(mut s,300,60) != 0 }
+    }
+}
+
+test "a line that loses a datagram now and then gets enough lead, and then no keys are made up" {
+    let (s, c) = (server(1), client(1,5,1))
+    let (n, guessed, wrong_keys, waiting, sent): (u32, u32, u32, u32, Vec<u8>) = (0, 0, 0, 0, [0u8; 4_000].to_vec())
+    for t in 0u32..3_000 {
+        let (up, down): (Vec<Vec<u8>>, Vec<Mail>) = ([], [])
+        let (was, k) = (c.next, (t%7).to_u8())
+        c.step(k,mut up)
+        if c.next > was { sent[was.to_u64()] = k }
+        for b in up { n += 1; if n%12 != 0 || t < 20 { s.receive(100,b,mut down) } }
+        let d = s.decide()
+        if t > 600 { if d.guessed != 0 { guessed += 1 }; if d.keys[0] != sent[t.to_u64()] { wrong_keys += 1 } }
+        s.publish([],mut down)
+        for m in down { c.receive(m.bytes) }
+        waiting = std.num.max(waiting,if t > 600 { c.next-t } else { 0 })
+    }
+    // And the lead does not grow without an end.
+    assert guessed == 0 && wrong_keys == 0 && waiting < 14
 }
 
 test "a line that gets slower after a good while is answered at once" {

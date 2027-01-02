@@ -99,8 +99,9 @@ pub fn Client.receive(mut c: Client, bytes: [u8]) {
             c.next = tick+LEAD
             c.tally.welcomes += 1
         }
-        // Somebody else can take the last seat between the answer and the first keys.
-        .Some(.Refused { attempt, why }) => if attempt == c.attempt && (c.line == .Asking || (c.line == .Playing && c.tick == 0)) { c.line = .Refused(why) }
+        // Somebody else can take the last seat between the answer and the first keys. Then
+        // the refusal has this session. One without a session can be older than the answer.
+        .Some(.Refused { attempt, session, why }) => if attempt == c.attempt && ((c.line == .Asking && session == 0) || (c.line == .Playing && c.tick == 0 && session == c.session)) { c.line = .Refused(why) }
         .Some(.Snapshot(s)) => {
             if c.line != .Playing || s.session != c.session { c.tally.strays += 1; return }
             c.heard = c.now
@@ -118,7 +119,6 @@ priv fn Client.snapshot(mut c: Client, s: Snapshot) {
     }
     let r = Reader { bytes: s.changes.clone() }
     let read = read_rows(mut r,base)
-    c.tally.late = s.late
     let .Some(rows) = read else { c.parts(s.tick); return }
     if !r.ends() || seal_rows(s.tick,rows) != s.seal { c.parts(s.tick); return }
     c.tally.snapshots += 1
@@ -137,16 +137,18 @@ priv fn Client.parts(mut c: Client, tick: u32) {
     c.ack = 0
 }
 // Send keys earlier or later, from how early the last ones came. One that came too late
-// is enough to go ahead. To go back, all of them must have been too early for a while, as
+// is enough to go ahead, also if a lost datagram made it late and the next one is in time. To go back, all of them must have been too early for a while, as
 // the line can be uneven. It takes some time until the server sees a change, so wait then.
 priv fn Client.pace(mut c: Client, s: Snapshot) {
+    let more = s.late > c.tally.late && s.margin < EARLY[1]
+    c.tally.late = s.late
     if c.settle > 0 { c.settle -= 1; return }
     c.least = std.num.min(c.least,s.margin)
     c.looked += 1
-    if s.margin < EARLY[0] {
+    if s.margin < EARLY[0] || more {
         c.settle = LOOK
         let from = c.next
-        c.next = std.num.max(c.next,s.tick)+(EARLY[0]+2-std.num.max(s.margin,-30)).to_u32()
+        c.next = std.num.max(c.next,s.tick)+std.num.max(EARLY[0]+2-std.num.max(s.margin,-30),2).to_u32()
         // What was down stays down in the ticks between.
         let last = if c.sent.is_empty() { 0u8 } else { c.sent[c.sent.len()-1] }
         for _ in 0u32..std.num.min(c.next-from,AGAIN.to_u32()) { c.send(last) }
@@ -160,6 +162,11 @@ priv fn Client.send(mut c: Client, keys: u8) { c.sent.push(keys); if c.sent.len(
 /// to try what happens then.
 pub fn Client.spoil(mut c: Client, word: u64, by: i16) -> bool {
     let .Some(k) = kept_at(c.kept,c.tick) else { return false }
-    for i in 0u64..c.kept[k].rows.len() { if slot_of(c.kept[k].rows[i].id) == c.seat.to_u64() { c.kept[k].rows[i].words[word] += by; return true } }
+    if word >= WORDS { return false }
+    for i in 0u64..c.kept[k].rows.len() { if slot_of(c.kept[k].rows[i].id) == c.seat.to_u64() {
+        let v = c.kept[k].rows[i].words[word].to_i32()
+        c.kept[k].rows[i].words[word] = (if v+by.to_i32() > 32_767 || v+by.to_i32() < -32_768 { v-by.to_i32() } else { v+by.to_i32() }).to_i16()
+        return true
+    } }
     false
 }
