@@ -220,6 +220,8 @@ jobs:
         run: bash release/test_node.sh
       - name: Compare the 3D character with Blender, and Linux with Wasm
         run: bash experiments/lamplighter/build.sh --regression
+      - name: Show one particle effect in two games, and compare Linux with Wasm
+        run: bash experiments/cinders/build.sh --regression
       - name: Open a generated game in Studio and export it
         env:
           BLOOD_THREADS: "4"

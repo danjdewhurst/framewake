@@ -1,0 +1,72 @@
+namespace cinders
+
+// The two games. Each has two takes of the same inputs: with four ticks of
+// grace at an edge the late jump works, and with three it falls.
+const GRACE: [u32; 2] = [4, 3]
+
+/// The two takes of one game. The list of the other game is empty.
+struct Takes { courier: Vec<gantry.Run>, pilot: Vec<skyhook.Session> }
+
+/// The length of a metre in both games.
+const METRE: f64 = 36_000.0
+const MOST: u64 = 4096
+
+fn Takes.open(game: u32) -> Option<Takes> {
+    let g = Takes { courier: [], pilot: [] }
+    for grace in GRACE {
+        match game {
+            0 => g.courier.push(gantry.Run.example(grace)?)
+            1 => g.pilot.push(skyhook.Session.new(skyhook.route(265),grace)?)
+            _ => return .None
+        }
+    }
+    .Some(g)
+}
+
+/// A tick that shows the whole effect.
+fn first(game: u32) -> u32 { if game == 0 { 103 } else { 328 } }
+
+priv fn smoke(g: gantry.Run) -> Option<scene3d.Point> {
+    // The hot vent on the third deck.
+    let (state, tiles) = ([0i32; 64], [0i32; 207])
+    if !g.snapshot(mut state,mut tiles) { return .None }
+    let t = tiles[20*9..21*9]
+    .Some(scene3d.Point { x: (t[3]+t[6])/2, y: t[4], z: (t[5]+t[8])/2 })
+}
+
+fn Takes.seek(mut g: Takes, take: u64, tick: u64) -> bool {
+    if !g.courier.is_empty() { return g.courier[take].seek(tick) }
+    let now = g.pilot[take].revision()
+    g.pilot[take].seek(now,tick)
+}
+fn Takes.end(g: Takes, take: u64) -> Option<u64> { if g.pilot.is_empty() { .Some(g.courier[take].end()) } else { .Some(g.pilot[take].moment()?.end) } }
+
+/// Where the effect is in every tick of a take.
+fn Takes.places(mut g: Takes, take: u64) -> Option<Vec<Place>> {
+    let out: Vec<Place> = []
+    for tick in 0u64..g.end(take)?+1 {
+        if tick >= MOST || !g.seek(take,tick) { return .None }
+        out.push(g.place(take)?)
+    }
+    .Some(out)
+}
+fn Takes.place(g: Takes, take: u64) -> Option<Place> { if g.pilot.is_empty() { courier(g.courier[take]) } else { .Some(pilot(g.pilot[take].moment()?)) } }
+priv fn courier(r: gantry.Run) -> Option<Place> {
+    .Some(Place { smoke: smoke(r)?, feet: feet(r.actor().actor.bounds), floor: if r.trace() is .Some(t) { t.motion.y.low > 0 } else { true } })
+}
+priv fn pilot(m: skyhook.Moment) -> Place {
+    // An engine at the edge of the lift, which goes up with it.
+    let b = m.lift.bounds
+    Place { smoke: scene3d.Point { x: b.hi.x-9000, y: b.hi.y, z: b.lo.z+12_000 }, feet: feet(m.actor.bounds), floor: if m.incoming is .Some(a) { a.trace.motion.y.low > 0 } else { true } }
+}
+
+/// The scene without particles. Its depth has to be right, so the glow cards of
+/// Gantry stay out: their clear corners would hide what is behind them.
+fn Takes.draw(g: Takes, take: u64, aspect: f64, yaw: f64, mut out: [f32]) -> Option<u64> {
+    if g.courier.is_empty() { return skyview.scene(g.pilot[take].moment()?,aspect,1.89+yaw,0.42,false,mut out) }
+    let (state, tiles) = ([0i32; 64], [0i32; 207])
+    if !g.courier[take].snapshot(mut state,mut tiles) { return .None }
+    let target = gantryart.point(state,4).add(camera3d.vec(1.0,0.9,0.5))
+    .Some(gantryart.orbit_scene(state[..24],tiles,[(0.72+yaw).to_f32(),0.38,7.4,aspect.to_f32()],target,2.0,mut out)?.opaque_vertices)
+}
+fn planes(game: u32) -> (f32, f32) { if game == 0 { (gantryart.NEAR.to_f32(), 210.0) } else { (0.15, 155.0) } }

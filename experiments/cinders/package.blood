@@ -1,0 +1,11 @@
+Package {
+    name: "cinders"
+    deps: [
+        Dep { name: "effects3d", allow_ffi: true }, Dep { name: "particledraw", allow_ffi: true }
+        Dep { name: "particles3d" }, Dep { name: "scene3d" }, Dep { name: "controller3d" }
+        Dep { name: "geometry3d" }, Dep { name: "camera3d" }
+        Dep { name: "gantry" }, Dep { name: "gantryart" }, Dep { name: "skyhook" }, Dep { name: "skyview" }
+    ]
+    caps: []
+    ffi: Ffi { symbols: ["cinders_*"] }
+}
