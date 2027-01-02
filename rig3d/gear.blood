@@ -1,0 +1,192 @@
+namespace rig3d
+
+// Who holds what. This is a part of the game: whole numbers, no pose and no
+// figure. Each call checks everything first. If it refuses, nothing changed.
+
+/// The name of one item. It fits no other item, also after this one is gone.
+@derive(Copy, Eq, Show)
+pub struct Item { pub slot: u32 = 0, pub generation: u32 = 0 }
+
+/// Where an item is. `who` is the number of a character in your game.
+@derive(Copy, Eq, Show)
+pub enum Place {
+    /// On its own. The three numbers are yours, such as a position in units.
+    Free { x: i32, y: i32, z: i32 }
+    Worn { who: u32, socket: u32 }
+    /// On a socket of another item.
+    Hung { on: Item, socket: u32 }
+}
+
+/// What happened to one item. Keep these with their tick in your recording.
+@derive(Copy, Eq, Show)
+pub struct Change { pub item: Item, pub from: Place, pub to: Place }
+
+@derive(Copy, Eq, Show)
+pub enum Refusal { Stale, NoKind, NoSocket, WrongClass, Taken, Cycle, TooLong, InUse, Full }
+@derive(Copy)
+pub struct Refused { pub why: Refusal }
+
+/// Items on items, from the character or the ground on.
+pub const MAX_CHAIN: u32 = 4
+
+// A kind of zero is an empty slot.
+@derive(Copy, Eq)
+priv struct Held { generation: u32, kind: u32, place: Place }
+
+@derive(Eq)
+pub struct Gear { priv list: Vec<Held> }
+
+/// `room` is the most items at once.
+pub fn Gear.new(room: u32) -> Gear { Gear { list: Vec.filled(std.num.min(room,4096).to_u64(),Held { generation: 0, kind: 0, place: .Free { x: 0, y: 0, z: 0 } }) } }
+
+priv fn Gear.row(g: Gear, i: Item) -> Option<u64> {
+    let at = i.slot.to_u64()
+    if at < g.list.len() && g.list[at].kind != 0 && g.list[at].generation == i.generation { .Some(at) } else { .None }
+}
+priv fn Gear.item(g: Gear, at: u64) -> Item { Item { slot: at.to_u32(), generation: g.list[at].generation } }
+pub fn Gear.kind(g: Gear, i: Item) -> Option<u32> { .Some(g.list[g.row(i)?].kind) }
+pub fn Gear.place(g: Gear, i: Item) -> Option<Place> { .Some(g.list[g.row(i)?].place) }
+/// What is at a place. Nothing is ever at `.Free`, as many can lie there.
+pub fn Gear.at(g: Gear, p: Place) -> Option<Item> {
+    if p is .Free { x: _, y: _, z: _ } { return .None }
+    for i in 0u64..g.list.len() { if g.list[i].kind != 0 && g.list[i].place == p { return .Some(g.item(i)) } }
+    .None
+}
+/// The items in the order of their slots, from `slot` on.
+pub fn Gear.next(g: Gear, slot: u32) -> Option<Item> {
+    for i in slot.to_u64()..g.list.len() { if g.list[i].kind != 0 { return .Some(g.item(i)) } }
+    .None
+}
+
+// How many items are between this one and a character or the ground. `over` is
+// an item that must not be among them.
+priv fn Gear.depth(g: Gear, p: Place, over: Option<Item>) -> u32 fails { Refused } {
+    let (at, n) = (p, 0u32)
+    while at is .Hung { on, socket: _ } {
+        if over == .Some(on) { fail Refused { why: .Cycle } }
+        n += 1
+        if n > MAX_CHAIN { fail Refused { why: .TooLong } }
+        at = g.place(on) ?? fail Refused { why: .Stale }
+    }
+    n
+}
+// The longest chain that hangs on an item, with the item itself.
+priv fn Gear.length(g: Gear, item: Item) -> u32 {
+    let most = 1u32
+    for i in 0u64..g.list.len() {
+        if g.list[i].kind == 0 { continue }
+        let (at, n) = (g.list[i].place, 1u32)
+        while at is .Hung { on, socket: _ } && n <= MAX_CHAIN {
+            n += 1
+            if on == item { most = std.num.max(most,n) }
+            at = g.place(on) ?? break
+        }
+    }
+    most
+}
+// The socket is there and takes this kind.
+priv fn Gear.takes(g: Gear, goods: Goods, racks: [Rack], kind: u32, p: Place) fails { Refused } {
+    let class = goods.class(kind) ?? fail Refused { why: .NoKind }
+    let fits = match p {
+        .Free { x: _, y: _, z: _ } => return
+        .Worn { who, socket } => if who.to_u64() < racks.len() { racks[who.to_u64()].fits(socket,class) } else { Option<bool>.None }
+        .Hung { on, socket } => goods.fits(g.kind(on) ?? fail Refused { why: .Stale },socket,class)
+    }
+    match fits { .None => fail Refused { why: .NoSocket }, .Some(false) => fail Refused { why: .WrongClass }, .Some(true) => return }
+}
+
+/// A new item. Its slot can have been that of another one, and then its
+/// generation is higher.
+pub fn Gear.add(mut g: Gear, goods: Goods, racks: [Rack], kind: u32, to: Place) -> Item fails { Refused } {
+    g.takes(goods,racks,kind,to)?
+    if g.at(to) is .Some(_) { fail Refused { why: .Taken } }
+    if g.depth(to,.None)?+1 > MAX_CHAIN { fail Refused { why: .TooLong } }
+    for i in 0u64..g.list.len() {
+        if g.list[i].kind != 0 || g.list[i].generation == std.u32.MAX { continue }
+        g.list[i] = Held { generation: g.list[i].generation+1, kind, place: to }
+        return g.item(i)
+    }
+    fail Refused { why: .Full }
+}
+/// Take an item out of the game. Something that hangs on it must go first.
+pub fn Gear.remove(mut g: Gear, item: Item) fails { Refused } {
+    let at = g.row(item) ?? fail Refused { why: .Stale }
+    if g.length(item) > 1 { fail Refused { why: .InUse } }
+    g.list[at].kind = 0
+}
+
+/// Put an item somewhere else: take it, hang it up or lay it down. All that hangs
+/// on it goes along.
+pub fn Gear.move_to(mut g: Gear, goods: Goods, racks: [Rack], item: Item, to: Place) -> Change fails { Refused } {
+    let at = g.row(item) ?? fail Refused { why: .Stale }
+    let from = g.list[at].place
+    g.takes(goods,racks,g.list[at].kind,to)?
+    if g.at(to) is .Some(other) && other != item { fail Refused { why: .Taken } }
+    if g.depth(to,.Some(item))?+g.length(item) > MAX_CHAIN { fail Refused { why: .TooLong } }
+    g.list[at].place = to
+    Change { item, from, to }
+}
+
+/// Two items change places in one step, so no tick has both or none of them in
+/// a hand. The change of `a` comes first.
+pub fn Gear.exchange(mut g: Gear, goods: Goods, racks: [Rack], a: Item, b: Item) -> (Change, Change) fails { Refused } {
+    let (i, k) = (g.row(a) ?? fail Refused { why: .Stale }, g.row(b) ?? fail Refused { why: .Stale })
+    if i == k { fail Refused { why: .Taken } }
+    let (from, to) = (g.list[i].place, g.list[k].place)
+    g.takes(goods,racks,g.list[i].kind,to)?
+    g.takes(goods,racks,g.list[k].kind,from)?
+    // One that hangs on the other would have to hang on itself.
+    if g.depth(to,.Some(a))?+g.length(a) > MAX_CHAIN || g.depth(from,.Some(b))?+g.length(b) > MAX_CHAIN { fail Refused { why: .TooLong } }
+    g.list[i].place = to
+    g.list[k].place = from
+    (Change { item: a, from, to }, Change { item: b, from: to, to: from })
+}
+
+/// Is everything still possible with these goods and racks? Ask this before a
+/// game takes another file of sockets or a model that came again.
+pub fn Gear.check(g: Gear, goods: Goods, racks: [Rack]) fails { Refused } {
+    for i in 0u64..g.list.len() {
+        if g.list[i].kind == 0 { continue }
+        let (item, p) = (g.item(i), g.list[i].place)
+        g.takes(goods,racks,g.list[i].kind,p)?
+        if g.depth(p,.Some(item))?+1 > MAX_CHAIN { fail Refused { why: .TooLong } }
+        if g.at(p) is .Some(other) && other != item { fail Refused { why: .Taken } }
+    }
+}
+
+priv fn word_of(v: i32) -> u32 { (v.to_i64()&0xffffffff).to_u32() }
+priv fn number_of(v: u32) -> i32 { (if v > 0x7fffffff { v.to_i64()-0x100000000 } else { v.to_i64() }).to_i32() }
+
+const GEAR: u32 = 0x31474b52
+/// Six words for each slot after a head of two, for a save.
+pub fn Gear.words(g: Gear, mut out: Vec<u32>) {
+    out.push(GEAR)
+    out.push(g.list.len().to_u32())
+    for h in g.list {
+        let (what, a, b, c) = match h.place {
+            .Free { x, y, z } => (0u32, word_of(x), word_of(y), word_of(z))
+            .Worn { who, socket } => (1u32, who, socket, 0u32)
+            .Hung { on, socket } => (2u32, on.slot, on.generation, socket)
+        }
+        for v in [h.generation, h.kind, what, a, b, c] { out.push(v) }
+    }
+}
+/// The gear of a save. Nothing if the words do not fit together, or if these goods
+/// and racks have no place for an item. Keep the gear that you have then. Words
+/// that changed into another possible gear pass, so give your save a checksum.
+pub fn Gear.from_words(words: [u32], goods: Goods, racks: [Rack]) -> Option<Gear> {
+    if words.len() < 2 || words[0] != GEAR || words[1] > 4096 || words.len() != 2+6*words[1].to_u64() { return .None }
+    let g = Gear.new(words[1])
+    for i in 0u64..g.list.len() {
+        let w = words[2+6*i..8+6*i]
+        if w[1] != 0 && w[0] == 0 { return .None }
+        let place = match w[2] {
+            0 => Place.Free { x: number_of(w[3]), y: number_of(w[4]), z: number_of(w[5]) }
+            1 => if w[5] == 0 { Place.Worn { who: w[3], socket: w[4] } } else { return .None }
+            2 => Place.Hung { on: Item { slot: w[3], generation: w[4] }, socket: w[5] }
+            _ => return .None
+        }
+        g.list[i] = Held { generation: w[0], kind: w[1], place }
+    }
+    if (try g.check(goods,racks)) is .Err(_) { .None } else { .Some(move g) }
+}

@@ -116,7 +116,7 @@ takes.forEach((both)=>both.forEach((rows,off)=>{
 }))
 for (const off of [0,1]) for (const lane of [0,1]) {
     const w = worst[off][lane]
-    console.log(`${names[lane]}, correction ${off ? "off" : "on"}: a sole is at most ${w.deep.toFixed(2)} mm in the ground. A foot that is down slides ${w.walk.toFixed(1)} mm at a walk, ${w.run.toFixed(1)} mm at a run and ${w.any.toFixed(1)} mm when the speed changes. A hand is ${w.hand.toFixed(2)} mm from a handle in its reach.`)
+    console.log(`${names[lane]}, correction ${off ? "off" : "on"}: a sole is at most ${w.deep.toFixed(2)} mm in the ground. Along the path a foot that is down slides ${w.walk.toFixed(1)} mm at a walk, ${w.run.toFixed(1)} mm at a run and ${w.any.toFixed(1)} mm when the speed changes. A hand is ${w.hand.toFixed(2)} mm from a handle in its reach.`)
     assert(w.down>1000 && w.held>200)
     if (!off) {
         for (const k in LIMITS) assert(w[k]<=LIMITS[k],names[lane]+" "+k+" "+w[k])

@@ -1,0 +1,159 @@
+namespace rig3d
+
+// Two characters by hand with a hand and a back each, and four kinds of items.
+// A basket has a hook for a tool and room for a basket on top.
+
+priv const WARES: str = "{\"kinds\":[{\"id\":1,\"name\":\"lamp\",\"class\":\"tool\",\"y\":0.2},{\"id\":2,\"name\":\"pole\",\"class\":\"tool\",\"yaw\":90},{\"id\":3,\"name\":\"basket\",\"class\":\"load\",\"z\":-0.1,\"sockets\":[{\"id\":1,\"name\":\"hook\",\"takes\":\"tool\",\"x\":0.3},{\"id\":2,\"name\":\"top\",\"takes\":\"load\",\"y\":0.4,\"roll\":30}]}]}"
+
+priv fn outfit(id: u32, hand: str) -> str { "{\"project\":1,\"id\":$id,\"sockets\":[{\"id\":1,\"name\":\"grip\",\"joint\":\"$hand\",\"takes\":\"tool\",\"y\":-0.05,\"pitch\":20},{\"id\":2,\"name\":\"back\",\"joint\":\"$hand\",\"takes\":\"load\",\"z\":-0.2}]}" }
+priv fn racks() -> Vec<Rack> fails { Invalid } { [small().rack(read_outfit(std.bytes.of_str(outfit(1,"hand")))?)?, tall().rack(read_outfit(std.bytes.of_str(outfit(2,"fist")))?)?] }
+priv fn goods() -> Goods fails { Invalid } { read_wares(std.bytes.of_str(WARES))?.goods()? }
+priv const SOIL: Place = Place.Free { x: 0, y: 0, z: 0 }
+priv fn worn(who: u32, socket: u32) -> Place { .Worn { who, socket } }
+priv fn on(item: Item, socket: u32) -> Place { .Hung { on: item, socket } }
+
+priv fn no(g: Gear, goods: Goods, racks: [Rack], item: Item, to: Place, why: Refusal) -> bool {
+    let after = Gear { list: g.list.clone() }
+    let said = try { let _ = after.move_to(goods,racks,item,to)?; Option<Refusal>.None } catch { Refused { why: reason } => .Some(reason) }
+    said == .Some(why) && after == g
+}
+
+test "items change hands, and one that is refused changes nothing" {
+    let (s, r) = (goods()?, racks()?)
+    let g = Gear.new(7)
+    let lamp = g.add(s,r,1,worn(0,1))?
+    let pole = g.add(s,r,2,worn(1,1))?
+    let (a, b) = (g.add(s,r,3,worn(0,2))?, g.add(s,r,3,SOIL)?)
+    assert no(g,s,r,lamp,worn(1,1),.Taken) && no(g,s,r,lamp,worn(0,2),.WrongClass) && no(g,s,r,lamp,worn(0,9),.NoSocket) && no(g,s,r,lamp,worn(2,1),.NoSocket) && no(g,s,r,a,on(lamp,1),.NoSocket)
+    // Both hands at once, in the order of the call.
+    let (x, y) = g.exchange(s,r,lamp,pole)?
+    assert x == (Change { item: lamp, from: worn(0,1), to: worn(1,1) }) && y == (Change { item: pole, from: worn(1,1), to: worn(0,1) })
+    assert g.at(worn(0,1)) == .Some(pole) && g.at(worn(1,1)) == .Some(lamp)
+    // A tool and a load do not fit where the other one is.
+    let before = Gear { list: g.list.clone() }
+    assert (try g.exchange(s,r,lamp,a)) is .Err(_) && (try g.exchange(s,r,lamp,lamp)) is .Err(_) && g == before
+    // The lamp hangs on the basket, and goes where it goes.
+    let c = g.move_to(s,r,lamp,on(a,1))?
+    assert c.to == on(a,1) && g.place(lamp) == .Some(on(a,1)) && g.at(worn(1,1)) is .None
+    assert g.move_to(s,r,a,worn(1,2))?.from == worn(0,2)
+    assert (try g.remove(a)) is .Err(Refused { why }) && why == .InUse
+    // Round in circles: on itself, and on what hangs on it.
+    assert no(g,s,r,a,on(a,2),.Cycle)
+    let _ = g.move_to(s,r,b,on(a,2))?
+    assert no(g,s,r,a,on(b,2),.Cycle)
+    let after = Gear { list: g.list.clone() }
+    assert (try g.exchange(s,r,a,b)) is .Err(Refused { why }) && why == .Cycle && g == after
+    // At most four in a row.
+    let (d, e) = (g.add(s,r,3,on(b,2))?, g.add(s,r,3,SOIL)?)
+    assert g.place(d) == .Some(on(b,2)) && (try g.add(s,r,3,on(d,2))) is .Ok(_)
+    assert no(g,s,r,e,worn(0,1),.WrongClass)
+    let f = g.at(on(d,2))
+    assert f is .Some(top) && no(g,s,r,e,on(top,2),.TooLong)
+    assert (try g.add(s,r,1,SOIL)) is .Err(Refused { why }) && why == .Full
+    assert (try g.add(s,r,7,SOIL)) is .Err(Refused { why }) && why == .NoKind
+}
+
+test "a name of an item that is gone names nothing" {
+    let (s, r) = (goods()?, racks()?)
+    let g = Gear.new(1)
+    let old = g.add(s,r,1,worn(0,1))?
+    g.remove(old)?
+    let new = g.add(s,r,2,worn(0,1))?
+    assert new.slot == old.slot && new != old && g.kind(old) is .None && g.place(old) is .None && g.kind(new) == .Some(2)
+    assert no(g,s,r,old,SOIL,.Stale) && no(g,s,r,new,on(old,1),.Stale) && (try g.remove(old)) is .Err(_) && g.at(worn(0,1)) == .Some(new)
+    assert (try g.exchange(s,r,new,old)) is .Err(Refused { why }) && why == .Stale
+    for bad in [Item { slot: 9, generation: 1 }, Item {}] { assert no(g,s,r,bad,SOIL,.Stale) }
+}
+
+test "gear comes back from a save, and a damaged one does not" {
+    let (s, r) = (goods()?, racks()?)
+    let g = Gear.new(5)
+    let gone = g.add(s,r,1,SOIL)?
+    let a = g.add(s,r,3,worn(1,2))?
+    let _ = g.add(s,r,2,on(a,1))?
+    let _ = g.add(s,r,3,.Free { x: -2_147_483_648, y: 5, z: 2_147_483_647 })?
+    g.remove(gone)?
+    let words: Vec<u32> = []
+    g.words(mut words)
+    assert Gear.from_words(words,s,r) is .Some(back) && back == g
+    // Word by word: no change gets through that breaks a rule.
+    for i in 0u64..words.len() {
+        for v in [0u32, 1, 2, 3, 99, 0xffffffff] {
+            let bad = words.clone()
+            bad[i] = v
+            if Gear.from_words(bad,s,r) is .Some(other) { other.check(s,r)?; let out: Vec<u32> = []; other.words(mut out); assert out == bad }
+        }
+    }
+    words.push(0)
+    assert Gear.from_words(words,s,r) is .None && Gear.from_words([],s,r) is .None
+    // Another game that has no such socket refuses it as well.
+    let few = [small().rack(read_outfit(std.bytes.of_str(outfit(1,"hand")))?)?]
+    words.truncate(words.len()-1)
+    assert Gear.from_words(words,s,few) is .None && (try g.check(s,few)) is .Err(Refused { why }) && why == .NoSocket
+}
+
+test "sockets and items that do not fit are refused by name" {
+    let c = small()
+    let whole = outfit(1,"hand")
+    for (from, to, why) in [
+        ("\"joint\":\"hand\"", "\"joint\":\"claw\"", "grip needs a joint claw"), ("\"id\":1,\"sockets\"", "\"id\":2,\"sockets\"", "another character"), ("\"id\":2,\"name\":\"back\"", "\"id\":1,\"name\":\"back\"", "back of rig 1 has the ID")
+        ("\"name\":\"back\"", "\"name\":\"grip\"", "the name of another"), ("\"y\":-0.05", "\"y\":11", "10 metres"), ("\"pitch\":20", "\"pitch\":400", "360 degrees"), ("\"pitch\":20", "\"lean\":20", "nothing else"), ("\"takes\":\"load\"", "\"takes\":\"\"", "what it takes")
+    ] {
+        assert whole.contains(from)
+        let reason = try { let _ = c.rack(read_outfit(std.bytes.of_str(whole.replace(from,to)))?)?; "" } catch { Invalid { reason } => reason }
+        assert reason.contains(why)
+    }
+    for (from, to, why) in [("\"id\":2,\"name\":\"pole\"", "\"id\":1,\"name\":\"pole\"", "pole has the ID"), ("\"name\":\"hook\",", "\"name\":\"hook\",\"joint\":\"hand\",", "an item has none"), ("\"class\":\"load\",", "\"class\":\"\",", "a class"), ("\"yaw\":90", "\"yaw\":1e9", "360")] {
+        assert WARES.contains(from)
+        let reason = try { let _ = read_wares(std.bytes.of_str(WARES.replace(from,to)))?.goods()?; "" } catch { Invalid { reason } => reason }
+        assert reason.contains(why)
+    }
+}
+
+priv fn level(a: camera3d.Vec3, b: camera3d.Vec3) -> bool { let d = a.sub(b); d.dot(d) < 1e-18 }
+
+test "an item has its grip at its socket in every pose" {
+    let (c, s, r) = (small(), goods()?, racks()?)
+    let f = Figure.new(c)
+    let hand = (c.joint("hand") ?? 99).to_u64()
+    for row in 0u32..3 { for t in 0u64..7 {
+        assert f.clip(c,row,t)
+        let .Some(at) = f.socket(r[0],1) else { assert false }
+        // Five centimetres down the hand, in the axes of the hand.
+        assert level(at.at,f.point(hand,camera3d.vec(0.0,-0.05,0.0)))
+        for v in [at.x, at.y, at.z] { assert (v.dot(v)-1.0).abs() < 1e-12 }
+        assert level(at.x.cross(at.y),at.z)
+        let .Some(lamp) = s.held(1,at) else { assert false }
+        assert level(lamp.turned(camera3d.vec(0.0,0.2,0.0)).add(lamp.at),at.at) && level(lamp.y,at.y)
+        // The pole lies across.
+        let .Some(pole) = s.held(2,at) else { assert false }
+        assert level(pole.x,at.z) && level(pole.at,at.at)
+    } }
+    // On a basket that is on a basket that lies somewhere.
+    let g = Gear.new(4)
+    let a = g.add(s,r,3,.Free { x: 1, y: 2, z: 3 })?
+    let b = g.add(s,r,3,on(a,2))?
+    let lamp = g.add(s,r,1,on(b,1))?
+    let soil = Joined { at: camera3d.vec(1.0,2.0,3.0), ..Joined.none() }
+    let (.Some(top), .Some(x)) = (s.hook(3,2,soil), s.held(3,soil)) else { assert false }
+    let .Some(y) = s.held(3,top) else { assert false }
+    let .Some(hook) = s.hook(3,1,y) else { assert false }
+    let .Some(z) = s.held(1,hook) else { assert false }
+    assert level(x.at,camera3d.vec(1.0,2.0,3.1)) && level(y.turned(camera3d.vec(0.0,0.0,-0.1)).add(y.at),top.at) && level(z.turned(camera3d.vec(0.0,0.2,0.0)).add(z.at),hook.at)
+    assert g.place(lamp) == .Some(on(b,1)) && f.socket(r[1],1) is .None && f.socket(r[0],7) is .None
+}
+
+test "a thing goes from one place to another by the short way" {
+    let none = Joined.none()
+    let kinds = read_wares(std.bytes.of_str("{\"kinds\":[{\"id\":1,\"name\":\"a\",\"class\":\"a\",\"x\":1,\"yaw\":170},{\"id\":2,\"name\":\"b\",\"class\":\"a\",\"pitch\":180},{\"id\":3,\"name\":\"c\",\"class\":\"a\",\"roll\":-179,\"yaw\":10},{\"id\":4,\"name\":\"d\",\"class\":\"a\",\"yaw\":180}]}"))?.goods()?
+    for id in 1u32..5 {
+        let .Some(to) = kinds.held(id,none) else { assert false }
+        let (start, end) = (none.mix(to,0.0), none.mix(to,1.0))
+        assert level(start.x,none.x) && level(start.y,none.y) && level(start.at,none.at)
+        assert level(end.x,to.x) && level(end.y,to.y) && level(end.z,to.z) && level(end.at,to.at)
+        for i in 1u32..10 {
+            let m = none.mix(to,i.to_f64()*0.1)
+            assert level(m.x.cross(m.y),m.z) && (m.x.dot(m.x)-1.0).abs() < 1e-12 && m.back().then(m).at.dot(camera3d.vec(1.0,1.0,1.0)).abs() < 1e-12
+        }
+    }
+}

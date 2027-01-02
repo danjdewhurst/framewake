@@ -1,0 +1,175 @@
+namespace porters
+
+// Draw a tick. Nothing here changes the session, apart from the poses.
+
+/// Corners of one figure, of its joints and of all else.
+const FIGURE: u64 = 12_288
+const JOINTS: u64 = 32
+const REST: u64 = 18_432
+pub const CORNERS: u64 = 2*FIGURE+REST
+// How the shader treats a surface.
+const PLAIN: i32 = 0
+const WATER: i32 = 2
+const LINE: i32 = 3
+const PLANKS: i32 = 4
+const GLOW: i32 = 6
+
+/// A box of an item: its middle, its half sizes, a colour and a surface.
+@derive(Copy)
+struct Part { x: f64, y: f64, z: f64, a: f64, b: f64, c: f64, tint: u32, surface: i32 }
+priv fn part(at: (f64, f64, f64), half: (f64, f64, f64), tint: u32) -> Part { Part { x: at.0, y: at.1, z: at.2, a: half.0, b: half.1, c: half.2, tint, surface: PLAIN } }
+
+/// The shape of a kind. The numbers of the kinds are those in wares.json.
+fn model(kind: u32) -> Option<Vec<Part>> {
+    let out: Vec<Part> = []
+    match kind {
+        1 => {
+            let brass = 0xb98a3eu32
+            out.push(part((0.0,-0.275,0.0),(0.056,0.012,0.056),brass))
+            out.push(Part { surface: GLOW, ..part((0.0,-0.205,0.0),(0.036,0.056,0.036),0xffd27a) })
+            out.push(part((0.0,-0.135,0.0),(0.052,0.014,0.052),brass))
+            out.push(part((0.0,-0.108,0.0),(0.026,0.014,0.026),brass))
+            for (x, z) in [(-0.045f64, -0.045f64), (0.045, -0.045), (-0.045, 0.045), (0.045, 0.045)] { out.push(part((x,-0.205,z),(0.005,0.06,0.005),0x6d5426)) }
+            for x in [-0.046f64, 0.046] { out.push(part((x,-0.064,0.0),(0.005,0.06,0.005),0x6d5426)) }
+            out.push(part((0.0,-0.004,0.0),(0.051,0.006,0.008),0x6d5426))
+        }
+        2 => {
+            out.push(part((0.0,0.05,0.0),(0.015,0.80,0.015),0xc79d5f))
+            out.push(part((0.0,0.0,0.0),(0.019,0.09,0.019),0x7c2f22))
+            out.push(part((0.0,0.90,0.0),(0.014,0.07,0.014),0x8b9299))
+            out.push(part((0.045,0.865,0.0),(0.045,0.011,0.011),0x8b9299))
+            out.push(part((0.085,0.84,0.0),(0.009,0.03,0.011),0x8b9299))
+        }
+        3 => {
+            let (light, dark) = (0xb98d52u32, 0x8a6435u32)
+            out.push(part((0.0,-0.13,0.0),(0.165,0.010,0.105),dark))
+            for z in [-0.1f64, 0.1] { for y in [-0.10f64, -0.05, 0.0, 0.05, 0.10] { out.push(part((0.0,y,z),(0.17,0.021,0.008),if y == -0.05 || y == 0.05 { dark } else { light })) } }
+            for x in [-0.163f64, 0.163] { for y in [-0.10f64, -0.05, 0.0, 0.05, 0.10] { out.push(part((x,y,0.0),(0.008,0.021,0.1),if y == -0.05 || y == 0.05 { light } else { dark })) } }
+            out.push(part((0.0,0.07,0.0),(0.15,0.02,0.09),0x4f7f5a))
+            // The arm with the hook.
+            out.push(part((0.225,0.11,0.0),(0.06,0.008,0.010),0x3b3f46))
+            out.push(part((0.28,0.125,0.0),(0.007,0.022,0.010),0x3b3f46))
+        }
+        4 => {
+            out.push(part((0.0,0.0,0.0),(0.155,0.13,0.10),0xa9774a))
+            for y in [-0.115f64, 0.115] { for z in [-0.1f64, 0.1] { out.push(part((0.0,y,z),(0.17,0.022,0.012),0x7d5330)) } }
+            for x in [-0.155f64, 0.155] { for z in [-0.1f64, 0.1] { out.push(part((x,0.0,z),(0.018,0.095,0.013),0x7d5330)) } }
+            for y in [-0.115f64, 0.115] { for x in [-0.155f64, 0.155] { out.push(part((x,y,0.0),(0.017,0.022,0.09),0x7d5330)) } }
+        }
+        _ => return .None
+    }
+    .Some(move out)
+}
+
+priv fn Session.thing(s: Session, kind: u32, at: rig3d.Joined, mut p: geometry3d.Writer, mut out: [f32]) {
+    let .Some(parts) = model(kind) else { return }
+    for b in parts {
+        p.mat = b.surface
+        p.solid(mut out,at.then(rig3d.Joined { at: camera3d.vec(b.x,b.y,b.z), ..rig3d.Joined.none() }).at,at.x.mul(2.0*b.a),at.y.mul(2.0*b.b),at.z.mul(2.0*b.c),b.tint)
+    }
+}
+
+// Three short lines for the axes of a socket: right, up and ahead.
+priv fn axes(at: rig3d.Joined, strong: bool, mut p: geometry3d.Writer, mut out: [f32]) {
+    p.coverage = .AllFaces
+    p.mat = LINE
+    let (long, wide) = if strong { (0.2f64, 0.012f64) } else { (0.09f64, 0.008f64) }
+    for (way, tint) in [(at.x, 0xff5a4du32), (at.y, 0x6fe06a), (at.z, 0x62a8ff)] { p.beam(mut out,at.at,at.at.add(way.mul(long)),wide,tint) }
+    if strong { p.solid(mut out,at.at,at.x.mul(0.016),at.y.mul(0.016),at.z.mul(0.016),0xffffff) }
+    p.coverage = .Camera
+}
+
+// Colours are the square roots of linear ones. The shader squares them.
+priv fn root(c: [f32; 3]) -> camera3d.Vec3 { camera3d.vec(c[0].to_f64().sqrt(),c[1].to_f64().sqrt(),c[2].to_f64().sqrt()) }
+priv fn box(mut p: geometry3d.Writer, mut out: [f32], at: (f64, f64, f64), half: (f64, f64, f64), tint: u32, surface: i32) {
+    p.mat = surface
+    p.solid(mut out,camera3d.vec(at.0,at.1,at.2),camera3d.vec(2.0*half.0,0.0,0.0),camera3d.vec(0.0,2.0*half.1,0.0),camera3d.vec(0.0,0.0,2.0*half.2),tint)
+}
+
+priv fn quay(mut p: geometry3d.Writer, mut out: [f32]) {
+    box(mut p,mut out,(0.0,-0.1,0.25),(5.6,0.1,1.35),0xb0987a,PLANKS)
+    for i in 0u64..8 { let x = -5.25+1.5*i.to_f64(); for z in [-0.95f64, 1.45] { box(mut p,mut out,(x,-0.75,z),(0.09,0.56,0.09),0x5d4a38,PLAIN) } }
+    for x in [-5.1f64, 5.1] { box(mut p,mut out,(x,0.16,1.3),(0.1,0.16,0.1),0x3b3f46,PLAIN); box(mut p,mut out,(x,0.34,1.3),(0.14,0.035,0.14),0x3b3f46,PLAIN) }
+    box(mut p,mut out,(0.0,-1.15,0.0),(30.0,0.1,24.0),0x53777d,WATER)
+    // The rack with its pegs, and a stand for each load.
+    for i in 0u64..5 { box(mut p,mut out,(-4.2+2.1*i.to_f64(),0.58,RACK-0.1),(0.035,0.58,0.035),0x6b5440,PLAIN) }
+    box(mut p,mut out,(0.0,1.1,RACK-0.1),(4.3,0.035,0.03),0x7a6049,PLAIN)
+    for x in PEGS { box(mut p,mut out,(metres(x),1.075,RACK),(0.012,0.012,0.09),0xd8432f,PLAIN); box(mut p,mut out,(metres(x),1.1,RACK+0.08),(0.012,0.028,0.010),0xd8432f,PLAIN) }
+    for x in STANDS {
+        box(mut p,mut out,(metres(x),0.64,RACK),(0.24,0.018,0.15),0x8a6f52,PLAIN)
+        for side in [-0.19f64, 0.19] { for z in [-0.1f64, 0.1] { box(mut p,mut out,(metres(x)+side,0.31,RACK+z),(0.022,0.31,0.022),0x6b5440,PLAIN) } }
+    }
+}
+
+priv fn Session.body(mut s: Session, ground: rig3d.Joined, lane: u64, eye: camera3d.Vec3, mut out: [f32], at: u64) -> bool {
+    if s.figures[lane].skin(s.quay.kits[lane].character,mut s.skins[lane]) is .None { return false }
+    let c = s.quay.kits[lane].character
+    let word = at
+    for i in c.indices() {
+        let v = s.skins[lane][i.to_u64()]
+        let m = c.materials()[v.custom_f32.to_u64()]
+        let glow = m.glow[0]+m.glow[1]+m.glow[2] > 0.0
+        if !geometry3d.write_vertex(mut out,word,ground.turned(v.position).add(ground.at).sub(eye),ground.turned(v.normal),root(if glow { m.glow } else { m.colour }),if glow { GLOW } else { PLAIN }) { return false }
+        word += geometry3d.STRIDE
+    }
+    true
+}
+
+/// How the page looks at the quay. `who` is 0 for both, and 1 or 2 for one of
+/// them. `near` goes from 0 to 1. `lines` shows all sockets.
+@derive(Copy)
+pub struct Look { pub aspect: f64, pub yaw: f64, pub near: f64, pub who: u32, pub lines: bool }
+
+/// Write one frame and return its corners. Less than zero is a failure, and
+/// nothing to draw.
+pub fn Session.frame(mut s: Session, l: Look, mut out: [f32]) -> i32 {
+    if !l.yaw.is_finite() || !(l.near >= 0.0 && l.near <= 1.0) || !(l.aspect > 0.0) || l.who > 2 || s.pose() is .None { return -1 }
+    let alone = s.alone != 0
+    let men = if alone { [Porter { x: -30_000 }, Porter { x: 30_000 }] } else { s.takes[s.take].states[s.tick].men }
+    let (a, b) = (metres(men[0].x), metres(men[1].x))
+    let x = match l.who { 0 => (a+b)*0.5, 1 => a, _ => b }
+    let spread = if l.who == 0 { (b-a).clamp(0.0,7.0) } else { 0.0 }
+    // A tall window needs more room to see the same quay.
+    let room = (if l.aspect < 1.0 { 1.0/l.aspect.max(0.5) } else { 1.0 })*(4.6-2.4*l.near+spread*0.72)
+    let lens = camera3d.Perspective { aspect: l.aspect, scale: 2.35, near: 0.1, far: 60.0 }
+    let camera = camera3d.orbit(camera3d.vec(x,0.86,0.0),camera3d.Orbit { yaw: std.f64.PI*0.5+l.yaw, pitch: 0.16, distance: room },lens) ?? return -1
+    if !geometry3d.write_view(mut out,camera,geometry3d.Uniforms { time: s.tick.to_f64()/60.0 }) { return -1 }
+    for i in 0u64..4 {
+        let .Some(foot) = s.figures[i/2].joint(s.quay.kits[i/2].feet[i%2]) else { return -1 }
+        let at = men[i/2].ground().then(rig3d.Joined { at: foot.at, ..rig3d.Joined.none() }).at
+        out[20+2*i] = at.x.to_f32()
+        out[21+2*i] = at.z.to_f32()
+    }
+    let p = geometry3d.Writer.for_camera(out,geometry3d.HEADER,camera) ?? return -1
+    p.reset(camera3d.vec(0.0,0.0,0.0))
+    quay(mut p,mut out)
+    for i in 0u64..2 {
+        for k in s.files.outfits[i].sockets {
+            let .Some(own) = s.figures[i].socket(s.quay.racks[i],k.id) else { return -1 }
+            let at = men[i].ground().then(own)
+            let marked = s.try_on.who == i.to_u32()+1 && s.try_on.socket == k.id
+            // Nobody has anything here, so each socket shows what fits it.
+            if alone {
+                let kind = 0u32
+                for w in s.files.wares.kinds { if w.class == k.takes && (kind == 0 || (marked && w.id == s.try_on.kind)) { kind = w.id } }
+                if s.quay.goods.held(kind,at) is .Some(m) { s.thing(kind,m,mut p,mut out) }
+            }
+            if l.lines || marked { axes(at,marked,mut p,mut out) }
+        }
+    }
+    if !alone {
+        let slot = 0u32
+        while s.takes[s.take].states[s.tick].gear.next(slot) is .Some(i) {
+            slot = i.slot+1
+            let .Some(at) = s.item(i) else { return -1 }
+            let .Some(kind) = s.takes[s.take].states[s.tick].gear.kind(i) else { return -1 }
+            s.thing(kind,at,mut p,mut out)
+        }
+    }
+    let n = p.count() ?? return -1
+    for i in 0u64..2 {
+        if geometry3d.HEADER+(n+s.quay.kits[i].character.indices().len())*geometry3d.STRIDE > out.len() || !s.body(men[i].ground(),i,camera.eye(),mut out,geometry3d.HEADER+n*geometry3d.STRIDE) { return -1 }
+        n += s.quay.kits[i].character.indices().len()
+    }
+    n.to_i32()
+}

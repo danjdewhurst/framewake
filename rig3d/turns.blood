@@ -38,9 +38,13 @@ priv fn across(v: camera3d.Vec3) -> camera3d.Vec3 {
 /// The shortest turn from one direction to another. Both have length one.
 fn between(a: camera3d.Vec3, b: camera3d.Vec3) -> Turn {
     let w = 1.0+a.dot(b)
-    // Straight back has no shortest way, so take any.
-    if w < 1e-9 { let v = across(a); return Turn { x: v.x, y: v.y, z: v.z, w: 0.0 } }
     let v = a.cross(b)
+    if w < 1e-9 {
+        // Almost straight back `w` has no digits left, but the axis still has.
+        let side = v.dot(v).sqrt()
+        // Straight back has no shortest way, so take any.
+        return swung(a,b,if side < 1e-8 { across(a) } else { v.mul(1.0/side) })
+    }
     (Turn { x: v.x, y: v.y, z: v.z, w }).unit()
 }
 

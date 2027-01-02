@@ -47,14 +47,14 @@ priv const QUARTER: Turn = Turn { x: -0.70710678118654757, y: 0.0, z: 0.0, w: 0.
 priv const LEAN: Turn = Turn { x: -0.25881904510252074, y: 0.0, z: 0.0, w: 0.96592582628906831 }
 priv const BENT: Turn = Turn { x: 0.38268343236508978, y: 0.0, z: 0.0, w: 0.92387953251128674 }
 
-priv fn small() -> Character {
+fn small() -> Character {
     let c = rig(1,[("root", 0, [0.0f32, 0.0, 0.0]), ("hips", 1, [0.0f32, 1.0, 0.0]), ("thigh", 2, [0.1f32, 0.0, 0.0]), ("shin", 3, [0.0f32, -0.5, 0.0]), ("foot", 4, [0.0f32, -0.4, 0.0]), ("neck", 2, [0.0f32, 0.4, 0.0]), ("arm", 2, [0.2f32, 0.3, 0.0]), ("hand", 7, [0.5f32, 0.0, 0.0])])
     clip(mut c,"step",9,true,900,[(2, LEAN), (3, BENT)],[0.0, -0.1, 0.02])
     clip(mut c,"raise",7,false,0,[(6, QUARTER)],[])
     clip(mut c,"swing",9,false,0,[(2, LEAN)],[])
     c
 }
-priv fn tall() -> Character {
+fn tall() -> Character {
     let c = rig(2,[("base", 0, [0.0f32, 0.0, 0.0]), ("pelvis", 1, [0.0f32, 2.0, 0.0]), ("twist", 2, [0.3f32, 0.0, 0.0]), ("upper", 3, [0.0f32, 0.0, 0.0]), ("roll", 4, [0.0f32, -0.6, 0.0]), ("lower", 5, [0.0f32, -0.6, 0.0]), ("sole", 6, [0.0f32, -0.6, 0.0]), ("toe", 7, [0.0f32, -0.1, 0.3]), ("sleeve", 2, [0.4f32, 0.6, 0.0]), ("fist", 9, [0.0f32, -1.0, 0.0])])
     clip(mut c,"own",5,false,0,[],[])
     c
@@ -357,4 +357,16 @@ test "a foot that is down keeps its place, up to a limit, and lets go in the air
     let held = Plant.new().next(at(1.0),0.0,0.2).next(at(1.1),0.0,0.2)
     for lift in [0.0f64, 0.1] { let p = held.next(at(1.1),lift,0.01); assert p.x*p.x+p.z*p.z <= 0.0001+1e-12 }
     assert held.next(at(1.1),0.1,0.0).x == 0.0
+}
+
+test "almost straight back a turn still ends where it should" {
+    let a = camera3d.vec(0.6,0.0,0.8)
+    let side = camera3d.vec(0.0,1.0,0.0)
+    for s in [1e-3f64,5e-5,4e-5,1e-6,2e-8,5e-9,0.0] {
+        let b = side.mul(s).sub(a).unit()
+        let far = between(a,b).move_to(a).sub(b)
+        assert far.dot(far).sqrt() < 2e-8
+        // Above that it also goes by the side where `b` is.
+        if s > 1e-8 { assert between(a,b).move_to(side).sub(side.mul(-1.0)).dot(side) < 1e-6 }
+    }
 }

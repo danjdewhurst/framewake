@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Porters · Framewake</title>
+<style>@@CSS@@</style>
+<body>
+<header>
+  <div class="brand">
+    <svg width="28" height="30" viewBox="0 0 30 32" fill="currentColor" aria-hidden="true">
+      <path d="M15 1 29 9l-14 8L1 9zm0 19 14-8v6l-14 8L1 18v-6zM1 21l11 6.3v3.5L1 24.5z"/>
+    </svg>
+    <span>Framewake</span><b>/</b> Porters
+  </div>
+  <div class="tools">
+    <select id="show" aria-label="Show the quay, the rest poses or one clip">
+      <option value="0">The quay</option><option value="1">Rest poses</option>
+      <option value="2">Clip: idle</option><option value="3">Clip: walk</option><option value="4">Clip: run</option>
+    </select>
+    <select id="who" aria-label="Look at">
+      <option value="0">Both</option><option value="1">Lamplighter</option><option value="2">Ferryman</option>
+    </select>
+    <button id="lines" aria-pressed="false" title="Show the axes of all sockets">Axes</button>
+    <button id="fitting" aria-pressed="false" aria-controls="fit">Sockets</button>
+  </div>
+</header>
+<main>
+  <canvas tabindex="0" aria-label="A lamplighter and a ferryman on a quay, with lamps, a boathook, a basket and crates. Drag to look around."></canvas>
+  <section class="readout">
+    <h1 id="title">Recording</h1>
+    <table aria-label="What each porter has">
+      <thead><tr><th></th><th scope="col">Hand</th><th scope="col">Belt</th><th scope="col">Back</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><i class="one"></i>Lamplighter</th><td></td><td></td><td></td></tr>
+        <tr><th scope="row"><i class="two"></i>Ferryman</th><td></td><td></td><td></td></tr>
+      </tbody>
+    </table>
+    <ol id="log" aria-label="What happened last"></ol>
+  </section>
+  <section id="fit" aria-label="Sockets and grips" hidden>
+    <div class="top">
+      <h2>Sockets</h2>
+      <button id="close" class="round" aria-label="Close the sockets"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="rows">
+      <div class="pick">
+        <label>Porter <select id="porter"><option value="0">Lamplighter</option><option value="1">Ferryman</option></select></label>
+        <label>Socket <select id="socket"></select></label>
+      </div>
+      <label class="wide">Joint <select id="joint"></select></label>
+      <fieldset id="place"><legend>Place on the joint</legend></fieldset>
+      <label class="wide">Try it with <select id="kind"></select></label>
+      <fieldset id="grip"><legend>Grip of this item</legend></fieldset>
+      <h3>Files</h3>
+      <div class="files">
+        <button data-save="sockets">Save sockets</button><button data-open="sockets">Open sockets</button>
+        <button data-save="items">Save items</button><button data-open="items">Open items</button>
+        <button data-save="game">Save game</button><button data-open="game">Open game</button>
+        <button data-open="character">Open character</button>
+      </div>
+      <input id="file" type="file" hidden>
+    </div>
+  </section>
+  <div class="pad" role="group" aria-label="Move one porter">
+    <div class="pair" role="group" aria-label="You are">
+      <button id="me0" aria-pressed="true">Lamplighter</button><button id="me1" aria-pressed="false">Ferryman</button>
+    </div>
+    <button data-hold="1" aria-label="Walk left"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+    <button data-hold="2" aria-label="Walk right"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    <button id="run" aria-pressed="false">Run</button>
+    <button data-act="1" title="Swap the hand with the nearest peg">Peg</button>
+    <button data-act="2" title="Swap the hand with the belt">Belt</button>
+    <button data-act="3" title="Swap with the hand of the other porter">Pass</button>
+    <button data-act="4" title="Take a load from the nearest stand, or put the top one there">Load</button>
+    <button data-act="5" title="Swap the hand with the hook of the basket">Hook</button>
+  </div>
+  <div id="message" role="alert" hidden></div>
+</main>
+<footer>
+  <div class="takes" role="group" aria-label="Take">
+    <button id="take0" aria-pressed="true">Recording</button>
+    <button id="take1" aria-pressed="false" disabled>Your run</button>
+  </div>
+  <button id="play" class="round" aria-label="Play"><svg viewBox="0 0 24 24"><path id="symbol" d="M6 3l15 9-15 9z"/></svg></button>
+  <button id="prev" class="round" aria-label="Previous tick"><svg viewBox="0 0 24 24"><path d="M6 5v14M18 5l-9 7 9 7z"/></svg></button>
+  <button id="next" class="round" aria-label="Next tick"><svg viewBox="0 0 24 24"><path d="M18 5v14M6 5l9 7-9 7z"/></svg></button>
+  <input id="time" type="range" aria-label="Tick" min="0" value="0">
+  <output for="time">Tick <strong id="tick">0</strong> / <span id="end">0</span></output>
+  <details><summary>Notices</summary><pre>@@LICENSE@@</pre></details>
+</footer>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>
