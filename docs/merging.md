@@ -77,6 +77,8 @@ start in the merge.
 | Two values for one field | A conflict, such as `object/36/x`. |
 | One removed it, and the other changed it, put something into it, made a template of it or gave it another source | A conflict, such as `object/36`. Removed and unchanged goes away. |
 | You keep a group that one removed | It stays with all that was in it, and with the groups around it. |
+| You keep one thing from a group that one removed | The groups around it stay too. The other things in them go, if nobody changed them. |
+| You keep a group, and let go a group in it | The nearest answer counts. The outer group stays, and the inner one goes with all in it. The other way round is refused. |
 | You let a group go, and the other version had moved something into it | What both versions still have stays at its old place. What is only in that group goes too. |
 | One moved a wall, and the other made it larger, and together it leaves the scene | A conflict for place and size together, `object/36/box`. |
 | Each put one of two groups into the other | A conflict for the place of each. |

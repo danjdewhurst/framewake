@@ -17,7 +17,7 @@ ENV = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "GIT_CONFIG_NOSYSTEM"
 
 def run(*words, cwd, status=0, errors=False):
     got = subprocess.run([str(w) for w in words], cwd=cwd, env=dict(os.environ) if words[0] == "node" else ENV, capture_output=True, text=True, timeout=120)
-    assert got.returncode == status, (words, got.returncode, got.stdout[-2000:], got.stderr[-2000:])
+    assert status in (None, got.returncode), (words, got.returncode, got.stdout[-2000:], got.stderr[-2000:])
     return got.stderr if errors else got.stdout
 
 
@@ -43,7 +43,20 @@ def rival(p, e):
     e[3]["name"] = "Young willow"
 
 
-def start(where, folder):
+def carry(p, e):
+    """The group with the old willow goes to the other scene. In the folder its file changes places."""
+    group = [x for x in p["scenes"][0]["entities"] if 2 in (x["id"], x["parent"])]
+    p["scenes"][0]["entities"] = [x for x in p["scenes"][0]["entities"] if x not in group]
+    p["scenes"][1]["entities"] += group
+
+
+def plant(p, e):
+    things = p["scenes"][0]["entities"]
+    things.insert(things.index(e[16]) + 1, {"id": p["next_id"], "parent": 2, "name": "Young willow", "kind": "Tree", "rect": dict(e[3]["rect"], x=e[3]["rect"]["x"] + 8)})
+    p["next_id"] += 1
+
+
+def start(where, folder, changes=(ours, theirs, rival)):
     """A repository with a level, and a branch for each designer."""
     where.mkdir()
     git = lambda *w, status=0: run("git", *w, cwd=where, status=status)
@@ -71,7 +84,7 @@ def start(where, folder):
         git("commit", "-qm", change.__name__ if change else "base")
 
     put(None)
-    for change in (ours, theirs, rival):
+    for change in changes:
         git("checkout", "-qb", change.__name__, "main")
         put(change)
     return git, level
@@ -195,6 +208,22 @@ def a_folder(tmp, want):
     assert git("diff", "--stat", "rival", "--", "yard") == ""
 
 
+def a_region_moves(tmp):
+    where = tmp / "regions"
+    git, level = start(where, True, (carry, plant))
+    done = []
+    for a, b in (("carry", "plant"), ("plant", "carry")):
+        git("checkout", "-q", "-B", "try", a)
+        run("git", "merge", "-q", "--no-commit", "--no-ff", b, cwd=where, status=None)
+        run("sh", root / "tools/merge_folder.sh", "yard", cwd=where)
+        git("commit", "-qm", "both")
+        run(wake, "level", "join", "yard", tmp / f"{a}.joined", cwd=where)
+        done.append((tmp / f"{a}.joined").read_text())
+    assert done[0] == done[1]
+    scenes = json.loads(done[0])["scenes"]
+    assert [e["name"] for e in scenes[1]["entities"] if e["parent"] == 2][-1] == "Young willow" and not [e for e in scenes[0]["entities"] if 2 in (e["id"], e["parent"])]
+
+
 def sounds(tmp):
     make = lambda *w, status=0: run(assets, *w, cwd=root, status=status)
     for game, effect in (("windpost", 2), ("tidewatch", 2)):
@@ -230,6 +259,7 @@ with tempfile.TemporaryDirectory(prefix="framewake-merge-") as d:
     tmp = Path(d)
     want = one_file(tmp)
     a_folder(tmp, want)
+    a_region_moves(tmp)
     if "--studio" in sys.argv:
         print(run("node", "studio/merge_test.mjs", tmp / "merged.json", cwd=root), end="")
     sounds(tmp)
