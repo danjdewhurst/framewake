@@ -26,7 +26,7 @@ const ASKS: u64 = 16
 /// A seat is given this often at most, so that the count fits into a word of a row.
 pub const USES: u32 = 30_000
 @derive(Copy)
-priv struct Ask { from: u64 = 0, token: u64 = 0, attempt: u32 = 0, session: u32 = 0 }
+priv struct Ask { from: u64 = 0, token: u64 = 0, attempt: u32 = 0, session: u32 = 0, refused: bool = false }
 priv struct Seat {
     state: State = .Empty, ask: Ask = Ask {}, used: u32 = 0
     heard: u32 = 0, ack: u32 = 0, margin: i32 = 0, late: u32 = 0
@@ -132,13 +132,21 @@ priv fn Server.drop(mut s: Server, token: u64, session: u32) {
     for a in s.asks { if a.token != token || a.session > session { rest.push(a) } }
     s.asks = move rest
 }
-// The first keys of a session. From now on nothing of the one before it counts.
+// The first keys of a session take a seat. From now on nothing of the one before it counts.
 priv fn Server.sit(mut s: Server, from: u64, session: u32, mut out: Vec<Mail>) {
     let found = Option<Ask>.None
     for a in s.asks { if a.from == from && a.session == session { found = .Some(a) } }
     let .Some(a) = found else { return }
     s.drop(a.token,session)
-    let .Some(i) = s.seat_for(a.token) else { out.push(Mail { to: from, bytes: Packet.Refused { attempt: a.attempt, session, why: .Full }.bytes() }); return }
+    // A no stays a no, also if a seat comes free: the client can have heard it. Each of its
+    // keys gets the answer again, as one can be lost.
+    if a.refused || s.seat_for(a.token) is .None {
+        a.refused = true
+        s.asks.push(a)
+        out.push(Mail { to: from, bytes: Packet.Refused { attempt: a.attempt, session, why: .Full }.bytes() })
+        return
+    }
+    let .Some(i) = s.seat_for(a.token) else { return }
     if s.seats[i].state == .Empty { s.seats[i] = Seat { state: .Joining, used: s.seats[i].used+1 } }
     s.seats[i].ask = a
     s.seats[i].ack = 0

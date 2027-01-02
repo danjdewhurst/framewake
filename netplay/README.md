@@ -63,12 +63,16 @@ with a decision. It can change the decision itself, and that is in the journal.
 
 **Keys.** A client sends its keys for a tick before the server gets there, and sends the
 last 16 ticks each time, so the next datagram has what a lost one had. If that comes in
-time, nothing is lost. If not, the tick is over, and the client takes a longer lead. The first keys for a tick
-count, and no later ones. Keys for a tick that is over change nothing. The client hears
-how many came late and how early the newest ones were. One that is too late moves its
-lead up at once. After a change it waits for a second to see what that did. Only a second of keys that
-are all too early moves it back. If no keys
-came, a person goes on with the last ones for 6 ticks and then lets go.
+time, nothing is lost. If not, the tick is over. The first keys for a tick count, and no
+later ones. If no keys came, a person goes on with the last ones for 6 ticks and then lets
+go.
+
+**Lead.** Each snapshot says how many ticks early the newest keys came, and how many keys
+came too late so far. The client takes a longer lead if they came less than 2 ticks early,
+or if more were late and they came less than 8 ticks early. Then it waits for a second to
+see what that did, and keys can still be late in that second. It takes a shorter lead only
+after a second in which all keys came more than 8 ticks early. On a line where the delay
+jumps by more than that, some keys stay late.
 
 **Names.** A thing has a slot and the number of times that the slot was used, such as
 `person 1/2`. Each machine has the same name for it. Who takes the seat of someone who
@@ -92,7 +96,7 @@ keys of an earlier start cannot do that either.
 | The client comes back, also as a new program | With the same token it gets the same person. Datagrams from before do not count any more. |
 | Two programs use one token | The one that asked last has the person. The other one asks again after two seconds, and takes it back. |
 | Nothing comes for 600 ticks | The person goes, and the seat is free. |
-| A fifth client, or one with other rules | It is refused, and it hears why. |
+| A fifth client, or one with other rules | It is refused, and it hears why. It hears that again with each of its keys. |
 
 ## Use it in your game
 
@@ -131,8 +135,9 @@ that tick and compares no client after it, and `show` shows nothing from there o
 
 A file of views has the rows of each snapshot that one client showed. If two came in the
 same tick, it showed the newer one. The comparison covers these ticks only, one in three on
-a good line. With nothing to compare, or a journal that ends before the client, the answer
-is `unknown`.
+a good line. A difference that it found stays
+one, whatever comes later. Without one, and with snapshots that it could not compare, the
+answer is `unknown`.
 
 ## Costs
 

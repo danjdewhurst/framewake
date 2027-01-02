@@ -231,6 +231,26 @@ test "a seat that comes free between two copies of a question" {
     }
 }
 
+test "a refusal comes again with each of the keys, and stays" {
+    let s = server(1)
+    let late = hello(mut s,200,50,3)
+    let ones: Vec<u32> = []
+    for k in 0u64..SEATS { ones.push(joined(mut s,100+k,5+k)) }
+    let _ = s.decide()
+    for round in 0u32..4 {
+        // The first answers are lost. Then a seat comes free, and that is too late.
+        if round == 2 { let mail: Vec<Mail> = []; s.receive(100,Packet.Bye { session: ones[0] }.bytes(),mut mail); let _ = s.decide() }
+        let mail: Vec<Mail> = []
+        s.receive(200,Packet.Keys { session: late, ack: 0, first: s.tick, keys: [1u8] }.bytes(),mut mail)
+        assert mail.len() == 1 && packet_of(mail[0].bytes) is .Some(.Refused { attempt, session, why }) && attempt == 3 && session == late && why == .Full
+        assert s.decide().joins == 0
+    }
+    // Another attempt gets the seat.
+    let again = hello(mut s,200,50,4)
+    keys(mut s,200,again,s.tick,[1u8])
+    assert s.decide().joins == 1
+}
+
 test "a line that loses a datagram now and then gets enough lead, and then no keys are made up" {
     let (s, c) = (server(1), client(1,5,1))
     let (n, guessed, wrong_keys, waiting, sent): (u32, u32, u32, u32, Vec<u8>) = (0, 0, 0, 0, [0u8; 4_000].to_vec())

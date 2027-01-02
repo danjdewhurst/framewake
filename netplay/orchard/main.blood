@@ -147,7 +147,7 @@ priv fn play_on(a: Asked) -> Option<str> needs { std.sys.Net, std.sys.Clock, std
         for m in up.arrive(if tick+1 == o.ticks { std.u32.MAX } else { tick }) { unsent += give(fd,m.to,m.bytes) }
     }
     if !shut(move fd) || !save(a.views,views.bytes()) { return .None }
-    let line = match c.line { .Asking => "asking", .Playing => "playing", .Refused(why) => if why == .Full { "refused: no seat is free" } else { "refused: other rules" }, .Closed => "left" }
+    let line = match c.line { .Asking => "asking", .Playing => if c.tick == 0 { "no snapshot yet" } else { "playing" }, .Refused(why) => if why == .Full { "refused: no seat is free" } else { "refused: other rules" }, .Closed => "left" }
     let t = c.tally
     .Some("{\"line\":\"${line}\",\"seat\":${c.seat},\"tick\":${c.tick},\"snapshots\":${t.snapshots},\"full\":${t.full},\"useless\":${t.useless},\"late keys\":${t.late},\"apart\":${t.apart},\"first apart\":${t.first_apart},\"bytes in\":${received},\"bytes out\":${up.bytes},\"unsent\":${unsent}}")
 }
