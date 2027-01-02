@@ -111,9 +111,12 @@ test "a skeleton or skin that cannot work is refused with a reason" {
         assert got.contains(why)
     }
     for (from, to) in [("\"joints\":[1,2]", "\"joints\":[1,2],\"skeleton\":0"), ("\"joints\":[1,2]", "\"joints\":[1,2],\"skeleton\":1"), ("\"primitives\":[", "\"weights\":[0],\"primitives\":[")] { assert reason([(from.clone(),to.clone())]) == "" }
+    // One more list over the bytes of another. Many of them could hide work.
+    assert reason([("],\"bufferViews\"",",{\"bufferView\":40,\"componentType\":5126,\"type\":\"VEC3\",\"count\":4}],\"bufferViews\""),("],\"buffers\"",",{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48}],\"buffers\"")]).contains("no bounded glTF")
     // Each place is fine, and the chain of them is not.
     for (size, far) in [("100", "arm and those above it"), ("0.01", "arm and those above it"), ("30", "")] {
-        assert reason([("\"name\":\"root\"","\"name\":\"root\",\"scale\":[$size,$size,$size]"),("\"translation\":[0,1,0]","\"scale\":[$size,$size,$size]")]).contains(far)
+        let got = reason([("\"name\":\"root\"","\"name\":\"root\",\"scale\":[$size,$size,$size]"),("\"translation\":[0,1,0]","\"scale\":[$size,$size,$size]")])
+        assert got.contains(far) && got.is_empty() == far.is_empty()
     }
     assert reason([("\"name\":\"root\"","\"name\":\"root\",\"scale\":[30,30,30]"),("\"translation\":[0,1,0]","\"translation\":[0,900,0]")]).contains("too far away")
     // Numbers in the data: a joint that is not there and a point that is no
