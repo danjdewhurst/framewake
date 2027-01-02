@@ -1,0 +1,250 @@
+namespace relight
+
+// Without a graphics device: follow one pixel with pictures that say which
+// triangle is in front. The device tests in verify.py check the real ones.
+priv fn studio(game: u32) -> Studio {
+    let .Some(p) = defaults(game) else { assert false }
+    let .Some(route) = Route.new(game) else { assert false }
+    Studio { reference: p.clone(), project: move p, route: move route, words: Vec.filled(gantryart.WORDS+4320,0.0f32), quality: .High }
+}
+priv fn shot(mut s: Studio, tick: u64) -> Shot {
+    let ledger = geometry3d.Ledger.new(ROOM)
+    let .Some(view) = s.route.frame(s.project,tick,800.0/450.0,mut s.words,mut ledger) else { assert false }
+    let .Some(parts) = ledger.parts() else { assert false }
+    Shot { words: s.words[..32+10*view.count].to_vec(), parts: move parts, anchor: view.anchor, count: view.count, tier: .High, glow: true }
+}
+
+// A picture with one number in each pixel.
+priv fn flat(n: u64) -> Vec<u8> {
+    let out = Vec.filled(PICTURE,0u8)
+    for i in 0u64..WIDTH*HEIGHT { let v = n+1; out[4*i] = (v&255).to_u8(); out[4*i+1] = ((v>>8)&255).to_u8(); out[4*i+2] = (v>>16).to_u8() }
+    move out
+}
+
+// The bytes of one pixel that shows this triangle.
+priv fn code(triangle: u64) -> [u8; 3] { let v = triangle+1; [(v&255).to_u8(),((v>>8)&255).to_u8(),(v>>16).to_u8()] }
+
+test "each corner of both games has an owner, in order and without a gap" {
+    for game in 0u32..2 {
+        let s = studio(game)
+        let c = shot(mut s,40)
+        let (at, cargo) = (0u64, 0u32)
+        for p in c.parts {
+            assert p.first == at && p.count > 0 && p.count%3 == 0
+            at += p.count
+            if p.kind == CARGO { cargo += p.id }
+            assert !owner_name(game,p).starts_with("Unknown")
+        }
+        assert at == c.count && cargo == 3
+    }
+}
+
+// This check knows nothing of the writers. What a recorded object wrote lies where
+// the recording has it, and all sky corners and no others are of the sky.
+test "each object owns only what is where the recording has it" {
+    for game in 0u32..2 { for tick in [0u64,40,130,240] {
+        let s = studio(game)
+        let c = shot(mut s,tick)
+        let (recorded, scenery) = (0u32, 0u32)
+        for p in c.parts {
+            let sky = owner_name(game,p) == "Sky"
+            for k in p.first..p.first+p.count { assert (surface(c.words,k) == 1) == sky }
+            let .Some(b) = s.route.place(p,tick) else { if !sky && p.kind != CARGO { scenery += 1 }; continue }
+            recorded += 1
+            for k in p.first..p.first+p.count {
+                let at = triple(c.words,32+10*k).add(triple(c.words,16)).mul(36_000.0)
+                // Cables go far up and legs far down, so only the sides count.
+                for (v, lo, hi) in [(at.x,b.lo.x,b.hi.x),(at.z,b.lo.z,b.hi.z)] {
+                    assert v > lo.to_f64()-NEAR_BY && v < hi.to_f64()+NEAR_BY
+                }
+            }
+        }
+        assert recorded >= 4 && scenery > 0
+    } }
+}
+// Art is a little larger than its bounds: 1.6 m.
+const NEAR_BY: f64 = 57_600.0
+
+test "a selected object is where the recording and the picture have it" {
+    for (game, kind) in [(0u32,gantryart.COURIER),(1,skyview.RIDER)] {
+        let s = studio(game)
+        let still = 0u32
+        for tick in [0u64,9,60,120,240] {
+            let .Some(e) = s.select(kind,0,tick) else { assert false; return }
+            let .Some(now) = s.route.place(geometry3d.Part { kind },tick) else { assert false; return }
+            assert e.boundary == tick && e.entity.lo == units(now.lo) && e.entity.hi == units(now.hi) && e.corners.len() == 8
+            assert e.began <= tick && (tick == 0 || e.began > 0)
+            if e.ends is .Some(n) { assert n > tick }
+            // All of its triangles are inside the frame of its bounds, or close to it.
+            let c = shot(mut s,tick)
+            let .Some(p) = c.parts.find(|p| p.kind == kind) else { assert false; return }
+            let (x, y) = ((e.corners[0].x,e.corners[0].x), (e.corners[0].y,e.corners[0].y))
+            for v in e.corners { x = (std.num.min(x.0,v.x),std.num.max(x.1,v.x)); y = (std.num.min(y.0,v.y),std.num.max(y.1,v.y)) }
+            for k in p.first..p.first+p.count {
+                let v = triple(c.words,32+10*k)
+                let w = clip(c.words,v,3)
+                let (h, j) = (whole((clip(c.words,v,0)/w+1.0)*400.0), whole((1.0-clip(c.words,v,1)/w)*225.0))
+                assert h > x.0-40 && h < x.1+40 && j > y.0-40 && j < y.1+40
+            }
+            if e.entity.moved == (Triple { x: 0, y: 0, z: 0 }) { still += 1 }
+        }
+        assert still > 0
+        // A prop and scenery are not in the recording.
+        assert s.select(CARGO,1,9) is .None && s.select(kind,0,241) is .None && s.select(if game == 0 { gantryart.SKY } else { skyview.HARBOUR },0,9) is .None
+    }
+}
+
+test "the same motion has one beginning and one end" {
+    let s = studio(0)
+    let n = 0u64
+    let spans = 0u32
+    while n < 240 {
+        let .Some(e) = s.select(gantryart.COURIER,0,n+1) else { assert false; return }
+        assert e.began == n+1
+        let end = e.ends ?? 241
+        for t in n+1..end { assert s.select(gantryart.COURIER,0,t) is .Some(f) && f.began == n+1 && f.entity.moved == e.entity.moved }
+        n = end-1
+        spans += 1
+    }
+    assert spans > 4
+}
+
+test "a pixel names its object, goes behind it and keeps the inputs apart" {
+    let s = studio(0)
+    let (a, b) = (shot(mut s,40), shot(mut s,40))
+    let n = a.parts.len()
+    let (crate, sky, all) = (a.parts[n-1], a.parts[n-3], a.count/3)
+    assert crate.kind == CARGO && crate.id == 2 && sky.kind == gantryart.SKY
+    s.inspector.capture = Capture { tick: 40, shots: [move a] }
+    // Nothing answers before all four pictures are there, in order.
+    assert !s.ask(1,1) && !s.store(1,flat(0)) && !s.store(0,[0u8])
+    assert s.store(0,flat(7)) && !s.store(1,flat(all)) && s.store(1,flat(crate.first/3))
+    assert !s.store(2,flat(7))
+    s.inspector.capture.shots.push(move b)
+    assert s.store(2,flat(7)) && s.store(3,flat(crate.first/3))
+    assert !s.ask(800,0) && !s.ask(0,450)
+    // Equal settings need one search. The same geometry with another colour needs two.
+    let same = asked(mut s,sky.first/3)
+    assert same == (1,INPUTS.to_u32()) && s.evidence() is .Some(a) && a.original == a.trial
+    s.project.rig.deck.colour += 1
+    assert asked(mut s,sky.first/3) == (2,2*INPUTS.to_u32())
+    let .Some(e) = s.evidence() else { assert false; return }
+    let layers = e.trial.layers
+    assert layers.len() == 2 && layers[0].owner == "Cargo B" && layers[0].state == "Front" && layers[0].triangle == 0
+    assert layers[1].owner == "Sky" && layers[1].state == "Covered" && layers[1].distance == -1
+    assert e.original.layers == layers && e.change.pixels == 0 && e.original.colour == 0x080000
+    assert e.trial.without[0] == (Without { input: "Key light", colour: 0x090000 })
+    // The recording does not know a prop, but it knows what the tick did.
+    assert e.entity is .None && e.maker is .Some(m) && m.tick == 39 && m.input == "+X"
+}
+
+// Answer all draws for one pixel: this triangle is behind, and then count.
+priv fn asked(mut s: Studio, behind: u64) -> (u32, u32) {
+    assert s.ask(400,225) && s.evidence() is .None
+    let (depth, lights) = (0u32, 0u32)
+    while s.job() is .Some(job) {
+        match job {
+            .Numbers => {
+                // The crate is gone now. The sky ends the search.
+                depth += 1
+                let p = code(behind)
+                assert s.answer(p[0],p[1],p[2])
+            },
+            .Light(rig, dark) => {
+                assert dark || (rig != s.project.rig && rig != s.reference.rig)
+                lights += 1
+                assert s.answer(lights.to_u8(),0,0)
+            },
+            .Done => break
+        }
+    }
+    assert !s.answer(1,1,1)
+    (depth,lights)
+}
+
+test "an object that comes after a nearer one failed the depth test" {
+    let s = studio(1)
+    let (a, b) = (shot(mut s,0), shot(mut s,0))
+    let n = a.parts.len()
+    let (first, second) = (a.parts[n-2].first/3, a.parts[n-1].first/3)
+    s.inspector.capture = Capture { tick: 0, shots: [move a], pictures: [flat(0),flat(first)] }
+    s.inspector.capture.shots.push(move b)
+    assert s.store(2,flat(0)) && s.store(3,flat(first)) && s.ask(3,3)
+    let turn = 0u32
+    while s.job() is .Some(job) {
+        match job {
+            // One more object behind it, and then no triangle at all.
+            .Numbers => { let p = if turn%2 == 0 { code(second) } else { [0u8,0,0] }; turn += 1; assert s.answer(p[0],p[1],p[2]) },
+            .Light(_, _) => assert s.answer(0,0,0), .Done => break
+        }
+    }
+    let .Some(e) = s.evidence() else { assert false; return }
+    assert turn == 2 && e.trial.layers.len() == 2 && e.trial.layers[1].state == "Hidden" && e.maker is .None
+}
+
+test "leave out only what the quality and the settings have" {
+    let .Some(p) = defaults(0) else { assert false; return }
+    for (q, bloom, shadow) in [(lighting3d.Quality.High,true,true),(.Standard,false,true),(.Direct,false,false)] {
+        assert leave_out(p.rig,q,6,true).is_some() == bloom && leave_out(p.rig,q,1,true).is_some() == shadow && leave_out(p.rig,q,7,true).is_some() == shadow
+    }
+    p.rig.key.power = 0
+    assert leave_out(p.rig,.High,0,true) is .None
+    // Without any setting for it the art still glows, and that can go too.
+    p.rig.deck.emission = 0
+    p.rig.paint.emission = 0
+    assert leave_out(p.rig,.High,4,false) is .None && leave_out(p.rig,.High,4,true) is .Some((_, r, dark)) && dark && r == p.rig
+}
+
+test "a texel, a distance and a blocker agree with a plane that is known" {
+    // Look straight at a wall 4 m ahead, with a plate between it and the lamp.
+    let words = Vec.filled(32+60,0.0f32)
+    words[24] = 1.0
+    words[27] = 1.0
+    words[30] = 1.0
+    words[31] = 1.0
+    for (i, v) in [(0u64,[4.0f32,-9.0,-9.0]),(1,[4.0,9.0,-9.0]),(2,[4.0,0.0,18.0]),(3,[2.0,-1.0,-1.0]),(4,[2.0,3.0,-1.0]),(5,[2.0,-1.0,3.0])] {
+        for j in 0u64..3 { words[32+10*i+j] = v[j] }
+    }
+    let at = point(words,0,400,225)
+    assert (at.x-4.0).abs() < 1.0e-9 && at.y.abs() < 0.01 && at.z.abs() < 0.01
+    let a = [triple(words,62),triple(words,72),triple(words,82)]
+    assert crossing(at,camera3d.vec(-4.0,0.0,0.0),a[0],a[1],a[2]) is .Some(t) && (t-0.5).abs() < 1.0e-9
+    assert crossing(at,camera3d.vec(-1.9,0.0,0.0),a[0],a[1],a[2]) is .None
+    assert crossing(at,camera3d.vec(-4.0,9.0,9.0),a[0],a[1],a[2]) is .None
+    let n = camera3d.vec(-1.0,0.0,0.0)
+    // t points to +Z and b up here. Half a metre is 16 texels.
+    let (p, bent) = mapped(words,n,camera3d.vec(4.0,0.51,0.26),2,100)
+    let (q, _) = mapped(words,n,camera3d.vec(4.0,0.51,2.26),2,100)
+    assert p == q && p.image == 2
+    let (moved, _) = mapped(words,n,camera3d.vec(4.0,0.51,0.76),2,100)
+    assert (moved.x+64-p.x)%64 == 16 || (p.x+64-moved.x)%64 == 16
+    assert moved.y == p.y
+    // The texel turns the surface to its red and green, and more with more strength.
+    let (r, g, b) = ((p.value>>16).to_f64()/127.5-1.0, ((p.value>>8)&255).to_f64()/127.5-1.0, (p.value&255).to_f64()/127.5-1.0)
+    for strength in [1u32,100,200] {
+        let (_, v) = mapped(words,n,camera3d.vec(4.0,0.51,0.26),2,strength)
+        let k = strength.to_f64()/100.0
+        let size = (b*b+(r*r+g*g)*k*k).sqrt()
+        assert (v.x+b/size).abs() < 1.0e-9 && (v.z-r*k/size).abs() < 1.0e-9 && (v.y-g*k/size).abs() < 1.0e-9
+    }
+    assert (bent.dot(bent)-1.0).abs() < 1.0e-9
+}
+
+test "a normal map decides which surface faces a low lamp" {
+    let s = studio(0)
+    for side in 0u64..2 { let c = shot(mut s,40); s.inspector.capture.shots.push(move c) }
+    // A deck from above, where a low lamp from far away comes in flat.
+    let c = s.inspector.capture.shots[1]
+    let found = Option<u64>.None
+    for k in 0u64..c.count/3 { if surface(c.words,3*k) == 3 && triple(c.words,32+30*k+3).y > 0.9 { found = .Some(k); break } }
+    let .Some(k) = found else { assert false; return }
+    let up = triple(c.words,32+30*k+3).unit()
+    let low = camera3d.vec(1.0,0.05,0.3).unit()
+    let (toward, away) = (0u32, 0u32)
+    for i in 0u32..64 { for j in 0u32..64 {
+        let at = camera3d.vec(i.to_f64()/32.0,0.0,j.to_f64()/32.0)
+        let (_, n) = mapped(c.words,up,at,1,200)
+        if n.dot(low) > 0.0 { toward += 1 } else { away += 1 }
+    } }
+    assert up.dot(low) > 0.0 && toward > 100 && away > 100
+}

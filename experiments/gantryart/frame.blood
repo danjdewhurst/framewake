@@ -71,12 +71,12 @@ priv fn count(frame: Option<Drawing>) -> i32 {
 
 @export("art_frame")
 pub fn art_frame(state: [i32], tiles: [i32], camera: [f32], mut out: [f32]) -> i32 {
-    count(build_frame(state,tiles,camera,[0i32;3],.None,mut out))
+    count(build_frame(state,tiles,camera,[0i32;3],.None,mut out,mut geometry3d.Ledger.off()))
 }
 
 @export("art_frame_at")
 pub fn art_frame_at(state: [i32], tiles: [i32], camera: [f32], origin: [i32], mut out: [f32]) -> i32 {
-    count(build_frame(state,tiles,camera,origin,.None,mut out))
+    count(build_frame(state,tiles,camera,origin,.None,mut out,mut geometry3d.Ledger.off()))
 }
 
 // A comparison uses one camera for both courses. Keep each courier's
@@ -86,12 +86,19 @@ priv struct Focus { target: camera3d.Vec3, scale: f64, coverage: geometry3d.Cove
 
 pub fn orbit_scene(state: [i32], tiles: [i32], camera: [f32], target: camera3d.Vec3, scale: f64,
                    mut out: [f32], coverage: geometry3d.Coverage = .Camera) -> Option<Drawing> {
-    if !scale.is_finite() || scale <= 0.0 ||
-       !target.x.is_finite() || !target.y.is_finite() || !target.z.is_finite() { return .None }
-    build_frame(state,tiles,camera,[0i32;3],.Some(Focus {target,scale,coverage}),mut out)
+    orbit_parts(state,tiles,camera,target,scale,mut out,coverage,mut geometry3d.Ledger.off())
 }
 
-priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], focus: Option<Focus>, mut out: [f32]) -> Option<Drawing> {
+/// The same scene, with a record of the object that wrote each corner.
+pub fn orbit_parts(state: [i32], tiles: [i32], camera: [f32], target: camera3d.Vec3, scale: f64,
+                   mut out: [f32], coverage: geometry3d.Coverage, mut ledger: geometry3d.Ledger) -> Option<Drawing> {
+    if !scale.is_finite() || scale <= 0.0 ||
+       !target.x.is_finite() || !target.y.is_finite() || !target.z.is_finite() { return .None }
+    build_frame(state,tiles,camera,[0i32;3],.Some(Focus {target,scale,coverage}),mut out,mut ledger)
+}
+
+priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], focus: Option<Focus>, mut out: [f32],
+                    mut ledger: geometry3d.Ledger) -> Option<Drawing> {
     if state.len() != 24 || tiles.len() != 207 || camera.len() != 4 || out.len() < WORDS ||
        origin.len() != 3 || !(camera[2] > 0.0 && camera[3] > 0.0) { return .None }
     for a in camera { if !a.is_finite() { return .None } }
@@ -119,9 +126,11 @@ priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], fo
     let p = geometry3d.Writer.new(out,32,eye,centre.sub(eye),NEAR)?
     if focus is .Some(f) { p.coverage = f.coverage }
     courier(mut p,mut out,feet,state[3],state[15] == 0,time,false)
+    ledger.mark(p,COURIER)
     if state[10] != 0 {
         let ghost = position(state,11,origin).add(v(0.3,0.0,0.3))
         courier(mut p,mut out,ghost,state[22],state[23] == 0,time,true)
+        ledger.mark(p,GHOST)
     }
     for i in 0u64..23 {
         let j = i*9
@@ -156,17 +165,21 @@ priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], fo
         if state[14] != 0 && delta.dot(delta) < 900.0 {
             bounds(mut p,mut out,a,b,if tiles[j] == state[15] { 0x7eff60 } else { 0x20eafe })
         }
+        ledger.mark(p,TILES+kind.to_u32(),tiles[j].to_u32())
     }
     if state[14] != 0 {
         bounds(mut p,mut out,lo,hi,0xff54cd)
         vectors(mut p,mut out,state,lo.add(hi).mul(0.5))
+        ledger.mark(p,MARKS)
     }
     let clip = [0.0f32;16]
     for i in 0u64..16 { clip[i] = out[i] }
     p.coverage = .Camera
     draw_district(mut p,mut out,eye,clip)
+    ledger.mark(p,YARD)
     p.mat = 1
     p.quad(mut out,v(-1.0,-1.0,0.0),v(1.0,-1.0,0.0),v(1.0,1.0,0.0),v(-1.0,1.0,0.0),zero,zero)
+    ledger.mark(p,SKY)
     // Additive billboards need the final opaque depth buffer, including sky.
     let opaque_vertices = p.count()?
     for i in 0u64..23 {

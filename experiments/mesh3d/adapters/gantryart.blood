@@ -2,5 +2,5 @@ namespace gantryart
 
 // Same entry as art_frame, available only inside the isolated experiment.
 pub fn mesh_frame(state: [i32], tiles: [i32], camera: [f32], mut out: [f32]) -> i32 {
-    count(build_frame(state,tiles,camera,[0i32;3],.None,mut out))
+    count(build_frame(state,tiles,camera,[0i32;3],.None,mut out,mut geometry3d.Ledger.off()))
 }

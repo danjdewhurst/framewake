@@ -1,5 +1,5 @@
 const byId = id => document.getElementById(id)
-const canvas = document.querySelector("canvas")
+const canvas = byId("view")
 const tiers = ["", "Direct", "Standard", "High"]
 const stages = [
     [], ["Lighting + tone"], ["Shadows", "Lighting", "Display"],
@@ -53,6 +53,51 @@ async function device(gl) {
                     const sent = check(api.light_draw(id, tick, facts, 5, log, 4096))
                     return [...new Int32Array(api.memory.buffer, facts, 5), sent]
                 },
+                // Four pictures of the tick and then one pixel after each further
+                // draw. Reading one pixel waits for the device, so that the time of
+                // a draw and the time of its readback stay apart.
+                inspect(original, tick, x, y) {
+                    const size = 800*450*4, room = 32768
+                    const buffer = api.blood_alloc(size + room, 16) >>> 0
+                    if (!buffer) throw Error("Cannot reserve room for the pictures.")
+                    const pixel = (a,b) => gl.readPixels(a,b,1,1,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(api.memory.buffer,buffer,4))
+                    try {
+                        const text = encode.encode(original)
+                        view().set(text)
+                        check(api.light_keep(id, data, text.length, log, 4096))
+                        const pictures = [], cost = {draw:0, read:0, step:0, steps:0}
+                        for (let slot=0; slot<4; slot++) {
+                            const start = performance.now()
+                            check(api.light_shoot(id, tick, slot, log, 4096))
+                            pixel(0,0)
+                            const drawn = performance.now()
+                            const bytes = new Uint8Array(api.memory.buffer, buffer, size)
+                            gl.readPixels(0,0,800,450,gl.RGBA,gl.UNSIGNED_BYTE,bytes)
+                            cost.draw += drawn-start
+                            cost.read += performance.now()-drawn
+                            if (gl.getError() || !api.light_store(id, slot, buffer, size)) throw Error("Cannot read the picture back.")
+                            pictures.push(new Uint8Array(api.memory.buffer, buffer, size).slice())
+                        }
+                        if (!api.light_ask(id, x, y)) throw Error("Choose a pixel in the picture.")
+                        const start = performance.now()
+                        while (check(api.light_next(id, log, 4096)) === 1) {
+                            pixel(x,449-y)
+                            if (gl.getError() || !api.light_answer(id, buffer, 4)) throw Error("Cannot read the pixel back.")
+                            cost.steps++
+                        }
+                        cost.step = performance.now()-start
+                        const n = api.light_evidence(id, buffer + size, room)
+                        if (!n) throw Error("Cannot explain this pixel.")
+                        const evidence = JSON.parse(decode.decode(new Uint8Array(api.memory.buffer, buffer + size, n)))
+                        return {evidence, pictures, cost}
+                    } finally { api.blood_free(buffer, size + room) }
+                },
+                // Where the recording has an object at a tick. It draws nothing.
+                select(kind, number, tick) {
+                    const n = api.light_select(id, kind, number, tick, data, 4096)
+                    return n ? JSON.parse(decode.decode(view().subarray(0, n))) : undefined
+                },
+                leave() { api.light_leave(id) },
                 close() { api.light_close(id) },
                 lost() { api.light_lost(id) }
             }
@@ -107,6 +152,22 @@ async function start() {
     const tick = byId("tick"), play = byId("play"), quality = byId("quality")
     const tabs = byId("tabs"), controls = byId("controls")
     const panel = () => JSON.parse(record.file)
+    const inspector = pixelPanel({canvas, overlay:byId("marks"), host: {
+        root:controls, pause, status, tick:() => record.tick, file:() => record.file, record:() => record,
+        first:() => record.original, original:() => record.kept ?? record.original, keep(file) { record.kept = file },
+        lost:() => lost, seek:t => seek(t), select:(kind,id) => session.select(kind,id,record.tick), report:text => report(text,true),
+        // Put the ordinary frame back, also after a failure.
+        inspect(x,y) {
+            try { return session.inspect(record.kept ?? record.original,record.tick,x,y) }
+            finally { draw(record.tick) }
+        },
+        jump(tab,path,key) {
+            select(tab)
+            const el = controls.querySelector(`[data-path="${path}"][data-key="${key}"]`)
+            el.closest("fieldset").scrollIntoView({block:"nearest"})
+            el.focus()
+        }
+    }})
     const fallback = () => tiers[effective] !== panel().rig.quality
 
     function status(info) {
@@ -133,6 +194,7 @@ async function start() {
             (bytes / 1048576).toFixed(2) + " MiB textures · " + (sent / 1024).toFixed(0) + " KiB uploaded"
         // Grid coordinates are reported by both hosts for frame comparisons.
         canvas.dataset.frame = [t,effective,x,y,z,count,bytes,sent].join(" ")
+        inspector.stale()
     }
     function seek(t) {
         pause()
@@ -193,6 +255,7 @@ async function start() {
         revision++
         try {
             effective = session.apply(file)
+            inspector.edited()
             const current = session.read()
             if (undo) record.history.pop()
             else if (record.file !== current) {
@@ -206,9 +269,15 @@ async function start() {
         refresh()
     }
     function select(name) {
+        if (active === "Pixel" && name !== active) {
+            // Free the pictures and the further renderers with the tab.
+            inspector.close()
+            session.leave()
+        }
         active = name
         for (const tab of tabs.children) tab.setAttribute("aria-pressed",tab.textContent === name)
         controls.replaceChildren()
+        if (name === "Pixel") { inspector.open(); refresh(); return }
         for (const [title,path,fields,hint] of groups[name]) {
             const fieldset = document.createElement("fieldset")
             const legend = document.createElement("legend")
@@ -270,13 +339,14 @@ async function start() {
         record = target
         effective = tier
         game = index
+        inspector.forget()
         byId("game").selectedIndex = index
         byId("scene").textContent = record.scene
         select(active)
         draw(record.tick, frame)
         status("")
     }
-    for (const name of Object.keys(groups)) {
+    for (const name of [...Object.keys(groups),"Pixel"]) {
         const tab = document.createElement("button")
         tab.textContent = name
         tab.onclick = () => select(name)
@@ -372,6 +442,7 @@ async function start() {
         suspend()
         session?.lost()
         gpu?.forget()
+        inspector.forget()
         report(session ? "Graphics paused. You can still save your lighting." : "Waiting for WebGL to return.", true)
     })
     canvas.addEventListener("webglcontextrestored", recover)

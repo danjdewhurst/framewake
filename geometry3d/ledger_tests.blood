@@ -1,0 +1,48 @@
+namespace geometry3d
+
+priv fn cube(mut w: Writer, mut out: [f32], x: f64) {
+    w.block(mut out,camera3d.vec(x,0.0,0.0),camera3d.vec(1.0,1.0,1.0),0xffffff)
+}
+
+test "a ledger gives each corner to the object that wrote it, across writers" {
+    let out = [0.0f32;1832]
+    let .Some(w) = Writer.new(out,HEADER,camera3d.vec(0.0,0.0,-9.0),camera3d.vec(0.0,0.0,1.0),0.1) else { assert false; return }
+    w.coverage = .AllFaces
+    let l = Ledger.new(3)
+    cube(mut w,mut out,0.0)
+    l.mark(w,7,1)
+    // Nothing new, so no part.
+    l.mark(w,8,2)
+    cube(mut w,mut out,2.0)
+    cube(mut w,mut out,4.0)
+    l.mark(w,7,3)
+    let .Some(next) = Writer.new(out,HEADER+108*STRIDE,camera3d.vec(0.0,0.0,-9.0),camera3d.vec(0.0,0.0,1.0),0.1) else { assert false; return }
+    next.coverage = .AllFaces
+    cube(mut next,mut out,6.0)
+    l.mark(next,9)
+    let .Some(parts) = l.parts() else { assert false; return }
+    assert parts == [Part { kind: 7, id: 1, first: 0, count: 36 }, Part { kind: 7, id: 3, first: 36, count: 72 },
+                     Part { kind: 9, first: 108, count: 36 }]
+    assert owner(parts,35) == .Some(0) && owner(parts,36) == .Some(1) && owner(parts,143) == .Some(2)
+    assert owner(parts,144) is .None
+    // A fourth object has no room. Say so, and do not give its corners away.
+    cube(mut next,mut out,8.0)
+    l.mark(next,9,2)
+    assert l.parts() is .None
+    l.clear()
+    assert l.parts() is .Some(none) && none.len() == 0
+}
+
+test "a ledger without room and a writer that failed leave no mark" {
+    let out = [0.0f32;92]
+    let .Some(w) = Writer.new(out,HEADER,camera3d.vec(0.0,0.0,-9.0),camera3d.vec(0.0,0.0,1.0),0.1) else { assert false; return }
+    let off = Ledger.off()
+    let l = Ledger.new(2)
+    w.coverage = .AllFaces
+    cube(mut w,mut out,0.0)
+    off.mark(w,1)
+    l.mark(w,1)
+    assert w.count() is .None
+    assert off.parts() is .Some(a) && a.len() == 0
+    assert l.parts() is .Some(b) && b.len() == 0
+}
