@@ -1,0 +1,30 @@
+{
+  "project": 720,
+  "id": 9201,
+  "scale": 1.463,
+  "joints": [
+    {"from": "root", "to": "base", "moves": true},
+    {"from": "hips", "to": "pelvis", "moves": true},
+    {"from": "spine", "to": "belly"},
+    {"from": "chest", "to": "ribs"},
+    {"from": "head", "to": "skull"},
+    {"from": "arm.L", "to": "upper_arm_l", "aim": true},
+    {"from": "forearm.L", "to": "lower_arm_l", "aim": true},
+    {"from": "hand.L", "to": "palm_l"},
+    {"from": "arm.R", "to": "upper_arm_r", "aim": true},
+    {"from": "forearm.R", "to": "lower_arm_r", "aim": true},
+    {"from": "hand.R", "to": "palm_r"},
+    {"from": "thigh.L", "to": "thigh_l"},
+    {"from": "shin.L", "to": "calf_l"},
+    {"from": "foot.L", "to": "sole_l"},
+    {"from": "thigh.R", "to": "thigh_r"},
+    {"from": "shin.R", "to": "calf_r"},
+    {"from": "foot.R", "to": "sole_r"}
+  ],
+  "leave": ["neck"],
+  "limbs": [
+    {"upper": "thigh_l", "lower": "calf_l", "end": "sole_l"},
+    {"upper": "thigh_r", "lower": "calf_r", "end": "sole_r"}
+  ],
+  "clips": ["idle", "walk", "run", "greet", "hop"]
+}

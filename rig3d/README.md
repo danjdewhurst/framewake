@@ -5,9 +5,9 @@ ticks. The simulation decides where the character is. The clips follow it.
 
 Try the [Lamplighter street](../experiments/lamplighter/README.md) first. It
 plays on Linux and in a browser. Its page also shows each clip on its own, the
-weights and the marks.
-This package is experimental. Retargeting, inverse kinematics and equipment
-are not part of it.
+weights and the marks. [Towpath](../experiments/towpath/README.md) plays the same
+clips on a second rig, and puts feet on a hill and a hand on a moving handle.
+This package is experimental. Equipment is not part of it.
 
 ## Import the example
 
@@ -30,6 +30,9 @@ blood build rig.main --release --frozen -o "$out/rig"
   the old pack beside the new one and prints its path in `publication.backup`.
   A pack of another project or character is never replaced.
 - `restore BACKUP PACK` puts an old pack back.
+- `fit SOURCE.glb TARGET.glb MAP.json PACK` gives the clips of one character to
+  another. Without `PACK` it only tells how they fit. See
+  [below](#give-the-clips-to-another-rig).
 - Use a private directory with one publisher. Use separate regular files.
 
 ## Prepare your character in Blender
@@ -134,6 +137,85 @@ heap memory, and neither do `show` and `step`. The pose code only adds,
 multiplies, divides and takes square roots, so Linux and WebAssembly get the same
 bits.
 
+## Give the clips to another rig
+
+A map names each pair of joints. Nothing is guessed from a name or a place.
+
+```sh
+"$out/rig" fit rig3d/lamplighter.glb rig3d/ferryman.glb rig3d/ferryman.json "$out/ferryman.fwc"
+```
+
+The result is a new character: the target, its own clips and then those of the
+map. It plays and blends like any other. [ferryman.json](ferryman.json) is a whole
+map. This is a part of it:
+
+```json
+{
+  "project": 720, "id": 9201, "scale": 1.463,
+  "joints": [
+    {"from": "hips", "to": "pelvis", "moves": true},
+    {"from": "arm.L", "to": "upper_arm_l", "aim": true}
+  ],
+  "leave": ["neck"],
+  "limbs": [{"upper": "thigh_l", "lower": "calf_l", "end": "sole_l"}],
+  "clips": ["idle", "walk", "run"]
+}
+```
+
+- **`project` and `id`** name the new character. Do not take those of the source or
+  the target.
+- **`scale`** is for all distances. Take the ratio of the legs. The report has it
+  for each limb.
+- **`joints`** has the pairs. A joint of the target turns away from its rest as its
+  partner does. With `moves` it also takes the movement, times the scale. Hips do
+  that, and a root.
+- **`aim`** is for rest poses that differ, such as arms down and arms aside. The
+  joint first turns to where the source points.
+- **`leave`** names the joints of the source that go nowhere. A joint that is in
+  neither list is an error, so you cannot forget one.
+- **`limbs`** bring the end of a leg to where the source has it, times the scale. So
+  feet stay flat and still, even if thigh and shin have other shares.
+
+The report names the joints of the target that stay at rest, and how much a limb
+was too short. A map that does not fit is refused as a whole. The reason names the
+joint or the clip, and the pack of a game stays. It refuses an unknown joint, a
+joint in two pairs, pairs that hang on each other in another order, a joint that
+moves without `moves`, and a size that changes.
+
+`rig3d.fit(source,target,map)` does the same in your program.
+[ferryman.py](ferryman.py) makes the second character.
+
+## Put feet and hands in place
+
+Do this for the picture, after `show`. It changes the figure and nothing that
+your rules can see.
+
+```blood
+let leg = rig3d.Limb.new(character,"thigh.L","shin.L","foot.L",camera3d.vec(0.0,0.0,1.0))?
+...
+figure.show(character,moves,motion)
+figure.shift(character,hips,camera3d.vec(0.0,lower,0.0))
+let left = figure.reach(character,leg,ankle,1.0,.Stand { up }) ?? return .None
+```
+
+- `Limb.new` names two parts and their end. The last value is the side to which a
+  straight limb bends, such as ahead for a knee.
+- `reach` brings the end to a place, relative to the character. `weight` is the
+  share of the way, so a hand can come and go without a jump. No part gets longer.
+- The result is the distance that is left, in metres. It is above zero if the place
+  is too far or too near. The limb then points at it. A place that is not a number,
+  or further than 10 kilometres, gives nothing and leaves the pose.
+- `.Stand { up }` keeps the turn of the foot and leans it with the ground.
+  `.Follow { palm }` keeps the hand on its arm and brings a point of the hand to
+  the place.
+- `shift` moves a joint and all below it. Move the hips down by what the lower foot
+  needs, and then reach with both legs.
+- `Plant` keeps a foot where it came down, as a blend of two clips slides it. Make
+  the next one in each tick and keep it beside the state of that tick. Then a seek
+  shows the same foot.
+
+None of this takes heap memory. Linux and WebAssembly get the same bits.
+
 ## Limits
 
 | Part | Most |
@@ -148,7 +230,8 @@ bits.
 
 The skin is mixed on the CPU. Turns take the short way between two clips and are
 not at an even speed in between. A skin of this kind gets thinner at a joint that
-turns far. There are no textures, no layers of actions beyond two and no cubic
+turns far. A map has one scale for all distances and at most 64 KiB. Limbs have two
+parts, and nothing stops a joint at an angle that no knee has. There are no textures, no layers of actions beyond two and no cubic
 keys. Export those as linear keys.
 
 ## Check it
@@ -166,4 +249,6 @@ the bounds. Six of them, the rest pose and one of each clip, also compare a thir
 of the points. The largest difference is below a hundredth of a millimetre. It
 measures how far a foot slides while it is on the ground: at most 8 mm at the
 speeds of the clips, and 24 mm at half the walking speed, where standing and
-walking mix. It also checks that broken files leave the pack of a game as it is.
+walking mix. It also checks that broken files leave the pack of a game as it is. Then it gives
+the clips to the ferryman. His feet slide at most 11 mm at the speeds of the
+clips. Five maps and a model without a bone leave his pack as it is.

@@ -1,0 +1,84 @@
+namespace rig3d
+
+// Turns as four numbers, x, y, z and w. Only products, quotients and square
+// roots, like the rest of a pose.
+
+@derive(Copy)
+struct Turn { x: f64, y: f64, z: f64, w: f64 }
+const AT_REST: Turn = Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+
+fn turn_at(p: [f64], i: u64) -> Turn { Turn { x: p[i], y: p[i+1], z: p[i+2], w: p[i+3] } }
+fn Turn.put(q: Turn, mut p: [f64], i: u64) { p[i] = q.x; p[i+1] = q.y; p[i+2] = q.z; p[i+3] = q.w }
+fn Turn.back(q: Turn) -> Turn { Turn { x: -q.x, y: -q.y, z: -q.z, w: q.w } }
+fn Turn.unit(q: Turn) -> Turn {
+    let n = (q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w).sqrt()
+    Turn { x: q.x/n, y: q.y/n, z: q.z/n, w: q.w/n }
+}
+/// First `b`, then `a`.
+fn Turn.after(a: Turn, b: Turn) -> Turn {
+    Turn {
+        x: a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y
+        y: a.w*b.y-a.x*b.z+a.y*b.w+a.z*b.x
+        z: a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w
+        w: a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z
+    }
+}
+fn Turn.move_to(q: Turn, v: camera3d.Vec3) -> camera3d.Vec3 {
+    let axis = camera3d.vec(q.x,q.y,q.z)
+    let t = axis.cross(v).mul(2.0)
+    v.add(t.mul(q.w)).add(axis.cross(t))
+}
+
+/// A direction across `v`, which has length one.
+priv fn across(v: camera3d.Vec3) -> camera3d.Vec3 {
+    let other = if v.x*v.x < 0.5 { camera3d.vec(1.0,0.0,0.0) } else { camera3d.vec(0.0,1.0,0.0) }
+    v.cross(other).unit()
+}
+
+/// The shortest turn from one direction to another. Both have length one.
+fn between(a: camera3d.Vec3, b: camera3d.Vec3) -> Turn {
+    let w = 1.0+a.dot(b)
+    // Straight back has no shortest way, so take any.
+    if w < 1e-9 { let v = across(a); return Turn { x: v.x, y: v.y, z: v.z, w: 0.0 } }
+    let v = a.cross(b)
+    (Turn { x: v.x, y: v.y, z: v.z, w }).unit()
+}
+
+/// How to turn the two parts of a limb, each from where it is now.
+struct Bend { upper: Turn, lower: Turn, left: f64 }
+
+// A limb that is fully stretched has no knee any more. Stop a little before.
+const STRETCH: f64 = 0.9995
+
+/// Bring the end of a limb to a place without a change of length. `top`,
+/// `middle` and `end` are where its joints are. The middle stays on the side
+/// where it is. A straight limb has no side and takes `pole`. `left` is what
+/// is missing to the place.
+fn bend(top: camera3d.Vec3, middle: camera3d.Vec3, end: camera3d.Vec3, to: camera3d.Vec3, pole: camera3d.Vec3) -> Bend {
+    let (upper, lower) = (middle.sub(top), end.sub(middle))
+    let (a, b) = (upper.dot(upper).sqrt(), lower.dot(lower).sqrt())
+    let way = to.sub(top)
+    let far = way.dot(way).sqrt()
+    // A clip can pull a joint into the next one. Then there is nothing to bend.
+    if !(a > 1e-6 && b > 1e-6) { let gap = to.sub(end); return Bend { upper: AT_REST, lower: AT_REST, left: gap.dot(gap).sqrt() } }
+    let now = end.sub(top)
+    // A place in the top joint itself gives no direction, so keep the old one.
+    let ahead = if far > 1e-9 { way.mul(1.0/far) } else if now.dot(now) > 1e-18 { now.unit() } else { upper.mul(1.0/a) }
+    let most = (a+b)*STRETCH
+    let least = (a-b).abs()+(a+b)*(1.0-STRETCH)
+    let reach = std.num.max(least,std.num.min(far,most))
+    let along = (a*a-b*b+reach*reach)/(2.0*reach)
+    let out = std.num.max(a*a-along*along,0.0).sqrt()
+    let side = upper.sub(ahead.mul(upper.dot(ahead)))
+    let pull = std.num.max(0.05*a-side.dot(side).sqrt(),0.0)
+    let help = pole.sub(ahead.mul(pole.dot(ahead)))
+    side = side.add(help.mul(pull))
+    let size = side.dot(side).sqrt()
+    side = if size > 1e-9*a { side.mul(1.0/size) } else { across(ahead) }
+    let knee = ahead.mul(along).add(side.mul(out))
+    let first = between(upper.mul(1.0/a),knee.unit())
+    let stop = ahead.mul(reach)
+    let second = between(first.move_to(lower).mul(1.0/b),stop.sub(knee).unit())
+    let gap = way.sub(stop)
+    Bend { upper: first, lower: second.after(first).unit(), left: gap.dot(gap).sqrt() }
+}

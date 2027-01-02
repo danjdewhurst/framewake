@@ -22,3 +22,10 @@ test "empty or partial packs leave the header intact" {
     assert (try append_pack(mut header, "trial", [1, 2, 3, 4, 5])) is .Err(_)
     assert header == "shaders\n"
 }
+
+test "files of any length go in as bytes, and an empty one does not" {
+    let header = ""
+    append_file(mut header, "map", [123, 0, 255])?
+    assert header == "static const uint8_t map_bytes[] = {123,0,255};\n"
+    assert (try append_file(mut header, "map", [])) is .Err(_)
+}

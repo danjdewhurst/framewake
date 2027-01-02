@@ -9,6 +9,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE / "lamplighter.glb"
+OTHER = HERE / "ferryman.glb"
 BLENDER = json.loads((HERE / "blender.json").read_bytes())
 UNITS = 36_000
 
@@ -57,19 +58,19 @@ def compare(probe, pack, names):
     assert worst["joints"] < 2e-5 and worst["points"] < 3e-5 and worst["bounds"] < 2e-5, worst
 
 
-def feet(probe, pack, names):
+def feet(probe, pack, names, soles=("foot.L", "foot.R"), ankle=.0805, paces=((640, .01), (1680, .01), (320, .03), (1160, .02))):
     """A foot that carries the character stays where it is on the ground."""
-    for speed, limit in [(640, .01), (1680, .01), (320, .03), (1160, .02)]:
+    for speed, limit in paces:
         rows = poses(probe, pack, "walk", speed)
         slips = []
-        for foot in ("foot.L", "foot.R"):
+        for foot in soles:
             row = names.index(foot)
             down = None
             for r in rows:
                 x, y, z = r["places"][row]
                 z += r["travel"] / UNITS
-                # The ankle is 8 cm above the sole.
-                if y > .0805:
+                # The ankle is above the sole by what the rig has there.
+                if y > ankle:
                     down = None
                     continue
                 down = down or [z, z]
@@ -126,6 +127,38 @@ def publish(rig, where):
     print("Six broken files and another character left the pack as it was. An update kept a backup.")
 
 
+def fitted(rig, probe, where):
+    """The same clips on a taller rig. A map or model that is no good leaves its pack."""
+    pack, plan = where / "ferryman.fwc", HERE / "ferryman.json"
+    told = json.loads(run(rig, "fit", SOURCE, OTHER, plan, pack))
+    names, wanted = told["character"]["joints"], json.loads(plan.read_bytes())
+    assert told["publication"]["state"] == "created" and told["character"]["key"]["id"] == wanted["id"]
+    assert [k["name"] for k in told["character"]["clips"]] == ["nod", *wanted["clips"]]
+    assert all(abs(limb["ratio"] - wanted["scale"]) < .001 and limb["short"] < .0005 for limb in told["fitted"]["limbs"])
+    walk, run_ = (next(k for k in told["character"]["clips"] if k["name"] == n) for n in ("walk", "run"))
+    ankle = poses(probe, pack, "idle", 0)[0]["places"][names.index("sole_l")][1]
+    paces = [(round(k["travel"] / k["ticks"]), .012) for k in (walk, run_)]
+    feet(probe, pack, names, ("sole_l", "sole_r"), ankle + .0005, paces)
+    first = pack.read_bytes()
+    bad = where / "bad.json"
+    text = plan.read_bytes()
+    for old, new, why in [(b'"calf_l"', b'"knee_l"', "no joint knee_l"), (b'"neck"', b'"tail"', "no joint tail"), (b'"scale": 1.463', b'"scale": 99', "scale"),
+                          (b'"greet"', b'"wave"', "no clip wave"), (b'"project"', b'"projects"', "nothing else")]:
+        assert old in text
+        bad.write_bytes(text.replace(old, new))
+        assert why in run(rig, "fit", SOURCE, OTHER, bad, pack, code=1)
+        assert pack.read_bytes() == first
+    model = where / "other.glb"
+    model.write_bytes(OTHER.read_bytes().replace(b'"name":"calf_l"', b'"name":"shank_"', 1))
+    assert "no joint calf_l" in run(rig, "fit", SOURCE, model, plan, pack, code=1)
+    lamp = where / "lamplighter.fwc"
+    before = lamp.read_bytes()
+    assert "different project or character" in run(rig, "fit", SOURCE, OTHER, plan, lamp, code=1)
+    assert lamp.read_bytes() == before and pack.read_bytes() == first and not list(where.glob("ferryman*.previous.*"))
+    assert json.loads(run(rig, "fit", SOURCE, OTHER, plan, pack))["publication"]["state"] == "unchanged"
+    print("Five maps and a model without a bone left the fitted pack as it was. The same files give the same pack.")
+
+
 def main():
     rig, probe = (Path(a).resolve() for a in sys.argv[1:3])
     with tempfile.TemporaryDirectory() as temporary:
@@ -135,6 +168,7 @@ def main():
         compare(probe, pack, names)
         feet(probe, pack, names)
         publish(rig, where)
+        fitted(rig, probe, where)
 
 
 main()

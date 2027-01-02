@@ -1,0 +1,228 @@
+namespace rig3d
+
+// Two rigs by hand with a leg each. The source rests with its leg down and its
+// arm to the side. The target is twice as long, has other names and another
+// share of thigh and shin, and rests with its arm down.
+
+priv fn bone(name: str, parent: u32, at: [f32; 3], turn: Turn, world: camera3d.Vec3) -> (Joint, camera3d.Vec3) {
+    let p = world.add(camera3d.vec(at[0].to_f64(),at[1].to_f64(),at[2].to_f64()))
+    let rest = [at[0], at[1], at[2], turn.x.to_f32(), turn.y.to_f32(), turn.z.to_f32(), turn.w.to_f32(), 1.0f32, 1.0, 1.0]
+    (Joint { name: name.clone(), parent, rest, unbind: [1.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, (-p.x).to_f32(), (-p.y).to_f32(), (-p.z).to_f32()] }, p)
+}
+
+priv fn rig(id: u64, list: [(str, u32, [f32; 3])]) -> Character {
+    let c = Character { key: inspection.Asset { project: 1, id, revision: 1 }, source: "rig $id", licence: "CC0-1.0", credit: "Framewake", joints: [], materials: [Material { id: 1, colour: [0.5f32, 0.5, 0.5], glow: [0.0f32; 3], double_sided: false }], shapes: [], points: [], indices: [0, 1, 2], clips: [], samples: [] }
+    let places: Vec<camera3d.Vec3> = []
+    for (name, parent, at) in list {
+        let (j, p) = bone(name,parent,at,AT_REST,if parent == 0 { camera3d.vec(0.0,0.0,0.0) } else { places[parent.to_u64()-1] })
+        c.joints.push(j)
+        places.push(p)
+    }
+    for i in 0u32..3 { c.points.push(Point { at: [i.to_f32(), 0.0f32, 0.0], normal: [0.0f32, 1.0, 0.0], joints: [0u8; 4], weights: [1.0f32, 0.0, 0.0, 0.0], material: 0 }) }
+    c
+}
+
+// One number in ten of a place changes with the ticks, and the rest stay.
+priv fn clip(mut c: Character, name: str, ticks: u32, looping: bool, travel: i32, moves: [(u64, Turn)], hips: [f64]) {
+    let k = Clip { name: name.clone(), timing: clips.Timing { ticks, looping }, marks: [clips.Marker { tick: 1, event: 7 }], travel: [], tracks: [] }
+    for t in 0u32..if looping { ticks+1 } else { ticks } { k.travel.push(travel*t.to_i32()) }
+    for j in 0u64..c.joints.len() {
+        let rest = c.joints[j].rest
+        let (at, turns): (Vec<f64>, Vec<f64>) = ([], [])
+        for t in 0u64..ticks.to_u64() {
+            let u = t.to_f64()/ticks.to_f64()
+            let q = AT_REST
+            for (row, goal) in moves { if row == j { q = (Turn { x: goal.x*u, y: goal.y*u, z: goal.z*u, w: 1.0-u+goal.w*u }).unit() } }
+            for n in [q.x, q.y, q.z, q.w] { turns.push(n) }
+            for n in 0u64..3 { at.push(rest[n].to_f64()+if j == 1 && !hips.is_empty() { hips[n]*u } else { 0.0 }) }
+        }
+        c.track(mut k,at,3)
+        c.track(mut k,turns,4)
+        c.track(mut k,[1.0, 1.0, 1.0],3)
+    }
+    c.clips.push(move k)
+}
+
+priv const QUARTER: Turn = Turn { x: -0.70710678118654757, y: 0.0, z: 0.0, w: 0.70710678118654757 }
+priv const LEAN: Turn = Turn { x: -0.25881904510252074, y: 0.0, z: 0.0, w: 0.96592582628906831 }
+priv const BENT: Turn = Turn { x: 0.38268343236508978, y: 0.0, z: 0.0, w: 0.92387953251128674 }
+
+priv fn small() -> Character {
+    let c = rig(1,[("root", 0, [0.0f32, 0.0, 0.0]), ("hips", 1, [0.0f32, 1.0, 0.0]), ("thigh", 2, [0.1f32, 0.0, 0.0]), ("shin", 3, [0.0f32, -0.5, 0.0]), ("foot", 4, [0.0f32, -0.4, 0.0]), ("neck", 2, [0.0f32, 0.4, 0.0]), ("arm", 2, [0.2f32, 0.3, 0.0]), ("hand", 7, [0.5f32, 0.0, 0.0])])
+    clip(mut c,"step",9,true,900,[(2, LEAN), (3, BENT)],[0.0, -0.1, 0.02])
+    clip(mut c,"raise",7,false,0,[(6, QUARTER)],[])
+    clip(mut c,"swing",9,false,0,[(2, LEAN)],[])
+    c
+}
+priv fn tall() -> Character {
+    let c = rig(2,[("base", 0, [0.0f32, 0.0, 0.0]), ("pelvis", 1, [0.0f32, 2.0, 0.0]), ("twist", 2, [0.3f32, 0.0, 0.0]), ("upper", 3, [0.0f32, 0.0, 0.0]), ("roll", 4, [0.0f32, -0.6, 0.0]), ("lower", 5, [0.0f32, -0.6, 0.0]), ("sole", 6, [0.0f32, -0.6, 0.0]), ("toe", 7, [0.0f32, -0.1, 0.3]), ("sleeve", 2, [0.4f32, 0.6, 0.0]), ("fist", 9, [0.0f32, -1.0, 0.0])])
+    clip(mut c,"own",5,false,0,[],[])
+    c
+}
+priv const PLAN: str = "{\"project\":1,\"id\":3,\"scale\":2,\"joints\":[{\"from\":\"root\",\"to\":\"base\",\"moves\":true},{\"from\":\"hips\",\"to\":\"pelvis\",\"moves\":true},{\"from\":\"thigh\",\"to\":\"upper\"},{\"from\":\"shin\",\"to\":\"lower\"},{\"from\":\"foot\",\"to\":\"sole\"},{\"from\":\"arm\",\"to\":\"sleeve\",\"aim\":true},{\"from\":\"hand\",\"to\":\"fist\"}],\"leave\":[\"neck\"],\"limbs\":[{\"upper\":\"upper\",\"lower\":\"lower\",\"end\":\"sole\"}],\"clips\":[\"step\",\"raise\"]}"
+
+priv fn plan() -> Map fails { Invalid } { read_map(std.bytes.of_str(PLAN))? }
+priv fn other(from: str, to: str) -> Map fails { Invalid } {
+    assert PLAN.contains(from)
+    read_map(std.bytes.of_str(PLAN.replace(from,to)))?
+}
+priv fn far(a: camera3d.Vec3, b: camera3d.Vec3) -> f64 { let d = a.sub(b); d.dot(d).sqrt() }
+priv fn spot_of(c: Character, f: Figure, name: str) -> camera3d.Vec3 { f.spot((c.joint(name) ?? 99).to_u64()) }
+
+test "a clip goes to a rig with other names, lengths and rest" {
+    let (a, b) = (small(), tall())
+    a.check()?
+    b.check()?
+    let (pack, report) = fit(a,b,plan()?)?
+    let c = load(pack)?
+    assert c.key.id == 3 && c.key.project == 1 && c.clips.len() == 3 && c.clips[0].name == "own" && c.clips[1].name == "step" && c.clips[2].name == "raise"
+    assert report.still == ["twist","roll","toe"] && report.limbs.len() == 1 && (report.limbs[0].ratio-2.0).abs() < 1e-6 && report.limbs[0].short < 1e-3
+    let (x, y) = (Figure.new(a), Figure.new(c))
+    let (rest_x, rest_y) = (Figure.new(a), Figure.new(b))
+    for (name, row) in [("step", 1u32), ("raise", 2)] {
+        let from = a.clip(name) ?? 99
+        let (k, n) = (a.clips[from.to_u64()].clone(), c.clips[row.to_u64()].clone())
+        assert k.timing == n.timing && k.marks == n.marks && n.travelled(5) == 2*k.travelled(5) && n.stride() == 2*k.stride()
+        for t in 0u64..k.timing.ticks.to_u64() {
+            assert x.clip(a,from,t) && y.clip(c,row,t)
+            // Feet and hips go the same way, twice as far.
+            for (one, two) in [("foot", "sole"), ("hips", "pelvis"), ("root", "base")] {
+                let wanted = spot_of(c,rest_y,two).add(spot_of(a,x,one).sub(spot_of(a,rest_x,one)).mul(2.0))
+                assert far(wanted,spot_of(c,y,two)) < 1e-3
+            }
+            // No bone changed its length, and the toes go with the foot.
+            for (one, two, length) in [("upper", "lower", 1.2f64), ("lower", "sole", 0.6), ("sleeve", "fist", 1.0), ("sole", "toe", 0.316227766)] { assert (far(spot_of(c,y,one),spot_of(c,y,two))-length).abs() < 1e-6 }
+            // The arms point the same way, though one rests aside and one down.
+            let (p, q) = (spot_of(a,x,"hand").sub(spot_of(a,x,"arm")).unit(), spot_of(c,y,"fist").sub(spot_of(c,y,"sleeve")).unit())
+            assert far(p,q) < 1e-6
+        }
+    }
+    // Nothing of the target itself changed.
+    assert y.clip(c,0,2) && far(spot_of(c,y,"fist"),camera3d.vec(0.4,1.6,0.0)) < 1e-6
+    // The same files make the same pack.
+    assert fit(a,b,plan()?)?.0 == pack
+}
+
+test "a map that does not fit is refused with the joint that is wrong" {
+    let (a, b) = (small(), tall())
+    for (from, to, why) in [
+        ("\"to\":\"lower\"", "\"to\":\"knee\"", "no joint knee"), ("\"from\":\"shin\"", "\"from\":\"calf\"", "no joint calf")
+        ("\"leave\":[\"neck\"]", "\"leave\":[]", "Joint neck"), ("\"leave\":[\"neck\"]", "\"leave\":[\"neck\",\"arm\"]", "arm is in a pair")
+        ("\"leave\":[\"neck\"]", "\"leave\":[\"neck\",\"ear\"]", "no joint ear"), ("{\"from\":\"hand\",\"to\":\"fist\"}", "{\"from\":\"hand\",\"to\":\"sole\"}", "in two pairs")
+        ("\"from\":\"thigh\",\"to\":\"upper\"},{\"from\":\"shin\",\"to\":\"lower\"", "\"from\":\"thigh\",\"to\":\"lower\"},{\"from\":\"shin\",\"to\":\"upper\"", "does not hang on")
+        ("\"to\":\"fist\"}", "\"to\":\"fist\",\"aim\":true}", "no pair hangs on it"), ("\"to\":\"pelvis\",\"moves\":true", "\"to\":\"pelvis\",\"aim\":true,\"moves\":true", "more than one pair")
+        ("\"to\":\"pelvis\",\"moves\":true", "\"to\":\"pelvis\"", "Joint hips changes its place in step"), ("\"scale\":2", "\"scale\":0", "scale"), ("\"scale\":2", "\"scale\":1e999", "map")
+        ("\"raise\"]", "\"jump\"]", "no clip jump"), ("\"raise\"]", "\"step\"]", "the name of another"), ("[\"step\",\"raise\"]", "[]", "names the clips")
+        ("\"lower\":\"lower\",\"end\":\"sole\"", "\"lower\":\"sole\",\"end\":\"lower\"", "do not hang on each other"), ("\"lower\":\"lower\",\"end\":\"sole\"", "\"lower\":\"roll\",\"end\":\"sole\"", "a pair for each")
+        ("\"id\":3", "\"id\":0", "project and an ID"), ("\"id\":3", "\"id\":3,\"note\":1", "nothing else"), ("\"project\":1,", "", "nothing else")
+    ] {
+        let reason = try { let _ = fit(a,b,other(from,to)?)?; "" } catch { Invalid { reason } => reason }
+        assert reason.contains(why)
+    }
+    // A size that changes cannot go over.
+    let grows = small()
+    grows.samples[grows.clips[0].tracks[5].at.to_u64()] = 1.5
+    assert (try fit(grows,b,plan()?)) is .Err(e) && e.reason.contains("hips changes its size")
+    let uneven = tall()
+    uneven.joints[3].rest[8] = 1.5
+    assert (try fit(a,uneven,plan()?)) is .Err(e) && e.reason.contains("upper has a size that is not even")
+}
+
+test "a leg that is too short says by how much" {
+    let (a, b) = (small(), tall())
+    b.joints[6].rest[1] = -0.3
+    let (pack, report) = fit(a,b,other("\"raise\"]","\"swing\"]")?)?
+    let c = load(pack)?
+    let (x, y, rest_x, rest_y, most) = (Figure.new(a), Figure.new(c), Figure.new(a), Figure.new(b), 0.0f64)
+    for t in 0u64..9 {
+        assert x.clip(a,2,t) && y.clip(c,2,t)
+        most = std.num.max(most,far(spot_of(c,rest_y,"sole").add(spot_of(a,x,"foot").sub(spot_of(a,rest_x,"foot")).mul(2.0)),spot_of(c,y,"sole")))
+    }
+    assert most > 0.02 && (most-report.limbs[0].short).abs() < 1e-6
+}
+
+test "a limb reaches a place, or as far as it can" {
+    let c = tall()
+    let leg = Limb.new(c,"upper","lower","sole",camera3d.vec(0.0,0.0,1.0))?
+    let f = Figure.new(c)
+    let (hip, seed) = (spot_of(c,f,"upper"), 7919u64)
+    let hits = 0u32
+    for _ in 0u32..600 {
+        let by = [0.0f64; 3]
+        for n in 0u64..3 { seed = (seed*1_103_515_245+12_345)%2_147_483_648; by[n] = seed.to_f64()/1_073_741_824.0-1.0 }
+        let goal = hip.add(camera3d.vec(by[0]*2.0,by[1]*2.0,by[2]*2.0))
+        let way = far(goal,hip)
+        assert f.rest(c)
+        let .Some(left) = f.reach(c,leg,goal,1.0,.Stand { up: camera3d.vec(0.0,0.8,-0.6) }) else { assert false }
+        let (knee, foot) = (spot_of(c,f,"lower"), spot_of(c,f,"sole"))
+        assert (far(hip,knee)-1.2).abs() < 1e-6 && (far(knee,foot)-0.6).abs() < 1e-6 && (far(goal,foot)-left).abs() < 1e-6
+        // 1.8 long in all, and its parts differ by 0.6.
+        if way < 1.799 && way > 0.602 { assert left < 1e-6; hits += 1 } else { assert left <= std.num.max(way-1.799,0.602-way)+1e-6 }
+        // The foot leans with the ground whatever the leg does.
+        let row = (c.joint("sole") ?? 99).to_u64()*12
+        assert (f.world[row+3]).abs() < 1e-6 && (f.world[row+4]-0.8).abs() < 1e-6 && (f.world[row+5]+0.6).abs() < 1e-6
+        for v in f.skin { assert v.is_finite() }
+        // A part of the weight goes a part of the way.
+        assert f.rest(c) && f.reach(c,leg,goal,0.0,.Stand { up: camera3d.vec(0.0,1.0,0.0) }) is .Some(_) && far(spot_of(c,f,"sole"),camera3d.vec(0.3,0.2,0.0)) < 2e-3
+    }
+    assert hits > 100
+}
+
+test "a straight limb bends to its side, and a place in its root does no harm" {
+    let c = tall()
+    let f = Figure.new(c)
+    for (pole, side) in [(camera3d.vec(0.0,0.0,1.0), 1.0f64), (camera3d.vec(0.0,0.0,-3.0), -1.0)] {
+        let leg = Limb.new(c,"upper","lower","sole",pole)?
+        assert f.rest(c) && f.reach(c,leg,camera3d.vec(0.3,0.6,0.0),1.0,.Follow { palm: camera3d.vec(0.0,0.0,0.0) }) is .Some(left) && left < 1e-6
+        assert spot_of(c,f,"lower").z*side > 0.1
+        // Straight up, straight into the hip, and along the side itself.
+        for to in [camera3d.vec(0.3,2.0,0.0), camera3d.vec(0.3,9.0,0.0), camera3d.vec(0.3,2.0,1.0), camera3d.vec(0.3,2.0,-1.0), camera3d.vec(0.3,2.0,1e-12)] {
+            assert f.rest(c) && f.reach(c,leg,to,1.0,.Follow { palm: camera3d.vec(0.0,0.0,0.0) }) is .Some(_)
+            for v in f.skin { assert v.is_finite() }
+            assert (far(spot_of(c,f,"upper"),spot_of(c,f,"lower"))-1.2).abs() < 1e-6
+        }
+    }
+}
+
+test "a palm gets to its handle, and a bad place leaves the pose" {
+    let c = tall()
+    let arm = Limb.new(c,"upper","roll","lower",camera3d.vec(0.0,0.0,1.0))?
+    let f = Figure.new(c)
+    let (palm, to) = (camera3d.vec(0.05,-0.1,0.02), camera3d.vec(0.5,1.2,0.4))
+    assert f.reach(c,arm,to,1.0,.Follow { palm }) is .Some(left) && left < 1e-6 && far(f.point(5,palm),to) < 1e-6
+    // What hangs on the hand went with it.
+    assert (far(spot_of(c,f,"lower"),spot_of(c,f,"sole"))-0.6).abs() < 1e-6
+    let before = f.world.clone()
+    let nan = 0.0f64/0.0
+    for bad in [camera3d.vec(nan,0.0,0.0), camera3d.vec(0.0,std.f64.MAX,0.0), camera3d.vec(0.0,20_000.0,0.0)] { assert f.reach(c,arm,bad,1.0,.Follow { palm }) is .None && !f.shift(c,1,bad) }
+    for weight in [-0.1f64, 1.1, nan] { assert f.reach(c,arm,to,weight,.Follow { palm }) is .None }
+    for up in [camera3d.vec(0.0,2.0,0.0), camera3d.vec(0.0,-1.0,0.0), camera3d.vec(1.0,0.0,0.0), camera3d.vec(nan,1.0,0.0)] { assert f.reach(c,arm,to,1.0,.Stand { up }) is .None }
+    let another = small()
+    assert f.reach(another,arm,to,1.0,.Follow { palm }) is .None && !f.shift(another,1,to) && !f.shift(c,99,to) && f.world == before
+    assert (try Limb.new(c,"upper","upper","sole",palm)) is .Err(_) && (try Limb.new(c,"sole","lower","upper",palm)) is .Err(_) && (try Limb.new(c,"twist","upper","sole",palm)) is .Err(_)
+    assert (try Limb.new(c,"upper","lower","sole",camera3d.vec(0.0,0.0,0.0))) is .Err(_) && (try Limb.new(c,"upper","lower","thumb",palm)) is .Err(_)
+    // The hips take everything below them along.
+    assert f.rest(c) && f.shift(c,1,camera3d.vec(0.0,-0.5,0.0)) && far(spot_of(c,f,"toe"),camera3d.vec(0.3,-0.4,0.3)) < 1e-6 && far(spot_of(c,f,"base"),camera3d.vec(0.0,0.0,0.0)) < 1e-12
+}
+
+priv fn at(x: f64) -> camera3d.Vec3 { camera3d.vec(x,5.0,-x) }
+test "a foot that is down keeps its place, up to a limit, and lets go in the air" {
+    let foot = Plant.new().next(at(1.0),0.0,0.2)
+    assert foot.down && foot.x == 0.0 && foot.z == 0.0
+    // The clip slides the foot 9 cm each way. Together with its plant it stays.
+    for i in 1u32..10 {
+        let x = 1.0+i.to_f64()*0.01
+        foot = foot.next(at(x),0.001,0.2)
+        assert (x+foot.x-1.0).abs() < 1e-9 && (-x+foot.z+1.0).abs() < 1e-9
+    }
+    // Further than it can go, it slides at its limit.
+    for i in 1u32..100 { foot = foot.next(at(1.09+i.to_f64()*0.01),0.0,0.2); assert foot.x*foot.x+foot.z*foot.z <= 0.04+1e-9 }
+    assert (foot.x*foot.x+foot.z*foot.z-0.04).abs() < 1e-9
+    // In the air it goes back to the clip, and comes down where the clip has it.
+    for _ in 0u32..60 { foot = foot.next(at(3.0),0.1,0.2); assert !foot.down }
+    foot = foot.next(at(4.0),0.0,0.2)
+    assert foot.down && foot.x.abs() < 1e-5 && foot.next(at(4.0),0.0,0.2) == foot
+    let nan = 0.0f64/0.0
+    for bad in [nan, 1.0/0.0] { assert foot.next(camera3d.vec(bad,0.0,0.0),0.0,0.2) == Plant.new() }
+    assert foot.next(at(4.0),0.0,nan) == Plant.new()
+}

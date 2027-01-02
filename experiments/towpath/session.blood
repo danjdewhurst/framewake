@@ -1,0 +1,131 @@
+namespace towpath
+
+// Two characters, one path, two takes. The first take comes with the game and
+// never changes. The second starts at any tick of either one.
+
+pub const LIMIT: u64 = 3600
+
+@derive(Eq)
+pub struct State { pub a: Walker = Walker {}, pub b: Walker = Walker {} }
+pub fn State.of(s: State, lane: u64) -> Walker { if lane == 0 { s.a } else { s.b } }
+
+/// The feet of both walkers, as the picture keeps them on the ground. They
+/// belong to a tick like its state, so a seek finds them again.
+@derive(Eq)
+pub struct Feet {
+    pub of: [[rig3d.Plant; 2]; 2] = [[rig3d.Plant.new(); 2]; 2]
+}
+
+/// What the picture did to a pose, in metres. It is a report and no rule.
+@derive(Copy)
+pub struct Put {
+    /// The lowest point of each sole above its ground. Less than zero is in it.
+    pub soles: [f64; 2] = [0.0, 0.0]
+    /// Where each sole is along the path.
+    pub along: [f64; 2] = [0.0, 0.0]
+    /// From the hand to its handle, and what the arm was too short for.
+    pub hand: f64 = 0.0
+    pub short: f64 = 0.0
+}
+
+pub struct Session {
+    /// The first character gives its clips to the second one.
+    source: rig3d.Character
+    target: rig3d.Character
+    map: rig3d.Map
+    fitted: rig3d.Fitted
+    kits: [Kit; 2]
+    figures: [rig3d.Figure; 2]
+    skins: [Vec<geometry3d.Vertex>; 2]
+    inputs: [Vec<u8>; 2]
+    states: [Vec<State>; 2]
+    feet: [Vec<Feet>; 2]
+    take: u64 = 0
+    tick: u64 = 0
+    fork: u64 = 0
+    /// Feet and hands go to their places.
+    correct: bool = true
+    /// Zero for the path, one for the rest of both and then the clips.
+    alone: u32 = 0
+    age: u64 = 0
+}
+
+/// What the recording does: inputs, and for how many ticks.
+const RECORDED: [(u32, u32); 9] = [
+    (0, 40), (AHEAD, 230), (AHEAD|GREET, 1), (AHEAD, 70), (0, 90), (HOLD, 1040), (0, 60), (AHEAD|RUN, 150), (0, 120)
+]
+
+priv fn skin(c: rig3d.Character) -> Vec<geometry3d.Vertex> {
+    let out: Vec<geometry3d.Vertex> = []
+    for _ in 0u64..c.vertex_count() { out.push(geometry3d.Vertex { position: camera3d.vec(0.0,0.0,0.0) }) }
+    out
+}
+
+/// Both packs are characters as they come from their files. The map fits the
+/// clips of the first one to the second.
+pub fn session(source: [u8], target: [u8], map: [u8]) -> Session fails { rig3d.Invalid } { made(rig3d.load(source)?,rig3d.load(target)?,rig3d.read_map(map)?)? }
+
+priv fn made(move source: rig3d.Character, move target: rig3d.Character, move map: rig3d.Map) -> Session fails { rig3d.Invalid } {
+    let (pack, fitted) = rig3d.fit(source,target,map)?
+    let (a, b) = (kit(source.again()?,0)?, kit(rig3d.load(pack)?,1)?)
+    let s = Session {
+        source: move source, target: move target, map: move map, fitted: move fitted
+        figures: [rig3d.Figure.new(a.character), rig3d.Figure.new(b.character)], skins: [skin(a.character), skin(b.character)]
+        kits: [move a, move b], inputs: [[], []], states: [[State {}], [State {}]], feet: [[], []]
+    }
+    for take in 0u64..2 { s.feet[take].push(s.planted(Feet {},State {}) ?? fail refuse("The recording does not fit these characters.")) }
+    for (input, ticks) in RECORDED { for _ in 0u32..ticks { if !s.append(0,input) { fail refuse("The recording does not fit these characters.") } } }
+    s
+}
+
+/// The same inputs with another target or another map. Nothing of the old
+/// session changes, so a map that is no good leaves the last good one.
+pub fn Session.with(s: Session, target: Option<[u8]>, map: Option<[u8]>) -> Session fails { rig3d.Invalid } {
+    let next = made(s.source.again()?,if target is .Some(d) { rig3d.load(d)? } else { s.target.again()? },if map is .Some(d) { rig3d.read_map(d)? } else { s.map.clone() })?
+    for input in s.inputs[1] { if !next.append(1,input.to_u32()) { fail refuse("Your run does not fit these characters.") } }
+    next.take = s.take
+    next.fork = s.fork
+    next.tick = s.tick
+    next.correct = s.correct
+    next
+}
+
+priv fn Session.append(mut s: Session, take: u64, input: u32) -> bool {
+    let at = s.inputs[take].len()
+    if at >= LIMIT || input > INPUTS { return false }
+    let now = s.states[take][at]
+    let tick = at+1
+    let (a, b) = (s.kits[0].step(LANES[0],now.a,input,tick) ?? return false, s.kits[1].step(LANES[1],now.b,input,tick) ?? return false)
+    let next = State { a, b }
+    let feet = s.planted(s.feet[take][at],next) ?? return false
+    s.inputs[take].push(input.to_u8())
+    s.states[take].push(move next)
+    s.feet[take].push(move feet)
+    true
+}
+
+pub fn Session.end(s: Session) -> u64 { s.inputs[s.take].len() }
+pub fn Session.now(s: Session) -> State { s.states[s.take][s.tick].clone() }
+
+pub fn Session.seek(mut s: Session, take: u64, tick: u64) -> bool {
+    if take > 1 || tick > s.inputs[take].len() { return false }
+    s.take = take
+    s.tick = tick
+    true
+}
+
+/// Play on from the tick on the screen. What came after it in the second take
+/// goes. The recording stays.
+pub fn Session.drive(mut s: Session, input: u32) -> bool {
+    if s.tick >= LIMIT || input > INPUTS { return false }
+    if s.take == 0 || s.tick < s.end() {
+        s.inputs[1] = s.inputs[s.take][..s.tick].to_vec()
+        s.states[1] = s.states[s.take][..s.tick+1].to_vec()
+        s.feet[1] = s.feet[s.take][..s.tick+1].to_vec()
+        s.fork = if s.take == 0 { s.tick } else { std.num.min(s.fork,s.tick) }
+        s.take = 1
+    }
+    if !s.append(1,input) { return false }
+    s.tick += 1
+    true
+}
