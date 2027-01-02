@@ -179,16 +179,37 @@ def yard(root):
         yield f"the same again from its saved state before tick {tick}", list(y.row(0, tick)[i] for i in (4, 21)) == [1, -1]
     # The saved run of Jolt. Another solver cannot go its way, and the game still does.
     file = Path(__file__).with_name("recording.json").read_bytes()
-    y, alone = Yard(root / "hst.so", Solver(root / "solver.so", 0)), Yard(root / "hst.so", None)
-    for one in (y, alone):
-        one.work()
-        one.load(file)
-        one.work()
+
+    def played(solver):
+        y = Yard(root / "hst.so", solver)
+        y.work()
+        y.load(file)
+        y.work()
+        return y
+    y, alone = played(Solver(root / "solver.so", 0)), played(None)
     end = alone.row(1, 0)[2]
     same = all(parted(y.look(1, t))[1] == parted(alone.look(1, t))[1] for t in range(end + 1))
     yield f"the saved run of Jolt is the same game in all of its {end} ticks", same and end == 960
-    first = y.row(1, 0)[22]
-    yield f"and the same bodies, touches and sleep{'' if first == -1 else f' (until tick {first - 1})'}", first == -1
+    agree, why = agreed(y, end)
+    yield f"and the same bodies, touches and sleep{why}", agree
+    # A solver that stops half way through the file compared nothing after that.
+    weak = Solver(root / "solver.so", 0)
+    real, left = weak.tick, [960 + end // 2]
+    def tick(commands, build=False):
+        left[0] -= not build
+        return real(commands, build) if left[0] >= 0 else None
+    weak.tick = tick
+    half = played(weak)
+    yield "a solver that fails on the way does not pass for the same", not agreed(half, end)[0] and half.row(1, 0)[18] < end and half.row(1, 0)[2] == end
+
+
+def agreed(y, end):
+    """Did the solver make every tick of the file, and each with the same bits?"""
+    row = y.row(1, 0)
+    made, first = row[18], row[22]
+    if first != -1:
+        return False, f" (until tick {first - 1})"
+    return made == end, "" if made == end else f" (the solver made only {made} of {end} ticks)"
 
 
 if __name__ == "__main__":

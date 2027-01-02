@@ -109,8 +109,9 @@ speed, sleep, touching pairs and hits.
   another result is not used any further. What a check said goes when its run gets
   other ticks.
 - **A solver that fails** stays off, and the game goes on with what was solid. Without a
-  result, a solid crate is drawn upright at its box. Other bodies stay in the picture
-  with a grey frame, as an old place.
+  result, what is solid is drawn at its box. It keeps its last turn if it did not go
+  more than 2 cm, and is upright if it did. What moved stays where it was. If it could
+  have come to rest, it has a grey frame, as an old place.
 - **Fast bodies.** A bolt goes four metres in a tick and stops at a fence of four
   centimetres. It goes through without `fast` in its part.
 - **The same questions.** Rays, moving boxes and standing boxes went to the solver and to
@@ -177,12 +178,14 @@ Workers cost more than they save in a yard of this size.
 |---|---:|---:|
 | A tick of the game, Linux | 0.030 ms | 0.0027 ms |
 | A tick of the game, Chrome | 0.045 ms | 0.0037 ms |
-| Memory on the page | 38.5 MB | 2.4 MB |
+| Wasm memory for the game and the solver | 38.5 MB | 2.4 MB |
 | Linux library | 1,370,520 bytes more | 398,392 bytes |
 | WebAssembly | 1,254,919 bytes more | 274,584 bytes |
 | Solver ready on the page | 8 ms | – |
 
-Without a solver, the time is for opening a file, which plays each tick twice.
+Without a solver, the time is for opening a file, which plays each tick twice. The memory
+is what the modules took in Chrome while they only played. To draw, the page reserves
+another 2.6 MB on both sides, and Chrome needs more for its own work and for WebGL.
 
 The page is one file of 2.2 MB, and it has the licences of Jolt and of the run time that
 its compiler adds. Jolt asked for memory twice in a median tick and five
