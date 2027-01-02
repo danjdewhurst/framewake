@@ -139,7 +139,7 @@ snapshot comes, it throws that away and does it again from there.
 the one of the server, all 12 words. If they differ, `Ahead.notes` gets a `Correction`:
 the tick, the last tick that was guessed by then, both rows, the first word that differs,
 the keys, how long ago the client got them from the person (`age`, in its own ticks), and
-how far the guess for the person jumped. `seen` says if the guesses were on the screen. A
+how far the guess for the person jumped. `on` says if the guesses were turned on then. A
 client that takes a longer lead leaves ticks out. Those have the keys from before them, and
 their age. The newest 32 are kept. The person jumps in one tick. A game can smooth
 that in its picture, but not in its state.
@@ -168,9 +168,10 @@ draw(ahead.rows())
 
 **Budget.** Each client keeps 7.8 kB, and none of it grows: the 40 rows of a snapshot, its
 own person and its keys for 64 ticks, one game, and 32 corrections. Four more copies of
-40 rows come and go in a tick. The time was measured where a snapshot asks for the most:
-four people, 29 ticks of delay each way, so each one means up to 60 ticks again and a new
-one. All of that, from the comparison to the sounds, took 10 to 16 µs in the middle of six
+40 rows come and go in a tick. A snapshot can ask for at most 63 ticks again.
+The time was measured near that:
+four people, 29 ticks of delay each way, so each one meant up to 60 ticks again and a
+new one. All of that, from the comparison to the sounds, took 10 to 16 µs in the middle of six
 runs, and up to 28 µs for 99 of 100. A frame has 16,667 µs. In a real client on a good line it took
 1.6 µs a tick in the middle and 9 µs for 99 of 100.
 

@@ -22,8 +22,8 @@ function start(api) {
     function notes() {
         const n = api.orchard_notes(id, scratch, ROOM / 4) >>> 0, all = numbers(n * NOTE)
         return Array.from({length: n}, (_, i) => {
-            const [tick, last, word, pressed, jump, age, seen, ...rest] = all.subarray(i * NOTE, (i + 1) * NOTE)
-            return {tick, last, word, pressed, jump, age, seen, guess: rest.slice(0, 12), real: rest.slice(12)}
+            const [tick, last, word, pressed, jump, age, on, ...rest] = all.subarray(i * NOTE, (i + 1) * NOTE)
+            return {tick, last, word, pressed, jump, age, on, guess: rest.slice(0, 12), real: rest.slice(12)}
         })
     }
 
@@ -153,7 +153,7 @@ function start(api) {
         for (const row of item("list").children) row.firstChild.setAttribute("aria-pressed", String(!!n && Number(row.dataset.tick) === n.tick))
         item("one").hidden = !n
         if (!n) return
-        update(item("what"), "The answer for tick " + n.tick + (n.seen ? " came when you saw tick " : " came when the guess was at tick ") + n.last + (n.seen ? ". " : ", but you saw only snapshots. ") + (n.age < 0 ? "You sent no keys for it." : "Your keys for it were " + plural(n.age, "tick") + " old, or " + ms(n.age) + ".") + (n.seen ? " The correction moved you by " : " The guess moved by ") + said(0, n.jump) + (n.seen ? " pixels." : " pixels, and you did not see that.") + " In the picture, red is the guess and white is the server.")
+        update(item("what"), "The answer for tick " + n.tick + " came when the guess was at tick " + n.last + ". " + (n.age < 0 ? "You sent no keys for it." : "Your keys for it were " + plural(n.age, "tick") + " old, or " + ms(n.age) + ".") + " The guess moved by " + said(0, n.jump) + " pixels." + (n.on ? "" : " The guesses were off, so you did not see that.") + " In the picture, red is the guess and white is the server.")
         item("one").querySelector("tbody").replaceChildren(...WORDS.map((name, i) => {
             const row = document.createElement("tr")
             if (n.guess[i] !== n.real[i]) row.className = "apart"

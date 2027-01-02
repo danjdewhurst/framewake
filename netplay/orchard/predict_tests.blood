@@ -118,7 +118,7 @@ test "a correction says what was shown, what is right and how old the keys were"
             found += 1
             assert n.real == row_at(a.rows,netplay.slot_of(a.id)) && n.guess.words[n.word] != n.real.words[n.word]
             for k in 0u64..n.word { assert n.guess.words[k] == n.real.words[k] }
-            assert n.keys.to_i16() == n.guess.words[KEYS] && n.last <= a.tick() && n.seen && n.jump >= 0
+            assert n.keys.to_i16() == n.guess.words[KEYS] && n.last <= a.tick() && n.on && n.jump >= 0
             // The client sent a key for each tick, and noted here when that was.
             assert n.age == .Some(t-went[n.tick.to_u64()])
         }
@@ -157,14 +157,49 @@ test "a tick that a longer lead leaves out has the old keys and their age" {
     assert found > 2
 }
 
-test "without guesses on the screen, a correction does not say that somebody saw them" {
+test "a longer lead near the end of the window does not take the keys from a correction" {
+    let (asked, deep, edge) = (0u32, 0u32, 0u32)
+    for delay in 25u32..29 { for more in 1u32..7 { for at in 270u32..274 {
+        let l = lab(5,[Plan { token: 11 }],netplay.Weather { delay })
+        let (went, until, pressed): (Vec<u32>, u32, Vec<u8>) = (Vec.filled(1_200,0u32), 0, Vec.filled(1_200,0u8))
+        for t in 1u32..420 {
+            if t == at { l.players[0].up.weather.delay += more; l.players[0].down.weather.delay += more }
+            // Left and right in turn, so a tick with the keys of another one goes wrong.
+            let (keys, a, was) = (if t%3 == 0 { 1u8 } else { 2 }, l.players[0].ahead.clone(), l.players[0].client.tick)
+            l.players[0].hand = .Some(keys)
+            l.step()
+            let c = l.players[0].client.clone()
+            for i in until+1..c.ahead() { went[i.to_u64()] = went[until.to_u64()]; pressed[i.to_u64()] = pressed[until.to_u64()] }
+            if c.ahead() > until { until = c.ahead(); went[until.to_u64()] = t; pressed[until.to_u64()] = keys }
+            if c.tick == was || a.id == 0 || a.last < c.tick || !c.spoil(X,16) { continue }
+            let (last, old, g) = (a.last, a.now.slots[a.seat()].clone(), game(0))
+            a.notes.clear()
+            let _ = a.follow(c,keys)
+            if a.notes.is_empty() { continue }
+            let n = a.notes[0]
+            assert n.tick == c.tick && n.last == last && n.age == .Some(t-went[n.tick.to_u64()]) && n.keys == pressed[n.tick.to_u64()]
+            // The same ticks again with the keys that were sent, and nothing of the client.
+            assert g.enter(c.tick,c.rows())
+            for i in c.tick+1..last+1 { let d = netplay.Decision {}; d.keys[a.seat()] = pressed[i.to_u64()]; g.act(d) }
+            let new = g.slots[a.seat()]
+            assert n.jump == std.num.max((new.words[X].to_i32()-old.words[X].to_i32()).abs(),(new.words[Y].to_i32()-old.words[Y].to_i32()).abs())
+            asked += 1
+            deep = std.num.max(deep,last-n.tick)
+            // The new lead would have taken the place of these keys.
+            if c.ahead() >= n.tick+WINDOW { edge += 1 }
+        }
+    } } }
+    assert asked > 3_000 && edge > 10 && deep < WINDOW
+}
+
+test "a correction says that the guesses were off" {
     let (l, found) = (lab(3,[Plan { token: 11 }, Plan { token: 12 }, Plan { token: 13 }, Plan { token: 14 }],LINES[2]), 0u32)
     l.players[0].ahead.guess = false
     for t in 0u32..2_400 {
         l.players[0].hand = .Some(hand(t))
         l.step()
         let a = l.players[0].ahead
-        for n in a.notes { assert !n.seen && n.last > n.tick; if n.tick == a.tick() { found += 1 } }
+        for n in a.notes { assert !n.on && n.last > n.tick; if n.tick == a.tick() { found += 1 } }
         assert a.tick() == l.players[0].client.tick || a.tick() == 0
     }
     assert found > 0

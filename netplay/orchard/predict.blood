@@ -15,8 +15,8 @@ pub const NOTES: u64 = 32
 pub struct Correction {
     /// The tick that was wrong, and the last tick that was guessed by then.
     pub tick: u32, pub last: u32
-    /// Were the guesses on the screen, or only the snapshots?
-    pub seen: bool
+    /// Were the guesses turned on then? If not, nobody saw this one.
+    pub on: bool
     /// The own person after that tick, here and on the server, and the first word that differs.
     pub guess: netplay.Row, pub real: netplay.Row, pub word: u64
     /// The keys that led to it here.
@@ -24,8 +24,7 @@ pub struct Correction {
     /// How many of its own ticks ago the client got these keys from the person. A tick that
     /// was left out has the keys from before it, and their age. Nothing if it has none.
     pub age: Option<u32>
-    /// How far the guess for the person jumped, in sixteenths of a pixel. Nobody saw that if
-    /// the guesses were off.
+    /// How far the guess for the person jumped at the last tick, in sixteenths of a pixel.
     pub jump: i32
 }
 
@@ -92,10 +91,12 @@ pub fn Ahead.follow(mut a: Ahead, c: netplay.Client, keys: u8) -> Vec<Sound> {
     if c.line != .Playing || c.tally.welcomes != a.welcomes { a.forget() }
     a.welcomes = c.tally.welcomes
     if c.line != .Playing { return [] }
+    a.clock += 1
+    // First the old guess with its own keys. A longer lead takes the place of those.
+    if c.tick != 0 && c.tick != a.base { a.correct(c) }
     a.remember(c.ahead(),keys)
     // What happens before the first snapshot makes no sound.
     if c.tick == 0 { return [] }
-    if c.tick != a.base { a.correct(c) }
     if a.blind || c.ahead() > a.base+WINDOW {
         // Nothing to go on from. The sounds wait too: what was guessed and heard can still
         // turn out to be right.
@@ -125,7 +126,6 @@ priv fn Ahead.forget(mut a: Ahead) {
 // The keys are for the tick before `to`, and that makes the game of `to`. A client that
 // takes a longer lead leaves ticks out, and sends the keys before them for those.
 priv fn Ahead.remember(mut a: Ahead, to: u32, keys: u8) {
-    a.clock += 1
     if to <= a.until { return }
     let before = a.sent[(a.until%WINDOW).to_u64()]
     let first = if a.until == 0 { to } else if to-a.until > WINDOW { to-WINDOW+1 } else { a.until+1 }
@@ -163,7 +163,7 @@ priv fn Ahead.correct(mut a: Ahead, c: netplay.Client) {
     while word+1 < netplay.WORDS && guess.words[word] == real.words[word] { word += 1 }
     let jump = std.num.max((new.words[X].to_i32()-old.words[X].to_i32()).abs(),(new.words[Y].to_i32()-old.words[Y].to_i32()).abs())
     let age: Option<u32> = if s.tick == a.base { .Some(a.clock-s.at) } else { .None }
-    let note = Correction { tick: a.base, last, seen: a.guess, guess, real, word, keys: guess.words[KEYS].to_u8(), age, jump }
+    let note = Correction { tick: a.base, last, on: a.guess, guess, real, word, keys: guess.words[KEYS].to_u8(), age, jump }
     if a.notes.len() < NOTES { a.notes.push(note); return }
     for i in 1u64..NOTES { a.notes[i-1] = a.notes[i].clone() }
     a.notes[NOTES-1] = note
