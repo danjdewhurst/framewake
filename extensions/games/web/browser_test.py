@@ -75,7 +75,7 @@ def trial(browser):
     s.to(7000)
     first = s.saved()
     s.press("Play the same keys without it")
-    expect(page.locator("#same")).to_have_text("The game was the same at all 342 boundaries, without any trace of the package.")
+    expect(page.locator("#same")).to_have_text("The game did the same at all 342 boundaries, and its whole state was the same in 22 saves. Nothing of the package is there.")
     expect(page.get_by_role("button", name="Go on from here")).to_be_disabled()
     # A streak in the list leads to its last tick.
     page.locator("#list button").nth(2).click()

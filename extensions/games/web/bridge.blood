@@ -29,7 +29,7 @@ impl Screen for extended.Harbour {
 // Both games are there all the time, and the page shows one.
 priv struct Session {
     game: u32, mote: extended.Reel<extended.Pond, streaks.Streaks>, crossing: extended.Reel<extended.Harbour, streaks.Streaks>
-    clock: framewake.Clock = framewake.Clock {}, demo: bool = true, tapped: u8 = 0, same: i32 = -1, pixels: Vec<u32>
+    clock: framewake.Clock = framewake.Clock {}, demo: bool = true, tapped: u8 = 0, before: bool = true, saves: i32 = 0, same: i32 = -1, pixels: Vec<u32>
 }
 
 priv fn start(game: u32) -> Option<Session> {
@@ -55,12 +55,13 @@ pub fn restart(id: u64, game: u32, demo: bool) -> bool {
     }
 }
 
-priv fn go<G: extended.Base, E: extensions.Extension>(mut r: extended.Reel<G, E>, demo: bool, keys: u8) -> bool {
+priv fn go<G: extended.Base+Clone, E: extensions.Extension+Clone>(mut r: extended.Reel<G, E>, demo: bool, keys: u8) -> bool {
     let k = if demo { extended.Base.demo(r.shown().game,r.shown().tick()) } else { keys }
     r.tick(k)
 }
 priv fn Session.tick(mut s: Session, held: u32) -> bool {
-    let keys = (held&15).to_u8()|s.tapped
+    // Crossing takes a jump as a press. To hold the key is not to press it again.
+    let keys = (held&(if s.game == 1 { 15 } else { 3 })).to_u8()|s.tapped
     s.tapped = 0
     let went = if s.game == 1 { go(mut s.mote,s.demo,keys) } else { go(mut s.crossing,s.demo,keys&7) }
     if went { s.same = -1 }
@@ -98,6 +99,7 @@ pub fn state(id: u64, what: u32) -> i32 {
     std.hot.with_box_mut<Session, i32>(id) { s =>
         if what == 12 { return if s.demo { 1 } else { 0 } }
         if what == 13 { return s.same }
+        if what == 14 { return s.saves }
         if s.game == 1 { told(s.mote,what) } else { told(s.crossing,what) }
     }
 }
@@ -122,31 +124,34 @@ pub fn look(id: u64, at: u32) -> bool { std.hot.with_box_mut<Session, bool>(id) 
 @export("stretch_again")
 pub fn again(id: u64) -> bool {
     std.hot.with_box_mut<Session, bool>(id) { s =>
+        let first = !(if s.game == 1 { s.mote.trial() } else { s.crossing.trial() })
         let fine = if s.game == 1 { s.mote.again() } else { s.crossing.again() }
-        if fine { s.demo = false; s.same = -1; s.tapped = 0 }
+        if fine { if first { s.before = s.demo }; s.demo = false; s.same = -1; s.tapped = 0 }
         fine
     }
 }
-/// Throw the trial away.
+/// Throw the trial away. The first run goes on as it did before, by itself or by hand.
 @export("stretch_back")
 pub fn back(id: u64) -> bool {
     std.hot.with_box_mut<Session, bool>(id) { s =>
         let fine = if s.game == 1 { s.mote.back() } else { s.crossing.back() }
-        if fine { s.same = -1 }
+        if fine { s.demo = s.before; s.same = -1; s.tapped = 0 }
         fine
     }
 }
-priv fn without<G: extended.Base>(r: recording.Run) -> i32 {
-    let .Some((bare, found)) = extended.bare_of<G>(r) else { return -2 }
-    if found.apart is .Some(_) { -2 } else { found.boundaries.to_i32() }
+priv fn without<G: extended.Base>(r: recording.Run) -> (i32, i32) {
+    let .Some((bare, found)) = extended.bare_of<G>(r) else { return (-2, 0) }
+    if found.apart is .Some(_) { (-2, 0) } else { (found.boundaries.to_i32(), found.saves.to_i32()) }
 }
 /// Play the same keys without the extension. It gives the boundaries at which the game was
-/// the same, or -2 if it was not always the same.
+/// the same, or -2 if it was not always the same. State 14 has the number of whole saves.
 @export("stretch_bare")
 pub fn bare(id: u64) -> i32 {
     std.hot.with_box_mut<Session, i32>(id) { s =>
-        s.same = if s.game == 1 { without<extended.Pond>(s.mote.run()) } else { without<extended.Harbour>(s.crossing.run()) }
-        s.same
+        let (same, saves) = if s.game == 1 { without<extended.Pond>(s.mote.run()) } else { without<extended.Harbour>(s.crossing.run()) }
+        s.same = same
+        s.saves = saves
+        same
     }
 }
 priv fn ends_of(r: recording.Run) -> Vec<u32> {

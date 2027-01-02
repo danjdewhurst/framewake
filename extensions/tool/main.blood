@@ -9,8 +9,7 @@ priv fn run(args: [str]) -> str needs { std.sys.Fs } fails { Problem, std.sys.Io
     if !(n == 2 && (args[0] == "pin" || args[0] == "check")) && !(n == 4 && args[0] == "export") { fail Problem { message: USAGE } }
     let root = args[1]
     let all = load(root)?
-    // A gameplay package that needs the editor is wrong in each game.
-    for i in 0u64..all.files.len() { for t in all.manifests[i].targets { let _ = all.exported(all.files[i].folder,t)? } }
+    all.sound()?
     if args[0] == "pin" {
         // A whole file takes the place of the old one, or the old one stays.
         let temporary = "$root/.$LOCK.new"

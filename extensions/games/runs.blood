@@ -56,23 +56,39 @@ pub fn objection<E: extensions.Extension>(r: recording.Run) -> Option<Objection>
 }
 
 /// What was the same when an extension went away, and the first boundary where it was not.
+/// A recording has the rows and the events of the game at each boundary. It has the whole
+/// state of the game only where it has a save, so `saves` says at how many that was the same.
 @derive(Copy, Eq, std.Json)
-pub struct Removal { pub boundaries: u64 = 0, pub apart: Option<u64> = Option<u64>.None }
-/// The same keys without any extension. The game must have been the same at each boundary.
-/// It needs no package for what goes away.
+pub struct Removal { pub boundaries: u64 = 0, pub saves: u64 = 0, pub apart: Option<u64> = Option<u64>.None }
+/// The same keys without any extension, and a comparison of all that the two recordings have
+/// of the game. It needs no package for what goes away, but it must be a recording of this
+/// game with these rules.
 pub fn bare_of<G: Base>(r: recording.Run) -> Option<(recording.Run, Removal)> {
     let (keys, found): (Vec<u8>, Removal) = ([], Removal {})
     for t in 1u64..r.end()+1 { let k = r.at(t)?.inputs; if k.len != 1 { return .None }; keys.push(k[0]) }
-    let out = record<G, extensions.Nothing>(keys)?
+    let (out, was) = (record<G, extensions.Nothing>(keys)?, r.header().version)
+    let now = out.header().version
+    if was.game != now.game || was.schema != now.schema || was.content != now.content { return .None }
     for t in 0u64..r.end()+1 {
         if t > out.end() { found.apart = .Some(t); break }
         let (a, b) = (r.at(t)?.observed, out.at(t)?.observed)
         // The rows of the game are the first ones, and its things have the lowest numbers.
         let n = b.fields.len
         if n == 0 || a.fields.len < n || a.fields[..n] != b.fields || !same_facts(a.facts,b.facts,b.fields[n-1].entity.serial) { found.apart = .Some(t); break }
+        if a.snapshot.len != 0 {
+            if b.snapshot.len == 0 || own_state(a.snapshot)? != own_state(b.snapshot)? { found.apart = .Some(t); break }
+            found.saves += 1
+        }
         found.boundaries += 1
     }
     .Some((move out, found))
+}
+// The bytes of the game in a save. What comes before them counts the things of everybody.
+priv fn own_state(saved: [u8]) -> Option<Vec<u8>> {
+    let (src, out): (std.bytes.Reader, Vec<u8>) = (std.bytes.Reader.new(saved), [])
+    for _ in 0u32..3 { let _ = src.u64_le()? }
+    for _ in 0u32..src.u32_le()? { out.push(src.u8()?) }
+    .Some(move out)
 }
 priv fn whose(f: recording.Fact) -> u64 { match f { .Created(id) => id.serial, .Removed(id) => id.serial, .Event { entity, .. } => if entity is .Some(id) { id.serial } else { 0 } } }
 priv fn same_facts(all: [recording.Fact], own: [recording.Fact], last: u64) -> bool {

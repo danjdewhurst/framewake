@@ -20,8 +20,10 @@ blood run webexport.main -- stretch
 ```
 
 Open `target/stretch.html`. Choose a place under **Look back**, and then **Go on from here**.
-**Back to the first run** throws that trial away. **Play the same keys without it** says at
-how many boundaries the game was the same without the package. **Save the recording** gives
+**Back to the first run** throws that trial away, and the first run goes on as it did
+before. **Play the same keys without it** compares the game with one that has no package.
+It compares places and events at each boundary. It compares the whole state of the game in
+each save, which is every 16 boundaries. **Save the recording** gives
 the file that the program for the command line reads and writes:
 
 ```sh
@@ -34,7 +36,8 @@ blood build extensions/games/cli --release -o "$out/stretch"
 ```
 
 A boundary with the number 270 is the game after tick 270. `fork` goes on from there as run
-2 with those keys, and then with the recorded ones. `bare` plays the keys without the package.
+2 with those keys, and then with the recorded ones. `bare` plays the keys without the package,
+and refuses if that comparison finds a difference.
 
 ## The interface
 
@@ -48,7 +51,7 @@ It is as small as two games let it be. All of it is in
 | **Signals** | The game says what happened, as a number and a place. What the number means is up to the game. An extension leaves those alone that it does not know. |
 | **Things and events** | All take their numbers from one counter in the `Turn`. The game makes its things first, so they have the same numbers with any extension. |
 | **Owned state** | The extension alone has it. The game gets rows to inspect and bytes to save. |
-| **Failure** | `step` and `load` can say no. The game then throws the copy away that it was trying, and the run before it stays. |
+| **Failure** | `step` and `load` can say no, and a save can be too large: an extension has 4,096 bytes. The game tries each tick on a copy. If anybody says no, it throws the copy away, and the game and its recording stay as they were. |
 | **Shutdown** | `close` comes once, in the last tick. It removes what is alive, and forgets what is still to come. Nothing can run after it, as there are no callbacks and no threads. |
 
 A streak is over 46 ticks after the last good thing. So `streaks` has events that wait. Each
@@ -102,7 +105,8 @@ package, and prints all that go into a build for `linux-x86_64` or `web`. Run it
 build. All three refuse a package that
 
 - has other capabilities in `extension.json` than in `package.blood`, or none there
-- uses C code, or a dependency that is not in this project
+- uses C code or a dependency that is not in this project, or needs a package that does.
+  The game itself can have C code in its own packages
 - names the target `web` and needs a capability, as an offline page has none to give
 - is for another contract, or has no licence text
 - needs a folder of the editor, with the way that leads to it.
@@ -117,11 +121,23 @@ Put the new files in place, and run `pin`. Build, and let the new program read y
 recordings. If it refuses them, put the old files and the old lock back. Nothing else has
 changed.
 
-To take `streaks` out of the command line program, change `streaks.Streaks` to
-`extensions.Nothing` in [`main.blood`](games/cli/main.blood). Then remove its name from
-`package.blood`, `workspace.blood` and `extensions.json`, and run `pin`. Your old recordings
-keep their labels. `labels` shows them, and `bare` gives the same game without the package.
-Both work in a program that does not have it.
+To take `streaks` out of one program, the command line one, change `streaks.Streaks` to
+`extensions.Nothing` in [`main.blood`](games/cli/main.blood), and remove its name from
+`games/cli/package.blood`. The package can stay in the project for the others.
+
+To take it out of the whole project, also do this:
+
+1. Remove the page in `games/web`, as all of it is about this package. In your own game,
+   change the type there too.
+2. Remove `games/games_tests.blood`, and the `test_deps` line in `games/package.blood`.
+3. Remove the folder `extensions/streaks`, and the names of both folders from `workspace.blood`.
+4. Remove its name from `extensions.json`, and run `pin`.
+
+`verify.py` does these steps in a copy with the packages of the two games. This repository
+also names the page in `webexport`, in the release lists and in the tests of CI.
+
+Your old recordings keep their labels. `labels` shows them, and `bare` gives the same game
+without the package. Both work in a program that does not have it.
 
 ## Loading at run time
 

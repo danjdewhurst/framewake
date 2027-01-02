@@ -78,6 +78,14 @@ test "an export has what it needs, and nothing of the editor" {
     }
 }
 
+test "a game can have C code of its own, and a gameplay package cannot need it" {
+    provide { std.sys.MemFs } {
+        project()?
+        edit("game/package.blood","caps: [.Stdio]","caps: [.Stdio], ffi: Ffi { }")?
+        assert told(["pin", ROOT])?.starts_with("Pinned") && told(["export", ROOT, "game", "linux-x86_64"])?.contains("\"extensions\":[\"wind\"]")
+    }
+}
+
 test "a package that says something wrong is refused, and the lock stays" {
     provide { std.sys.MemFs } {
         project()?
@@ -99,6 +107,8 @@ test "a package that says something wrong is refused, and the lock stays" {
             ("wind/package.blood", "caps: []", "caps: [.Fs]", "declares other capabilities")
             ("wind/package.blood", "caps: []", "", "must have caps")
             ("wind/package.blood", "caps: []", "caps: [], ffi: Ffi { }", "wind uses ffi")
+            ("engine/package.blood", "caps: []", "caps: [], ffi: Ffi { }", "engine uses ffi. A gameplay package is Blood from this project only: wind > engine")
+            ("engine/package.blood", "caps: []", "caps: [], deps: [Dep { name: \"page\", allow_ffi: true }]", "engine uses allow_ffi of page")
             ("wind/package.blood", "Dep { name: \"engine\" }", "Dep { name: \"http\", source: .Blood }", "wind uses source of http")
             ("wind/package.blood", "caps: []", "caps: [", "could not be read")
             (PROJECT, "[\"wind\"]", "[\"../wind\"]", "../wind is not a folder of this project")

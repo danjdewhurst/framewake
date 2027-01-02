@@ -12,6 +12,8 @@ const CONTENT: u32 = 1
 // The build of a recording names the whole program: this number, and the build of its
 // extension in the last three digits. Without an extension they are zero.
 const BUILD: u32 = 1
+// Bytes of a save for the game itself and for all labels. An extension has its own room.
+const OWN: u64 = 512
 
 /// A game with one extension, or with `extensions.Nothing`.
 pub struct Play<G, E> {
@@ -20,7 +22,7 @@ pub struct Play<G, E> {
     turn: extensions.Turn, known: bool = true
     rows: Vec<inspection.Row> = [], saved: Vec<u8> = []
 }
-pub fn limits(ticks: u64) -> recording.Limits { recording.Limits { ticks, data: 2_000*(ticks/INTERVAL.to_u64()+2)+ticks, facts: 8+5*ticks, fields: 16*(ticks+1) } }
+pub fn limits(ticks: u64) -> recording.Limits { recording.Limits { ticks, data: (OWN+extensions.ROOM)*(ticks/INTERVAL.to_u64()+2)+ticks, facts: 8+5*ticks, fields: 16*(ticks+1) } }
 pub fn version<G: Base, E: extensions.Extension>(p: Play<G, E>) -> inspection.Version {
     let ((game, _), a) = (Base.title(p.game), extensions.Extension.about(p.extension))
     inspection.Version { game, build: BUILD*1_000+(if a.name.is_empty() { 0 } else { a.build }), schema: SCHEMA, content: CONTENT }
@@ -33,7 +35,7 @@ pub fn start<G: Base, E: extensions.Extension>(run: u64) -> Option<Play<G, E>> {
     let g = made?
     let e: E = extensions.Extension.fresh(mut t)
     let p = Play { game: move g, extension: move e, origin: run, turn: move t }
-    p.capture(true)
+    if !p.capture(true) { return .None }
     .Some(move p)
 }
 /// One tick. The game moves first, and then the extension hears what happened. If one of
@@ -46,7 +48,6 @@ pub fn Play.step<G: Base, E: extensions.Extension>(mut p: Play<G, E>, run: u64, 
     p.tick += 1
     if Base.over(p.game) { extensions.Extension.close(mut p.extension,mut p.turn); p.closed = true }
     p.capture(save)
-    true
 }
 pub fn Play.over<G, E>(p: Play<G, E>) -> bool { p.closed }
 pub fn Play.tick<G, E>(p: Play<G, E>) -> u64 { p.tick }
@@ -54,23 +55,21 @@ pub fn Play.rows<G, E>(p: Play<G, E>) -> [inspection.Row] { p.rows.view_of() }
 pub fn Play.observed<G, E>(p: Play<G, E>) -> recording.Observation {
     recording.Observation { coverage: recording.Coverage { fields: true, events: p.known }, facts: p.turn.facts.view_of(), fields: p.rows.view_of(), snapshot: p.saved.view_of() }
 }
-priv fn Play.capture<G: Base, E: extensions.Extension>(mut p: Play<G, E>, save: bool) {
+// No, if the extension has more to save than it may. Then there is no save at all.
+priv fn Play.capture<G: Base, E: extensions.Extension>(mut p: Play<G, E>, save: bool) -> bool {
     p.rows.clear()
     Base.rows(p.game,mut p.rows)
     extensions.Extension.rows(p.extension,mut p.rows)
     p.saved.clear()
-    if !save { return }
+    if !save { return true }
     for n in [p.origin, p.tick, p.turn.next()] { p.saved.push_u64_le(n) }
     let own: Vec<u8> = []
     Base.save(p.game,mut own)
     p.saved.push_u32_le(own.len().to_u32())
     for b in own { p.saved.push(b) }
-    shelve(mut p.saved,p.extension)
-}
-priv fn shelve<E: extensions.Extension>(mut out: Vec<u8>, e: E) {
-    let bare = extensions.Extension.about(e).name.is_empty()
-    extensions.shelve(mut out,if bare { 0 } else { 1 })
-    if !bare { let _ = extensions.put(mut out,e) }
+    let bare = extensions.Extension.about(p.extension).name.is_empty()
+    extensions.shelve(mut p.saved,if bare { 0 } else { 1 })
+    bare || extensions.put(mut p.saved,p.extension)
 }
 impl<G: Base, E: extensions.Extension> recording.Game for Play<G, E> {
     fn load(at: inspection.Stamp, seeds: [recording.Seed], bytes: [u8]) -> Option<Self> { restore(at,bytes) }
@@ -96,7 +95,7 @@ priv fn restore<G: Base, E: extensions.Extension>(at: inspection.Stamp, bytes: [
     let e = taken<E>(all,at)?
     let p = Play { closed: Base.over(g), game: move g, extension: move e, origin, tick, turn: extensions.turn(at.run,tick,next), known: false }
     // The recorder compares what this writes now with the bytes that it came from.
-    p.capture(true)
+    if !p.capture(true) { return .None }
     .Some(move p)
 }
 // The sections must be those of this build: the same one, or none.

@@ -135,7 +135,7 @@ function start(api) {
         until(performance.now())
         const n = api.stretch_bare(id)
         show()
-        update(item("same"), n < 0 ? "The game was not the same without it." : "The game was the same at all " + plural(n, "boundary").replace("boundarys", "boundaries") + ", without any trace of the package.")
+        update(item("same"), n < 0 ? "The game was not the same without it." : "The game did the same at " + (n === 1 ? "the one boundary" : "all " + n.toLocaleString("en") + " boundaries") + ", and its whole state was the same in " + plural(state(14), "save") + ". Nothing of the package is there.")
     }
     item("save").onclick = () => {
         until(performance.now())

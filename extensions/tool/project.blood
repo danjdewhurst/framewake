@@ -113,7 +113,6 @@ priv fn manifest(root: str, folder: str, all: Loaded) -> Manifest needs { std.sy
     let .Some(i) = all.at(folder) else { fail Problem { message: "$folder is not in workspace.blood" } }
     let p = all.members[i].package
     if p.name != m.name { fail Problem { message: "$folder has the package ${p.name}, and its manifest says ${m.name}" } }
-    if p.outside is .Some(what) { fail Problem { message: "${m.name} uses $what. A gameplay package is Blood from this project only" } }
     let .Some(caps) = p.caps else { fail Problem { message: "package.blood of ${m.name} must have caps, even if it is an empty list" } }
     if !same(caps,m.capabilities) { fail Problem { message: "${m.name} declares other capabilities than its package.blood" } }
     // An offline page gives a game no services, so it could not start there.
@@ -178,13 +177,9 @@ pub fn Loaded.pinned(l: Loaded, bytes: [u8]) fails { Problem } {
 pub fn Loaded.exported(l: Loaded, entry: str, target: str) -> Export fails { Problem } {
     if target != KNOWN[0] && target != KNOWN[1] { fail Problem { message: "The targets are ${KNOWN[0]} and ${KNOWN[1]}" } }
     let .Some(first) = l.at(entry) else { fail Problem { message: "$entry is not in workspace.blood" } }
-    let (found, ways): (Vec<u64>, Vec<str>) = ([first], [l.members[first].package.name.clone()])
     let out = Export { entry: entry.clone(), target: target.clone(), packages: [], extensions: [] }
-    let i = 0u64
-    while i < found.len() {
-        let m = l.members[found[i]]
-        let way = ways[i].clone()
-        i += 1
+    for (i, way) in l.reach(first,false)? {
+        let m = l.members[i]
         for e in l.project.editor { if inside(m.folder,e) { fail Problem { message: "${m.folder} is for the editor only, and the export needs it: $way" } } }
         for k in 0u64..l.files.len() {
             if l.files[k].folder != m.folder { continue }
@@ -192,12 +187,32 @@ pub fn Loaded.exported(l: Loaded, entry: str, target: str) -> Export fails { Pro
             out.extensions.push(m.package.name.clone())
         }
         out.packages.push(m.folder.clone())
-        for name in m.package.deps {
-            let .Some(next) = l.named(name) else { fail Problem { message: "$name is not in this project: $way > $name" } }
-            if !found.contains(next) { found.push(next); ways.push("$way > $name") }
-        }
     }
     out.packages.sort()
     out.extensions.sort()
     out
+}
+// A package and all that it needs, each with the way that leads to it. If `pure`, none of
+// them may have another way out than the capabilities.
+priv fn Loaded.reach(l: Loaded, first: u64, pure: bool) -> Vec<(u64, str)> fails { Problem } {
+    let (out, seen, i): (Vec<(u64, str)>, Vec<u64>, u64) = ([(first, l.members[first].package.name.clone())], [first], 0)
+    while i < out.len() {
+        let (at, way) = (out[i].0, out[i].1.clone())
+        if pure && l.members[at].package.outside is .Some(what) { fail Problem { message: "${l.members[at].package.name} uses $what. A gameplay package is Blood from this project only: $way" } }
+        for name in l.members[at].package.deps {
+            let .Some(next) = l.named(name) else { fail Problem { message: "$name is not in this project: $way > $name" } }
+            if !seen.contains(next) { seen.push(next); out.push((next, "$way > $name")) }
+        }
+        i += 1
+    }
+    out
+}
+/// A gameplay package must work in each game and on each of its targets. So nothing that it
+/// needs may be for the editor, or have another way out than the capabilities. A game can
+/// have those in its own packages.
+pub fn Loaded.sound(l: Loaded) fails { Problem } {
+    for k in 0u64..l.files.len() {
+        if l.at(l.files[k].folder) is .Some(first) { let _ = l.reach(first,true)? }
+        for t in l.manifests[k].targets { let _ = l.exported(l.files[k].folder,t)? }
+    }
 }

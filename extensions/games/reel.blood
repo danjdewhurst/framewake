@@ -12,9 +12,14 @@ pub fn reel<G: Base, E: extensions.Extension>(longest: u64) -> Option<Reel<G, E>
     let run = recording.Run.start(recording.Header { version: version(live), run: 1, interval: INTERVAL },[],limits(longest),live.observed())?
     .Some(Reel { live: move live, run: move run, longest })
 }
-/// One tick, if nobody looks back and the run is not at its end.
-pub fn Reel.tick<G: Base, E: extensions.Extension>(mut r: Reel<G, E>, keys: u8) -> bool {
-    r.past is .None && !r.live.over() && r.run.end() < r.longest && note(mut r.live,mut r.run,keys)
+/// One tick, if nobody looks back and the run is not at its end. A copy of the game tries
+/// it. If the game, its extension or the recording says no, all three stay as they were.
+pub fn Reel.tick<G: Base+Clone, E: extensions.Extension+Clone>(mut r: Reel<G, E>, keys: u8) -> bool {
+    if r.past is .Some(_) || r.live.over() || r.run.end() >= r.longest { return false }
+    let next = r.live.clone()
+    if !note(mut next,mut r.run,keys) { return false }
+    r.live = move next
+    true
 }
 /// The game at the place that somebody looks at, or the newest one.
 pub fn Reel.shown<G, E>(r: Reel<G, E>) -> view Play<G, E> { if r.past is .Some(p) { p } else { r.live } }

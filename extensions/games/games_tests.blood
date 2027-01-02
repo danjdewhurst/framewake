@@ -65,7 +65,7 @@ priv fn goes<G: Base>() -> bool {
     let before = r.encode()
     let .Some((bare, found)) = bare_of<G>(r) else { return false }
     // The game is the same without it, at each boundary, and has nothing of it.
-    if found != (Removal { boundaries: r.end()+1 }) || ends(bare).len() != 0 { return false }
+    if found != (Removal { boundaries: r.end()+1, saves: r.end()/16+1 }) || ends(bare).len() != 0 { return false }
     let .Some(all) = labels(bare) else { return false }
     if !all.is_empty() || open<G, extensions.Nothing>(bare) is .None { return false }
     // Neither build takes the recording of the other one, and both say why.
@@ -146,4 +146,74 @@ test "a damaged save is refused or is exactly the one that it says" {
     }
     bytes.push(0)
     assert restore<Harbour, streaks.Streaks>(at,bytes) is .None && loaded > 0
+}
+
+// A package that changes what it knows and then says no to each good thing, and one that
+// has more to save than it may from a tick on.
+@derive(Copy)
+priv struct Stubborn { heard: u32 = 0 }
+impl extensions.Extension for Stubborn {
+    fn about(e: Self) -> extensions.About { extensions.About { name: "stubborn", contract: 1, build: 1, schema: 1, content: 1 } }
+    fn fresh(mut t: extensions.Turn) -> Self { Stubborn {} }
+    fn load(at: inspection.Stamp, bytes: [u8]) -> Option<Self> { let s = std.bytes.Reader.new(bytes); .Some(Stubborn { heard: s.u32_le()? }) }
+    fn save(e: Self, mut out: Vec<u8>) { out.push_u32_le(e.heard) }
+    fn step(mut e: Self, mut t: extensions.Turn) -> bool { e.heard += 1; t.signals.is_empty() }
+    fn rows(e: Self, mut out: Vec<inspection.Row>) {}
+    fn close(mut e: Self, mut t: extensions.Turn) {}
+}
+@derive(Copy)
+priv struct Greedy { age: u64 = 0 }
+const SMALL: u64 = 40
+impl extensions.Extension for Greedy {
+    fn about(e: Self) -> extensions.About { extensions.About { name: "greedy", contract: 1, build: 1, schema: 1, content: 1 } }
+    fn fresh(mut t: extensions.Turn) -> Self { Greedy {} }
+    fn load(at: inspection.Stamp, bytes: [u8]) -> Option<Self> { if bytes.len == extensions.ROOM { .Some(Greedy { age: at.boundary }) } else { .None } }
+    fn save(e: Self, mut out: Vec<u8>) { for _ in 0u64..extensions.ROOM+(if e.age > SMALL { 1 } else { 0 }) { out.push(7) } }
+    fn step(mut e: Self, mut t: extensions.Turn) -> bool { e.age += 1; true }
+    fn rows(e: Self, mut out: Vec<inspection.Row>) {}
+    fn close(mut e: Self, mut t: extensions.Turn) {}
+}
+test "a tick that somebody refuses changes nothing, and the run goes on from there" {
+    let .Some(r) = reel<Pond, Stubborn>(200) else { assert false; return }
+    for t in 0u64..25 { assert r.tick(Base.demo(r.shown().game,t)) }
+    let (rows, bytes) = (r.shown().rows().to_vec(), r.run().encode())
+    for _ in 0u32..3 {
+        // The next step lights a lantern.
+        assert !r.tick(Base.demo(r.shown().game,25)) && r.shown().tick() == 25 && r.shown().extension.heard == 25
+        assert r.shown().rows() == rows.view_of() && r.run().encode() == bytes
+    }
+    for _ in 0u32..10 { assert r.tick(0) }
+    assert r.shown().tick() == 35 && open<Pond, Stubborn>(r.run()) is .Some(_)
+    let .Some(keys) = demo<Pond, streaks.Streaks>() else { assert false; return }
+    assert record<Pond, Stubborn>(keys) is .None && record<Pond, Stubborn>(keys[..25]) is .Some(_)
+}
+test "a save that is too large is no save, and the recording before it still opens" {
+    let .Some(r) = reel<Pond, Greedy>(200) else { assert false; return }
+    for _ in 0u64..47 { assert r.tick(0) }
+    let bytes = r.run().encode()
+    // The next boundary with a save is 48.
+    for _ in 0u32..3 { assert !r.tick(0) && r.shown().tick() == 47 && r.run().encode() == bytes }
+    assert open<Pond, Greedy>(r.run()) is .Some(_) && r.look(32) && r.again() && r.shown().tick() == 32
+    assert record<Pond, Greedy>(Vec.filled(47,0u8)) is .Some(_) && record<Pond, Greedy>(Vec.filled(48,0u8)) is .None
+}
+
+// Crossing with a state that its rows do not show, after the first jump.
+priv struct Hidden { inner: Harbour }
+impl Base for Hidden {
+    fn title(g: Self) -> (u32, str) { Base.title(g.inner) }
+    fn fresh(mut t: extensions.Turn) -> Option<Self> { let g: Option<Harbour> = Base.fresh(mut t); .Some(Hidden { inner: g? }) }
+    fn load(at: inspection.Stamp, bytes: [u8]) -> Option<Self> { .None }
+    fn save(g: Self, mut out: Vec<u8>) { let from = out.len(); Base.save(g.inner,mut out); if g.inner.jumps > 0 { out[from+40] ^= 1 } }
+    fn step(mut g: Self, keys: u8, mut t: extensions.Turn) -> bool { Base.step(mut g.inner,keys,mut t) }
+    fn rows(g: Self, mut out: Vec<inspection.Row>) { Base.rows(g.inner,mut out) }
+    fn over(g: Self) -> bool { Base.over(g.inner) }
+    fn demo(g: Self, tick: u64) -> u8 { Base.demo(g.inner,tick) }
+}
+test "a game is the same without a package only if its saves are, and only if it is that game" {
+    let .Some(keys) = demo<Harbour, streaks.Streaks>() else { assert false; return }
+    let (.Some(r), .Some(h), .Some(other)) = (session<Harbour>(), record<Hidden, streaks.Streaks>(keys), session<Pond>()) else { assert false; return }
+    // The first jump is at 30, and the first save after it at 32.
+    let .Some((_, found)) = bare_of<Harbour>(h) else { assert false; return }
+    assert found == (Removal { boundaries: 32, saves: 2, apart: .Some(32) })
+    assert bare_of<Pond>(r) is .None && bare_of<Harbour>(other) is .None
 }
