@@ -42,8 +42,9 @@ the `filter` of your player too. Then it goes through what your player goes thro
   over your level.
 - `planner.plan(…)` gives the quickest way and its ticks, and waits for ferries are
   in them. `mesh.gauge(…)` tells how long that way is, how far it goes up and down,
-  its steepest slope, its highest step and its lowest ceiling. The strides to a ferry
-  and off it are in these figures.
+  its steepest slope, its highest step and its lowest ceiling. A step is how much it
+  rises or falls in one stride, also on a slope, so compare it with the limit `step`.
+  The strides to a ferry and off it are in these figures.
 - Each way that the mesh offers was walked stride by stride against the solids. Each
   stride needs room for the whole body.
 

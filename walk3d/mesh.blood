@@ -99,7 +99,7 @@ pub fn Mesh.rebake(old: Mesh, before: Level, after: Level) -> (Mesh, Renewed) fa
         return (move m, Renewed { cells: n.to_u32(), links: n.to_u32(), all: n.to_u32() })
     }
     let (cells, links) = (Vec.filled(n,false), Vec.filled(n,false))
-    for b in changed(before,after) {
+    for b in changed(before,after,w) {
         // The feet of a cell reach this far, and those on the way to the next one.
         let (own, way) = ((w.width+after.area.cell)/2, (w.width+3*after.area.cell)/2)
         for (reach, out) in [(own,0u32),(way,1)] {
@@ -116,20 +116,20 @@ pub fn Mesh.rebake(old: Mesh, before: Level, after: Level) -> (Mesh, Renewed) fa
     (move m, Renewed { cells: a, links: b, all: n.to_u32() })
 }
 // The room of everything that is new, gone or not the same.
-priv fn changed(a: Level, b: Level) -> Vec<controller3d.Bounds> {
+priv fn changed(a: Level, b: Level, w: Walker) -> Vec<controller3d.Bounds> {
     let out: Vec<controller3d.Bounds> = []
-    other(a,b,mut out)
-    other(b,a,mut out)
+    other(a,b,w,mut out)
+    other(b,a,w,mut out)
     out
 }
-priv fn other(x: Level, y: Level, mut out: Vec<controller3d.Bounds>) {
+priv fn other(x: Level, y: Level, w: Walker, mut out: Vec<controller3d.Bounds>) {
     let boxes = Map.new<u32,controller3d.Body>()
     for i in y.boxes { boxes.insert(i.id,i) }
     for i in x.boxes { if boxes.lookup(i.id) != .Some(i) { out.push(i.bounds) } }
     let ramps = Map.new<u32,controller3d.Ramp>()
     for i in y.ramps { ramps.insert(i.id,i) }
     for i in x.ramps { if ramps.lookup(i.id) != .Some(i) { out.push(i.bounds) } }
-    for i in x.ferries { if !y.ferries.contains(i) { out.push(joined(i.at_stop(0).bounds,i.at_stop(1).bounds)) } }
+    for i in x.ferries { if !y.ferries.contains(i) { out.push(i.room(w).bounds) } }
 }
 
 priv fn Mesh.fill(mut m: Mesh, old: Option<view Mesh>, cells: [bool], links: [bool]) {

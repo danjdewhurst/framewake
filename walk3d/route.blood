@@ -16,14 +16,15 @@ pub struct Route {
 }
 
 /// What a way asks of a walker. Compare it with the limits of yours. Slopes are
-/// in percent and all else in units. `distance`, `up` and `down` are on foot.
+/// in percent and all else in units. `distance`, `up` and `down` are on foot. `step`
+/// is the most that it rises or falls in one stride, as in `Walker.step`.
 @derive(Copy, Eq)
 pub struct Gauge { pub distance: i64 = 0, pub up: i64 = 0, pub down: i64 = 0, pub slope: i32 = 0, pub step: i32 = 0, pub headroom: i32, pub rides: u32 = 0 }
 
 // How far these two are from each other on the ground.
 priv fn apart(a: controller3d.V3, b: controller3d.V3) -> i64 { let (x, z) = (b.x.to_i64()-a.x.to_i64(), b.z.to_i64()-a.z.to_i64()); root(x*x+z*z) }
 /// Go along a way stride by stride and keep the steepest slope, the highest step
-/// and the lowest ceiling. The strides to a ferry and off it count too. Headroom
+/// and the lowest ceiling. The place where it starts and the strides to a ferry and off it count too. Headroom
 /// above `most` counts as `most`. Nothing if this mesh does not have that way.
 pub fn Mesh.gauge(m: Mesh, feet: controller3d.V3, legs: [Leg], most: i32) -> Option<Gauge> {
     let _ = m.ground.area.square(feet.x,feet.z)?
@@ -50,16 +51,14 @@ pub fn Mesh.gauge(m: Mesh, feet: controller3d.V3, legs: [Leg], most: i32) -> Opt
 priv fn Mesh.paced(m: Mesh, mut g: Gauge, from: controller3d.V3, to: controller3d.V3, decks: [controller3d.Body], walls: [controller3d.Body], most: i32) -> Option<()> {
     let (w, here) = (m.ground.walker, from)
     let n = w.strides(from,to)
-    let before = m.ground.stand(w.body(here),here.y,here.y,decks)?.slope
+    g.slope = high(g.slope,m.ground.stand(w.body(here),here.y,here.y,decks)?.slope)
     for k in 1i64..n+1 {
         let (x, z) = along(from,to,k,n)
         let .Ok(next) = try m.ground.stride(here,x,z,decks,walls) else { return .None }
         let floor = m.ground.stand(w.body(next),next.y,next.y,decks)?
         let rise = next.y-here.y
         if rise > 0 { g.up += rise.to_i64() } else { g.down -= rise.to_i64() }
-        // A slope rises in each stride. Only what is more than that is a step.
-        if rise.abs().to_i64() > (high(before,floor.slope).to_i64()*w.stride.to_i64()+99)/100+2 { g.step = high(g.step,rise.abs()) }
-        before = floor.slope
+        g.step = high(g.step,rise.abs())
         g.slope = high(g.slope,floor.slope)
         // On a step the head is higher than before or after it.
         let y = high(here.y,next.y)
@@ -138,10 +137,6 @@ priv fn Planner.ready(mut p: Planner, m: Mesh, walls: [controller3d.Body]) {
     }
 }
 
-// Is a wall between two places that are near each other?
-priv fn barred(w: Walker, a: controller3d.V3, b: controller3d.V3, walls: [controller3d.Body]) -> bool {
-    blocked(joined(w.body(a),w.body(b)),walls)
-}
 priv fn blocked(room: controller3d.Bounds, walls: [controller3d.Body]) -> bool { for d in walls { if meets(room,d.bounds) { return true } }; false }
 
 // The cell to begin at. It can be a few strides away.
@@ -194,7 +189,8 @@ fn Planner.planned(mut p: Planner, m: Mesh, feet: controller3d.V3, goal: u32, ti
             let n = g+if way < 4 { straight } else { across }
             if p.shut[t.to_u64()] || n >= p.cost[t.to_u64()] { continue }
             let d = m.cells[t.to_u64()].feet
-            if p.close[k.to_u64()] && barred(w,c,d,met) { continue }
+            // The strides themselves, as the head goes higher over a step between them.
+            if p.close[k.to_u64()] && (try m.ground.walk(c,d,[],met)) is .Err(_) { continue }
             p.reach(t,n,k,0,guess(w,d,end,n,fast))
         }
         for d in m.docks {

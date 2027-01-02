@@ -280,3 +280,50 @@ test "a ferry has room for somebody who is wider than it" {
     l.ferries[1] = narrow(9,198_000+18_000)
     assert (try bake(l,Walker {})) is .Ok(_)
 }
+
+test "a part of a bake has all the room of a wide rider" {
+    let w = Walker { width: 32_400 }
+    let l = floor()
+    l.area = Area { west: 0, north: 0, cell: 9_000, columns: 48, rows: 32 }
+    let .Ok(old) = try bake(l,w) else { assert false }
+    // It comes, goes aside and goes away again.
+    for x in [Option<i32>.Some(198_000),.Some(170_000),.None] {
+        let after = Level { area: l.area, boxes: l.boxes.clone() }
+        if x is .Some(v) { after.ferries.push(narrow(8,v)) }
+        let .Ok(whole) = try bake(after,w) else { assert false }
+        let .Ok(r) = try old.rebake(l,after) else { assert false }
+        let (part, redone) = r
+        assert part.same(whole) && redone.links < redone.all
+        old = move part
+        l = move after
+    }
+}
+
+test "a stride from the side of a slope has its step and its slope" {
+    let l = Level { area: Area { west: 0, north: 0, cell: 18_000, columns: 2, rows: 2 }, boxes: [block(1,0,0,2,4,11,4)] }
+    l.ramps.push(slope_of(2,0,0,0,4,20,2,.PositiveX))
+    let m = baked(l)
+    let (a, b) = (at(9_000,9_000,9_000), at(9_000,9_900,27_000))
+    for (from, to, up, down) in [(a,b,900i64,0i64),(b,a,0i64,900i64)] {
+        let .Some(g) = m.gauge(from,[Leg { to }],90_000) else { assert false }
+        assert g.step == 900 && g.slope == 50 && g.up == up && g.down == down
+    }
+}
+
+test "a door over a lip shuts the way between two cells" {
+    let l = Level { area: Area { west: 0, north: 0, cell: 36_000, columns: 2, rows: 1 }, boxes: [block(1,0,-40,0,8,0,8)] }
+    l.boxes.push(controller3d.Body { id: 2, bounds: controller3d.Bounds { lo: at(34_000,0,0), hi: at(38_000,3_600,36_000) } })
+    // Both heads stay below it. They only come up to it on the lip.
+    let door = controller3d.Body { id: 9, bounds: controller3d.Bounds { lo: at(34_000,66_000,0), hi: at(38_000,90_000,36_000) } }
+    let (one, p) = (baked(l), Planner.new())
+    l.area.rows = 2
+    let two = baked(l)
+    for (from, goal) in [(0u64,1u32),(1,0)] {
+        let feet = one.cells[from].feet
+        assert p.plan(one,feet,goal,0,[]) is .Some(_) && p.plan(one,feet,goal,0,[door]) is .None
+        // With another row there is a way around it.
+        let .Some(r) = p.plan(two,feet,goal,0,[door]) else { assert false }
+        assert r.legs.len() > 1
+        for leg in r.legs { let .Ok(end) = try two.ground.walk(feet,leg.to,[],[door]) else { assert false }; assert end == leg.to; feet = leg.to }
+    }
+}

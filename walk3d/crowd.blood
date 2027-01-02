@@ -286,9 +286,10 @@ priv fn Crowd.ferried(mut c: Crowd, m: Mesh, mut p: Planner, tick: u64, movers: 
     let docked = f.docked(tick)
     if a.doing == .Walk || a.doing == .Queue {
         let strides = w.strides(a.feet,top_of(f.at_stop(leg.stop).bounds)).to_u64()
-        let room = c.passage(m,Agent { doing: .Board, from: a.feet, stride: 0, ..a.clone() },n)
         let here = docked is .Some((s, rest)) && s == leg.stop && rest >= strides
-        let inside = if c.riders[n] != 0 { Option<u32>.Some(c.riders[n]) } else if here && room is .Some(r) { c.taken(m,i,r,movers) } else { Option<u32>.Some(f.id) }
+        // Only needed when it could get on now.
+        let room = if here && c.riders[n] == 0 { c.passage(m,Agent { doing: .Board, from: a.feet, stride: 0, ..a.clone() },n) } else { Option<controller3d.Bounds>.None }
+        let inside = if c.riders[n] != 0 { Option<u32>.Some(c.riders[n]) } else if room is .Some(r) { c.taken(m,i,r,movers) } else { Option<u32>.Some(f.id) }
         // Nobody gets on while something is in the way of the ferry.
         for b in movers { if inside is .None && meets(m.rooms[n].bounds,swept(b)) { inside = .Some(b.id) } }
         if inside is .Some(by) {
