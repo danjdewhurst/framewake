@@ -850,12 +850,39 @@ def optional(page):
     page.locator("#undo").click()
     assert web(page, int(page.locator("#tick").input_value()))[0].split()[1] == "2"
     expect(page.locator(".pair")).to_have_count(0)
-    expect(page.locator("#controls")).to_contain_text("These are not the settings")
+    expect(page.locator("#controls")).to_contain_text("An edit cleared the last answer.")
     page.locator("#inspect").click()
     expect(page.locator(".tiers")).to_contain_text("The trial asks for High")
     page.select_option("#quality", "Direct")
     page.locator("#undo").click()
     expect(page.locator(".pair")).to_have_count(0)
+    page.get_by_role("button", name="Finish", exact=True).click()
+    # A file that is no good changes nothing, so the answer stays and can be saved.
+    page.get_by_role("button", name="Pixel", exact=True).click()
+    page.locator("#inspect").click()
+
+    def saved():
+        with page.expect_download() as found:
+            page.get_by_role("button", name="Save this answer").click()
+        return Path(found.value.path()).read_bytes()
+    answer = saved()
+    for invalid in (b"{}", recipe(1 - int(page.locator("#game").evaluate("x => x.selectedIndex")))):
+        page.locator("#file").set_input_files(dict(name="bad.json", mimeType="application/json", buffer=invalid))
+        expect(page.locator("#notice")).to_have_class("warn")
+        assert page.locator(".pair").count() == 1 and saved() == answer
+        page.evaluate("() => { document.getElementById('notice').className = '' }")
+    # A good edit without a frame after it leaves no answer that is gone.
+    page.evaluate("""() => {
+        const gl = document.getElementById("view").getContext("webgl2"), draw = gl.drawArrays, error = gl.getError
+        gl.drawArrays = (...args) => { draw(...args); gl.getError = () => gl.OUT_OF_MEMORY }
+        window.mend = () => { gl.drawArrays = draw; gl.getError = error }
+    }""")
+    page.select_option("#quality", "Standard")
+    expect(page.locator("#notice")).to_have_class("warn")
+    expect(page.get_by_role("button", name="Save this answer")).to_have_count(0)
+    expect(page.locator("#controls")).to_contain_text("An edit cleared the last answer.")
+    page.evaluate("() => window.mend()")
+    page.locator("#undo").click()
     page.get_by_role("button", name="Finish", exact=True).click()
     # A device that refuses the second program loses only the answer.
     before = web(page, 24)

@@ -358,7 +358,7 @@ export function pixelPanel({canvas, overlay, host}) {
         const go = button((result || before) && !now ? "Inspect again" : "Inspect pixel", inspect, "primary")
         go.id = "inspect"
         row.append(go)
-        const text = result && !now || edited ? "These are not the settings or the tick of the last result." :
+        const text = edited ? "An edit cleared the last answer." : result && !now ? "These are not the settings or the tick of the last result." :
             result ? undefined : "Choose a pixel in the picture, or use the arrow keys on it and press Enter. This tick is drawn again to find out. The recording stays as it is."
         top.append(row)
         if (text) top.append(make("p", text))
@@ -423,6 +423,8 @@ export function pixelPanel({canvas, overlay, host}) {
             result = undefined
             before = edited = true
             outline = false
+            // Also if no frame follows.
+            if (active) show()
         },
         // The frame or its settings changed. Old marks would be wrong now.
         stale() { if (active) show() },

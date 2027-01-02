@@ -253,9 +253,9 @@ async function start() {
         if (lost) return
         pause()
         revision++
-        inspector.edited()
         try {
             effective = session.apply(file)
+            inspector.edited()
             const current = session.read()
             if (undo) record.history.pop()
             else if (record.file !== current) {
