@@ -43,7 +43,29 @@ export async function cost(game,physics) {
     const busy = ticks.filter((_,i)=>awake[i]>=15)
     return {ready,solver:figures(ticks),busy:figures(busy),awake:Math.max(...awake),session:sorted(sessions)[2],alone:sorted(alone)[5],asked:figures(asked),state:bytes,memory:solver.bytes(),game:a.memory.buffer.byteLength,without:b.memory.buffer.byteLength,file:file.length}
 }
+// The same four things as in `fixtures` of host.c: the mean of a whole tick.
+export async function fixtures(game,physics,person) {
+    const solver = await openSolver(physics), out = {}
+    for (const [name,first,keys] of [["still",0,0],["cart",0,1024|16384],["person",32768,0],["both",32768,1024|16384]]) {
+        const means = []
+        for (let round=0;round<6;round++) {
+            const {instance:{exports:a}} = await WebAssembly.instantiate(game)
+            a.__wasm_call_ctors()
+            const id = lend(a,person,q=>lend(a,new TextEncoder().encode("x"),p=>a.hst_track(p,1,q,person.length)))
+            work(a,id,solver)
+            a.hst_seek(id,0,0)
+            const from = performance.now()
+            for (let t=0;t<240;t++) { if (!a.hst_press(id,keys|(t ? 0 : first))) throw Error("no tick"); work(a,id,solver) }
+            if (round) means.push((performance.now()-from)/240)
+            a.hst_drop(id)
+        }
+        out[name] = means.sort((p,q)=>p-q)[2]
+    }
+    return out
+}
 if (typeof process !== "undefined" && process.argv[2]) {
     const {readFileSync} = await import("node:fs")
-    console.log(JSON.stringify(await cost(readFileSync(process.argv[2]),readFileSync(process.argv[3])),(_,v)=>typeof v === "number" ? +v.toPrecision(3) : v,1))
+    const [game,solver,person] = process.argv.slice(2).map(p=>readFileSync(p)), short = v => JSON.stringify(v,(_,v)=>typeof v === "number" ? +v.toPrecision(3) : v,1)
+    console.log(short(await cost(game,solver)))
+    if (person) console.log("A tick of the track:",short(await fixtures(game,solver,person)))
 }

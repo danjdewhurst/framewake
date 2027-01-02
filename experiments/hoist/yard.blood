@@ -67,10 +67,13 @@ const LINK_HALF: f32 = 0.5
 pub const DECK: f32 = 6.8
 
 fn metres(v: i32) -> f32 { (v.to_f64()/36_000.0).to_f32() }
+/// The nearest whole unit to a length in metres.
+fn units(v: f32) -> i32 { (v.to_f64()*36_000.0).round().to_i32() }
 
 priv fn wall(id: u32, at: [f32; 3], half: [f32; 3]) -> Part { Part { id, shape: .Box, motion: .Still, at, half, layer: YARD, mask: std.u32.MAX } }
 /// What never moves. The game and the solver have the same boxes.
-pub fn walls() -> Vec<Part> {
+pub fn walls(place: Place) -> Vec<Part> { if place == .Track { track_walls() } else { yard_walls() } }
+priv fn yard_walls() -> Vec<Part> {
     [
         wall(FIXED,[0.0f32,-0.5,0.0],[12.0f32,0.5,7.0])
         wall(FIXED+1,[-6.0f32,3.6,-1.2],[0.25f32,3.6,0.25])
@@ -89,10 +92,11 @@ pub fn walls() -> Vec<Part> {
     ]
 }
 /// Everything at the start, in the order in which a solver gets it.
-pub fn parts() -> Vec<Part> {
-    let out = walls()
+pub fn parts(place: Place) -> Vec<Part> { if place == .Track { track_parts() } else { yard_parts() } }
+priv fn yard_parts() -> Vec<Part> {
+    let out = yard_walls()
     let all = std.u32.MAX
-    out.push(Part { id: PERSON, shape: .Box, motion: .Led, at: person_at(START), half: [metres(HALF-SLACK),metres(TALL/2-SLACK),metres(HALF-SLACK)], layer: BODY, mask: LOOSE })
+    out.push(Part { id: PERSON, shape: .Box, motion: .Led, at: person_at(START), half: PERSON_HALF, layer: BODY, mask: LOOSE })
     out.push(Part { id: TROLLEY, shape: .Box, motion: .Led, at: trolley_at(TROLLEY_FROM), half: [0.35f32,0.12,0.3], layer: YARD, mask: 0 })
     for i in 0u32..LINKS { out.push(Part { id: LINK+i, shape: .Pill, motion: .Free, at: [metres(TROLLEY_FROM),DECK-0.12-LINK_HALF*(2*i+1).to_f32(),0.0], half: [LINK_HALF-0.08,0.05,0.05], layer: ROPE, mask: 0, density: 4_000.0 }) }
     out.push(Part { id: LOAD, shape: .Box, motion: .Free, at: [metres(TROLLEY_FROM),DECK-0.12-LINK_HALF*(2*LINKS).to_f32()-0.55,0.0], half: [0.6f32,0.45,0.6], layer: LOOSE, mask: all, density: 900.0 })
@@ -112,6 +116,7 @@ pub fn bolt(n: u32, feet: controller3d.V3, x: i32, z: i32) -> Part {
 pub const BOLT_SPEED: f32 = 240.0
 
 pub const START: controller3d.V3 = controller3d.V3 { x: -72_000, y: 0, z: 72_000 }
+const PERSON_HALF: [f32; 3] = [0.225f32,0.875,0.225]
 fn person_at(feet: controller3d.V3) -> [f32; 3] { [metres(feet.x),metres(feet.y+TALL/2),metres(feet.z)] }
 fn trolley_at(x: i32) -> [f32; 3] { [metres(x),DECK,0.0] }
 
@@ -128,6 +133,8 @@ const RAY: u32 = 8
 const SWEEP: u32 = 9
 const OVERLAP: u32 = 10
 const MEET: u32 = 11
+const PUSH_AT: u32 = 12
+const LIMB_JOINT: u32 = 13
 /// The joint that holds the load, and the one that keeps the rope from stretching.
 const HOOK: u32 = 20
 const REACH: u32 = 21
@@ -167,9 +174,13 @@ pub fn overlap(mut out: Vec<u32>, number: u32, probe: controller3d.Probe, at: [f
     put(mut out,half)
 }
 
+/// Push a body at a place of it.
+fn push_at(mut out: Vec<u32>, id: u32, v: [f32; 3], at: [f32; 3]) { out.push(PUSH_AT); out.push(id); put(mut out,v); put(mut out,at) }
+
 /// All parts and joints of the start.
-pub fn build(mut out: Vec<u32>) {
-    for p in parts() { add(mut out,p) }
+pub fn build(place: Place, mut out: Vec<u32>) {
+    for p in parts(place) { add(mut out,p) }
+    if place == .Track { return }
     let x = metres(TROLLEY_FROM)
     let top = DECK-0.12
     join(mut out,1,1,TROLLEY,LINK,[x,top,0.0,0.0,0.0,0.0,0.0,0.0])
@@ -181,9 +192,11 @@ pub fn build(mut out: Vec<u32>) {
 }
 
 test "each part has its own ID and stands free of the others" {
-    let all = parts()
-    for i in 0u64..all.len() { for j in 0u64..i { assert all[i].id != all[j].id } }
-    let words: Vec<u32> = []
-    build(mut words)
-    assert words.len() == all.len()*19+7*13
+    for (place, joints) in [(Place.Yard,7u64), (Place.Track,0)] {
+        let all = parts(place)
+        for i in 0u64..all.len() { for j in 0u64..i { assert all[i].id != all[j].id } }
+        let words: Vec<u32> = []
+        build(place,mut words)
+        assert words.len() == all.len()*19+joints*13
+    }
 }

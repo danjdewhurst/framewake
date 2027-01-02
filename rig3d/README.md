@@ -218,6 +218,28 @@ let left = figure.reach(character,leg,ankle,1.0,.Stand { up }) ?? return .None
 
 None of this takes heap memory. Linux and WebAssembly get the same bits.
 
+## A pose from somewhere else
+
+A solver, or your own code, can turn the joints instead of a clip. Then go back to the
+clips without a jump. Like `reach`, this is for the picture only.
+
+```blood
+if !figure.lie(character,parts) { return .None }
+let lies = figure.still()
+// In later ticks, after the clip of that tick:
+let _ = figure.towards(character,lies,weight)
+```
+
+- `parts` has the row of a joint and its place relative to the character, parents first.
+  Only the first part also moves its joint. The others just turn, so no limb gets longer.
+  A joint without a part stays as it is on its parent.
+- A row that is not there or comes twice, axes that are not one metre long and square, or
+  a joint with a size change nothing. Then the answer is false.
+- `still` keeps the pose of now, and `towards` goes to it by `weight`, from 0 to 1. It
+  asks for no memory.
+
+[Hoist](../experiments/hoist/track.md#the-person) lets a person fall and get up with it.
+
 ## Give a character things to carry
 
 A socket is a named place on a joint, such as a hand or a back. An item has a grip,

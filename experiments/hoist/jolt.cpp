@@ -22,6 +22,7 @@
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/PointConstraint.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -34,10 +35,10 @@
 using namespace JPH;
 
 namespace {
-enum { ADD = 1, REMOVE, JOIN, CUT, MOVE, PUSH, SPEED, RAY, SWEEP, OVERLAP, MEET };
+enum { ADD = 1, REMOVE, JOIN, CUT, MOVE, PUSH, SPEED, RAY, SWEEP, OVERLAP, MEET, PUSH_AT, LIMB };
 enum { MAX_ID = 1024, MAX_JOINTS = 64, MAX_LAYERS = 64 };
 constexpr float DT = 1.0f / 60;
-constexpr int LENGTH[] = {0, 19, 2, 13, 2, 9, 5, 5, 11, 14, 11, 4};
+constexpr int LENGTH[] = {0, 19, 2, 13, 2, 9, 5, 5, 11, 14, 11, 4, 8, 24};
 
 std::atomic<int> asked;
 AllocateFunction plain;
@@ -235,6 +236,52 @@ bool join(World &w, Reader r) {
     return true;
 }
 
+// A joint of a body such as a knee or a shoulder. Each side has its own axes, so the
+// limits count from the pose where both are the same, and not from the one of now.
+bool limb(World &w, Reader r) {
+    const uint32 id = r.word(), type = r.word(), a = r.word(), b = r.word();
+    const Vec3 p = r.vec(), axis1 = r.vec(), side1 = r.vec(), axis2 = r.vec(), side2 = r.vec();
+    const float lo = r.number(), hi = r.number(), cone = r.number(), friction = r.number();
+    Body *x = w.body(a), *y = w.body(b);
+    if (!id || id >= MAX_JOINTS || w.joints[id] || !x || !y || a == b) return false;
+    for (const Vec3 v : {axis1, side1, axis2, side2}) if (!v.IsNormalized(1.0e-3f)) return false;
+    if (std::abs(axis1.Dot(side1)) > 1.0e-3f || std::abs(axis2.Dot(side2)) > 1.0e-3f) return false;
+    if (!(lo >= -JPH_PI && lo <= 0 && hi >= 0 && hi <= JPH_PI && cone >= 0 && cone <= JPH_PI && friction >= 0)) return false;
+    TwoBodyConstraint *made = nullptr;
+    if (type == 1) {
+        HingeConstraintSettings s;
+        s.mPoint1 = s.mPoint2 = p;
+        s.mHingeAxis1 = axis1;
+        s.mNormalAxis1 = side1;
+        s.mHingeAxis2 = axis2;
+        s.mNormalAxis2 = side2;
+        s.mLimitsMin = lo;
+        s.mLimitsMax = hi;
+        s.mMaxFrictionTorque = friction;
+        made = s.Create(*x, *y);
+    } else if (type == 2) {
+        SwingTwistConstraintSettings s;
+        s.mPosition1 = s.mPosition2 = p;
+        s.mTwistAxis1 = axis1;
+        s.mPlaneAxis1 = side1;
+        s.mTwistAxis2 = axis2;
+        s.mPlaneAxis2 = side2;
+        s.mNormalHalfConeAngle = s.mPlaneHalfConeAngle = cone;
+        s.mTwistMinAngle = lo;
+        s.mTwistMaxAngle = hi;
+        s.mMaxFrictionTorque = friction;
+        made = s.Create(*x, *y);
+    } else return false;
+    // A hit pulls a chain of light parts apart. These need more rounds than a crate.
+    made->SetNumVelocityStepsOverride(24);
+    made->SetNumPositionStepsOverride(10);
+    w.joints[id] = made;
+    w.ends[id][0] = a;
+    w.ends[id][1] = b;
+    w.physics.AddConstraint(made);
+    return true;
+}
+
 // What is asleep can lean on this one.
 void wake(World &w, const Body &b) {
     AABox box = b.GetWorldSpaceBounds();
@@ -322,6 +369,7 @@ bool command(World &w, const uint32_t *p) {
     case REMOVE: return remove(w, r.word());
     case JOIN: return join(w, r);
     case CUT: return cut(w, r.word());
+    case LIMB: return limb(w, r);
     case MOVE: {
         const Body *b = w.body(r.word());
         const Vec3 at = r.vec();
@@ -336,10 +384,17 @@ bool command(World &w, const uint32_t *p) {
         else w.api().SetLinearVelocity(b->GetID(), r.vec());
         return true;
     }
+    case PUSH_AT: {
+        const Body *b = w.body(r.word());
+        const Vec3 by = r.vec();
+        if (!b || !b->IsDynamic()) return false;
+        w.api().AddImpulse(b->GetID(), by, r.vec());
+        return true;
+    }
     case MEET: {
         const uint32 id = r.word(), layer = r.word();
         const Body *b = w.body(id);
-        const int rule = b && b->IsDynamic() ? w.layers.find(layer, r.word(), true) : -1;
+        const int rule = b && !b->IsStatic() ? w.layers.find(layer, r.word(), true) : -1;
         if (rule < 0) return false;
         w.api().SetObjectLayer(b->GetID(), ObjectLayer(rule));
         return true;
@@ -373,9 +428,9 @@ int sol_tick(void *world, const uint32_t *commands, int count, int build, uint32
     for (int pass = 0; pass < 2; ++pass) {
         for (int at = 0; at < count;) {
             const uint32 op = commands[at];
-            if (op < ADD || op > MEET || at + LENGTH[op] > count) return -1;
+            if (op < ADD || op > LIMB || at + LENGTH[op] > count) return -1;
             const bool asks = op >= RAY && op <= OVERLAP;
-            if (asks == (pass == 0) && !(build && op > CUT && op != MEET)) {
+            if (asks == (pass == 0) && !(build && op > CUT && op != MEET && op != LIMB)) {
                 if (!(asks ? query(w, op, Reader{commands + at + 1}) : command(w, commands + at))) return -1;
             }
             at += LENGTH[op];

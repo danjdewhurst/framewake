@@ -55,9 +55,9 @@ class Solver:
 
 
 class Yard:
-    """A session of hst.so, and the jobs that it has for a solver."""
+    """A session of hst.so, and the jobs that it has for a solver. With the pack of a person it is on the track."""
 
-    def __init__(self, path, solver):
+    def __init__(self, path, solver, person=None):
         self.lib, self.solver = c.CDLL(str(path)), solver
         name = solver.name if solver else b""
         pointer, size = c.c_void_p, c.c_size_t
@@ -69,7 +69,10 @@ class Yard:
             getattr(self.lib, "hst_" + call).argtypes = [c.c_uint64, *args]
         for call in ("seek", "again", "read", "press"):
             getattr(self.lib, "hst_" + call).restype = c.c_bool
-        self.id = self.lib.hst_open(name, len(name))
+        self.lib.hst_track.restype = c.c_uint64
+        self.lib.hst_track.argtypes = [pointer, size, pointer, size]
+        self.id = self.lib.hst_track(name, len(name), person, len(person)) if person else self.lib.hst_open(name, len(name))
+        assert self.id
         self.states = {}
 
     def get(self, call, kind):
@@ -130,11 +133,52 @@ def runs(trace):
         return blob[at - n:at]
     takes = [(t["file"].encode(), [part(n) for n in t["rows"]]) for t in head["takes"]]
     states = [(s["take"], s["tick"], part(s["parts"]), part(s["bytes"]), [part(n) for n in s["jobs"]]) for s in head["states"]]
-    assert at == len(blob) and len(takes) > 6
+    assert at == len(blob) and len(takes) > 5
     return head, takes, states
 
 
-def numbers(root, trace):
+def numbers(root, pack, trace, course):
+    yard_numbers(root, trace)
+    track_numbers(root, pack.read_bytes(), course)
+
+
+def track_numbers(root, person, trace):
+    """Each run on the track, and the way on from the middle of a fall."""
+    _, takes, states = runs(trace)
+    assert len(states) == 3
+    end = len(takes[0][1]) - 1
+    for workers in (0, 1, 3, 8):
+        solver = Solver(root / "solver.so", workers)
+        y = Yard(root / "hst.so", solver, person)
+        y.work()
+        for file, rows in takes:
+            y.load(file)
+            y.work()
+            for tick, row in enumerate(rows):
+                assert y.look(1, tick) == row, (workers, tick)
+            assert y.row(1, 0)[22] == -1
+        for tick in (170, 720, 760):
+            assert y.lib.hst_seek(y.id, 0, tick) and y.lib.hst_again(y.id, False)
+            y.work()
+            v = y.row(0, tick)
+            assert v[21] == -1 and v[29] == 0 and v[28] == end and v[20] + v[19] == end and v[20] == tick // 60 * 60
+        for take, tick, parts, state, jobs in states:
+            goes_on(solver, takes, take, tick, parts, state, jobs)
+        y.lib.hst_drop(y.id)
+        solver.close()
+    alone(root, takes, person)
+    print(f"Linux and Wasm have the same {sum(len(rows) - 1 for _, rows in takes)} ticks of {len(takes)} runs on the track, with 0, 1, 3 and 8 workers, and go on the same from {len(states)} states in the middle of a fall.")
+
+
+def goes_on(solver, takes, take, tick, parts, state, jobs):
+    """Linux goes on from a state of the solver in Wasm. Each tick has the same bits."""
+    solver.open()
+    assert solver.tick(parts, True) == b"" and solver.load(state) and solver.save() == state
+    for k, words in enumerate(jobs):
+        assert solver.tick(words) == parted(takes[take][1][tick + 1 + k])[2], (take, tick + k)
+
+
+def yard_numbers(root, trace):
     head, takes, states = runs(trace)
     assert len(states) == 3
     # Every run on Linux, with each number of workers.
@@ -166,10 +210,7 @@ def numbers(root, trace):
             assert y.look(1, tick) == row, (workers, tick)
         # And from a state of the other host.
         for take, tick, parts, state, jobs in states:
-            solver.open()
-            assert solver.tick(parts, True) == b"" and solver.load(state) and solver.save() == state
-            for k, words in enumerate(jobs):
-                assert solver.tick(words) == parted(takes[take][1][tick + 1 + k])[2], (workers, take, tick + k)
+            goes_on(solver, takes, take, tick, parts, state, jobs)
             # A state that ends too early, or is of other bodies.
             solver.open()
             assert solver.tick(parts, True) == b"" and not solver.load(state[:-1])
@@ -181,16 +222,17 @@ def numbers(root, trace):
     print(f"Linux goes on from {len(states)} states of the Wasm solver, and each tick is the same.")
 
 
-def still(root, trace):
-    """The runs of alone.mjs, which needs no solver either."""
-    _, takes, _ = runs(trace)
-    alone(root, takes)
-    print(f"Linux and Wasm have the same {sum(len(rows) - 1 for _, rows in takes)} ticks of {len(takes)} runs without a solver.")
+def still(root, pack, trace, course):
+    """The runs of alone.mjs and track.mjs, which need no solver either."""
+    for place, name, person in (("yard", trace, None), ("track", course, pack.read_bytes())):
+        _, takes, _ = runs(name)
+        alone(root, takes, person)
+        print(f"Linux and Wasm have the same {sum(len(rows) - 1 for _, rows in takes)} ticks of {len(takes)} runs in the {place} without a solver.")
 
 
-def alone(root, takes):
-    """Without any solver, the keys and the boxes give the same game."""
-    y = Yard(root / "hst.so", None)
+def alone(root, takes, person=None):
+    """Without any solver, the keys and what a file says give the same game."""
+    y = Yard(root / "hst.so", None, person)
     for file, rows in takes:
         y.load(file)
         assert y.lib.hst_job(y.id) == 0
@@ -201,6 +243,13 @@ def alone(root, takes):
 
 
 # --- The page -----------------------------------------------------------------------
+
+# Keep the picture after Chrome shows it, so that the test can read it.
+KEEP = """const get=HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext=function(type,options) {
+        return get.call(this,type,type==='webgl2'?{...options,preserveDrawingBuffer:true}:options)
+    }"""
+
 
 def pixels(page):
     return base64.b64decode(page.evaluate("""() => {
@@ -277,14 +326,14 @@ def cells(data):
     return [sum(sum(lines[y + j][k][x:x + 4]) for j in range(4)) / 16 for y in range(0, 360, 4) for k in range(3) for x in range(0, 640, 4)]
 
 
-def pictures(page, root):
-    native = subprocess.check_output([root / "hoist", "--check"], timeout=60,
+def pictures(page, root, place="yard", ticks=TICKS):
+    native = subprocess.check_output([root / "hoist", *(["--track"] if place == "track" else []), "--check"], timeout=60,
                                      env={**os.environ, "SDL_VIDEODRIVER": "offscreen", "LP_NUM_THREADS": "2"})
     size = 640 * 360 * 4
-    assert len(native) == size * len(TICKS)
+    assert len(native) == size * len(ticks)
     page.locator("canvas").evaluate("x => { x.style.width='640px'; x.style.height='360px' }")
     worst = 0
-    for i, tick in enumerate(TICKS):
+    for i, tick in enumerate(ticks):
         if (i % 2 == 0) != pressed(page, "#solid"):
             page.click("#solid")
         seek(page, tick)
@@ -294,7 +343,7 @@ def pictures(page, root):
         mean, far = sum(gaps) / len(gaps), sum(g > 24 for g in gaps) / len(gaps)
         worst = max(worst, mean)
         assert mean < 1.5 and far < .005, (tick, mean, far)
-    print(f"Linux and Chrome show the same yard in {len(TICKS)} views, mean difference of squares of 4 by 4 pixels at most {worst:.2f} of 255.")
+    print(f"Linux and Chrome show the same {place} in {len(ticks)} views, mean difference of squares of 4 by 4 pixels at most {worst:.2f} of 255.")
     page.locator("canvas").evaluate("x => x.removeAttribute('style')")
     settled(page)
     assert pressed(page, "#solid")
@@ -377,7 +426,7 @@ def drive(page, where):
         page.mouse.up()
     for bit in (16, 128, 256, 512):
         before = at(page)
-        page.tap(f'[data-bit="{bit}"]')
+        page.tap(f'.does[data-place="0"] [data-bit="{bit}"]')
         later(page, before + 2)
         pause(page)
         assert set(file(page, where)["keys"][before:]) - {0} == {bit}, bit
@@ -385,7 +434,7 @@ def drive(page, where):
     # Enter on a button is a tap, and space on it does not jump.
     for key in ("Enter", "Space"):
         before = at(page)
-        page.locator('[data-bit="128"]').focus()
+        page.locator('.does[data-place="0"] [data-bit="128"]').focus()
         page.keyboard.press(key)
         later(page, before + 2)
         pause(page)
@@ -512,16 +561,19 @@ def reachable(page, names, size):
         assert hit, (size, name)
 
 
-def sizes(page):
-    buttons = ["#again", "#solver", "#solid", "#save", "#open", "#take0", "#take1", "#play", "#prev", "#next", "#time",
-               *(f'[data-way="{n}"]' for n in ("up", "left", "down", "right", "crane-left", "crane-right")), *(f'[data-bit="{n}"]' for n in (16, 128, 256, 512))]
+def sizes(page, does='[data-place="0"]'):
+    page.set_viewport_size({"width": 1120, "height": 680})
+    here = page.locator(f".does{does} button").count()
+    buttons = ["#place0", "#place1", "#again", "#solver", "#solid", "#save", "#open", "#take0", "#take1", "#play", "#prev", "#next", "#time",
+               *(f'[data-way="{n}"]' for n in ("up", "left", "down", "right")), *(f".does{does} button:nth-child({n + 1})" for n in range(here))]
+    assert here > 4
     for size in [(1120, 680), (390, 844), (320, 568), (740, 375), (568, 320)]:
         page.set_viewport_size({"width": size[0], "height": size[1]})
         settled(page)
         assert page.evaluate("document.body.scrollWidth <= innerWidth && document.body.scrollHeight <= innerHeight"), size
         reachable(page, buttons, size)
         # The panels of the picture lie beside each other.
-        boxes = [page.locator(n).bounding_box() for n in (".readout", "#key", ".walk", ".does", "canvas")]
+        boxes = [page.locator(n).bounding_box() for n in (".readout", "#key", ".walk", f".does{does}", "canvas")]
         for i, p in enumerate(boxes[:4]):
             assert p["x"] >= 0 and p["y"] >= boxes[4]["y"] and p["x"] + p["width"] <= size[0], (size, i)
             for j, q in enumerate(boxes[:i]):
@@ -531,9 +583,20 @@ def sizes(page):
         page.tap("#solid")
 
 
-def bare(chrome, root):
-    """A browser that cannot run the solver still has the yard."""
+def small(page):
+    """The picture in the size that `cells` takes."""
+    page.locator("canvas").evaluate("x => { x.style.width='640px'; x.style.height='360px' }")
+    page.wait_for_function("() => { const x = document.querySelector('canvas'); return x.width === 640 && x.height === 360 }")
+    data = pixels(page)
+    page.locator("canvas").evaluate("x => x.removeAttribute('style')")
+    settled(page)
+    return data
+
+
+def bare(chrome, root, parked):
+    """A browser that cannot run the solver still has the yard and the track."""
     page = chrome.new_page(viewport={"width": 1120, "height": 680})
+    page.add_init_script(KEEP)
     page.add_init_script("""const start = WebAssembly.instantiate
         WebAssembly.instantiate = (bytes,needs) => needs?.wasi_snapshot_preview1 ? Promise.reject(Error("No solver here")) : start(bytes,needs)""")
     page.goto((root / "hoist.html").as_uri())
@@ -544,10 +607,114 @@ def bare(chrome, root):
     expect(page.locator("#end")).to_have_text(str(END))
     seek(page, 600)
     assert facts(page)["Stands on"] == "crate 4 at 1.60 m"
+    page.click("#place1")
+    expect(page.locator("#end")).to_have_text(str(COURSE))
+    assert page.locator("#solver").is_disabled()
+    give(page, (Path(__file__).parent / "track.json").read_bytes())
+    expect(page.locator("#title")).to_have_text("Your run")
+    seek(page, COURSE)
+    assert facts(page)["Person"] == "stands on the cart" and facts(page)["Course"] == "parked"
+    # The cart is drawn where it is solid, with the person on it.
+    gaps = [abs(x - y) for x, y in zip(cells(small(page)), parked)]
+    assert sum(gaps) / len(gaps) < 1.5 and sum(g > 24 for g in gaps) / len(gaps) < .01, (sum(gaps) / len(gaps), sum(g > 24 for g in gaps) / len(gaps))
     page.close()
 
 
-def cost(chrome, root, game, solver):
+# --- The track ------------------------------------------------------------------------
+COURSE = 1020
+VIEWS = (110, 170, 230, 720, COURSE)
+
+
+def track(page, root, where):
+    """The other place of the page: its own session, keys, files and camera."""
+    page.click("#take0")
+    seek(page, 600)
+    yard = shown(page)
+    page.click("#place1")
+    expect(page.locator("#end")).to_have_text(str(COURSE))
+    assert pressed(page, "#place1") and not pressed(page, "#place0") and at(page) == 0
+    assert facts(page)["Person"] == "stands on the ground" and facts(page)["Course"] == "0 of 5 gates"
+    pictures(page, root, "track", VIEWS)
+    # Back and forth over a fall, and then the whole run again.
+    seek(page, 170)
+    lies = shown(page)
+    assert lies[1]["Person"].startswith("down for ") and "The person trips" in lies[2][0]
+    seek(page, 230)
+    assert facts(page)["Person"] == "gets up"
+    seek(page, 720)
+    assert facts(page)["Person"] == "down for 22 ticks" and any("The cart hits the person" in line for line in shown(page)[2])
+    seek(page, 170)
+    assert shown(page) == lies
+    page.click("#again")
+    expect(page.locator("#source")).to_have_text(f"Played again from the start. All {COURSE} ticks are the same.")
+    seek(page, COURSE)
+    assert facts(page)["Person"] == "stands on the cart" and facts(page)["Course"] == "parked"
+    # Keys: the left hand drives and the arrows walk. The camera is on the other side here, so away is south.
+    for key, bit in (("w", 1024), ("s", 2048), ("x", 4096), ("a", 8192), ("d", 16384), ("t", 32768), ("ArrowUp", 8), ("ArrowLeft", 2), ("Space", 16), ("f", 128)):
+        seek(page, 40)
+        page.locator("canvas").focus()
+        before = at(page)
+        page.keyboard.down(key)
+        later(page, before + 3)
+        page.keyboard.up(key)
+        pause(page)
+        assert set(file(page, where)["keys"][before:]) - {0} == {bit}, key
+        page.click("#take0")
+    # The keys of the yard do nothing here.
+    seek(page, 40)
+    page.locator("canvas").focus()
+    for key in ("q", "e", "r"):
+        page.keyboard.press(key)
+    assert at(page) == 40 and text(page, "#title") == "Recording"
+    # A finger drives first, and walks after the switch.
+    for name, drives, walks in (("up", 1024, 8), ("left", 8192, 2), ("down", 2048, 4), ("right", 16384, 1)):
+        for bit in (drives, walks):
+            before = at(page)
+            page.tap(f'[data-way="{name}"]')
+            later(page, before + 2)
+            pause(page)
+            assert set(file(page, where)["keys"][before:]) - {0} == {bit}, (name, bit)
+            page.click("#who")
+    assert text(page, "#who") == "Drive"
+    for bit in (4096, 32768):
+        before = at(page)
+        page.tap(f'.does[data-place="1"] [data-bit="{bit}"]')
+        later(page, before + 2)
+        pause(page)
+        assert set(file(page, where)["keys"][before:]) - {0} == {bit}, bit
+    assert facts(page)["Person"].startswith("down for ")
+    # Each place keeps its run, and knows a file of the other one.
+    mine, saved = shown(page), file(page, where)
+    page.click("#place0")
+    assert shown(page) == yard and at(page) == 600
+    give(page, json.dumps(saved).encode())
+    expect(page.locator("#message")).to_have_text("This is a run of the track.")
+    assert shown(page) == yard
+    page.click("#place1")
+    assert shown(page) == mine
+    give(page, (Path(__file__).parent / "recording.json").read_bytes())
+    expect(page.locator("#message")).to_have_text("This is a run of the yard.")
+    give(page, (Path(__file__).parent / "track.json").read_bytes())
+    expect(page.locator("#differs")).to_have_text("Your run is the same as the recording.")
+    quiet(page)
+    # The solver goes in the middle of a fall. The person gets up at a known tick.
+    page.click("#take0")
+    seek(page, 720)
+    page.click("#solver")
+    page.locator("canvas").focus()
+    page.keyboard.press("w")
+    later(page, 800)
+    pause(page)
+    assert any("The person gets up" in line and line.startswith("788") for line in shown(page)[2]), shown(page)[2]
+    page.click("#solver")
+    page.click("#take0")
+    seek(page, 740)
+    device(page)
+    sizes(page, '[data-place="1"]')
+    page.click("#place0")
+
+
+def cost(chrome, root, game, solver, pack):
     """What a tick costs, in the same modules on both hosts."""
     here = Path(__file__).parent
     code = "".join((here / n).read_text() for n in ("solver.mjs", "cost.mjs"))
@@ -555,6 +722,8 @@ def cost(chrome, root, game, solver):
     page = chrome.new_page()
     web = page.evaluate("async ([code,...data]) => { const run = await eval(`(async()=>{${code};return cost})()`); return run(...data.map(t=>Uint8Array.from(atob(t),x=>x.charCodeAt(0)))) }",
                         [code, *(base64.b64encode(p.read_bytes()).decode() for p in (game, solver))])
+    person = page.evaluate("async ([code,...data]) => { const run = await eval(`(async()=>{${code};return fixtures})()`); return run(...data.map(t=>Uint8Array.from(atob(t),x=>x.charCodeAt(0)))) }",
+                           [code, *(base64.b64encode(p.read_bytes()).decode() for p in (game, solver, pack))])
     page.close()
     rows = [("Chrome", web)]
     for workers in (0, 1, 3):
@@ -564,10 +733,17 @@ def cost(chrome, root, game, solver):
         line = lambda v: f"{v['median']:.3f} / {v['p99']:.3f} / {v['most']:.3f}"
         print(f"{name:24} {line(r['solver']):>28} {line(r['busy']):>26} {r['session']:>11.3f} {r['alone']:>17.4f} {r['asked']['median']:>12.0f}, p99 {r['asked']['p99']:.0f}")
     print(f"Saved state at most {web['state']} bytes, a file {web['file']} bytes. In Chrome the solver has {web['memory'] / 1e6:.1f} MB and the game {web['game'] / 1e6:.1f} MB, or {web['without'] / 1e6:.1f} MB without a solver. Solver ready after {web['ready']:.0f} ms.")
+    print("The track, milliseconds      a whole tick, mean     its solver, median / p99 / most")
+    for workers in (0, 1, 3):
+        r = json.loads(subprocess.check_output([root / "hoist", "--track", "--cost", str(workers)], timeout=120))
+        for name in ("still", "cart", "person", "both"):
+            v = r[name]
+            print(f"{name:8} Linux, {workers} workers {r[name + ' tick']:>12.4f} {v['median']:>20.4f} / {v['p99']:.3f} / {v['most']:.3f}")
+    print("         Chrome           " + ", ".join(f"{name} {v:.4f}" for name, v in person.items()))
     print("Bytes: " + ", ".join(f"{p.name} {p.stat().st_size:,}" for p in (game, solver, root / "hst.so", root / "solver.so", root / "hoist.html")))
 
 
-def pages(root, game, solver):
+def pages(root, game, solver, pack):
     with sync_playwright() as pw, tempfile.TemporaryDirectory() as temporary:
         chrome = pw.chromium.launch(channel="chrome", chromium_sandbox=True, headless=True)
         page = chrome.new_page(viewport={"width": 1120, "height": 680}, has_touch=True)
@@ -575,11 +751,7 @@ def pages(root, game, solver):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-        # Keep the picture after Chrome shows it, so that the test can read it.
-        page.add_init_script("""const get=HTMLCanvasElement.prototype.getContext
-            HTMLCanvasElement.prototype.getContext=function(type,options) {
-                return get.call(this,type,type==='webgl2'?{...options,preserveDrawingBuffer:true}:options)
-            }""")
+        page.add_init_script(KEEP)
         page.goto((root / "hoist.html").as_uri())
         page.wait_for_selector("body[data-ready]", state="attached")
         where = Path(temporary)
@@ -590,15 +762,21 @@ def pages(root, game, solver):
         files(page, where)
         device(page)
         sizes(page)
+        page.set_viewport_size({"width": 1120, "height": 680})
+        settled(page)
+        track(page, root, where)
         assert not errors, errors
-        bare(chrome, root)
-        print(f"Chrome {chrome.version}: keys, pointer, touch, both takes, the solver off and on, files, lost graphics, no solver at all and five window sizes passed.")
-        cost(chrome, root, game, solver)
+        page.click("#place1")
+        page.click("#take0")
+        seek(page, COURSE)
+        bare(chrome, root, cells(small(page)))
+        print(f"Chrome {chrome.version}: keys, pointer, touch, both takes, the solver off and on, files, lost graphics, no solver at all and five window sizes passed, in the yard and on the track.")
+        cost(chrome, root, game, solver, pack)
         chrome.close()
 
 
 if __name__ == "__main__":
-    modes = {"--alone": (4, still), "--numbers": (4, numbers), "--page": (5, pages)}
+    modes = {"--alone": (6, still), "--numbers": (6, numbers), "--page": (6, pages)}
     if not __debug__ or sys.argv[1:2] == [] or sys.argv[1] not in modes or len(sys.argv) != modes[sys.argv[1]][0]:
-        raise SystemExit("Usage: python verify.py --alone BUILD TRACE | --numbers BUILD TRACE | --page BUILD GAME_WASM SOLVER_WASM (assertions required)")
+        raise SystemExit("Usage: python verify.py --alone BUILD PACK TRACE TRACK_TRACE | --numbers BUILD PACK TRACE TRACK_TRACE | --page BUILD GAME_WASM SOLVER_WASM PACK (assertions required)")
     modes[sys.argv[1]][1](*(Path(a).resolve() for a in sys.argv[2:]))

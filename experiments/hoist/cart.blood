@@ -1,0 +1,209 @@
+namespace hoist
+
+// A cart on four wheels. The solver only has its box. The wheels are here: each one
+// looks down for the fixed ground, and pushes the box at the place where it touches.
+// That needs nothing but the last place and speed of the box. So whoever has the
+// bodies of a tick also has the wheels, and there is no state to keep.
+
+pub const CART: u32 = 5
+/// Steel from the floor to the top, and the wheels stand out below.
+const CART_HALF: [f32; 3] = [1.0f32,0.18,0.48]
+const CART_DENSITY: f32 = 520.0
+const CARTS: u32 = 64
+fn cart_part() -> Part {
+    // It meets everything but the person. The game itself knows when it hits them.
+    Part { id: CART, shape: .Box, motion: .Free, at: [-12.5f32,RIDE.to_f32(),5.0], half: CART_HALF, layer: LOOSE|CARTS, mask: std.u32.MAX&~BODY, density: CART_DENSITY, friction: 0.5 }
+}
+const CART_MASS: f64 = 8.0*1.0*0.18*0.48*520.0
+
+const TICK: f64 = 1.0/60.0
+const GRAVITY: f64 = 9.81
+/// Where each wheel hangs on the box: two in front, two behind, left and right.
+pub const MOUNTS: [[f64; 3]; 4] = [[0.7f64,-0.04,-0.56], [0.7f64,-0.04,0.56], [-0.7f64,-0.04,-0.56], [-0.7f64,-0.04,0.56]]
+pub const WHEEL: f64 = 0.28
+/// How far a wheel can go up and down.
+pub const TRAVEL: f64 = 0.22
+/// How far the springs give way under the cart when it stands.
+const SAG: f64 = 0.08
+const SPRING: f64 = CART_MASS*9.81/4.0/0.08
+/// Half of what would stop the cart without a swing.
+const DAMPING: f64 = 0.5
+/// The height of the middle of the cart when it stands.
+pub const RIDE: f64 = 0.04+0.22-0.08+0.28
+/// The most that rubber holds, as a share of the weight on it.
+pub const GRIP: f64 = 0.95
+const PULL: f64 = 5.5
+const TOP_SPEED: f64 = 9.0
+const PULL_BACK: f64 = 2.5
+const TOP_BACK: f64 = 3.0
+/// The brakes, and a cart that only rolls, in metres in a second each second.
+pub const BRAKES: f64 = 8.0
+const ROLLING: f64 = 0.9
+
+/// Half the steering angle as a tangent, in thousandths. So its sine and cosine need
+/// no series, and each machine gets the same bits.
+pub const LOCK: i32 = 280
+const TURNING: i32 = 14
+/// The sine and the cosine of a steering angle.
+pub fn steered(steer: i32) -> (f64, f64) {
+    let t = steer.to_f64()/1000.0
+    (2.0*t/(1.0+t*t), (1.0-t*t)/(1.0+t*t))
+}
+fn steer_next(steer: i32, keys: u32) -> i32 {
+    let want = axis(keys,STEER_LEFT,STEER_RIGHT)*LOCK
+    steer+std.num.max(-TURNING,std.num.min(TURNING,want-steer))
+}
+
+/// A wheel at a boundary. `down` is how far it hangs below its mount. Without ground
+/// it hangs as far as it can, and it carries nothing.
+@derive(Copy)
+pub struct Wheel { pub down: f64, pub ground: Option<Contact> }
+@derive(Copy)
+pub struct Contact { pub at: [f64; 3], pub normal: [f64; 3] }
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 { a[0]*b[0]+a[1]*b[1]+a[2]*b[2] }
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] { [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]] }
+fn plus(a: [f64; 3], b: [f64; 3], k: f64) -> [f64; 3] { [a[0]+b[0]*k,a[1]+b[1]*k,a[2]+b[2]*k] }
+fn unit3(a: [f64; 3]) -> [f64; 3] { let n = dot(a,a).sqrt(); [a[0]/n,a[1]/n,a[2]/n] }
+
+// The first fixed box on a way, as the share of it, and the side that it meets.
+fn first_wall(walls: [Part], from: [f64; 3], way: [f64; 3]) -> Option<(f64, [f64; 3])> {
+    let best = Option<(f64, [f64; 3])>.None
+    for w in walls {
+        let (enter, leave, side) = (0.0f64, 1.0f64, 3u64)
+        for k in 0u64..3 {
+            let (lo, hi) = (w.at[k].to_f64()-w.half[k].to_f64()-from[k], w.at[k].to_f64()+w.half[k].to_f64()-from[k])
+            if way[k] == 0.0 { if lo > 0.0 || hi < 0.0 { leave = -1.0 }; continue }
+            let (a, b) = if way[k] > 0.0 { (lo/way[k],hi/way[k]) } else { (hi/way[k],lo/way[k]) }
+            if a > enter { enter = a; side = k }
+            leave = leave.min(b)
+        }
+        // A wheel whose mount is inside of a wall does not stand on that wall.
+        if side == 3 || enter > leave { continue }
+        if best is .Some((t, _)) && t <= enter { continue }
+        let n = [0.0f64; 3]
+        n[side] = if way[side] > 0.0 { -1.0 } else { 1.0 }
+        best = .Some((enter,n))
+    }
+    best
+}
+
+/// The four wheels of a cart, from the words of its body.
+pub fn wheels(words: [u32]) -> [Wheel; 4] {
+    let out = [Wheel { down: TRAVEL, ground: .None }; 4]
+    let a = axes(number(words,TURN),number(words,TURN+1),number(words,TURN+2),number(words,TURN+3))
+    let at = [number(words,AT),number(words,AT+1),number(words,AT+2)]
+    let ground = track_walls()
+    let long = TRAVEL+WHEEL
+    for i in 0u64..4 {
+        let m = MOUNTS[i]
+        let top = plus(plus(plus(at,a[0],m[0]),a[1],m[1]),a[2],m[2])
+        let way = [-a[1][0]*long,-a[1][1]*long,-a[1][2]*long]
+        let .Some((t, normal)) = first_wall(ground,top,way) else { continue }
+        // A wheel does not climb a wall.
+        if normal[1] < 0.5 { continue }
+        out[i] = Wheel { down: (t*long-WHEEL).max(0.0), ground: .Some(Contact { at: plus(top,way,t), normal }) }
+    }
+    out
+}
+
+// What a wheel has to move when it pushes along `v`, `arm` away from the middle. Two
+// wheels share it.
+priv fn shared(a: [[f64; 3]; 3], arm: [f64; 3], v: [f64; 3]) -> f64 {
+    let h = [CART_HALF[0].to_f64(),CART_HALF[1].to_f64(),CART_HALF[2].to_f64()]
+    let t = cross(arm,v)
+    let sum = 1.0
+    for k in 0u64..3 {
+        let (own, p, q) = (dot(t,a[k]), h[(k+1)%3], h[(k+2)%3])
+        sum += own*own*3.0/(p*p+q*q)
+    }
+    0.5*CART_MASS/sum
+}
+
+/// What the wheels do to the cart in the next tick: a push in newton seconds and the
+/// place where it goes, for each wheel. A cart that sleeps and has no gas needs none.
+pub fn drive(words: [u32], steer: i32, keys: u32) -> [([f64; 3], [f64; 3]); 4] {
+    let out = [([0.0f64; 3], [0.0f64; 3]); 4]
+    let gas = axis(keys,BACK,GAS)
+    if words[ASLEEP] != 0 && gas == 0 { return out }
+    let a = axes(number(words,TURN),number(words,TURN+1),number(words,TURN+2),number(words,TURN+3))
+    let at = [number(words,AT),number(words,AT+1),number(words,AT+2)]
+    let pace = [number(words,PACE),number(words,PACE+1),number(words,PACE+2)]
+    let spin = [number(words,PACE+3),number(words,PACE+4),number(words,PACE+5)]
+    let ahead = dot(pace,a[0])
+    let (sine, cosine) = steered(steer)
+    let all = wheels(words)
+    for i in 0u64..4 {
+        let .Some(c) = all[i].ground else { continue }
+        let arm = plus(c.at,at,-1.0)
+        let here = plus(pace,cross(spin,arm),1.0)
+        let into = -dot(here,a[1])
+        let load = ((TRAVEL-all[i].down)*SPRING+into*2.0*DAMPING*(SPRING*CART_MASS/4.0).sqrt()).clamp(0.0,CART_MASS*GRAVITY*2.5)*TICK
+        if load == 0.0 { continue }
+        // Right is +Z when the cart looks along +X.
+        let nose = if i < 2 { plus([a[0][0]*cosine,a[0][1]*cosine,a[0][2]*cosine],a[2],sine) } else { a[0] }
+        let way = unit3(plus(nose,c.normal,-dot(nose,c.normal)))
+        let side = cross(c.normal,way)
+        // What would stop the sliding of this wheel. The four share the cart.
+        let slide = -dot(here,side)*shared(a,arm,side)
+        let roll = dot(here,way)*shared(a,arm,way)
+        let hold = CART_MASS/4.0*TICK*(if keys&BRAKE != 0 || (gas == 0 && ahead.abs() < 0.4) { BRAKES } else { ROLLING })
+        let push = -roll.clamp(-hold,hold)
+        // The hind wheels pull. Gas against the way that it goes brakes first.
+        if gas != 0 && keys&BRAKE == 0 && i >= 2 {
+            let (pull, top) = if gas > 0 { (PULL,TOP_SPEED) } else { (PULL_BACK,TOP_BACK) }
+            push += gas.to_f64()*CART_MASS*TICK*0.5*pull*(1.0-gas.to_f64()*ahead/top).clamp(0.0,1.5)
+        }
+        let most = GRIP*load
+        let both = (slide*slide+push*push).sqrt()
+        let k = if both > most { most/both } else { 1.0 }
+        out[i] = (plus(plus([c.normal[0]*load,c.normal[1]*load,c.normal[2]*load],way,push*k),side,slide*k),c.at)
+    }
+    out
+}
+
+/// The words of the cart before the first tick.
+fn cart_start() -> [u32; 15] {
+    let out = [0u32; 15]
+    out[0] = CART
+    for (k, v) in [(1u64,-12.5f64),(2,RIDE),(3,5.0),(7,1.0)] { out[k] = v.to_f32().to_bits() }
+    out
+}
+test "the springs carry the cart at its height, and no wheel pushes it aside" {
+    let words = cart_start()
+    let sum = [0.0f64; 3]
+    for (push, _) in drive(words,0,0) { sum = plus(sum,push,1.0) }
+    assert (sum[1]-CART_MASS*GRAVITY*TICK).abs() < 0.01 && sum[0] == 0.0 && sum[2] == 0.0
+    for w in wheels(words) { assert (w.down-(TRAVEL-SAG)).abs() < 1e-6 && w.ground is .Some(_) }
+    // Asleep it needs nothing, and gas wakes it.
+    words[ASLEEP] = 1
+    for (push, _) in drive(words,0,BRAKE) { assert push == [0.0f64; 3] }
+    let (push, _) = drive(words,0,GAS)[2]
+    assert push[0] > 0.0
+    // In the air nothing holds it.
+    words[ASLEEP] = 0
+    words[2] = 1.2f32.to_bits()
+    for (push, _) in drive(words,0,GAS) { assert push == [0.0f64; 3] }
+    for w in wheels(words) { assert w.down == TRAVEL }
+}
+test "a wheel gives at most its grip, and it slides then" {
+    let words = cart_start()
+    // Six metres in a second to the side.
+    words[PACE+2] = 6.0f32.to_bits()
+    for (push, _) in drive(words,0,GAS) {
+        let flat = (push[0]*push[0]+push[2]*push[2]).sqrt()
+        assert push[2] < 0.0 && (flat-GRIP*push[1]).abs() < 1e-6*push[1]
+    }
+    // A wheel to the left of its board stands on the ground, and one on it 9 cm higher.
+    words[PACE+2] = 0
+    words[1] = (-7.7f32).to_bits()
+    words[2] = (RIDE+0.02).to_f32().to_bits()
+    let w = wheels(words)
+    assert (w[0].down-w[1].down-0.09).abs() < 1e-5 && w[0].down == w[2].down
+}
+test "a steering angle has a sine and a cosine without a series" {
+    for s in [-LOCK, -77, 0, 140, LOCK] { let (a, b) = steered(s); assert (a*a+b*b-1.0).abs() < 1e-12 && (a < 0.0) == (s < 0) }
+    let s = 0i32
+    for _ in 0u32..20 { s = steer_next(s,STEER_RIGHT) }
+    assert s == LOCK && steer_next(s,0) == LOCK-TURNING && steer_next(s,STEER_LEFT|STEER_RIGHT) == LOCK-TURNING
+}

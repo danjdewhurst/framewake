@@ -32,8 +32,12 @@ priv enum Todo {
 /// zero from the first tick on that no solver made. `sum` is over all the rest.
 @derive(std.Json)
 pub struct Box { pub tick: u32, pub id: u32, pub at: Vec<i32> = [] }
+/// What else a solver told the game. `rise` is where the person got up, and how they
+/// looked along X and Z.
 @derive(std.Json)
-pub struct File { pub format: str, pub solver: str, pub keys: Vec<u32>, pub boxes: Vec<Box>, pub checks: Vec<u32>, pub sum: u32 = 0 }
+pub struct Told { pub tick: u32, pub struck: u32 = 0, pub stage: bool = false, pub rise: Vec<i32> = [] }
+@derive(std.Json)
+pub struct File { pub format: str, pub solver: str, pub keys: Vec<u32>, pub boxes: Vec<Box>, pub checks: Vec<u32>, pub sum: u32 = 0, pub place: u32 = 0, pub told: Vec<Told> = [] }
 
 /// What came out when a take was played again. It says nothing about the other take,
 /// and it goes when its take gets other ticks. It is the same only if `ticks` go all
@@ -42,6 +46,10 @@ pub struct File { pub format: str, pub solver: str, pub keys: Vec<u32>, pub boxe
 pub struct Report { pub take: u64 = 0, pub from: u32 = 0, pub to: u32 = 0, pub ticks: u32 = 0, pub first: Option<u32> = .None, pub failed: bool = false }
 
 pub struct Session {
+    pub place: Place = .Yard
+    /// The person of the track.
+    pub rig: Option<Rig> = .None
+    skin: Vec<geometry3d.Vertex> = []
     pub takes: Vec<Take>
     pub take: u64 = 0
     pub tick: u32 = 0
@@ -62,7 +70,14 @@ pub struct Session {
     pub parted: Option<u32> = .None
 }
 
-pub fn session(solver: str) -> Session { Session { takes: [take(),take()], solver: solver.clone(), plan: take() } }
+pub fn session(solver: str) -> Session { Session { takes: [take(.Yard),take(.Yard)], solver: solver.clone(), plan: take(.Yard) } }
+/// A session on the track, with the pack of its person.
+pub fn track(solver: str, pack: [u8]) -> Session fails { rig3d.Invalid } {
+    let r = rig(pack)?
+    let skin: Vec<geometry3d.Vertex> = []
+    for _ in 0u64..r.character.vertex_count() { skin.push(geometry3d.Vertex { position: camera3d.vec(0.0,0.0,0.0) }) }
+    Session { place: .Track, rig: .Some(move r), skin: move skin, takes: [take(.Track),take(.Track)], solver: solver.clone(), plan: take(.Track) }
+}
 
 pub fn Session.busy(s: Session) -> bool { s.todo != .Nothing || s.save }
 pub fn Session.seek(mut s: Session, take: u64, tick: u32) -> bool {
@@ -74,7 +89,7 @@ pub fn Session.seek(mut s: Session, take: u64, tick: u32) -> bool {
 /// One more tick of your run with these keys. What came after this boundary goes.
 /// From the recording it begins with a copy of that.
 pub fn Session.press(mut s: Session, keys: u32) -> bool {
-    if s.busy() || keys > KEYS || s.tick >= LENGTH { return false }
+    if s.busy() || keys&~s.place.keys() != 0 || s.tick >= LENGTH { return false }
     if s.take == 0 {
         s.takes[1] = s.takes[0].clone()
         // The world of the recording can go on as yours. One of your last run cannot.
@@ -85,7 +100,7 @@ pub fn Session.press(mut s: Session, keys: u32) -> bool {
     s.changed(s.tick)
     if s.live && s.takes[1].sound(s.tick) { s.todo = .Step { keys }; return true }
     s.takes[1].cut(s.tick)
-    s.takes[1].alone(keys,.None)
+    s.takes[1].alone(keys,.None,s.rig)
     s.tick += 1
     s.world = .None
     true
@@ -146,13 +161,13 @@ pub fn Session.job(mut s: Session, mut words: Vec<u32>, mut bytes: Vec<u8>) -> u
     if s.todo == .Nothing { return DO_NOTHING }
     let (take, tick) = s.aim()
     if s.fresh is .Some((at, built)) && s.world is .None {
-        if !built { s.takes[take].parts_at(at,mut words); return DO_BUILD }
+        if !built { s.takes[take].parts_at(at,s.rig,mut words); return DO_BUILD }
         for c in s.takes[take].copies { if c.tick == at { bytes = c.bytes.clone() } }
         return DO_LOAD
     }
     if s.world is .Some((of, at)) && of == take && at <= tick {
         let keys = if at < tick { s.takes[take].keys[at.to_u64()] } else { s.coming(tick) }
-        s.takes[take].ask(at,keys,mut words)
+        s.takes[take].ask(at,keys,s.rig,mut words)
         return DO_TICK
     }
     s.world = .None
@@ -161,7 +176,7 @@ pub fn Session.job(mut s: Session, mut words: Vec<u32>, mut bytes: Vec<u8>) -> u
 priv fn Session.coming(s: Session, tick: u32) -> u32 {
     match s.todo {
         .Step { keys } => keys
-        .Record => recording(tick)
+        .Record => recording(s.place,tick)
         .File => s.plan.keys[tick.to_u64()]
         .Again { take, .. } => s.takes[take].keys[tick.to_u64()]
         .Nothing => 0
@@ -195,7 +210,7 @@ priv fn Session.fail_over(mut s: Session) {
     s.save = false
     s.todo = .Nothing
     match todo {
-        .Record => while s.takes[0].end() < LENGTH_RECORDED { let k = recording(s.takes[0].end()); s.takes[0].alone(k,.None) }
+        .Record => while s.takes[0].end() < recorded(s.place) { let k = recording(s.place,s.takes[0].end()); s.takes[0].alone(k,.None,s.rig) }
         .Step { keys } => { let _ = s.press(keys) }
         .File => s.by_file()
         .Again { .. } => s.report.failed = true
@@ -222,12 +237,12 @@ priv fn Session.ticked(mut s: Session, take: u64, tick: u32, words: [u32]) {
     }
     let keys = s.coming(tick)
     if s.todo is .Step { .. } { s.takes[1].cut(tick) }
-    if !s.takes[take].push(keys,words) { s.fail_over(); return }
+    if !s.takes[take].push(keys,words,s.rig) { s.fail_over(); return }
     s.world = .Some((take,tick+1))
     s.save = (tick+1)%EVERY == 0
     match s.todo {
         .Step { .. } => { s.tick = tick+1; s.todo = .Nothing }
-        .Record => if tick+1 == LENGTH_RECORDED { s.todo = .Nothing; s.take = 0; s.tick = 0 }
+        .Record => if tick+1 == recorded(s.place) { s.todo = .Nothing; s.take = 0; s.tick = 0 }
         .File => s.filed(tick+1)
         _ => {}
     }
@@ -257,9 +272,15 @@ pub fn Session.write(s: Session) -> str {
         for r in was { if !now.any(|o| o.id == r.id) { boxes.push(Box { tick: k.to_u32(), id: r.id }) } }
         for r in now { if !was.any(|o| o == r) { boxes.push(Box { tick: k.to_u32(), id: r.id, at: [r.bounds.lo.x,r.bounds.lo.y,r.bounds.lo.z,r.bounds.hi.x,r.bounds.hi.y,r.bounds.hi.z] }) } }
     }
+    let told: Vec<Told> = []
+    for k in 1u64..t.games.len() {
+        let f = t.games[k].facts_after(t.games[k-1],t.keys[k-1])
+        if f.struck == 0 && !f.stage && f.rise is .None { continue }
+        told.push(Told { tick: k.to_u32(), struck: f.struck, stage: f.stage, rise: if f.rise is .Some((p, x, z)) { [p.x,p.y,p.z,x,z] } else { [] } })
+    }
     let checks: Vec<u32> = []
     for r in t.results[1..] { checks.push(if r.is_empty() { 0 } else { digest(r) }) }
-    let f = File { format: FORMAT, solver: s.solver.clone(), keys: t.keys.clone(), boxes: move boxes, checks: move checks }
+    let f = File { format: FORMAT, solver: s.solver.clone(), keys: t.keys.clone(), boxes: move boxes, checks: move checks, place: s.place.number(), told: move told }
     f.sum = f.total()
     std.json.encode(f)
 }
@@ -273,6 +294,10 @@ priv fn File.total(f: File) -> u32 {
         for v in b.at { words.push((v.to_i64()&0xffffffff).to_u32()) }
     }
     for c in f.checks { words.push(c) }
+    if f.place != 0 {
+        for t in f.told { for w in [t.tick,t.struck,if t.stage { 1u32 } else { 0 },t.rise.len().to_u32()] { words.push(w) }; for v in t.rise { words.push((v.to_i64()&0xffffffff).to_u32()) } }
+        words.push(f.place)
+    }
     digest(words)
 }
 /// Play a file as your run. The reason comes back if it is no good, and nothing
@@ -283,10 +308,11 @@ pub fn Session.read(mut s: Session, bytes: [u8]) -> Option<str> {
     let .Ok(text) = try std.bytes.to_str(bytes) else { return .Some("This is no run of the yard.") }
     let .Ok(f) = try std.json.decode<File>(text) else { return .Some("This is no run of the yard.") }
     if f.format != FORMAT { return .Some("This is no run of the yard.") }
-    if !f.valid() || f.sum != f.total() { return .Some("This run is damaged.") }
+    if place_of(f.place) != .Some(s.place) { return .Some(if s.place == .Track { "This is a run of the yard." } else { "This is a run of the track." }) }
+    if !f.valid(s.place) || f.sum != f.total() { return .Some("This run is damaged.") }
     // Play all of it on the side first. So a file that is no good changes nothing.
-    let .Some(plan) = f.plan() else { return .Some("This run is damaged.") }
-    s.takes[1] = take()
+    let .Some(plan) = f.plan(s.place,s.rig) else { return .Some("This run is damaged.") }
+    s.takes[1] = take(s.place)
     s.take = 1
     s.tick = 0
     s.world = .None
@@ -296,12 +322,12 @@ pub fn Session.read(mut s: Session, bytes: [u8]) -> Option<str> {
     if s.live && !s.checks.is_empty() && s.checks[0] != 0 { s.todo = .File } else { s.by_file() }
     .None
 }
-priv fn File.valid(f: File) -> bool {
+priv fn File.valid(f: File, place: Place) -> bool {
     if f.keys.len() > LENGTH.to_u64() || f.checks.len() != f.keys.len() { return false }
-    for k in f.keys { if k > KEYS { return false } }
+    for k in f.keys { if k&~place.keys() != 0 { return false } }
     // No solver goes on after a tick that it did not make.
     for i in 1u64..f.checks.len() { if f.checks[i-1] == 0 && f.checks[i] != 0 { return false } }
-    let all = parts()
+    let all = parts(place)
     let last = 1u32
     for b in f.boxes {
         // No box is larger than its body, and only these two shapes have one.
@@ -313,11 +339,20 @@ priv fn File.valid(f: File) -> bool {
         if b.at.len() != 6 { return false }
         for (lo, hi) in [(b.at[0],b.at[3]), (b.at[1],b.at[4]), (b.at[2],b.at[5])] { if lo < -20*UNIT || hi > 20*UNIT || lo >= hi || hi-lo > most { return false } }
     }
+    if place == .Yard { return f.told.is_empty() }
+    last = 0
+    for t in f.told {
+        if t.tick <= last || t.tick.to_u64() > f.keys.len() || (t.struck != 0 && t.struck != CART) || (!t.rise.is_empty() && t.rise.len() != 5) { return false }
+        last = t.tick
+        for i in 0u64..t.rise.len() { let v = t.rise[i]; let most = if i == 1 { 10*UNIT } else if i < 3 { 20*UNIT } else { 1 }; if v < -most || v > most || i == 1 && v < 0 { return false } }
+        if t.rise.len() == 5 && t.rise[3] == 0 && t.rise[4] == 0 { return false }
+    }
     true
 }
 // The run that the keys and boxes of a file make, if each box can come as it says.
-priv fn File.plan(f: File) -> Option<Take> {
-    let t = take()
+priv fn File.plan(f: File, place: Place, rig: Option<Rig>) -> Option<Take> {
+    let t = take(place)
+    let told = 0u64
     let rests: Vec<Rest> = []
     let k = 0u64
     for n in 0u64..f.keys.len() {
@@ -338,7 +373,24 @@ priv fn File.plan(f: File) -> Option<Take> {
             rests = move next
             k += 1
         }
-        t.alone(f.keys[n],.Some(rests.clone()))
+        let facts = Facts { rests: rests.clone() }
+        let was = t.games[n].fall is .Some(_)
+        if told < f.told.len() && f.told[told].tick.to_u64() == n+1 {
+            let o = f.told[told].clone()
+            told += 1
+            if o.stage && t.games[n].stage >= PARKED { return .None }
+            // Who lies can only get up, and only who stands can fall, once.
+            if o.struck != 0 && (!t.games[n].ready() || f.keys[n]&TRIP != 0) || !o.rise.is_empty() && !was { return .None }
+            if !o.rise.is_empty() && t.games[n].fall is .Some(l) && t.games[n].tick+1-l.since < LIES[0] { return .None }
+            facts.struck = o.struck
+            facts.stage = o.stage
+            if o.rise.len() == 5 { facts.rise = .Some((controller3d.V3 { x: o.rise[0], y: o.rise[1], z: o.rise[2] },o.rise[3],o.rise[4])) }
+        }
+        let rises = facts.rise is .Some(_)
+        t.alone(f.keys[n],.Some(move facts),rig)
+        if rises { for w in ground(place,[]) { if touches(w.bounds,t.games[n+1].person.bounds) { return .None } } }
+        // Nobody lies there longer than the game lets them.
+        if t.games[n+1].fall is .Some(o) && t.games[n+1].tick-o.since >= LIES[1] { return .None }
         // Nothing comes to rest where the person is.
         for r in rests { if touches(r.bounds,t.games[n+1].person.bounds) { return .None } }
     }
@@ -347,7 +399,7 @@ priv fn File.plan(f: File) -> Option<Take> {
 // A solver made one tick of a file. Are its bodies and its boxes those of the file?
 priv fn Session.filed(mut s: Session, tick: u32) {
     let n = tick.to_u64()
-    if s.checks[n-1] != digest(s.takes[1].results[n]) || s.takes[1].games[n].rests != s.plan.games[n].rests {
+    if s.checks[n-1] != digest(s.takes[1].results[n]) || s.takes[1].games[n].words() != s.plan.games[n].words() {
         s.parted = .Some(tick)
         s.takes[1].cut(tick-1)
         s.save = false
@@ -361,6 +413,6 @@ priv fn Session.filed(mut s: Session, tick: u32) {
 // Play the rest of a file with its own boxes.
 priv fn Session.by_file(mut s: Session) {
     s.todo = .Nothing
-    for n in s.takes[1].keys.len()..s.plan.keys.len() { s.takes[1].alone(s.plan.keys[n],.Some(s.plan.games[n+1].rests.clone())) }
+    for n in s.takes[1].keys.len()..s.plan.keys.len() { s.takes[1].alone(s.plan.keys[n],.Some(s.plan.games[n+1].facts_after(s.plan.games[n],s.plan.keys[n])),s.rig) }
 }
 priv fn bounds_of(v: [i32]) -> controller3d.Bounds { controller3d.Bounds { lo: controller3d.V3 { x: v[0], y: v[1], z: v[2] }, hi: controller3d.V3 { x: v[3], y: v[4], z: v[5] } } }

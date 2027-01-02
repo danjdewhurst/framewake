@@ -3,8 +3,10 @@ namespace hoist
 /// The keys of the recording. A door, a bolt and a swing into a stack. Then the
 /// person climbs what is left of it. The load falls, and the pile goes from under
 /// their feet.
-pub const LENGTH_RECORDED: u32 = 960
-pub fn recording(tick: u32) -> u32 {
+const YARD_RECORDED: u32 = 960
+pub fn recorded(place: Place) -> u32 { if place == .Track { TRACK_RECORDED } else { YARD_RECORDED } }
+pub fn recording(place: Place, tick: u32) -> u32 { if place == .Track { track_recording(tick) } else { yard_recording(tick) } }
+priv fn yard_recording(tick: u32) -> u32 {
     let keys = 0u32
     for (from, to, k) in [
         (10u32,24u32,DOWN), (26,27,SHOVE), (30,200,CRANE_RIGHT), (60,66,UP), (66,172,RIGHT), (180,181,FIRE), (230,330,CRANE_LEFT)

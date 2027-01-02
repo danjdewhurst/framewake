@@ -12,6 +12,10 @@
     </svg>
     <span>Framewake</span><b>/</b> Hoist
   </div>
+  <div class="places" role="group" aria-label="Place">
+    <button id="place0" aria-pressed="true">Yard</button>
+    <button id="place1" aria-pressed="false">Track</button>
+  </div>
   <div class="bar">
     <button id="again" title="Play this run again from its start and compare each tick">Check</button>
     <button id="solver" aria-pressed="true" title="Go on with the solver, or without it">Solver</button>
@@ -22,7 +26,7 @@
   </div>
 </header>
 <main>
-  <canvas tabindex="0" aria-label="A yard with a crane. A load hangs from it over a stack of crates. There are barrels, a ball, a wedge, a door and a person. Arrow keys walk, space jumps, Q and E drive the crane, F shoves, R fires a bolt and X drops the load."></canvas>
+  <canvas tabindex="0"></canvas>
   <section class="readout">
     <h1 id="title">Recording</h1>
     <p id="differs"></p>
@@ -38,13 +42,20 @@
       <button data-way="down" aria-label="Walk nearer"><svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
       <button data-way="right" aria-label="Walk right"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
     </div>
-    <div class="does">
+    <div class="does" data-place="0">
       <button data-way="crane-left" title="Crane to the left (Q)"><svg viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></svg>Crane</button>
       <button data-way="crane-right" title="Crane to the right (E)">Crane<svg viewBox="0 0 24 24"><path d="M10 6l6 6-6 6"/></svg></button>
       <button data-bit="512" title="Drop the load (X)">Drop</button>
       <button data-bit="16" title="Jump (Space)">Jump</button>
       <button data-bit="128" title="Shove what is in front (F)">Shove</button>
       <button data-bit="256" title="Fire a bolt (R)">Fire</button>
+    </div>
+    <div class="does" data-place="1" hidden>
+      <button id="who" aria-pressed="true" title="Whether the arrow buttons drive the cart or walk">Drive</button>
+      <button data-bit="4096" title="Brake (X)">Brake</button>
+      <button data-bit="32768" title="The person trips (T)">Trip</button>
+      <button data-bit="16" title="Jump (Space)">Jump</button>
+      <button data-bit="128" title="Shove what is in front (F)">Shove</button>
     </div>
   </div>
   <div id="message" role="alert" hidden></div>

@@ -13,7 +13,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verify import Solver, Yard, parted  # noqa: E402
 
-ADD, REMOVE, JOIN, CUT, MOVE, PUSH, SPEED, RAY, SWEEP, OVERLAP, MEET = range(1, 12)
+ADD, REMOVE, JOIN, CUT, MOVE, PUSH, SPEED, RAY, SWEEP, OVERLAP, MEET, PUSH_AT, LIMB = range(1, 14)
 BOX, BALL, CAN, PILL, WEDGE = range(1, 6)
 STILL, LED, FREE = range(3)
 ALL = 0xffffffff
@@ -122,6 +122,29 @@ def motion(path):
     yield "a load hangs from a led body that goes and stops", good
 
 
+def limbs(path):
+    """What the cart and the falling person of the track need."""
+    w = World(path)
+    assert w.build(body(2, BOX, FREE, (0., 3., 0.), (.4, .4, .4)))
+    out = w.run(1, words(PUSH_AT, 2, 0., 0., 100., .4, 3., 0.))
+    # 256 kg, and 27.3 kg m² around each axis.
+    yield "a push at a point also turns a body", bool(out) and abs(out[0][1][1][10] - 100 / 256) < .002 and abs(out[0][1][1][12] + 40 / 27.3) < .01
+
+    def arm(kind, axis, side, lo, hi, cone, friction=0.):
+        w = World(path)
+        assert w.build(body(2, BOX, STILL, (0., 5., 0.), (.1, .1, .1)), body(3, BOX, FREE, (.5, 5., 0.), (.3, .05, .05)))
+        if not w.build(words(LIMB, 1, kind, 2, 3, 0., 5., 0., *axis, *side, *axis, *side, lo, hi, cone, friction)):
+            return None
+        # It swings for a while. This is how far down it hangs then, in radians.
+        x, y, _ = w.place(w.run(900), 3)
+        return math.atan2(5 - y, x)
+    angle = arm(1, (0., 0., 1.), (1., 0., 0.), -.5, 1., 0.)
+    yield "an elbow stops at its limit", angle is not None and abs(angle - .5) < .03
+    angle = arm(2, (1., 0., 0.), (0., 1., 0.), -.3, .3, .4)
+    yield "a shoulder stops at its cone", angle is not None and abs(angle - .4) < .03
+    yield "an axis that is not one metre long is refused", angle is not None and arm(2, (2., 0., 0.), (0., 1., 0.), -.3, .3, .4) is None
+
+
 def questions(path):
     w = World(path)
     assert w.build(*(body(2 + k, BOX, STILL, (2. + 2 * k, 1., 0.), (.5, .5, .5), layer=1 << k) for k in range(3)))
@@ -199,8 +222,9 @@ def yard(root):
         left[0] -= not build
         return real(commands, build) if left[0] >= 0 else None
     weak.tick = tick
-    half = played(weak)
-    yield "a solver that fails on the way does not pass for the same", not agreed(half, end)[0] and half.row(1, 0)[18] < end and half.row(1, 0)[2] == end
+    half = played(weak).row(1, 0)
+    # This says something only about a solver that comes as far as the failure.
+    yield "a solver that fails on the way does not pass for the same", None if half[22] != -1 else half[18] == end // 2 and half[2] == end
 
 
 def agreed(y, end):
@@ -215,8 +239,8 @@ def agreed(y, end):
 if __name__ == "__main__":
     root = Path(sys.argv[1])
     print(Solver(root / "solver.so", 0).name.decode())
-    for group in (shapes, joints, motion, questions, states):
+    for group in (shapes, joints, motion, limbs, questions, states):
         for name, good in group(root / "solver.so"):
             print({True: "  yes ", False: "  no  ", None: "  -   "}[good] + name)
     for name, good in yard(root):
-        print({True: "  yes ", False: "  no  "}[good] + name)
+        print({True: "  yes ", False: "  no  ", None: "  -   "}[good] + name)

@@ -1,0 +1,50 @@
+namespace rig3d
+
+// A pose that no clip made, on the rigs of the fit tests.
+
+priv fn between_poses(a: Figure, b: Figure) -> f64 {
+    let most = 0.0f64
+    for i in 0u64..a.world.len() { most = std.num.max(most,(a.world[i]-b.world[i]).abs()) }
+    most
+}
+test "a pose from elsewhere turns its joints, and no part gets longer" {
+    let c = small()
+    let (f, g) = (Figure.new(c), Figure.new(c))
+    assert f.clip(c,0,7) && f.still().pose.places != g.still().pose.places
+    // All that the clip moved, as another thing would say it.
+    let all: Vec<(u32, Joined)> = []
+    for j in [1u32, 2, 3] { if f.joint(j) is .Some(at) { all.push((j, at)) } }
+    assert g.lie(c,all) && between_poses(f,g) < 1e-6
+    // A shin that came off by 10 cm stays on its thigh, and turns. Its foot goes along.
+    let (.Some(hip), .Some(shin)) = (f.joint(1), f.joint(3)) else { assert false; return }
+    let turned = Joined { x: shin.x, y: shin.z, z: shin.y.mul(-1.0), at: shin.at.add(camera3d.vec(0.1,0.0,0.0)) }
+    assert g.lie(c,[(1, hip), (3, turned)])
+    let (at, foot) = (g.spot(3).sub(f.spot(3)), g.spot(4).sub(g.spot(3)))
+    assert at.dot(at) < 1e-12 && (foot.dot(foot)-0.16).abs() < 1e-6 && foot.sub(shin.z.mul(-0.4)).dot(foot.sub(shin.z.mul(-0.4))) < 1e-9
+    // The first part also brings its joint to its place.
+    assert g.lie(c,[(1, Joined { at: camera3d.vec(3.0,0.2,-1.0), ..Joined.none() })])
+    let hips = g.spot(1).sub(camera3d.vec(3.0,0.2,-1.0))
+    assert hips.dot(hips) < 1e-12
+    // What cannot be changes nothing.
+    let before = g.still()
+    let long = Joined { x: camera3d.vec(1.1,0.0,0.0), ..Joined.none() }
+    let none: Vec<(u32, Joined)> = []
+    for bad in [none, [(99u32, Joined.none())], [(3u32, Joined.none()), (1, Joined.none())], [(1u32, Joined.none()), (1, Joined.none())], [(1u32, long)]] { assert !g.lie(c,bad) && g.still().pose.places == before.pose.places }
+    assert !g.lie(tall(),all) && !g.towards(tall(),before,0.5) && !g.towards(c,Figure.new(tall()).still(),0.5) && !g.towards(c,before,1.5)
+}
+test "the way from a kept pose begins there and ends at the clip" {
+    let c = small()
+    let (f, g, h) = (Figure.new(c), Figure.new(c), Figure.new(c))
+    assert f.clip(c,0,8) && h.clip(c,1,6)
+    let s = f.still()
+    let last = 0.0f64
+    for k in 0u32..11 {
+        assert g.clip(c,1,6) && g.towards(c,s,1.0-k.to_f64()/10.0)
+        let d = between_poses(f,g)
+        assert d >= last
+        last = d
+        if k == 0 { assert d < 1e-9 }
+        if k == 10 { assert between_poses(g,h) < 1e-9 }
+    }
+    assert last > 0.1
+}

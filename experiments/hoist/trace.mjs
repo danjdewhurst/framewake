@@ -4,47 +4,19 @@
 import assert from "node:assert/strict"
 import {readFileSync, writeFileSync} from "node:fs"
 import {lend, openSolver, work} from "./solver.mjs"
+import {body, look, number, pack, same, sessions} from "./session.mjs"
 
 const [,,game,library,target,saved] = process.argv
-const code = await WebAssembly.compile(readFileSync(game))
+const yard = await sessions(readFileSync(game))
 const physics = readFileSync(library)
 const [LEFT,RIGHT,UP,DOWN,JUMP,CRANE_LEFT,CRANE_RIGHT,SHOVE,FIRE,DROP] = Array.from({length:10},(_,i)=>1<<i)
-const M = 36000, END = 960, FREE = 20, NUMBERS = 40+4*FREE
+const M = 36000, END = 960
 
-async function yard(name) {
-    const {exports:a} = await WebAssembly.instantiate(code)
-    a.__wasm_call_ctors()
-    const id = lend(a,new TextEncoder().encode(name),(p)=>a.hst_open(p,Buffer.byteLength(name)))
-    assert(id)
-    const read = (call,n,make) => lend(a,new make(n),p=>{ const k = call(p,n); assert(k>=0 && k<=n,`${k} of ${n}`); return new make(a.memory.buffer,p,k).slice() })
-    return {
-        a, id,
-        seek:(take,tick) => { assert(a.hst_seek(id,take,tick),`${take} ${tick}`) },
-        row:() => read((p,n)=>a.hst_read(id,p,n) ? n : -1,NUMBERS,Int32Array),
-        log:() => { const v = read((p,n)=>3*a.hst_log(id,p,n),30000,Int32Array); return Array.from({length:v.length/3},(_,i)=>[...v.slice(3*i,3*i+3)]).reverse() },
-        result:() => read((p,n)=>a.hst_result(id,p,n),8000,Uint32Array),
-        state:() => read((p,n)=>a.hst_state(id,p,n),1000,Int32Array),
-        file:() => Buffer.from(read((p,n)=>a.hst_write(id,p,n),1<<20,Uint8Array)).toString(),
-        load:text => { const b = Buffer.from(text); return lend(a,b,p=>lend(a,new Uint8Array(200),q=>{ const n = a.hst_load(id,p,b.length,q,200); return Buffer.from(new Uint8Array(a.memory.buffer,q,n)).toString() })) },
-    }
-}
 const solver = await openSolver(physics)
 const y = await yard(solver.name)
 assert(work(y.a,y.id,solver))
 
-// What the game is at a boundary, without what is only about the session.
-function look(y,take,tick) {
-    y.seek(take,tick)
-    const v = y.row()
-    v[0] = v[2] = 0
-    for (let i=18;i<30;i++) if (i !== 27) v[i] = 0
-    const game = y.state()
-    return Buffer.concat([v,Int32Array.of(game.length),game,y.result()].map(x=>Buffer.from(x.buffer)))
-}
 const run = (y,take,from=0,to=END) => Array.from({length:to-from+1},(_,i)=>look(y,take,from+i))
-const same = (p,q,say) => { assert.equal(p.length,q.length); p.forEach((v,t)=>assert(v.equals(q[t]),`${say} at ${t}`)) }
-const number = (words,i) => { const f = new DataView(new ArrayBuffer(4)); f.setUint32(0,words[i]); return f.getFloat32(0) }
-const body = (words,id) => { for (let k=0;k<words[0];k++) if (words[4+15*k] === id) return {at:[0,1,2].map(i=>number(words,5+15*k+i)),speed:[0,1,2].map(i=>number(words,12+15*k+i)),asleep:words[18+15*k] === 1}; return null }
 
 // --- The recording ----------------------------------------------------------------
 const first = run(y,0)
@@ -306,8 +278,9 @@ const [flat,pile] = [questions[190],questions[620]]
 assert(flat[0]>500 && flat[1]<20 && flat[2] === 0 && pile[0]>300 && pile[1]<10,String([flat,pile]))
 console.log(`With all boxes flat both collisions gave the same ${flat[0]} hits. ${flat[1]} more were a bare touch. In the pile the solver hits ${pile[2]} times what is not solid for the person, and ${pile[1]} times it is the other way round.`)
 
-// The run that is in the repository is still this one.
-if (saved) assert.equal(takes[0][0],readFileSync(saved).toString().trim(),"recording.json is out of date")
+// The run that is in the repository is still this one. It is from before the track, so
+// it has no place in it.
+if (saved) assert.deepEqual(JSON.parse(takes[0][0]),{...JSON.parse(readFileSync(saved)),place:0,told:[]},"recording.json is out of date")
 
 // --- For the other host -----------------------------------------------------------------
 // Each run with all its ticks. Then the state of this solver at some ticks, with what
@@ -328,13 +301,5 @@ if (target) {
         assert(z.a.hst_again(z.id,0) && work(z.a,z.id,asked) && parts.length)
         states.push([n,from,parts,saved,jobs.slice(from)])
     }
-    const blobs = [], put = b => { const v = Buffer.from(b.buffer ?? b,b.byteOffset ?? 0,b.byteLength); blobs.push(v); return v.length }
-    const head = {
-        solver:solver.name, late:takes.length-1,
-        takes:takes.map(([file,rows])=>({file,rows:rows.map(put)})),
-        states:states.map(([take,tick,parts,bytes,jobs])=>({take,tick,parts:put(parts),bytes:put(bytes),jobs:jobs.map(put)})),
-    }
-    const text = Buffer.from(JSON.stringify(head)), size = Buffer.alloc(4)
-    size.writeUInt32LE(text.length)
-    writeFileSync(target,Buffer.concat([size,text,...blobs]))
+    writeFileSync(target,pack(solver.name,takes,states,takes.length-1))
 }

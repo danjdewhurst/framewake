@@ -19,20 +19,29 @@ const BLOCKS: i32 = 6
 @derive(Copy)
 pub struct Look { pub aspect: f64, pub yaw: f64, pub pitch: f64, pub near: f64, pub solid: bool }
 
+fn Look.valid(l: Look) -> bool { l.aspect > 0.0 && l.yaw.is_finite() && l.pitch >= 0.1 && l.pitch <= 1.5 && l.near >= 0.0 && l.near <= 1.0 }
+// Over the whole track, or near the cart. From far away the person counts as much.
+fn Look.over(l: Look, cart: camera3d.Vec3, person: camera3d.Vec3) -> Option<camera3d.Camera> {
+    if !l.valid() { return .None }
+    let room = (if l.aspect < 1.6 { 1.6/l.aspect.max(0.4) } else { 1.0 })*(31.0-24.0*l.near)
+    let share = 0.5-0.5*l.near
+    let at = camera3d.vec(0.0,0.4,0.0).mul(1.0-l.near).add(cart.mul(1.0-share).add(person.mul(share)).mul(l.near))
+    camera3d.orbit(at,camera3d.Orbit { yaw: -std.f64.PI*0.5+l.yaw, pitch: l.pitch, distance: room },camera3d.Perspective { aspect: l.aspect, scale: 2.5, near: 0.2, far: 160.0, lead: if l.aspect > 1.3 { -0.13 } else { 0.0 }, rise: 0.06 })
+}
 fn Look.camera(l: Look) -> Option<camera3d.Camera> {
-    if !(l.aspect > 0.0) || !l.yaw.is_finite() || !(l.pitch >= 0.1 && l.pitch <= 1.5) || !(l.near >= 0.0 && l.near <= 1.0) { return .None }
+    if !l.valid() { return .None }
     let room = (if l.aspect < 1.5 { 1.5/l.aspect.max(0.4) } else { 1.0 })*(19.0-11.0*l.near)
     camera3d.orbit(camera3d.vec(0.6,2.2,-0.4),camera3d.Orbit { yaw: -std.f64.PI*0.5+l.yaw, pitch: l.pitch, distance: room },camera3d.Perspective { aspect: l.aspect, scale: 2.5, near: 0.2, far: 120.0, lead: if l.aspect > 1.3 { -0.13 } else { 0.0 }, rise: -0.04 })
 }
 
 // A body as it is in a picture: its middle and its three axes.
-priv struct Pose { at: camera3d.Vec3, x: camera3d.Vec3, y: camera3d.Vec3, z: camera3d.Vec3 }
-priv fn three(a: [f64; 3]) -> camera3d.Vec3 { camera3d.vec(a[0],a[1],a[2]) }
-priv fn pose(words: [u32]) -> Pose {
+struct Pose { at: camera3d.Vec3, x: camera3d.Vec3, y: camera3d.Vec3, z: camera3d.Vec3 }
+fn three(a: [f64; 3]) -> camera3d.Vec3 { camera3d.vec(a[0],a[1],a[2]) }
+fn pose(words: [u32]) -> Pose {
     let a = axes(number(words,TURN),number(words,TURN+1),number(words,TURN+2),number(words,TURN+3))
     Pose { at: camera3d.vec(number(words,AT),number(words,AT+1),number(words,AT+2)), x: three(a[0]), y: three(a[1]), z: three(a[2]) }
 }
-priv fn upright(at: [f32; 3]) -> Pose { Pose { at: camera3d.vec(at[0].to_f64(),at[1].to_f64(),at[2].to_f64()), x: camera3d.vec(1.0,0.0,0.0), y: camera3d.vec(0.0,1.0,0.0), z: camera3d.vec(0.0,0.0,1.0) } }
+fn upright(at: [f32; 3]) -> Pose { Pose { at: camera3d.vec(at[0].to_f64(),at[1].to_f64(),at[2].to_f64()), x: camera3d.vec(1.0,0.0,0.0), y: camera3d.vec(0.0,1.0,0.0), z: camera3d.vec(0.0,0.0,1.0) } }
 // The place of a body that only its box tells. If it did not go more than 2 cm from
 // its last place, it still lies that way.
 priv fn controller3d.Bounds.pose(b: controller3d.Bounds, last: Pose) -> Pose {
@@ -41,18 +50,18 @@ priv fn controller3d.Bounds.pose(b: controller3d.Bounds, last: Pose) -> Pose {
     if d.dot(d) < 0.0004 { last } else { Pose { at, ..upright([0.0f32,0.0,0.0]) } }
 }
 // The place of a body that is at (x, y, z) in its own axes.
-priv fn Pose.to(p: Pose, x: f64, y: f64, z: f64) -> camera3d.Vec3 { p.at.add(p.x.mul(x)).add(p.y.mul(y)).add(p.z.mul(z)) }
+fn Pose.to(p: Pose, x: f64, y: f64, z: f64) -> camera3d.Vec3 { p.at.add(p.x.mul(x)).add(p.y.mul(y)).add(p.z.mul(z)) }
 
-priv struct Pen { w: geometry3d.Writer, eye: camera3d.Vec3 }
+struct Pen { w: geometry3d.Writer, eye: camera3d.Vec3 }
 // The way of the light.
 priv fn sun() -> camera3d.Vec3 { camera3d.vec(0.42,-1.0,0.5) }
 
 // A box at a place of a body, with its own half size.
-priv fn Pen.part(mut p: Pen, mut out: [f32], at: Pose, x: f64, y: f64, z: f64, h: [f64; 3], tint: u32, surface: i32) {
+fn Pen.part(mut p: Pen, mut out: [f32], at: Pose, x: f64, y: f64, z: f64, h: [f64; 3], tint: u32, surface: i32) {
     p.w.mat = surface
     p.w.solid(mut out,at.to(x,y,z),at.x.mul(2.0*h[0]),at.y.mul(2.0*h[1]),at.z.mul(2.0*h[2]),tint)
 }
-priv fn Pen.face(mut p: Pen, mut out: [f32], a: camera3d.Vec3, b: camera3d.Vec3, c: camera3d.Vec3, d: camera3d.Vec3, tint: u32, surface: i32) {
+fn Pen.face(mut p: Pen, mut out: [f32], a: camera3d.Vec3, b: camera3d.Vec3, c: camera3d.Vec3, d: camera3d.Vec3, tint: u32, surface: i32) {
     let n = b.sub(a).cross(c.sub(a)).unit()
     if n.dot(a.sub(p.eye)) > 0.0 { return }
     p.w.mat = surface
@@ -69,7 +78,7 @@ priv fn Pen.shade(mut p: Pen, mut out: [f32], v: [camera3d.Vec3; 4]) {
     p.w.mat = SHADOW
     p.w.quad(mut out,q[0],q[1],q[2],q[3],camera3d.vec(0.0,1.0,0.0),geometry3d.rgb(0xb7b3a6))
 }
-priv fn Pen.dark(mut p: Pen, mut out: [f32], at: Pose, h: [f64; 3]) {
+fn Pen.dark(mut p: Pen, mut out: [f32], at: Pose, h: [f64; 3]) {
     for side in 0u64..3 {
         // Of two opposite sides, one is enough.
         let (a, b) = ((side+1)%3, (side+2)%3)
@@ -87,7 +96,7 @@ priv fn Pen.dark(mut p: Pen, mut out: [f32], at: Pose, h: [f64; 3]) {
     }
 }
 // The twelve edges of a box.
-priv fn Pen.frame(mut p: Pen, mut out: [f32], at: Pose, h: [f64; 3], thick: f64, tint: u32, surface: i32) {
+fn Pen.frame(mut p: Pen, mut out: [f32], at: Pose, h: [f64; 3], thick: f64, tint: u32, surface: i32) {
     for (a, b, c) in [(0u64,1u64,2u64), (1,2,0), (2,0,1)] { for (i, j) in [(-1.0f64,-1.0f64), (1.0,-1.0), (1.0,1.0), (-1.0,1.0)] {
         let (m, s) = ([0.0f64; 3], [thick; 3])
         m[b] = h[b]*i
@@ -97,7 +106,7 @@ priv fn Pen.frame(mut p: Pen, mut out: [f32], at: Pose, h: [f64; 3], thick: f64,
     } }
 }
 // A can along its second axis with its half height and radius.
-priv fn Pen.can(mut p: Pen, mut out: [f32], at: Pose, tall: f64, wide: f64, sides: u32, tint: u32, cap: u32, surface: i32) {
+fn Pen.can(mut p: Pen, mut out: [f32], at: Pose, tall: f64, wide: f64, sides: u32, tint: u32, cap: u32, surface: i32) {
     let step = 2.0*std.f64.PI/sides.to_f64()
     for i in 0u32..sides {
         let (a, b) = (step*i.to_f64(), step*(i+1).to_f64())
@@ -123,12 +132,12 @@ priv fn Pen.ball(mut p: Pen, mut out: [f32], at: Pose, r: f64, tint: u32, other:
 
 // --- The yard ---------------------------------------------------------------------
 
-priv fn halves(p: Part) -> [f64; 3] { [p.half[0].to_f64(),p.half[1].to_f64(),p.half[2].to_f64()] }
+fn halves(p: Part) -> [f64; 3] { [p.half[0].to_f64(),p.half[1].to_f64(),p.half[2].to_f64()] }
 
 priv fn Pen.yard(mut p: Pen, mut out: [f32], trolley: [f32; 3]) {
     let (lo, hi) = (-60.0f64, 60.0f64)
     p.face(mut out,camera3d.vec(lo,0.0,lo),camera3d.vec(lo,0.0,hi),camera3d.vec(hi,0.0,hi),camera3d.vec(hi,0.0,lo),0xb7b3a6,YARD_FLOOR)
-    for w in walls() {
+    for w in walls(.Yard) {
         let (at, h) = (upright(w.at), halves(w))
         if w.id == FIXED { continue }
         if w.id != FIXED+2 { p.dark(mut out,at,h) }
@@ -223,30 +232,38 @@ priv fn Pen.person(mut p: Pen, mut out: [f32], g: Game) {
 const KINDS: [u32; 6] = [0x1f9d55, 0xe5761c, 0x9a3fd0, 0x2a79d0, 0xd02f3d, 0x6c757d]
 
 /// The words of a picture. It returns how many corners it has, or -1.
-pub fn Session.frame(s: Session, l: Look, mut out: [f32]) -> i32 {
-    let .Some(camera) = l.camera() else { return -1 }
+pub fn Session.frame(mut s: Session, l: Look, mut out: [f32]) -> i32 {
+    let cart = s.takes[s.take].cart(s.tick)
+    let .Some(camera) = (if s.place == .Track { l.over(pose(cart).at,s.takes[s.take].games[s.tick.to_u64()].stand().at) } else { l.camera() }) else { return -1 }
     let t = s.takes[s.take]
     let g = t.games[s.tick.to_u64()].clone()
     if out.len() != PICTURE || !geometry3d.write_view(mut out,camera,geometry3d.Uniforms { time: s.tick.to_f64()/60.0 }) { return -1 }
     let .Some(w) = geometry3d.Writer.for_camera(out,geometry3d.HEADER,camera) else { return -1 }
     let p = Pen { w: move w, eye: camera.eye() }
     p.w.reset(camera3d.vec(0.0,0.0,0.0))
-    p.yard(mut out,trolley_at(g.trolley))
-    p.person(mut out,g)
+    if s.place == .Yard { p.yard(mut out,trolley_at(g.trolley)); p.person(mut out,g) }
     // Without a solver the last result stays in the picture. It shows nothing that
     // the game counts on.
     let words: Vec<u32> = match t.last(s.tick) { .Some(k) => t.results[k.to_u64()].clone(), .None => [] }
     let made = !t.results[s.tick.to_u64()].is_empty()
     let r = result(words)
-    let all = parts()
+    if s.place == .Track {
+        p.track(mut out,g.stage)
+        let lies = t.fallen(s.tick)
+        p.person_dark(mut out,g,result(lies))
+        p.cart(mut out,cart,g.steer,t.rolled(s.tick))
+        if l.solid && g.fall is .Some(_) && result(lies) is .Some(x) { p.limbs(mut out,x) }
+    }
+    let all = parts(s.place)
     for b in g.shots { all.push(bolt(b.n,START,1,0)) }
     for b in all {
         if b.motion != .Free { continue }
+        if b.id == CART && !l.solid { continue }
         let at = if r is .Some(x) && x.body(b.id) is .Some(w) { pose(w) } else if b.layer == SHOT || r is .Some(_) { continue } else { upright(b.at) }
         // Without a result, what rests is where its box is. Its turn is not known then.
         let rest = g.rests.find(|o| o.id == b.id)
         if !made && rest is .Some(o) { at = o.bounds.pose(at) }
-        p.body(mut out,b,at)
+        if b.id != CART { p.body(mut out,b,at) }
         if b.id == LOAD && g.hooked { for x in [-0.5f64, 0.5] { for z in [-0.5f64, 0.5] { p.w.mat = METAL; p.w.beam(mut out,at.to(x,0.45,z),at.to(0.0,0.58,0.0),0.025,0x23272a) } } }
         if !l.solid || !can_rest(b) { continue }
         if rest is .Some(_) { continue }
@@ -258,9 +275,34 @@ pub fn Session.frame(s: Session, l: Look, mut out: [f32]) -> i32 {
     }
     if l.solid {
         for o in g.rests { p.outline(mut out,o.bounds,KINDS[0]) }
-        p.outline(mut out,g.person.bounds,0x1b3a66)
+        if g.fall is .None { p.outline(mut out,g.person.bounds,0x1b3a66) }
     }
-    (p.w.count() ?? return -1).to_i32()
+    let n = p.w.count() ?? return -1
+    if s.place == .Yard { return n.to_i32() }
+    let fallen = t.fallen(s.tick)
+    let .Some(r) = s.rig else { return -1 }
+    (r.draw(g,fallen,camera.eye(),mut s.skin,mut out,n) ?? return -1).to_i32()
+}
+/// The words of the cart at a tick. Without a solver it stays where it was.
+fn Take.cart(t: Take, tick: u32) -> [u32; 15] {
+    let out = cart_start()
+    if t.last(tick) is .Some(k) && result(t.results[k.to_u64()]) is .Some(r) && r.body(CART) is .Some(w) { for i in 0u64..WORDS { out[i] = w[i] } }
+    // Nobody knows more than its box then.
+    if t.results[tick.to_u64()].is_empty() && t.games[tick.to_u64()].rests.find(|o| o.id == CART) is .Some(o) {
+        let last = pose(out)
+        let here = o.bounds.pose(last).at
+        if here.sub(last.at).dot(here.sub(last.at)) > 0.0 { for (k, v) in [(AT,here.x),(AT+1,here.y),(AT+2,here.z),(TURN,0.0),(TURN+1,0.0),(TURN+2,0.0),(TURN+3,1.0)] { out[k] = v.to_f32().to_bits() } }
+    }
+    out
+}
+/// The last result with the parts of the person who lies or gets up at this tick.
+/// There is none if no solver has made a tick of this fall.
+fn Take.fallen(t: Take, tick: u32) -> Vec<u32> {
+    let g = t.games[tick.to_u64()].clone()
+    let (at, of) = if g.fall is .Some(_) { (tick,tick) } else if g.ready() { return [] } else { (g.rose,g.rose-1) }
+    let (.Some(k), .Some(f)) = (t.last(at),t.games[of.to_u64()].fall.clone()) else { return [] }
+    if k <= f.since { return [] }
+    t.results[k.to_u64()].clone()
 }
 priv fn Pen.outline(mut p: Pen, mut out: [f32], b: controller3d.Bounds, tint: u32) {
     let (lo, hi) = (camera3d.vec(b.lo.x.to_f64(),b.lo.y.to_f64(),b.lo.z.to_f64()).mul(1.0/36_000.0), camera3d.vec(b.hi.x.to_f64(),b.hi.y.to_f64(),b.hi.z.to_f64()).mul(1.0/36_000.0))
@@ -270,11 +312,11 @@ priv fn Pen.outline(mut p: Pen, mut out: [f32], b: controller3d.Bounds, tint: u3
 
 test "without a solver a crate is drawn where its box is, and only there" {
     let s = session("")
-    let crate = parts().find(|p| p.id == CRATE+STACKED-1) ?? return
+    let crate = parts(.Yard).find(|p| p.id == CRATE+STACKED-1) ?? return
     let (from, to) = (camera3d.vec(crate.at[0].to_f64(),crate.at[1].to_f64(),crate.at[2].to_f64()), camera3d.vec(0.0,0.4,1.0))
     let bounds = bounds_of([-14_400,0,21_600,14_400,28_800,50_400])
     let rests: Vec<Rest> = [Rest { id: crate.id, bounds }]
-    s.takes[1].alone(0,.Some(rests))
+    s.takes[1].alone(0,.Some(Facts { rests: move rests }),.None)
     s.take = 1
     s.tick = 1
     let l = Look { aspect: 1.6, yaw: 0.0, pitch: 0.34, near: 0.1, solid: true }
@@ -291,4 +333,14 @@ test "without a solver a crate is drawn where its box is, and only there" {
         if at.sub(to).dot(at.sub(to)) < 0.5 { here += 1 }
     }
     assert here > 30 && there == 0
+}
+
+test "without a solver the cart is where its box is" {
+    let t = take(.Track)
+    let bounds = bounds_of([-478_800,10_080,-182_880,-406_800,23_040,-148_320])
+    let rests: Vec<Rest> = [Rest { id: CART, bounds }]
+    t.alone(0,.Some(Facts { rests: move rests }),.None)
+    let at = pose(t.cart(1)).at
+    assert (at.x+12.3).abs() < 1e-4 && (at.y-0.46).abs() < 1e-4 && (at.z+4.6).abs() < 1e-4
+    assert pose(t.cart(0)).at.z == 5.0
 }

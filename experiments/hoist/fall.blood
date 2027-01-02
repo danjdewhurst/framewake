@@ -1,0 +1,279 @@
+namespace hoist
+
+// A person whose clips stop and whose body falls. At that tick the pose of the clip
+// gives eleven parts their place, and a solver has them from then on. They go when the
+// person gets up. The game keeps the parts in whole numbers, so each machine gives its
+// solver the same bits.
+
+/// The figure is 1.39 metres high, and the person of the game 1.8.
+pub const SIZE: f64 = 1.3
+const LIMB: u32 = 100
+const LIMBS: u32 = 128
+pub const PARTS: u64 = 11
+/// A person needs this long to get up, and has no keys then.
+pub const RISING: u32 = 54
+/// The parts get at least, and at most, this long to come to rest.
+pub const LIES: [u32; 2] = [45, 300]
+/// Without a solver nobody knows how long it takes.
+pub const ALONE: u32 = 90
+/// A slower cart does not make the person fall, in metres in a second.
+const HURTS: f64 = 1.2
+
+// How a part turns on the one before it. Angles are degrees from the pose of `idle`.
+@derive(Copy)
+enum Turns {
+    Free
+    /// Around its own axis, where a bend ahead is more than zero.
+    Hinge { axis: [f64; 3], lo: f64, hi: f64 }
+    /// Every way by `cone`, and around itself by `twist`.
+    Ball { cone: f64, twist: f64 }
+}
+struct Bone { up: u64, shape: Shape, half: [f32; 3], mid: f64, density: f32, turns: Turns }
+priv fn bone(up: u64, shape: Shape, half: [f32; 3], mid: f64, turns: Turns) -> Bone { Bone { up, shape, half, mid, density: 1_000.0, turns } }
+// Each part goes along Y of its joint, and its middle is `mid` from there. `up` is the
+// part that it hangs on. These are the joints of the Lamplighter, parents first.
+const NAMES: [str; 11] = ["hips", "spine", "neck", "arm.L", "forearm.L", "arm.R", "forearm.R", "thigh.L", "shin.L", "thigh.R", "shin.R"]
+fn bones() -> [Bone; 11] {
+    [
+        bone(0,.Box,[0.15f32,0.11,0.1],0.02,.Free)
+        bone(0,.Box,[0.18f32,0.17,0.11],0.2,.Ball { cone: 30.0, twist: 20.0 })
+        Bone { density: 500.0, ..bone(1,.Ball,[0.15f32,0.15,0.15],0.22,.Ball { cone: 35.0, twist: 45.0 }) }
+        bone(1,.Pill,[0.075f32,0.05,0.05],0.124,.Ball { cone: 100.0, twist: 50.0 })
+        bone(3,.Pill,[0.1f32,0.045,0.045],0.145,.Hinge { axis: [0.0f64,0.0,-1.0], lo: -14.0, hi: 120.0 })
+        bone(1,.Pill,[0.075f32,0.05,0.05],0.124,.Ball { cone: 100.0, twist: 50.0 })
+        bone(5,.Pill,[0.1f32,0.045,0.045],0.145,.Hinge { axis: [0.0f64,0.0,1.0], lo: -14.0, hi: 120.0 })
+        bone(0,.Pill,[0.11f32,0.075,0.075],0.179,.Ball { cone: 75.0, twist: 25.0 })
+        bone(7,.Pill,[0.13f32,0.06,0.06],0.19,.Hinge { axis: [1.0f64,0.0,0.0], lo: -16.0, hi: 130.0 })
+        bone(0,.Pill,[0.11f32,0.075,0.075],0.179,.Ball { cone: 75.0, twist: 25.0 })
+        bone(9,.Pill,[0.13f32,0.06,0.06],0.19,.Hinge { axis: [1.0f64,0.0,0.0], lo: -16.0, hi: 130.0 })
+    ]
+}
+
+/// A part when it begins to fall: units, millionths of a turn, and units in a second.
+@derive(Copy, Eq)
+pub struct Limb { pub at: [i32; 3], pub turn: [i32; 4], pub speed: [i32; 3] }
+@derive(Eq)
+pub struct Fall { pub since: u32, pub limbs: Vec<Limb> }
+
+/// A character that can walk and fall on the track.
+pub struct Rig {
+    character: rig3d.Character
+    moves: rig3d.Moves
+    hop: u32
+    landing: u32
+    rows: [u32; 11]
+    /// How each part is turned on the one before it while the person stands.
+    rests: Vec<rig3d.Joined>
+}
+pub fn rig(pack: [u8]) -> Rig fails { rig3d.Invalid } {
+    let c = rig3d.load(pack)?
+    let moves = rig3d.Moves.new(c,"idle","walk","run")?
+    let .Some(hop) = c.clip("hop") else { fail rig3d.Invalid { reason: "This track needs a clip hop." } }
+    let landing = 0u32
+    for m in c.clips()[hop.to_u64()].marks { landing = m.tick }
+    let rows = [0u32; 11]
+    let (own, rests): (Vec<rig3d.Joined>, Vec<rig3d.Joined>) = ([], [])
+    let f = rig3d.Figure.new(c)
+    if !f.clip(c,c.clip("idle") ?? 0,0) { fail rig3d.Invalid { reason: "This track needs a clip idle." } }
+    let all = bones()
+    for i in 0u64..PARTS {
+        let name = NAMES[i]
+        rows[i] = c.joint(name) ?? fail rig3d.Invalid { reason: "This track needs a joint $name." }
+        if i > 0 && rows[i] <= rows[i-1] { fail rig3d.Invalid { reason: "The joint $name is not where this track needs it." } }
+        own.push(f.joint(rows[i]) ?? rig3d.Joined.none())
+        rests.push(own[all[i].up].back().then(own[i]))
+    }
+    Rig { character: move c, moves: move moves, hop, landing, rows, rests: move rests }
+}
+
+/// Where the person stands and looks, as a place for the figure. Its Z is ahead.
+pub fn Game.stand(g: Game) -> rig3d.Joined {
+    let feet = g.feet()
+    let (x, z) = (g.look[0].to_f64(), g.look[1].to_f64())
+    let n = (x*x+z*z).sqrt()
+    rig3d.Joined { x: camera3d.vec(z/n,0.0,-x/n), y: camera3d.vec(0.0,1.0,0.0), z: camera3d.vec(x/n,0.0,z/n), at: camera3d.vec(metre(feet.x),metre(feet.y),metre(feet.z)) }
+}
+priv fn metre(v: i32) -> f64 { v.to_f64()/36_000.0 }
+fn facing(x: i32, z: i32) -> [i32; 2] { let size = if x != 0 && z != 0 { 11_585 } else { 16_384 }; [x*size,z*size] }
+// The body turns by a part of the way in each tick, on whole numbers.
+fn look_next(look: [i32; 2], x: i32, z: i32) -> [i32; 2] {
+    let goal = facing(x,z)
+    // Straight back has no shorter side, so it goes over the right one.
+    let back = look[0].to_i64()*goal[0].to_i64()+look[1].to_i64()*goal[1].to_i64() < -230_000_000
+    if back { goal = [-look[1],look[0]] }
+    let n = [look[0]*3+goal[0],look[1]*3+goal[1]]
+    let (p, q) = (n[0].to_f64(), n[1].to_f64())
+    let k = 16_384.0/(p*p+q*q).sqrt()
+    [(p*k).round().to_i32(),(q*k).round().to_i32()]
+}
+
+/// The person as the clips have them, without a fall.
+fn Rig.walking(r: Rig, g: Game) -> rig3d.Figure {
+    let f = rig3d.Figure.new(r.character)
+    let _ = f.show(r.character,r.moves,g.motion)
+    f
+}
+
+/// The fall of a person from the pose of this boundary. A `trip` throws them ahead.
+fn Rig.fall(r: Rig, g: Game, trip: bool) -> Fall {
+    let f = r.walking(g)
+    let (stand, v) = (g.stand(), g.person.velocity)
+    let limbs: Vec<Limb> = []
+    let all = bones()
+    for i in 0u64..PARTS {
+        let j = f.joint(r.rows[i]) ?? rig3d.Joined.none()
+        let at = stand.then(rig3d.Joined { at: j.at.mul(SIZE), ..j })
+        let middle = at.at.add(at.y.mul(all[i].mid))
+        let q = quaternion(at)
+        let high = if trip { (middle.y-stand.at.y)*1.5 } else { 0.0 }
+        limbs.push(Limb {
+            at: [units64(middle.x),units64(middle.y),units64(middle.z)]
+            turn: [millionth(q[0]),millionth(q[1]),millionth(q[2]),millionth(q[3])]
+            speed: [v.x+units64(stand.z.x*high),v.y,v.z+units64(stand.z.z*high)]
+        })
+    }
+    Fall { since: g.tick, limbs: move limbs }
+}
+priv fn units64(v: f64) -> i32 { (v*36_000.0).round().to_i32() }
+priv fn millionth(v: f64) -> i32 { (v*1_000_000.0).round().to_i32() }
+// The turn of square axes. The largest part comes first.
+priv fn quaternion(m: rig3d.Joined) -> [f64; 4] {
+    let (a, b, c) = (m.x.x, m.y.y, m.z.z)
+    let q = if a+b+c > 0.0 { [m.y.z-m.z.y,m.z.x-m.x.z,m.x.y-m.y.x,1.0+a+b+c] }
+        else if a >= b && a >= c { [1.0+a-b-c,m.x.y+m.y.x,m.z.x+m.x.z,m.y.z-m.z.y] }
+        else if b >= c { [m.x.y+m.y.x,1.0-a+b-c,m.y.z+m.z.y,m.z.x-m.x.z] }
+        else { [m.z.x+m.x.z,m.y.z+m.z.y,1.0-a-b+c,m.x.y-m.y.x] }
+    let n = (q[0]*q[0]+q[1]*q[1]+q[2]*q[2]+q[3]*q[3]).sqrt()
+    [q[0]/n,q[1]/n,q[2]/n,q[3]/n]
+}
+
+fn limb_part(i: u64, l: Limb) -> Part {
+    let b = bones()[i]
+    let t = l.turn
+    let n = (t[0].to_f64()*t[0].to_f64()+t[1].to_f64()*t[1].to_f64()+t[2].to_f64()*t[2].to_f64()+t[3].to_f64()*t[3].to_f64()).sqrt()
+    // The parts of one person do not meet each other.
+    Part { id: LIMB+i.to_u32(), shape: b.shape, motion: .Free, at: [metres(l.at[0]),metres(l.at[1]),metres(l.at[2])], half: b.half, layer: LIMBS, mask: YARD|LOOSE, density: b.density, friction: 0.7
+        turn: [(t[0].to_f64()/n).to_f32(),(t[1].to_f64()/n).to_f32(),(t[2].to_f64()/n).to_f32(),(t[3].to_f64()/n).to_f32()] }
+}
+/// What a solver needs to have the parts: bodies, and the joints between them.
+fn Rig.drop(r: Rig, f: Fall, mut out: Vec<u32>) {
+    for i in 0u64..PARTS { add(mut out,limb_part(i,f.limbs[i])) }
+    let all = bones()
+    for i in 1u64..PARTS {
+        let (own, up) = (placed(limb_part(i,f.limbs[i])), placed(limb_part(all[i].up,f.limbs[all[i].up])))
+        let rest = up.then(r.rests[i])
+        let at = own.at.sub(own.y.mul(all[i].mid))
+        for w in [LIMB_JOINT,JOINTS+i.to_u32(),if all[i].turns is .Hinge { .. } { 1u32 } else { 2 },LIMB+all[i].up.to_u32(),LIMB+i.to_u32()] { out.push(w) }
+        let (axis, side, lo, hi, cone) = match all[i].turns {
+            .Hinge { axis, lo, hi } => (camera3d.vec(axis[0],axis[1],axis[2]),camera3d.vec(0.0,1.0,0.0),lo,hi,0.0f64)
+            .Ball { cone, twist } => (camera3d.vec(0.0,1.0,0.0),camera3d.vec(1.0,0.0,0.0),-twist,twist,cone)
+            .Free => (camera3d.vec(0.0,1.0,0.0),camera3d.vec(1.0,0.0,0.0),0.0f64,0.0f64,0.0f64)
+        }
+        for v in [at,rest.turned(axis),rest.turned(side),own.turned(axis),own.turned(side)] { put(mut out,[v.x.to_f32(),v.y.to_f32(),v.z.to_f32()]) }
+        let d = std.f64.PI/180.0
+        put(mut out,[(lo*d).to_f32(),(hi*d).to_f32(),(cone*d).to_f32(),STIFF])
+    }
+}
+fn Fall.go(f: Fall, mut out: Vec<u32>) {
+    for i in 0u64..PARTS { let v = f.limbs[i].speed; speed(mut out,LIMB+i.to_u32(),[metres(v[0]),metres(v[1]),metres(v[2])]) }
+}
+/// Muscles that are not quite loose, in newton metres.
+const STIFF: f32 = 4.0
+const JOINTS: u32 = 30
+fn lift(mut out: Vec<u32>) {
+    for i in 1u32..PARTS.to_u32() { cut(mut out,JOINTS+i) }
+    for i in 0u32..PARTS.to_u32() { remove(mut out,LIMB+i) }
+}
+priv fn placed(p: Part) -> rig3d.Joined {
+    let a = axes(p.turn[0].to_f64(),p.turn[1].to_f64(),p.turn[2].to_f64(),p.turn[3].to_f64())
+    rig3d.Joined { x: camera3d.vec(a[0][0],a[0][1],a[0][2]), y: camera3d.vec(a[1][0],a[1][1],a[1][2]), z: camera3d.vec(a[2][0],a[2][1],a[2][2]), at: camera3d.vec(p.at[0].to_f64(),p.at[1].to_f64(),p.at[2].to_f64()) }
+}
+fn placed_words(words: [u32]) -> rig3d.Joined {
+    let a = axes(number(words,TURN),number(words,TURN+1),number(words,TURN+2),number(words,TURN+3))
+    rig3d.Joined { x: camera3d.vec(a[0][0],a[0][1],a[0][2]), y: camera3d.vec(a[1][0],a[1][1],a[1][2]), z: camera3d.vec(a[2][0],a[2][1],a[2][2]), at: camera3d.vec(number(words,AT),number(words,AT+1),number(words,AT+2)) }
+}
+
+// --- Getting up ---------------------------------------------------------------------
+
+/// Did all parts come to rest? Otherwise they get more time.
+fn still(r: Result) -> bool {
+    for i in 0u32..PARTS.to_u32() {
+        let .Some(w) = r.body(LIMB+i) else { return false }
+        let (x, y, z) = (number(w,PACE), number(w,PACE+1), number(w,PACE+2))
+        if w[ASLEEP] == 0 && x*x+y*y+z*z > 0.01 { return false }
+    }
+    true
+}
+/// Where the person gets up, and which way they look: over their hips, or near them,
+/// or where they fell. The first of these that has room, in this order.
+fn Game.rises(g: Game, rests: [Rest], r: Result) -> Option<(controller3d.V3, i32, i32)> {
+    let (.Some(hips), .Some(back)) = (r.body(LIMB), r.body(LIMB+1)) else { return .None }
+    let (p, a) = (placed_words(hips), placed_words(back))
+    // On their back they look to their feet, and to their head otherwise.
+    let k = if a.z.y > 0.0 { -1.0 } else { 1.0 }
+    let (x, z) = eighth(a.y.x*k,a.y.z*k)
+    let fell = g.feet()
+    if !(p.at.x.abs() < 100.0 && p.at.z.abs() < 100.0 && p.at.y.abs() < 100.0) { return .Some((fell,x,z)) }
+    for far in [0i32, UNIT/2, UNIT] { for (i, j) in [(0i32,0i32), (1,0), (-1,0), (0,1), (0,-1), (1,1), (-1,1), (1,-1), (-1,-1)] {
+        let feet = controller3d.V3 { x: units64(p.at.x)+far*i, y: 0, z: units64(p.at.z)+far*j }
+        if g.floor(rests,feet,units64(p.at.y)+UNIT/4) is .Some(y) { return .Some((controller3d.V3 { y, ..feet },x,z)) }
+        if far == 0 { break }
+    } }
+    .Some((fell,x,z))
+}
+// The highest ground below `most` under a person at this place, if they have room there.
+fn Game.floor(g: Game, rests: [Rest], feet: controller3d.V3, most: i32) -> Option<i32> {
+    let all = ground(g.place,rests)
+    let y = Option<i32>.None
+    let b = box_of(feet)
+    for o in all { if o.bounds.lo.x < b.hi.x && o.bounds.hi.x > b.lo.x && o.bounds.lo.z < b.hi.z && o.bounds.hi.z > b.lo.z && o.bounds.hi.y <= most { if y is .None || y is .Some(h) && o.bounds.hi.y > h { y = .Some(o.bounds.hi.y) } } }
+    let .Some(y) = y else { return .None }
+    let own = box_of(controller3d.V3 { y, ..feet })
+    for o in all { if touches(o.bounds,own) { return .None } }
+    .Some(y)
+}
+// The nearest of the eight ways that a person can look.
+fn eighth(x: f64, z: f64) -> (i32, i32) {
+    let (a, b) = (x.abs(), z.abs())
+    if !(a+b > 1e-9) { return (1,0) }
+    (if a*2.4142 > b { if x < 0.0 { -1i32 } else { 1 } } else { 0 },if b*2.4142 > a { if z < 0.0 { -1i32 } else { 1 } } else { 0 })
+}
+
+// --- The picture --------------------------------------------------------------------
+
+/// The pose of the person, and where it stands. `words` is the last result that has
+/// their parts.
+fn Rig.pose(r: Rig, g: Game, fallen: [u32]) -> rig3d.Figure {
+    let c = r.character
+    let f = r.walking(g)
+    let down = g.fall is .Some(_)
+    let age = g.tick-g.rose
+    if if g.fall is .Some(o) { o.since == g.tick } else { g.rose == 0 || age >= RISING } { return f }
+    let stand = g.stand().back()
+    let parts: Vec<(u32, rig3d.Joined)> = []
+    if result(fallen) is .Some(all) {
+        for i in 0u64..PARTS { if all.body(LIMB+i.to_u32()) is .Some(w) {
+            let at = placed_words(w)
+            let j = stand.then(rig3d.Joined { at: at.at.sub(at.y.mul(bones()[i].mid)), ..at })
+            parts.push((r.rows[i],rig3d.Joined { at: j.at.mul(1.0/SIZE), ..j }))
+        } }
+    }
+    let lay = parts.len() == PARTS && f.lie(c,parts)
+    if down && lay { return f }
+    // From the ground over a crouch, and then up. Without parts the crouch is all.
+    let from = f.still()
+    let crouch = r.landing+4
+    let _ = f.clip(c,r.hop,(crouch+(if age > 26 { (age-26)/2 } else { 0 })).to_u64())
+    if down { let _ = f.clip(c,r.hop,crouch.to_u64()); return f }
+    if age < 30 && lay { let _ = f.towards(c,from,1.0-eased(age.to_f64()/30.0)) }
+    if age > 38 { let end = r.walking(g); let _ = f.towards(c,end.still(),eased((age-38).to_f64()/(RISING-38).to_f64())) }
+    f
+}
+/// Where the joints of the parts are in the picture, in metres.
+fn Rig.joints(r: Rig, g: Game, fallen: [u32]) -> Vec<f32> {
+    let f = r.pose(g,fallen)
+    let out: Vec<f32> = []
+    for row in r.rows { let p = g.stand().then(rig3d.Joined { at: (f.joint(row) ?? rig3d.Joined.none()).at.mul(SIZE), ..rig3d.Joined.none() }).at; for v in [p.x,p.y,p.z] { out.push(v.to_f32()) } }
+    out
+}
+priv fn eased(u: f64) -> f64 { let v = u.clamp(0.0,1.0); v*v*(3.0-2.0*v) }

@@ -4,11 +4,12 @@
 import assert from "node:assert/strict"
 import {readFileSync, writeFileSync} from "node:fs"
 import {lend} from "./solver.mjs"
+import {NUMBERS, pack, sealed} from "./session.mjs"
 
 const [,,game,saved,target] = process.argv
 const {instance:{exports:a}} = await WebAssembly.instantiate(readFileSync(game))
 a.__wasm_call_ctors()
-const id = a.hst_open(0,0), NUMBERS = 40+4*20, END = 960
+const id = a.hst_open(0,0), END = 960
 assert(id && a.hst_job(id) === 0)
 const row = (take,tick) => { assert(a.hst_seek(id,take,tick)); return lend(a,new Int32Array(NUMBERS),p=>{ assert(a.hst_read(id,p,NUMBERS)); return new Int32Array(a.memory.buffer,p,NUMBERS).slice() }) }
 const load = b => lend(a,b,p=>lend(a,new Uint8Array(200),q=>{ const n = a.hst_load(id,p,b.length,q,200); return Buffer.from(new Uint8Array(a.memory.buffer,q,n)).toString() }))
@@ -17,14 +18,6 @@ const state = () => { const n = a.hst_state(id,0,0); return lend(a,new Int32Arra
 // Each tick has what the page shows, and then every number of the game.
 const rows = end => Array.from({length:end+1},(_,t)=>{ const v = row(1,t), s = state(); return Int32Array.of(...v,s.length,...s) })
 const whole = v => v.subarray(NUMBERS).join(), same = (p,q) => p.length === q.length && p.every((v,t)=>whole(v) === whole(q[t]))
-// The checksum of a file, as session.blood has it.
-function sealed(b) {
-    const words = [b.keys.length,b.boxes.length,...b.keys,...b.boxes.flatMap(x=>[x.tick,x.id,x.at.length,...x.at]),...b.checks]
-    let h = 0xcbf29ce484222325n
-    for (const w of words) h = BigInt.asUintN(64,(h^BigInt.asUintN(32,BigInt(Math.trunc(w))))*0x100000001b3n)
-    return {...b,sum:Math.max(1,Number(h>>32n^h&0xffffffffn))}
-}
-
 const file = readFileSync(saved), run = JSON.parse(file), takes = []
 assert(run.keys.length === END && run.boxes.length>20 && run.checks.every(Boolean))
 assert.equal(load(file),"")
@@ -81,8 +74,5 @@ const bad = [Buffer.from(""),Buffer.from("{}"),Buffer.from([255,254]),file.subar
 for (const [i,b] of bad.entries()) { assert(load(b),`file ${i} was not refused`); assert.equal(row(1,1500)[1],1500); assert(whole(rows(1500)[1500]) === whole(long[1500])); assert(write().toString() === takes.at(-1)[0]) }
 assert(same(rows(2400),long))
 
-const blobs = [], put = v => { const b = Buffer.from(v.buffer,v.byteOffset,v.byteLength); blobs.push(b); return b.length }
-const text = Buffer.from(JSON.stringify({states:[],takes:takes.map(([file,rows])=>({file,rows:rows.map(put)}))})), size = Buffer.alloc(4)
-size.writeUInt32LE(text.length)
-writeFileSync(target,Buffer.concat([size,text,...blobs]))
+writeFileSync(target,pack("",takes))
 console.log(`Without a solver the saved run is the same game. ${takes.length} runs are for the other host. ${bad.length} damaged files were refused.`)

@@ -11,6 +11,7 @@ pub const EVERY: u32 = 60
 pub struct Saved { pub tick: u32, pub bytes: Vec<u8> }
 
 pub struct Take {
+    pub place: Place = .Yard
     pub keys: Vec<u32> = []
     /// One more than there are keys.
     pub games: Vec<Game>
@@ -19,7 +20,7 @@ pub struct Take {
     pub log: Vec<Note> = []
     pub copies: Vec<Saved> = []
 }
-pub fn take() -> Take { Take { games: [game()] } }
+pub fn take(place: Place) -> Take { Take { place, games: [game(place)] } }
 pub fn Take.end(t: Take) -> u32 { t.keys.len().to_u32() }
 
 /// Drop all that comes after a tick.
@@ -34,35 +35,36 @@ pub fn Take.cut(mut t: Take, tick: u32) {
 priv fn keep(log: [Note], tick: u32) -> Vec<Note> { let out: Vec<Note> = []; for n in log { if n.tick <= tick { out.push(n) } }; out }
 
 /// What a solver has to do for the tick after this boundary.
-pub fn Take.ask(t: Take, tick: u32, keys: u32, mut out: Vec<u32>) {
+pub fn Take.ask(t: Take, tick: u32, keys: u32, rig: Option<Rig>, mut out: Vec<u32>) {
     let g = t.games[tick.to_u64()].clone()
     let log: Vec<Note> = []
-    commands(g,g.led(keys,mut log),keys,.None,mut out)
+    commands(g,g.led(keys,rig,mut log),keys,rig,.None,t.results[tick.to_u64()],mut out)
 }
 /// What came and went from the start up to this boundary. It gives an empty solver
 /// the same bodies and joints in the same order. It only says what changed, so the
 /// longest run still fits into the room of both hosts.
-pub fn Take.parts_at(t: Take, tick: u32, mut out: Vec<u32>) {
-    build(mut out)
-    for k in 0u64..tick.to_u64() { commands(t.games[k],t.games[k+1],t.keys[k],.Some(if k == 0 { [] } else { t.games[k-1].rests.clone() }),mut out) }
+pub fn Take.parts_at(t: Take, tick: u32, rig: Option<Rig>, mut out: Vec<u32>) {
+    build(t.place,mut out)
+    for k in 0u64..tick.to_u64() { commands(t.games[k],t.games[k+1],t.keys[k],rig,.Some(if k == 0 { [] } else { t.games[k-1].rests.clone() }),[],mut out) }
 }
 /// Go on by one tick with the result of a solver. Nothing changes if it is damaged.
-pub fn Take.push(mut t: Take, keys: u32, words: [u32]) -> bool {
+pub fn Take.push(mut t: Take, keys: u32, words: [u32], rig: Option<Rig>) -> bool {
     let .Some(r) = result(words) else { return false }
     let g = t.games[t.games.len()-1].clone()
-    let next = g.led(keys,mut t.log)
-    next.took(g,keys,r,mut t.log)
+    let next = g.led(keys,rig,mut t.log)
+    next.took(g,keys,r,rig,mut t.log)
     t.keys.push(keys)
     t.games.push(move next)
     t.results.push(words.to_vec())
     true
 }
-/// Go on by one tick without a solver. All that rests stays where it is, or it is
-/// what `rests` says. Everything else stops.
-pub fn Take.alone(mut t: Take, keys: u32, rests: Option<Vec<Rest>>) {
+/// Go on by one tick without a solver. All that rests stays where it is, and who fell
+/// gets up there after a while, or it is what `facts` says. Everything else stops.
+pub fn Take.alone(mut t: Take, keys: u32, facts: Option<Facts>, rig: Option<Rig>) {
     let g = t.games[t.games.len()-1].clone()
-    let next = g.led(keys,mut t.log)
-    if rests is .Some(r) { next.rest(g,r.clone(),mut t.log) }
+    let next = g.led(keys,rig,mut t.log)
+    if facts is .Some(f) { next.hears(g,f,rig,mut t.log) }
+    else if next.fall is .Some(o) && next.tick >= o.since+ALONE { next.rises_at(next.feet(),next.face_x,next.face_z,mut t.log) }
     next.sees = 0
     t.keys.push(keys)
     t.games.push(move next)

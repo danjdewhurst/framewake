@@ -1,5 +1,5 @@
 // The Linux window. It owns the device, the keys, the mouse and the solver. The
-// yard is in Blood.
+// yard and the track are in Blood.
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,14 +10,14 @@
 #include "solver.h"
 
 void SDL_SetWindowTitle(void *,const char *);
-enum { WORDS = 32+10*65535, CATCH_UP = 6, KEY_X = 27, KEY_COMMA = 54, KEY_PERIOD = 55, NUMBERS = 40+4*20, ROOM = 1<<20 };
+enum { WORDS = 32+10*65535, CATCH_UP = 6, KEY_T = 23, KEY_X = 27, KEY_COMMA = 54, KEY_PERIOD = 55, NUMBERS = 40+4*20, ROOM = 1<<20 };
 static float frame[WORDS];
 static uint32_t words[ROOM], given[ROOM];
 static uint8_t bytes[ROOM];
 static void *window, *context, *world;
 static SceneGL view;
 static uint64_t yard;
-static int take, tick, solid = 1, workers;
+static int take, tick, solid = 1, workers, track;
 static double yaw = -.32, pitch = .34, near = .1;
 
 // --- The solver -----------------------------------------------------------------------
@@ -72,8 +72,16 @@ static int draw(void) {
     return scene_draw(&view,frame,WORDS,n) && !glGetError();
 }
 
+static uint64_t start(const char *solver) {
+    const uint8_t *name=(const uint8_t *)solver;
+    return track ? hst_track(name,strlen(solver),(const uint8_t *)walker_words,sizeof walker_words) : hst_open(name,strlen(solver));
+}
+
 static void name(int body, char *out, size_t room) {
     if (!body) snprintf(out,room,"nothing");
+    else if (track && body==5) snprintf(out,room,"the cart");
+    else if (track && body>=30 && body<40) snprintf(out,room,"a board");
+    else if (track && body>=60 && body<70) snprintf(out,room,"can %d",body-59);
     else if (body==3) snprintf(out,room,"the load");
     else if (body==4) snprintf(out,room,"the door");
     else if (body==20) snprintf(out,room,"the ground");
@@ -88,7 +96,7 @@ static int present(void) {
     if (!draw() || !hst_read(yard,s,NUMBERS)) return 0;
     take=s[0];
     tick=s[1];
-    char title[700],on[40],sees[40],solver[60],check[100]="";
+    char title[700],on[60],sees[40],solver[60],check[100]="";
     name(s[8],on,sizeof on);
     name(s[14],sees,sizeof sees);
     if (s[27]) snprintf(solver,sizeof solver,"%d awake",s[16]);
@@ -97,7 +105,16 @@ static int present(void) {
     if (s[21]>=0) snprintf(check,sizeof check,", THE CHECK IS NOT THE SAME FROM TICK %d",s[21]);
     else if (s[29]) snprintf(check,sizeof check,", THE SOLVER FAILED IN THE CHECK");
     else if (s[28] && s[20]+s[19]==s[28]) snprintf(check,sizeof check,", checked from %d to %d%s",s[20],s[28],s[2]>s[28] ? ", no solver made the rest" : "");
-    snprintf(title,sizeof title,"Hoist  /  %s  %d / %d   |   on %s, looks at %s   |   %d solid, %s%s   |   Arrows Walk   Space Jump   Q E Crane   F Shove   R Bolt   X Drop   |   P Play   , . Step   Tab Take   V Solver   B Solid   C Check   Drag Look",
+    if (track) {
+        char course[40], wheels[32] = "";
+        if (s[27]) snprintf(wheels,sizeof wheels,", %d wheels down",s[37]);
+        if (s[35]) snprintf(on,sizeof on,s[35]==1 ? "has been down for %d ticks" : "gets up",s[36]);
+        else { char what[40]; name(s[8],what,sizeof what); snprintf(on,sizeof on,"stands on %s",what); }
+        if (s[31]==6) snprintf(course,sizeof course,"parked");
+        else snprintf(course,sizeof course,s[31]==5 ? "now park" : "%d of 5 gates",s[31]);
+        snprintf(title,sizeof title,"Hoist  /  Track  /  %s  %d / %d   |   The person %s   |   Cart %.1f m/s%s, %s   |   %s%s   |   W A S D Drive   X Brake   Arrows Walk   Space Jump   F Shove   T Trip   |   P Play   , . Step   Tab Take   V Solver   B Solid   C Check   Drag Look",
+                 take ? "Your run" : "Recording",tick,s[2],on,s[34]/1000.,wheels,course,solver,check);
+    } else snprintf(title,sizeof title,"Hoist  /  %s  %d / %d   |   on %s, looks at %s   |   %d solid, %s%s   |   Arrows Walk   Space Jump   Q E Crane   F Shove   R Bolt   X Drop   |   P Play   , . Step   Tab Take   V Solver   B Solid   C Check   Drag Look",
              take ? "Your run" : "Recording",tick,s[2],on,sees,s[15],solver,check);
     SDL_SetWindowTitle(window,title);
     SDL_GL_SwapWindow(window);
@@ -111,6 +128,15 @@ static void seek(int next) { if (next>=0 && next<=end() && hst_seek(yard,(uint32
 static uint32_t bit(int key) {
     static const uint32_t around[]={8,2,4,1};
     int quarter=((int)lround(yaw/1.5707963)%4+4)%4,same=cos(yaw)>=0;
+    if (track) switch (key) {
+    case W: return 1024;
+    case S: return 2048;
+    case KEY_X: return 4096;
+    case A: return 8192;
+    case D: return 16384;
+    case KEY_T: return 32768;
+    case KEY_Q: case KEY_E: case R: return 0;
+    }
     switch (key) {
     case UP: case W: return around[quarter];
     case LEFT: case A: return around[(quarter+1)%4];
@@ -204,7 +230,7 @@ static int play(void) {
 // Every second view has no frames around what is solid.
 static int check(void) {
     static uint8_t pixels[640*360*4];
-    const int ticks[]={0,200,420,656,960};
+    const int yards[]={0,200,420,656,960},tracks[]={110,170,230,720,1020},*ticks=track ? tracks : yards;
     fprintf(stderr,"Renderer %s\n",glGetString(RENDERER));
     for (int i=0;i<5;i++) {
         solid=i%2==0;
@@ -266,10 +292,45 @@ static int cost(void) {
     return 1;
 }
 
+// What the track costs, in milliseconds: nothing that happens, a cart that drives in a
+// circle, a person who falls and gets up, and both. `tick` has the whole game in it.
+static int fixtures(void) {
+    enum { ROUNDS = 6, TICKS = 240 };
+    static const struct { const char *title; uint32_t first,keys; } all[]={{"still",0,0},{"cart",0,1024|16384},{"person",32768,0},{"both",32768,1024|16384}};
+    static double took[ROUNDS*TICKS];
+    static int awake[ROUNDS*TICKS],memory[ROUNDS*TICKS];
+    const char *title=sol_name();
+    printf("{\"workers\":%d,",workers);
+    for (int f=0;f<4;f++) {
+        Watch w={took,awake,memory,0,0};
+        double mean[ROUNDS];
+        for (int i=0;i<ROUNDS;i++) {
+            yard=start(title);
+            work(0);
+            if (i==1) w.count=0;
+            if (!yard || !hst_seek(yard,0,0)) return 0;
+            double from=now();
+            for (int t=0;t<TICKS;t++) {
+                if (!hst_press(yard,all[f].keys|(t ? 0 : all[f].first))) return 0;
+                work(&w);
+            }
+            mean[i]=(now()-from)/TICKS;
+            hst_drop(yard);
+            yard=0;
+        }
+        qsort(mean+1,ROUNDS-1,sizeof *mean,order);
+        printf("\"%s tick\":%.5f,",all[f].title,mean[1+(ROUNDS-1)/2]);
+        figures(all[f].title,took,w.count);
+    }
+    printf("\"ticks\":%d}\n",TICKS);
+    return 1;
+}
+
 int main(int argc, char **argv) {
+    if (argc>1 && !strcmp(argv[1],"--track")) { track=1; argv[1]=argv[0]; argv++; argc--; yaw=0; pitch=.66; near=.3; }
     int test=argc==2 && !strcmp(argv[1],"--check"),measure=argc==3 && !strcmp(argv[1],"--cost"),ok=0;
-    if (argc!=1 && !test && !measure) { fprintf(stderr,"usage: %s\n",argv[0]); return 2; }
-    if (measure) { workers=atoi(argv[2]); return !cost(); }
+    if (argc!=1 && !test && !measure) { fprintf(stderr,"usage: %s [--track]\n",argv[0]); return 2; }
+    if (measure) { workers=atoi(argv[2]); return !(track ? fixtures() : cost()); }
     if (SDL_Init(SDL_VIDEO)) goto done;
     SDL_GL_SetAttribute(GL_MAJOR,3);
     SDL_GL_SetAttribute(GL_MINOR,3);
@@ -278,7 +339,7 @@ int main(int argc, char **argv) {
     window=SDL_CreateWindow("Hoist",CENTERED,CENTERED,test ? 640 : 1120,test ? 360 : 640,OPENGL|RESIZABLE|HIGHDPI);
     if (!window || !(context=SDL_GL_CreateContext(window))) goto done;
     SDL_GL_SetSwapInterval(1);
-    yard=hst_open((const uint8_t *)sol_name(),strlen(sol_name()));
+    yard=start(sol_name());
     if (yard) work(0);
     if (yard && supported() && scene_start(&view,hst_vert,hst_frag)) ok=test ? check() : play();
 done:
