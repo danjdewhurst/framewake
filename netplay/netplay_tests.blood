@@ -1,0 +1,400 @@
+namespace netplay
+
+priv fn some_rows(mut r: framewake.Random, most: u32) -> Vec<Row> {
+    let out: Vec<Row> = []
+    for slot in 0u64..ROWS {
+        if (r.below(100) ?? 0) >= most { continue }
+        let row = Row { id: name_of(slot,1+(r.below(3) ?? 0)), words: [0i16; 10] }
+        for k in 0u64..WORDS { row.words[k] = ((r.below(65_536) ?? 0).to_i32()-32_768).to_i16() }
+        out.push(row)
+    }
+    out
+}
+priv fn changed(rows: [Row], mut r: framewake.Random) -> Vec<Row> {
+    let out = rows.to_vec()
+    for i in 0u64..out.len() { if (r.below(3) ?? 0) == 0 { out[i].words[(r.below(10) ?? 0).to_u64()] = (r.below(100) ?? 0).to_i16() } }
+    out
+}
+priv fn round(base: [Row], now: [Row]) -> bool {
+    let bytes: Vec<u8> = []
+    write_rows(mut bytes,base,now)
+    let r = Reader { bytes: move bytes }
+    read_rows(mut r,base) is .Some(got) && got.view_of() == now && r.ends() && in_order(got)
+}
+
+test "rows come back as they were, from any base" {
+    let r = framewake.Random.new(5)
+    for most in [0u32, 10, 50, 100] { for _ in 0u32..60 {
+        let (a, b) = (some_rows(mut r,most), some_rows(mut r,50))
+        let c = changed(a,mut r)
+        assert round(a,b) && round(b,a) && round([],a) && round(a,[]) && round(a,a) && round(a,c)
+    } }
+    // Nothing changed: one byte.
+    let (a, out): (Vec<Row>, Vec<u8>) = (some_rows(mut r,100), [])
+    write_rows(mut out,a,a)
+    assert out.len() == 1
+}
+
+test "the fullest game fits into one datagram" {
+    let r = framewake.Random.new(6)
+    let rows = some_rows(mut r,100)
+    assert rows.len() == ROWS
+    for i in 0u64..ROWS { rows[i].id = name_of(i,(1<<24)-1) }
+    let changes: Vec<u8> = []
+    write_rows(mut changes,[],rows)
+    let p = Packet.Snapshot(Snapshot { session: 1, seat: 0, tick: 2, base: 0, margin: 0, late: 0, seal: 3, changes: move changes })
+    assert p.bytes().len() <= LARGEST && packet_of(p.bytes()) is .Some(.Snapshot(s)) && s.changes.len() > 1_000
+}
+
+test "a datagram is a packet as a whole or not at all" {
+    let r = framewake.Random.new(7)
+    let all = [
+        Packet.Hello { rules: 9, token: 77, attempt: 3 }.bytes(), Packet.Welcome { attempt: 3, session: 5, tick: 900 }.bytes()
+        Packet.Refused { attempt: 4, session: 9, why: .Full }.bytes(), Packet.Bye { session: 4 }.bytes()
+        Packet.Keys { session: 4, ack: 6, first: 10, keys: [1u8,2,3] }.bytes()
+        Packet.Snapshot(Snapshot { session: 1, seat: 3, tick: 9, base: 3, margin: -4, late: 2, seal: 8, changes: [0u8] }).bytes()
+    ]
+    for b in all {
+        assert packet_of(b) is .Some(p) && p.bytes() == b
+        for n in 0u64..b.len() { assert packet_of(b[..n]) is .None }
+        for bit in 0u64..b.len()*8 { let c = b.clone(); c[bit/8] ^= 1u8<<(bit%8).to_u8(); assert packet_of(c) is .None }
+        let long = b.clone()
+        long.push(0)
+        assert packet_of(long) is .None
+    }
+    // Good sums and bad contents.
+    for kind in 0u8..10 { for _ in 0u32..300 {
+        let b: Vec<u8> = [70u8,78,1,kind]
+        for _ in 0u32..(r.below(80) ?? 0) { b.push((r.below(256) ?? 0).to_u8()) }
+        finish(mut b)
+        if packet_of(b) is .Some(p) { assert p.bytes() == b }
+    } }
+}
+
+test "changes that do not fit their base are refused" {
+    let r = framewake.Random.new(8)
+    let base = some_rows(mut r,60)
+    let (good, bad) = (0u32, 0u32)
+    for _ in 0u32..3_000 {
+        let bytes: Vec<u8> = [(r.below(6) ?? 0).to_u8()]
+        for _ in 0u32..(r.below(120) ?? 0) { bytes.push((r.below(256) ?? 0).to_u8()) }
+        let reader = Reader { bytes: move bytes }
+        if read_rows(mut reader,base) is .Some(got) { good += if in_order(got) { 1 } else { 10_000 } } else { bad += 1 }
+    }
+    assert good > 50 && good < 10_000 && bad > 1_000
+}
+
+priv fn hello(mut s: Server, from: u64, token: u64, attempt: u32) -> u32 {
+    let mail: Vec<Mail> = []
+    s.receive(from,Packet.Hello { rules: 1, token, attempt }.bytes(),mut mail)
+    if packet_of(mail[0].bytes) is .Some(.Welcome { attempt: a, session, tick }) && a == attempt { session } else { 0 }
+}
+priv fn keys(mut s: Server, from: u64, session: u32, first: u32, of: [u8]) {
+    let mail: Vec<Mail> = []
+    s.receive(from,Packet.Keys { session, ack: 0, first, keys: of.to_vec() }.bytes(),mut mail)
+    assert mail.is_empty()
+}
+// A question, and then keys for a tick that no test looks at.
+priv fn joined(mut s: Server, from: u64, token: u64) -> u32 {
+    let session = hello(mut s,from,token,1)
+    if session != 0 { keys(mut s,from,session,s.tick+AHEAD-1,[0u8]) }
+    session
+}
+
+test "keys count for their own tick, the first ones win, and late ones change nothing" {
+    let s = server(1)
+    let one = joined(mut s,100,5)
+    keys(mut s,100,one,0,[1u8,2,3])
+    keys(mut s,100,one,1,[9u8,9,4])
+    let d = s.decide()
+    assert d.joins == 1 && d.keys[0] == 1 && d.guessed == 0
+    assert s.decide().keys[0] == 2 && s.decide().keys[0] == 3 && s.decide().keys[0] == 4
+    // Nothing came. The last keys go on for six ticks, and then they are up.
+    for k in 0u32..10 { let d = s.decide(); assert d.guessed == 1 && d.keys[0] == (if k < REPEAT { 4 } else { 0 }) }
+    assert s.late(0) == 0
+    keys(mut s,100,one,4,[8u8,8,8])
+    keys(mut s,100,one,4,[8u8,8,8])
+    assert s.late(0) == 3 && s.decide().keys[0] == 0
+    // Too far ahead.
+    keys(mut s,100,one,s.tick+AHEAD,[7u8])
+    keys(mut s,100,one,std.u32.MAX,[7u8])
+    for _ in 0u32..40 { assert s.decide().keys[0] == 0 }
+}
+
+test "nobody plays for somebody else" {
+    let s = server(1)
+    let (one, two) = (joined(mut s,100,5), joined(mut s,200,6))
+    let _ = s.decide()
+    keys(mut s,200,one,1,[7u8])
+    keys(mut s,300,two,1,[7u8])
+    assert s.strays == 2
+    keys(mut s,200,two,1,[3u8])
+    let d = s.decide()
+    assert d.keys[0] == 0 && d.keys[1] == 3
+    // The owner of a seat comes from a new address. What the old one still sends is over.
+    let new = hello(mut s,101,5,2)
+    keys(mut s,101,new,s.tick+20,[0u8])
+    assert new != one && s.state(0) == .Live
+    keys(mut s,100,one,2,[7u8])
+    keys(mut s,101,new,2,[1u8])
+    assert s.decide().keys[0] == 1 && s.strays == 3
+    // The same question again is the same session.
+    assert hello(mut s,101,5,2) == new
+}
+
+test "a question alone gives no seat, and an old one takes none" {
+    let s = server(1)
+    for k in 0u32..40 { assert hello(mut s,100+k.to_u64(),50+k.to_u64(),1) != 0 }
+    assert s.decide().joins == 0
+    for k in 0u64..SEATS { assert s.state(k) == .Empty }
+    // Somebody plays, starts again from another address, and the first question comes late.
+    let one = joined(mut s,100,5)
+    assert s.decide().joins == 1
+    let two = hello(mut s,101,5,2)
+    keys(mut s,101,two,s.tick,[1u8])
+    let late = hello(mut s,100,5,1)
+    assert late != 0 && late != one && late != two
+    keys(mut s,100,one,s.tick,[9u8])
+    keys(mut s,101,two,s.tick,[1u8,2,3])
+    assert s.decide().keys[0] == 1 && s.decide().keys[0] == 2
+    // They leave, and the questions come again.
+    let mail: Vec<Mail> = []
+    s.receive(101,Packet.Bye { session: two }.bytes(),mut mail)
+    assert s.decide().leaves == 1
+    for (from, attempt) in [(100u64, 1u32), (101, 2)] { let _ = hello(mut s,from,5,attempt) }
+    keys(mut s,101,two,s.tick,[1u8])
+    for _ in 0u32..5 { let d = s.decide(); assert d.joins == 0 && d.keys[0] == 0 }
+}
+
+test "keys of an earlier start never win against a later one, in any order" {
+    for same in [false, true] { for goodbye in [false, true] {
+        let s = server(1)
+        let (from, mail): (u64, Vec<Mail>) = (if same { 100 } else { 101 }, [])
+        let (one, two) = (hello(mut s,100,5,1), hello(mut s,from,5,2))
+        keys(mut s,from,two,2,[1u8,1,1,1])
+        assert s.decide().joins == 1
+        if goodbye { s.receive(from,Packet.Bye { session: two }.bytes(),mut mail); assert s.decide().leaves == 1 }
+        // The first keys of the earlier one were on the way all the time.
+        keys(mut s,100,one,2,[9u8,9,9,9])
+        let d = s.decide()
+        assert d.joins == 0 && d.keys[0] == (if goodbye || s.tick < 3 { 0 } else { 1 })
+        assert s.decide().keys[0] == (if goodbye { 0 } else { 1 }) && s.state(0) == (if goodbye { .Empty } else { .Live })
+        // In the order in which they were sent, the later one takes over.
+        let s = server(1)
+        let (one, two) = (hello(mut s,100,5,1), hello(mut s,from,5,2))
+        keys(mut s,100,one,0,[9u8,9,9,9])
+        assert s.decide().keys[0] == 9
+        keys(mut s,from,two,1,[1u8,1,1,1])
+        assert s.decide().keys[0] == 1
+        // A goodbye before its own first keys.
+        let s = server(1)
+        let one = hello(mut s,100,5,1)
+        s.receive(100,Packet.Bye { session: one }.bytes(),mut mail)
+        keys(mut s,100,one,0,[9u8,9])
+        assert s.decide().joins == 0
+    } }
+}
+
+test "only the refusal of this attempt counts" {
+    let c = client(1,5,8)
+    let out: Vec<Vec<u8>> = []
+    c.step(0,mut out)
+    for (attempt, session) in [(7u32, 0u32), (7, 2), (8, 2)] { c.receive(Packet.Refused { attempt, session, why: .Full }.bytes()); assert c.line == .Asking }
+    c.receive(Packet.Welcome { attempt: 8, session: 2, tick: 5 }.bytes())
+    for (attempt, session) in [(7u32, 0u32), (7, 2), (8, 0), (8, 1)] { c.receive(Packet.Refused { attempt, session, why: .Full }.bytes()); assert c.line == .Playing }
+    c.receive(Packet.Refused { attempt: 8, session: 2, why: .Full }.bytes())
+    assert c.line == .Refused(.Full)
+}
+
+test "a seat that comes free between two copies of a question" {
+    for first in [0u64, 1] {
+        let (s, c, out, mail): (Server, Client, Vec<Vec<u8>>, Vec<Mail>) = (server(1), client(1,50,3), [], [])
+        let ones: Vec<u32> = []
+        for k in 0u64..SEATS { ones.push(joined(mut s,100+k,5+k)) }
+        let _ = s.decide()
+        c.step(0,mut out)
+        s.receive(200,out[0],mut mail)
+        s.receive(100,Packet.Bye { session: ones[0] }.bytes(),mut mail)
+        let _ = s.decide()
+        s.receive(200,out[0],mut mail)
+        // No, and then yes. They arrive in both orders.
+        assert mail.len() == 2
+        c.receive(mail[first].bytes)
+        c.receive(mail[1-first].bytes)
+        assert c.line == (if first == 1 { .Playing } else { .Refused(.Full) })
+        out.clear()
+        for _ in 0u32..2 { c.step(0,mut out) }
+        for b in out { s.receive(200,b,mut mail) }
+        // Who took the no has no seat, so it is free for the next one.
+        assert s.decide().joins == (if first == 1 { 1 } else { 0 })
+        if first == 0 { assert joined(mut s,300,60) != 0 }
+    }
+}
+
+test "a refusal comes again with each of the keys, and stays" {
+    let s = server(1)
+    let late = hello(mut s,200,50,3)
+    let ones: Vec<u32> = []
+    for k in 0u64..SEATS { ones.push(joined(mut s,100+k,5+k)) }
+    let _ = s.decide()
+    for round in 0u32..4 {
+        // The first answers are lost. Then a seat comes free, and that is too late.
+        if round == 2 { let mail: Vec<Mail> = []; s.receive(100,Packet.Bye { session: ones[0] }.bytes(),mut mail); let _ = s.decide() }
+        let mail: Vec<Mail> = []
+        s.receive(200,Packet.Keys { session: late, ack: 0, first: s.tick, keys: [1u8] }.bytes(),mut mail)
+        assert mail.len() == 1 && packet_of(mail[0].bytes) is .Some(.Refused { attempt, session, why }) && attempt == 3 && session == late && why == .Full
+        assert s.decide().joins == 0
+    }
+    // Another attempt gets the seat.
+    let again = hello(mut s,200,50,4)
+    keys(mut s,200,again,s.tick,[1u8])
+    assert s.decide().joins == 1
+}
+
+test "a line that loses a datagram now and then gets enough lead, and then no keys are made up" {
+    let (s, c) = (server(1), client(1,5,1))
+    let (n, guessed, wrong_keys, waiting, sent): (u32, u32, u32, u32, Vec<u8>) = (0, 0, 0, 0, [0u8; 4_000].to_vec())
+    for t in 0u32..3_000 {
+        let (up, down): (Vec<Vec<u8>>, Vec<Mail>) = ([], [])
+        // Just enough lead for a good line.
+        if t == 100 { c.next = t+2; c.sent.clear() }
+        let (was, k) = (c.next, (t%7).to_u8())
+        c.step(k,mut up)
+        if c.next > was { sent[was.to_u64()] = k }
+        for b in up { n += 1; if n%12 != 0 || t < 20 { s.receive(100,b,mut down) } }
+        let d = s.decide()
+        if t > 600 { if d.guessed != 0 { guessed += 1 }; if d.keys[0] != sent[t.to_u64()] { wrong_keys += 1 } }
+        s.publish([],mut down)
+        for m in down { c.receive(m.bytes) }
+        waiting = std.num.max(waiting,if t > 600 { c.next-t } else { 0 })
+    }
+    // And the lead does not grow without an end.
+    assert guessed == 0 && wrong_keys == 0 && waiting < 14
+}
+
+test "a line that gets slower after a good while is answered at once" {
+    let c = client(1,5,1)
+    let out: Vec<Vec<u8>> = []
+    c.step(0,mut out)
+    c.receive(Packet.Welcome { attempt: 1, session: 2, tick: 0 }.bytes())
+    for k in 1u32..90 {
+        c.step(1,mut out)
+        let (was, tick) = (c.next, k*3)
+        let margin = if k < 21 { 5i32 } else { -6 }
+        c.receive(Packet.Snapshot(Snapshot { session: 2, seat: 0, tick, base: 0, margin, late: 0, seal: seal_rows(tick,[]), changes: [0u8] }).bytes())
+        // And then it looks for a second at what that did, before it moves again.
+        assert (c.next > was) == (k == 21 || k == 42 || k == 63 || k == 84)
+    }
+}
+
+test "an old copy of keys does not change what the server says about the line" {
+    let s = server(1)
+    let one = joined(mut s,100,5)
+    for t in 0u32..200 {
+        if t >= 4 { keys(mut s,100,one,t,[1u8,1,1,1]) }
+        if t == 150 { keys(mut s,100,one,90,[1u8,1]) }
+        let _ = s.decide()
+    }
+    assert s.seats[0].margin == 4 && s.late(0) == 0
+    // A client that is too far ahead hears it, and comes back.
+    let c = client(1,5,2)
+    let (out, mail): (Vec<Vec<u8>>, Vec<Mail>) = ([], [])
+    c.step(0,mut out)
+    s.receive(100,out[0],mut mail)
+    c.receive(mail[0].bytes)
+    c.next = s.tick+60
+    let good = 0u32
+    for _ in 0u32..300 {
+        let (up, down): (Vec<Vec<u8>>, Vec<Mail>) = ([], [])
+        c.step(1,mut up)
+        for b in up { s.receive(100,b,mut down) }
+        let d = s.decide()
+        good = if d.guessed == 0 && d.keys[0] == 1 { good+1 } else { 0 }
+        s.publish([],mut down)
+        for m in down { c.receive(m.bytes) }
+    }
+    assert good > 150 && c.line == .Playing
+}
+
+test "no packet takes a client or a server past the last tick" {
+    for tick in [LAST, LAST-1, 1u32<<31, std.u32.MAX] {
+        let c = client(1,5,1)
+        let out: Vec<Vec<u8>> = []
+        c.step(0,mut out)
+        c.receive(Packet.Welcome { attempt: 1, session: 3, tick }.bytes())
+        assert (c.line == .Playing) == (tick <= LAST)
+        for margin in [-100i32, 100] {
+            let rows: Vec<u8> = [0u8]
+            c.receive(Packet.Snapshot(Snapshot { session: 3, seat: 0, tick, base: 0, margin, late: std.u32.MAX, seal: seal_rows(tick,[]), changes: move rows }).bytes())
+            for _ in 0u32..300 { c.step(1,mut out) }
+        }
+    }
+    let s = server(1)
+    let one = joined(mut s,100,5)
+    for first in [LAST, LAST-1, std.u32.MAX-1, std.u32.MAX] { keys(mut s,100,one,first,[7u8,7]); let _ = s.decide() }
+    assert s.late(0) == 0
+}
+
+test "a journal that no server could write is refused" {
+    let base = Journal { rules: 1, seed: 2, ticks: [Noted { decision: Decision { joins: 1, guessed: 1 }, seal: 0 }, Noted { decision: Decision { keys: [5u8,0,0,0] }, seal: 0 }] }
+    for _ in 0u32..REPEAT { base.ticks.push(Noted { decision: Decision { guessed: 1, keys: [5u8,0,0,0] }, seal: 0 }) }
+    base.ticks.push(Noted { decision: Decision { guessed: 1 }, seal: 0 })
+    assert journal_of(base.bytes()) is .Some(_)
+    let n = base.ticks.len()
+    for (i, d) in [
+        (0u64, Decision { joins: 1, guessed: 1, keys: [5u8,0,0,0] }), (0, Decision { joins: 0, guessed: 1 }), (0, Decision { leaves: 1 }), (1, Decision { joins: 1 })
+        (2, Decision { guessed: 1, keys: [4u8,0,0,0] }), (n-1, Decision { guessed: 1, keys: [5u8,0,0,0] }), (1, Decision { keys: [5u8,1,0,0] }), (1, Decision { guessed: 2, keys: [5u8,0,0,0] })
+    ] {
+        let j = Journal { rules: 1, seed: 2, ticks: base.ticks.clone() }
+        j.ticks[i].decision = d
+        assert journal_of(j.bytes()) is .None
+    }
+    // A seat that was given more often than a server does.
+    for more in [0u32, 1] {
+        let j = Journal { rules: 1, seed: 2 }
+        for _ in 0u32..USES+more { j.ticks.push(Noted { decision: Decision { joins: 4 }, seal: 0 }); j.ticks.push(Noted { decision: Decision { leaves: 4 }, seal: 0 }) }
+        assert (journal_of(j.bytes()) is .Some(_)) == (more == 0)
+    }
+    // Good sums over a file that ends too soon.
+    let whole = base.bytes()
+    for end in 4u64..whole.len()-5 { let b = whole[..end].to_vec(); finish(mut b); assert journal_of(b) is .None }
+}
+
+test "a seat is free after the one who had it is gone, in the same tick" {
+    let s = server(1)
+    for k in 0u64..SEATS { assert joined(mut s,100+k,5+k) != 0 }
+    assert joined(mut s,300,50) == 0
+    assert s.decide().joins == 15
+    let mail: Vec<Mail> = []
+    s.receive(101,Packet.Bye { session: 2 }.bytes(),mut mail)
+    // Until the tick is over, the person is there.
+    assert joined(mut s,300,50) == 0
+    let d = s.decide()
+    assert d.leaves == 2 && d.joins == 0
+    assert joined(mut s,300,50) != 0
+    let d = s.decide()
+    assert d.leaves == 0 && d.joins == 2
+    // A seat that was given too often is not given again.
+    s.seats[1].used = USES
+    s.receive(300,Packet.Bye { session: s.seats[1].ask.session }.bytes(),mut mail)
+    let _ = s.decide()
+    assert joined(mut s,301,51) == 0
+}
+
+test "a bad line is the same for the same seed, and loses what it says" {
+    let w = Weather { delay: 3, jitter: 4, loss: 250, twice: 100 }
+    let (a, b) = (link(w,9), link(w,9))
+    let (got, mixed, last) = (0u64, false, 0u64)
+    for now in 0u32..2_000 {
+        for l in [0u8, 1] { if l == 0 { a.send(now,now.to_u64(),[1u8]) } else { b.send(now,now.to_u64(),[1u8]) } }
+        let (x, y) = (a.arrive(now), b.arrive(now))
+        assert x.len() == y.len()
+        for i in 0u64..x.len() {
+            assert x[i].to == y[i].to && x[i].to+3 <= now.to_u64() && x[i].to+7 >= now.to_u64()
+            if x[i].to < last { mixed = true }
+            last = x[i].to
+            got += 1
+        }
+    }
+    assert mixed && a.lost > 430 && a.lost < 570 && got > 1_550 && got < 1_750
+}

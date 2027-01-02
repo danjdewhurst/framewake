@@ -1,0 +1,172 @@
+namespace netplay
+
+// A client shows what the server says. It sends its keys a little ahead of time, and
+// checks that the rows it has are those of the server.
+
+/// How far ahead of the last snapshot the first keys are.
+const LEAD: u32 = 8
+/// Keys should come this many ticks early, so that a slow packet is still in time.
+const EARLY: [i32; 2] = [2, 8]
+/// After this many ticks without a snapshot, a client asks for its seat again.
+pub const LOST: u32 = 120
+const ASK: u32 = 15
+/// Snapshots to look at before keys go later: a second.
+const LOOK: u32 = 20
+
+@derive(Copy, Eq)
+pub enum Line { Asking, Playing, Refused(Why), Closed }
+
+pub struct Client {
+    rules: u32, token: u64, attempt: u32
+    pub line: Line = .Asking
+    pub seat: u8 = 0
+    session: u32 = 0
+    // Its own ticks, and when it last heard from the server.
+    now: u32 = 0, heard: u32 = 0
+    kept: Vec<Kept>
+    /// The newest snapshot. Zero is none.
+    pub tick: u32 = 0
+    ack: u32 = 0
+    // The first tick that has no keys yet, and the last keys that were sent.
+    next: u32 = 0, sent: Vec<u8> = []
+    // Snapshots until it may change its lead again, and ticks that it waits.
+    settle: u32 = 0, wait: u32 = 0
+    // Snapshots since then, and the least time that keys came early in them.
+    looked: u32 = 0, least: i32 = 100
+    pub tally: Tally = Tally {}
+}
+/// What a client counts about its line.
+@derive(Copy, Eq)
+pub struct Tally {
+    pub snapshots: u32 = 0, pub full: u32 = 0
+    /// Snapshots that were older than the newest one, or whose base was gone.
+    pub useless: u32 = 0
+    /// Datagrams that were no packet for this client.
+    pub strays: u32 = 0
+    /// Keys that came too late, as the server says.
+    pub late: u32 = 0
+    /// Snapshots after which the rows were not those of the server, and the first one.
+    pub apart: u32 = 0, pub first_apart: u32 = 0
+    /// How often it got a seat.
+    pub welcomes: u32 = 0
+}
+
+/// Give another `attempt` each time that your program starts, such as the time. Then no
+/// answer to an earlier one counts.
+pub fn client(rules: u32, token: u64, attempt: u32) -> Client { Client { rules, token, attempt, kept: none_kept() } }
+/// The rows of the newest snapshot.
+pub fn Client.rows(c: Client) -> Vec<Row> { if kept_at(c.kept,c.tick) is .Some(k) { c.kept[k].rows.clone() } else { [] } }
+
+/// One tick of the client, with the keys that are down. It gives what to send.
+pub fn Client.step(mut c: Client, keys: u8, mut out: Vec<Vec<u8>>) {
+    c.now += 1
+    if c.line == .Playing && c.now-c.heard > LOST { c.line = .Asking; c.now = 0; c.heard = 0; c.attempt = if c.attempt == std.u32.MAX { 0 } else { c.attempt+1 } }
+    match c.line {
+        .Asking => if c.now%ASK == 1 { out.push(Packet.Hello { rules: c.rules, token: c.token, attempt: c.attempt }.bytes()) }
+        .Playing => {
+            // Too early by far: wait, so that keys do not lie around.
+            if c.wait > 0 { c.wait -= 1; return }
+            c.send(keys)
+            c.next += 1
+            if c.next&1 == 0 { out.push(Packet.Keys { session: c.session, ack: c.ack, first: c.next-c.sent.len().to_u32(), keys: c.sent.clone() }.bytes()) }
+        }
+        _ => {}
+    }
+}
+/// Leave for good. The server frees the seat.
+pub fn Client.leave(mut c: Client) -> Option<Vec<u8>> {
+    let was = c.line
+    c.line = .Closed
+    if was == .Playing { .Some(Packet.Bye { session: c.session }.bytes()) } else { .None }
+}
+
+/// A datagram came from the server.
+pub fn Client.receive(mut c: Client, bytes: [u8]) {
+    match packet_of(bytes) {
+        .Some(.Welcome { attempt, session, tick }) => {
+            if c.line != .Asking || attempt != c.attempt { return }
+            c.line = .Playing
+            c.session = session
+            c.heard = c.now
+            c.kept = none_kept()
+            c.ack = 0
+            c.tick = 0
+            c.wait = 0
+            c.settle = 0
+            c.looked = 0
+            c.least = 100
+            c.sent.clear()
+            c.next = tick+LEAD
+            c.tally.welcomes += 1
+        }
+        // Somebody else can take the last seat between the answer and the first keys. Then
+        // the refusal has this session. One without a session can be older than the answer.
+        .Some(.Refused { attempt, session, why }) => if attempt == c.attempt && ((c.line == .Asking && session == 0) || (c.line == .Playing && c.tick == 0 && session == c.session)) { c.line = .Refused(why) }
+        .Some(.Snapshot(s)) => {
+            if c.line != .Playing || s.session != c.session { c.tally.strays += 1; return }
+            c.heard = c.now
+            if s.tick <= c.tick { c.tally.useless += 1; return }
+            c.snapshot(s)
+        }
+        _ => c.tally.strays += 1
+    }
+}
+priv fn Client.snapshot(mut c: Client, s: Snapshot) {
+    let base: Vec<Row> = []
+    if s.base != 0 {
+        let .Some(k) = kept_at(c.kept,s.base) else { c.tally.useless += 1; return }
+        base = c.kept[k].rows.clone()
+    }
+    let r = Reader { bytes: s.changes.clone() }
+    let read = read_rows(mut r,base)
+    let .Some(rows) = read else { c.parts(s.tick); return }
+    if !r.ends() || seal_rows(s.tick,rows) != s.seal { c.parts(s.tick); return }
+    c.tally.snapshots += 1
+    if s.base == 0 { c.tally.full += 1 }
+    c.kept[place_of(s.tick)] = Kept { tick: s.tick, rows: move rows }
+    c.tick = s.tick
+    c.seat = s.seat
+    c.ack = s.tick
+    c.pace(s)
+}
+// The rows here are not those of the server. Ask for all of them again.
+priv fn Client.parts(mut c: Client, tick: u32) {
+    c.tally.apart += 1
+    if c.tally.first_apart == 0 { c.tally.first_apart = tick }
+    c.kept = none_kept()
+    c.ack = 0
+}
+// Send keys earlier or later, from how early the last ones came. One that came too late
+// is enough to go ahead, also if a lost datagram made it late and the next one is in time. To go back, all of them must have been too early for a while, as
+// the line can be uneven. It takes some time until the server sees a change, so wait then.
+priv fn Client.pace(mut c: Client, s: Snapshot) {
+    let more = s.late > c.tally.late && s.margin < EARLY[1]
+    c.tally.late = s.late
+    if c.settle > 0 { c.settle -= 1; return }
+    c.least = std.num.min(c.least,s.margin)
+    c.looked += 1
+    if s.margin < EARLY[0] || more {
+        c.settle = LOOK
+        let from = c.next
+        c.next = std.num.max(c.next,s.tick)+std.num.max(EARLY[0]+2-std.num.max(s.margin,-30),2).to_u32()
+        // What was down stays down in the ticks between.
+        let last = if c.sent.is_empty() { 0u8 } else { c.sent[c.sent.len()-1] }
+        for _ in 0u32..std.num.min(c.next-from,AGAIN.to_u32()) { c.send(last) }
+    } else if c.looked < LOOK { return } else if c.least > EARLY[1] { c.wait = (c.least-EARLY[0]-3).to_u32(); c.settle = LOOK }
+    c.looked = 0
+    c.least = 100
+}
+priv fn Client.send(mut c: Client, keys: u8) { c.sent.push(keys); if c.sent.len() > AGAIN { c.sent = c.sent[1..].to_vec() } }
+
+/// Change a word of the newest row in the own seat, as a mistake in a client would. Only
+/// to try what happens then.
+pub fn Client.spoil(mut c: Client, word: u64, by: i16) -> bool {
+    let .Some(k) = kept_at(c.kept,c.tick) else { return false }
+    if word >= WORDS { return false }
+    for i in 0u64..c.kept[k].rows.len() { if slot_of(c.kept[k].rows[i].id) == c.seat.to_u64() {
+        let v = c.kept[k].rows[i].words[word].to_i32()
+        c.kept[k].rows[i].words[word] = (if v+by.to_i32() > 32_767 || v+by.to_i32() < -32_768 { v-by.to_i32() } else { v+by.to_i32() }).to_i16()
+        return true
+    } }
+    false
+}

@@ -1,0 +1,29 @@
+namespace orchard
+
+// A client without a person. It looks at the same rows that a person sees.
+
+fn sign(v: i32) -> i32 { if v < 0 { -1 } else if v > 0 { 1 } else { 0 } }
+pub fn pilot(rows: [netplay.Row], seat: u64, tick: u32) -> u8 {
+    let me = Option<netplay.Row>.None
+    for r in rows { if netplay.slot_of(r.id) == seat { me = .Some(r) } }
+    let .Some(me) = me else { return 0 }
+    let (x, y) = (me.words[X].to_i32(),me.words[Y].to_i32())
+    let (near, tx, ty) = (std.i32.MAX, x, y)
+    for r in rows {
+        let slot = netplay.slot_of(r.id)
+        // With full hands it goes to the others, and to the apples otherwise.
+        let wanted = if me.words[HELD] >= 2 { slot < GROUND && slot != seat && r.words[DOWNED] == 0 } else { slot >= GROUND && slot < AIR }
+        let far = (r.words[X].to_i32()-x).abs()+(r.words[Y].to_i32()-y).abs()
+        if wanted && far < near { near = far; tx = r.words[X].to_i32(); ty = r.words[Y].to_i32() }
+    }
+    let (dx, dy) = (tx-x, ty-y)
+    // Around a tree: now and then it goes along one way only.
+    let phase = (tick/24+seat.to_u32()*3)%5
+    let keys = 0u8
+    if phase != 1 { if dx > 60 { keys |= RIGHT }; if dx < -60 { keys |= LEFT } }
+    if phase != 3 { if dy > 60 { keys |= DOWN }; if dy < -60 { keys |= UP } }
+    if near == std.i32.MAX { keys = if phase < 2 { RIGHT } else if phase < 4 { UP } else { LEFT } }
+    let aimed = (dx.abs() < 200 || dy.abs() < 200 || (dx.abs()-dy.abs()).abs() < 250) && sign(dx).to_i16() == me.words[FACE_X] || (dx.abs() < 200 && sign(dy).to_i16() == me.words[FACE_Y])
+    if me.words[HELD] >= 2 && aimed && near < 5_000 && tick%8 == 0 { keys |= THROW }
+    keys
+}
