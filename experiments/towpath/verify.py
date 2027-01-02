@@ -228,6 +228,13 @@ def mapping(page, root, where):
     pair(page, "head").select_option("skull")
     expect(page.locator("#fitted")).not_to_contain_text("skull")
     assert shown(page) == before
+    # The hips also move from their place. The pair still knows it when it returns.
+    pair(page, "hips").select_option("")
+    expect(page.locator("#message")).to_be_hidden()
+    assert shown(page) != before
+    pair(page, "hips").select_option("pelvis")
+    expect(page.locator("#message")).to_be_hidden()
+    assert shown(page) == before
     arm = page.locator(".pair", has_text="arm.L").first.locator("input")
     arm.uncheck()
     assert shown(page) != before

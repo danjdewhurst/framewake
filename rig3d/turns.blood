@@ -44,6 +44,20 @@ fn between(a: camera3d.Vec3, b: camera3d.Vec3) -> Turn {
     (Turn { x: v.x, y: v.y, z: v.z, w }).unit()
 }
 
+// From one direction to another, about `axis` across both. This one knows its way
+// also when it goes straight back.
+priv fn swung(a: camera3d.Vec3, b: camera3d.Vec3, axis: camera3d.Vec3) -> Turn {
+    let (near, far) = (a.add(b), b.sub(a))
+    let v = axis.mul(far.dot(far).sqrt())
+    (Turn { x: v.x, y: v.y, z: v.z, w: near.dot(near).sqrt() }).unit()
+}
+// From `v` into the line of `line`, by a quarter turn at most, and along that
+// line to `to`, about `axis`.
+priv fn folded(v: camera3d.Vec3, line: camera3d.Vec3, to: camera3d.Vec3, axis: camera3d.Vec3) -> Turn {
+    let (near, about) = if v.dot(line) < 0.0 { (line.mul(-1.0), axis.mul(-1.0)) } else { (line, axis) }
+    swung(near,to,about).after(between(v,near))
+}
+
 /// How to turn the two parts of a limb, each from where it is now.
 struct Bend { upper: Turn, lower: Turn, left: f64 }
 
@@ -81,7 +95,9 @@ priv fn side_of(axis: camera3d.Vec3, upper: camera3d.Vec3, a: f64, pole: camera3
 /// Bring the end of a limb to a place without a change of length. `top`,
 /// `middle` and `end` are where its joints are. The middle stays on the side
 /// where it is, and the limb turns the short way with it. A straight limb has no
-/// side and takes `pole`. `left` is what is missing to the place.
+/// side and takes `pole`. Each part turns with the line from top to end and then
+/// in the plane of the limb, so it cannot roll over when it points straight back.
+/// `left` is what is missing to the place.
 fn bend(top: camera3d.Vec3, middle: camera3d.Vec3, end: camera3d.Vec3, to: camera3d.Vec3, pole: camera3d.Vec3) -> Bend {
     let (upper, lower) = (middle.sub(top), end.sub(middle))
     let (a, b) = (upper.dot(upper).sqrt(), lower.dot(lower).sqrt())
@@ -96,20 +112,21 @@ fn bend(top: camera3d.Vec3, middle: camera3d.Vec3, end: camera3d.Vec3, to: camer
     let least = std.num.min((a-b).abs()+(a+b)*(1.0-STRETCH),std.num.max(length,(a-b).abs()))
     let reach = std.num.max(least,std.num.min(far,most))
     // Two parts of one length can fold up so that the end is in the top. Then
-    // there is no line between them, and the upper part stays.
-    if reach <= none { return Bend { upper: AT_REST, lower: between(lower.mul(1.0/b),upper.mul(-1.0/a)), left: far } }
+    // there is no line between them. If it is so and stays so, nothing turns.
+    if reach <= none && length <= none { return Bend { upper: AT_REST, lower: AT_REST, left: far } }
     // A place in the top joint itself gives no direction, so keep the old one.
     let ahead = if far > none { way.mul(1.0/far) } else if length > none { now.mul(1.0/length) } else { upper.mul(1.0/a) }
-    let along = (a*a-b*b+reach*reach)/(2.0*reach)
+    let along = if reach <= none { 0.0 } else { (a*a-b*b+reach*reach)/(2.0*reach) }
     let out = std.num.max(a*a-along*along,0.0).sqrt()
-    let side = if length > none {
-        let axis = now.mul(1.0/length)
-        between(axis,ahead).move_to(side_of(axis,upper,a,pole,out))
-    } else { side_of(ahead,upper,a,pole,out) }
+    let axis = if length > none { now.mul(1.0/length) } else { ahead }
+    let carry = between(axis,ahead)
+    let side = carry.move_to(side_of(axis,upper,a,pole,out))
+    let normal = ahead.cross(side)
     let knee = ahead.mul(along).add(side.mul(out))
-    let first = between(upper.mul(1.0/a),knee.unit())
+    let first = folded(carry.move_to(upper).mul(1.0/a),ahead,knee.unit(),normal).after(carry).unit()
     let stop = ahead.mul(reach)
-    let second = between(first.move_to(lower).mul(1.0/b),stop.sub(knee).unit())
+    // The end lies back to the line, so the lower part turns the other way.
+    let second = folded(first.move_to(lower).mul(1.0/b),knee.unit(),stop.sub(knee).unit(),normal.mul(-1.0))
     let gap = way.sub(stop)
     Bend { upper: first, lower: second.after(first).unit(), left: gap.dot(gap).sqrt() }
 }

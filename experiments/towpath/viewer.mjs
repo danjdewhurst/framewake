@@ -99,17 +99,20 @@ async function startTowpath({wasm,vert,frag,source,target,map}) {
         }))
         el("pairs").scrollTop = top
     }
+    // What a pair was told, for when it comes back.
+    const told = new Map()
     // A joint that is in another pair changes places with this one.
     function link(m,from,to) {
         const mine = m.joints.find(p=>p.from === from), other = m.joints.find(p=>p.to === to)
         m.leave = m.leave.filter(n=>n !== from)
-        if (!to) { m.joints = m.joints.filter(p=>p !== mine); m.leave.push(from); return }
+        const drop = pair => { told.set(pair.from,pair); m.joints = m.joints.filter(p=>p !== pair); m.leave.push(pair.from) }
+        if (!to) { if (mine) drop(mine); else m.leave.push(from); return }
         if (other && other !== mine) {
             if (mine) other.to = mine.to
-            else { m.joints = m.joints.filter(p=>p !== other); m.leave.push(other.from) }
+            else drop(other)
         }
         if (mine) mine.to = to
-        else m.joints.push({from,to})
+        else m.joints.push({...told.get(from),from,to})
     }
     // The old map stays until a new one has passed every check.
     function change(edit) {
