@@ -143,11 +143,11 @@ One Linux x86-64 virtual machine, 12 shared cores, release build, seed 7, 7,200 
 | 4 clients, bad line | 0.17 / 0.27 µs | 8.4 µs | 1.1 / 1.1 kB/s | 1.8 / 1.8 kB/s | 220 bytes |
 
 `Game` is the rules alone. `All` is the server, its clients, the line and the seals of
-all of them in one process, divided by the ticks. In the real server a tick took
-8 µs in the middle and 66 µs for 99 of 100, with the sockets. The line has two numbers: what was sent, and what came, with lost
-and doubled datagrams. Bytes are the contents. On a wire each datagram has 28 more. The
-bad line has 5 ticks of delay, up to 6 more, 10% loss, and 5% each of doubled and of old
-datagrams.
+all of them in one process, divided by the ticks. In the real server a tick took 8 µs in
+the middle and 66 µs for 99 of 100, with the sockets. The line has two numbers: what was
+sent, and what came, with lost and doubled datagrams. Bytes are the contents. On a wire
+each datagram has 28 more. The bad line has 5 ticks of delay, up to 6 more, 10% loss,
+and 5% each of doubled and of old datagrams.
 
 ## What was tried, and what was not
 
