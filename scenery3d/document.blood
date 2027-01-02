@@ -15,71 +15,6 @@ struct Header {
     priv baked: bool
 }
 
-priv fn unique(value: std.json.Value, depth: u64) -> bool {
-    if depth > 20 { return false }
-    match value {
-        .Object { keys, values } => {
-            let seen = Set.new<str>()
-            for i in 0u64..keys.len() {
-                if !seen.insert(keys.get(i).clone()) || !unique(values.get(i), depth+1) { return false }
-            }
-        },
-        .List { items } => {
-            for i in 0u64..items.len() {
-                if !unique(items.get(i), depth+1) { return false }
-            }
-        },
-        _ => {}
-    }
-    true
-}
-
-fn only(v: std.json.Value, names: [str]) -> bool {
-    let .Object { keys, .. } = v else { return false }
-    for i in 0u64..keys.len() {
-        let name = keys.get(i)
-        let known = for s in names {
-            if s == name { break true }
-        } else { false }
-        if !known { return false }
-    }
-    if v.get_view("name") is .Some(label) && label.as_str_view() is .None { return false }
-    true
-}
-
-fn array(v: std.json.Value, max: u64) -> bool {
-    v.is_array() && v.len() >= 1 && v.len() <= max
-}
-
-fn index(v: std.json.Value, end: u64) -> Option<u64> {
-    let n = v.as_i64()?
-    if n < 0 || n.to_u64() >= end { return .None }
-    .Some(n.to_u64())
-}
-
-fn positive(v: std.json.Value, field: str) -> Option<u32> {
-    let n = index(v.get_view(field)?,2147483648)?
-    if n == 0 { return .None }
-    .Some(n.to_u32())
-}
-
-fn id(v: std.json.Value) -> Option<u32> {
-    let extras = v.get_view("extras")?
-    if !only(extras,["fw_id"]) { return .None }
-    positive(extras,"fw_id")
-}
-
-fn vector(v: std.json.Value, min: f64, max: f64, mut out: [f64]) -> bool {
-    if !v.is_array() || v.len() != out.len() { return false }
-    for i in 0u64..v.len() {
-        let .Some(item) = v.at_view(i) else { return false }
-        let .Some(x) = item.as_f64() else { return false }
-        if !x.is_finite() || x < min || x > max { return false }
-        out[i] = x
-    }
-    true
-}
-
 fn header(data: [u8], baked: bool, opts: Options) -> Option<Header> {
     if data.len() < 32 || data.len() > (if baked { PACK_LIMIT } else { SOURCE_LIMIT }) { return .None }
     let magic = std.bytes.load_u32_le(data,0)
@@ -95,24 +30,13 @@ fn header(data: [u8], baked: bool, opts: Options) -> Option<Header> {
         length = std.bytes.load_u32_le(data,8).to_u64()
         options = Options { mipmaps: (flags & 1) != 0, compress: (flags & 2) != 0 }
     } else {
-        if magic != 0x46546c67 || std.bytes.load_u32_le(data,4) != 2 ||
-           std.bytes.load_u32_le(data,8).to_u64() != data.len() ||
-           std.bytes.load_u32_le(data,16) != 0x4e4f534a ||
-           std.bytes.load_u32_le(data,24+size) != 0x004e4942 { return .None }
-        length = std.bytes.load_u32_le(data,20+size).to_u64()
+        length = gltf3d.chunks(data,MAX_JSON)?.data_len
         start += 8
-        if length+size+28 != data.len() { return .None }
     }
     if length == 0 || length%4 != 0 || length+size+28 > SOURCE_LIMIT { return .None }
     let .Ok(doc) = try std.json.Value.parse_bytes(data[20..20+size]) else { return .None }
-    if !unique(doc,0) || !only(doc,["asset","scene","scenes","nodes","meshes","materials",
-        "textures","images","samplers","accessors","bufferViews","buffers"]) { return .None }
-    let asset = doc.get_view("asset")?
-    if !only(asset,["version","generator","copyright"]) ||
-       asset.get_view("version")?.as_str_view()? != "2.0" { return .None }
-    for name in ["generator","copyright"] {
-        if asset.get_view(name) is .Some(text) && text.as_str_view() is .None { return .None }
-    }
+    if !gltf3d.unique(doc) || !gltf3d.only(doc,["asset","scene","scenes","nodes","meshes","materials",
+        "textures","images","samplers","accessors","bufferViews","buffers"]) || !gltf3d.version2(doc) { return .None }
     .Some(Header { json: move doc, start: start+size, length, options, baked })
 }
 
@@ -131,28 +55,28 @@ priv struct Region { start: u64, end: u64 }
 
 fn blocks(h: Header, data: [u8]) -> Option<Vec<Block>> {
     let buffers = h.json.get_view("buffers")?
-    if !array(buffers,1) { return .None }
+    if !gltf3d.array(buffers,1) { return .None }
     let b = buffers.at_view(0)?
-    if !only(b,["byteLength","name"]) { return .None }
-    let n = index(b.get_view("byteLength")?,h.length+1)?
+    if !gltf3d.only(b,["byteLength","name"]) { return .None }
+    let n = gltf3d.index(b.get_view("byteLength")?,h.length+1)?
     if h.length-n > 3 { return .None }
     if !h.baked {
         for byte in data[h.start+n..] { if byte != 0 { return .None } }
     }
     let list = h.json.get_view("bufferViews")?
-    if !array(list,MAX_VIEWS) { return .None }
+    if !gltf3d.array(list,MAX_VIEWS) { return .None }
     let ranges: Vec<Region> = Vec.with_capacity(list.len())
     let result: Vec<Block> = Vec.with_capacity(list.len())
     let at = h.start
     for i in 0u64..list.len() {
         let v = list.at_view(i)?
-        if !only(v,["buffer","byteOffset","byteLength","name","target"]) ||
-           index(v.get_view("buffer")?,1)? != 0 { return .None }
-        let offset = if v.get_view("byteOffset") is .Some(x) { index(x,n)? } else { 0u64 }
-        let source_size = index(v.get_view("byteLength")?,n-offset+1)?
+        if !gltf3d.only(v,["buffer","byteOffset","byteLength","name","target"]) ||
+           gltf3d.index(v.get_view("buffer")?,1)? != 0 { return .None }
+        let offset = if v.get_view("byteOffset") is .Some(x) { gltf3d.index(x,n)? } else { 0u64 }
+        let source_size = gltf3d.index(v.get_view("byteLength")?,n-offset+1)?
         if offset%4 != 0 || source_size == 0 { return .None }
         ranges.push(Region { start: offset, end: offset+source_size })
-        let target = if v.get_view("target") is .Some(t) { index(t,34964)? } else { 0u64 }
+        let target = if v.get_view("target") is .Some(t) { gltf3d.index(t,34964)? } else { 0u64 }
         if v.get_view("target") is .Some(_) && target != 34962 && target != 34963 { return .None }
         let start = h.start+offset
         let end = start+source_size

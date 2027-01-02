@@ -1,0 +1,6 @@
+Package {
+    name: "rig"
+    entry: "rig.main"
+    deps: [Dep { name: "rig3d" }, Dep { name: "packfile", caps: [.Fs] }]
+    caps: [.Env, .Stdio, .Fs]
+}

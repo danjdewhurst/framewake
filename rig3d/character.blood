@@ -1,0 +1,269 @@
+namespace rig3d
+
+// A character is one skinned mesh, its skeleton and its clips. Lengths are in
+// metres, Y is up and the character looks along +Z. The importer turns every
+// clip into one pose for each tick of the simulation, so a game only adds,
+// multiplies, divides and takes square roots, and a browser gets the very
+// numbers of a native build.
+
+pub const MAX_JOINTS: u64 = 128
+pub const MAX_SHAPES: u64 = 32
+pub const MAX_CLIPS: u64 = 64
+pub const MAX_TICKS: u64 = 3600
+pub const MAX_MARKS: u64 = 32
+pub const MAX_VERTICES: u64 = 65_536
+pub const MAX_INDICES: u64 = 393_216
+pub const MAX_MATERIALS: u64 = 64
+/// Numbers of all clips together.
+pub const MAX_SAMPLES: u64 = 4_194_304
+const REACH: f64 = 1000.0
+// What a chain of joints may come to: its size, and how far it goes.
+const CHAIN: f64 = 1000.0
+const FAR: f64 = 10_000.0
+
+pub struct Invalid { pub reason: str }
+fn invalid(reason: str) -> Invalid { Invalid { reason: reason.clone() } }
+
+/// A place relative to the parent: 3 numbers for the position, 4 for the turn
+/// and 3 for the size.
+const PLACE: u64 = 10
+/// Which part of a place a track has, and how long it is.
+const FIRST: [u64; 3] = [0, 3, 7]
+const WIDTH: [u64; 3] = [3, 4, 3]
+
+/// A parent comes before its children. `parent` is its row plus one, and zero
+/// for the root. The name is what stays when the file changes.
+@derive(Eq)
+pub struct Joint {
+    pub name: str
+    pub parent: u32
+    priv rest: [f32; 10]
+    /// The inverse of the place where the skin was bound: three columns and
+    /// the position.
+    priv unbind: [f32; 12]
+}
+
+@derive(Copy, Eq)
+pub struct Material { pub id: u32, pub colour: [f32; 3], pub glow: [f32; 3], pub double_sided: bool }
+
+/// Where a named change of the shape moves a few points.
+@derive(Eq)
+pub struct Shape { pub name: str, priv at: Vec<u32>, priv by: Vec<[f32; 6]> }
+
+// One row of numbers, or one for each tick.
+@derive(Copy, Eq)
+struct Track { at: u32, moves: bool }
+
+@derive(Eq)
+pub struct Clip {
+    pub name: str
+    pub timing: clips.Timing
+    pub marks: Vec<clips.Marker>
+    /// How far the character went since the first tick, in the units of a
+    /// position in the simulation. The poses do not hold that distance.
+    priv travel: Vec<i32>
+    priv tracks: Vec<Track>
+}
+
+@derive(Copy, Eq)
+struct Point { at: [f32; 3], normal: [f32; 3], joints: [u8; 4], weights: [f32; 4], material: u32 }
+
+pub struct Character {
+    priv key: inspection.Asset
+    priv source: str
+    priv licence: str
+    priv credit: str
+    priv joints: Vec<Joint>
+    priv materials: Vec<Material>
+    priv shapes: Vec<Shape>
+    priv points: Vec<Point>
+    priv indices: Vec<u32>
+    priv clips: Vec<Clip>
+    priv samples: Vec<f32>
+}
+
+pub fn Character.key(c: Character) -> inspection.Asset { c.key }
+pub fn Character.joints(c: Character) -> [Joint] { c.joints.view_of() }
+pub fn Character.materials(c: Character) -> [Material] { c.materials.view_of() }
+pub fn Character.shapes(c: Character) -> [Shape] { c.shapes.view_of() }
+pub fn Character.clips(c: Character) -> [Clip] { c.clips.view_of() }
+pub fn Character.indices(c: Character) -> [u32] { c.indices.view_of() }
+pub fn Character.vertex_count(c: Character) -> u64 { c.points.len() }
+
+pub fn Character.joint(c: Character, name: str) -> Option<u32> {
+    for i in 0u64..c.joints.len() { if c.joints[i].name == name { return .Some(i.to_u32()) } }
+    .None
+}
+pub fn Character.clip(c: Character, name: str) -> Option<u32> {
+    for i in 0u64..c.clips.len() { if c.clips[i].name == name { return .Some(i.to_u32()) } }
+    .None
+}
+
+/// The distance from the first tick to this one. The tick after the last pose
+/// of a loop is the start of the next round.
+pub fn Clip.travelled(c: Clip, tick: u32) -> i32 { if tick.to_u64() < c.travel.len() { c.travel[tick.to_u64()] } else { c.stride() } }
+/// The distance of the whole clip.
+pub fn Clip.stride(c: Clip) -> i32 { if c.travel.is_empty() { 0 } else { c.travel[c.travel.len()-1] } }
+
+@derive(std.Json)
+pub struct ClipSummary { pub name: str, pub ticks: u32, pub looping: bool, pub travel: i32, pub marks: Vec<clips.Marker> }
+
+@derive(std.Json)
+pub struct Summary {
+    pub key: inspection.Asset
+    pub source: str
+    pub licence: str
+    pub credit: str
+    pub joints: Vec<str>
+    pub shapes: Vec<str>
+    pub materials: u64
+    pub vertices: u64
+    pub triangles: u64
+    pub clips: Vec<ClipSummary>
+    pub samples: u64
+}
+
+pub fn Character.summary(c: Character) -> Summary {
+    let (joints, shapes): (Vec<str>, Vec<str>) = ([], [])
+    for j in c.joints { joints.push(j.name.clone()) }
+    for s in c.shapes { shapes.push(s.name.clone()) }
+    let list: Vec<ClipSummary> = []
+    for k in c.clips { list.push(ClipSummary { name: k.name.clone(), ticks: k.timing.ticks, looping: k.timing.looping, travel: k.stride(), marks: k.marks.clone() }) }
+    Summary {
+        key: c.key, source: c.source.clone(), licence: c.licence.clone(), credit: c.credit.clone(), joints: move joints, shapes: move shapes
+        materials: c.materials.len(), vertices: c.points.len(), triangles: c.indices.len()/3, clips: move list, samples: c.samples.len()
+    }
+}
+
+// --- Checks -----------------------------------------------------------------
+
+fn named(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 { return false }
+    for c in std.bytes.of_str(name) { if c < 32 || c == 127 { return false } }
+    true
+}
+
+fn inside(list: [f32], limit: f64) -> bool {
+    for x in list { if !x.is_finite() || x.to_f64().abs() > limit { return false } }
+    true
+}
+
+// A turn has length one. A size can neither mirror nor flatten a joint,
+// because then no inverse or an inside-out skin would follow.
+fn placed(p: [f32]) -> bool { inside(p[0..3],REACH) && turned(p[3..7]) && sized(p[7..10]) }
+priv fn turned(q: [f32]) -> bool {
+    let n = 0.0f64
+    for x in q { n += x.to_f64()*x.to_f64() }
+    inside(q,1.001) && (n-1.0).abs() < 1e-3
+}
+priv fn sized(s: [f32]) -> bool {
+    for x in s { if !(x >= 0.001 && x <= 1000.0) { return false } }
+    true
+}
+
+priv fn column(m: [f32; 12], i: u64) -> scene3d.Vector { scene3d.Vector { x: m[i].to_f64(), y: m[i+1].to_f64(), z: m[i+2].to_f64() } }
+fn affine(m: [f32; 12]) -> scene3d.Affine { scene3d.Affine { x: column(m,0), y: column(m,3), z: column(m,6), t: column(m,9) } }
+
+// The importer and the reader both end here, so a pack can hold nothing that
+// an import would refuse.
+fn Character.check(c: Character) fails { Invalid } {
+    if c.joints.is_empty() || c.joints.len() > MAX_JOINTS { fail invalid("Expected 1 to $MAX_JOINTS joints.") }
+    let names = Set.new<str>()
+    for i in 0u64..c.joints.len() {
+        let j = c.joints[i]
+        if !named(j.name) || !names.insert(j.name.clone()) { fail invalid("Joint ${i+1} has no name, a strange one, or the name of another.") }
+        if (i == 0) != (j.parent == 0) || j.parent.to_u64() > i { fail invalid("Joint ${j.name} has no parent before it. A skeleton has one root.") }
+        if !placed(j.rest) { fail invalid("Joint ${j.name} has a rest place that is not finite, is mirrored, or is too large or small.") }
+        if !inside(j.unbind,REACH*1000.0) || affine(j.unbind).inverse() is .None { fail invalid("Joint ${j.name} has a bind matrix without an inverse.") }
+    }
+    if c.materials.is_empty() || c.materials.len() > MAX_MATERIALS { fail invalid("Expected 1 to $MAX_MATERIALS materials.") }
+    let ids = Set.new<u32>()
+    for m in c.materials {
+        if m.id == 0 || !ids.insert(m.id) { fail invalid("Two materials have the ID ${m.id}.") }
+        for x in [m.colour,m.glow] { for v in x { if !(v >= 0.0 && v <= 1.0) { fail invalid("Material ${m.id} has a colour outside 0 to 1.") } } }
+    }
+    if c.points.len() < 3 || c.points.len() > MAX_VERTICES { fail invalid("Expected 3 to $MAX_VERTICES points.") }
+    for p in c.points {
+        let length = 0.0f64
+        for x in p.normal { length += x.to_f64()*x.to_f64() }
+        if !inside(p.at,REACH) || !inside(p.normal,1.01) || (length-1.0).abs() > 0.01 { fail invalid("A point or its normal is not finite, or has a strange length.") }
+        if p.material.to_u64() >= c.materials.len() { fail invalid("A point has no material.") }
+        let sum = 0.0f64
+        for k in 0u64..4 {
+            if p.joints[k].to_u64() >= c.joints.len() { fail invalid("A point names joint ${p.joints[k]}, and there are ${c.joints.len()}.") }
+            if !(p.weights[k] >= 0.0 && p.weights[k] <= 1.0) { fail invalid("A joint pulls a point with a weight outside 0 to 1.") }
+            sum += p.weights[k].to_f64()
+        }
+        if (sum-1.0).abs() > 1e-5 { fail invalid("The weights of a point do not make one.") }
+    }
+    if c.indices.is_empty() || c.indices.len()%3 != 0 || c.indices.len() > MAX_INDICES { fail invalid("Expected triangles with up to $MAX_INDICES corners.") }
+    for i in c.indices { if i.to_u64() >= c.points.len() { fail invalid("A triangle names a point that is not there.") } }
+    if c.shapes.len() > MAX_SHAPES { fail invalid("Expected up to $MAX_SHAPES shapes.") }
+    let shapes = Set.new<str>()
+    for s in c.shapes {
+        if !named(s.name) || !shapes.insert(s.name.clone()) || s.at.len() != s.by.len() { fail invalid("A shape has no name or the name of another.") }
+        for i in 0u64..s.at.len() {
+            if s.at[i].to_u64() >= c.points.len() || (i > 0 && s.at[i-1] >= s.at[i]) || !inside(s.by[i],REACH) { fail invalid("Shape ${s.name} moves a point that is not there, or too far.") }
+        }
+    }
+    c.check_clips()?
+    c.check_chains()?
+}
+
+priv fn Character.check_clips(c: Character) fails { Invalid } {
+    if c.clips.is_empty() || c.clips.len() > MAX_CLIPS { fail invalid("Expected 1 to $MAX_CLIPS clips.") }
+    if c.samples.len() > MAX_SAMPLES { fail invalid("The clips are too long for $MAX_SAMPLES numbers.") }
+    let names = Set.new<str>()
+    let next = 0u64
+    for k in c.clips {
+        if !named(k.name) || !names.insert(k.name.clone()) { fail invalid("A clip has no name or the name of another.") }
+        let ticks = k.timing.ticks.to_u64()
+        if ticks == 0 || ticks > MAX_TICKS { fail invalid("Clip ${k.name} is not 1 to $MAX_TICKS ticks long.") }
+        if k.marks.len() > MAX_MARKS || !k.timing.accepts(k.marks) { fail invalid("Clip ${k.name} has marks outside it, out of order, or too many.") }
+        let steps = if k.timing.looping { ticks+1 } else { ticks }
+        if k.travel.len() != steps || k.travel[0] != 0 { fail invalid("Clip ${k.name} has a strange distance.") }
+        for t in k.travel { if t.to_i64().abs() > 36_000_000 { fail invalid("Clip ${k.name} goes further than 1000 metres.") } }
+        if k.tracks.len() != 3*c.joints.len()+c.shapes.len() { fail invalid("Clip ${k.name} does not fit the skeleton.") }
+        for i in 0u64..k.tracks.len() {
+            let (t, width) = (k.tracks[i], if i < 3*c.joints.len() { WIDTH[i%3] } else { 1 })
+            let rows = if t.moves { ticks } else { 1 }
+            // One after the other, so that no number is read twice.
+            if t.at.to_u64() != next || rows*width > c.samples.len()-next { fail invalid("Clip ${k.name} has poses outside the file.") }
+            for r in 0u64..rows {
+                let at = t.at.to_u64()+r*width
+                let row = c.samples[at..at+width]
+                let fine = if width == 1 { row[0] >= -1.0 && row[0] <= 2.0 } else if i%3 == 0 { inside(row,REACH) } else if i%3 == 1 { turned(row) } else { sized(row) }
+                if !fine { fail invalid("Clip ${k.name} has a place at tick $r that is not finite, is mirrored, or is too large or small.") }
+            }
+            next += rows*width
+        }
+    }
+    if next != c.samples.len() { fail invalid("The file has poses of no clip.") }
+}
+
+// Each place may be fine and a long chain of them still run out of numbers.
+// A blend stays between its places, so the ends of each joint are enough.
+priv fn Character.check_chains(c: Character) fails { Invalid } {
+    let (low, high, away) = (Vec.filled(c.joints.len(),1.0f64), Vec.filled(c.joints.len(),1.0f64), Vec.filled(c.joints.len(),0.0f64))
+    for j in 0u64..c.joints.len() {
+        let size = ends(c.joints[j].rest[7..10])
+        let go = length(c.joints[j].rest[0..3])
+        for k in c.clips {
+            let (way, sizes) = (k.tracks[3*j], k.tracks[3*j+2])
+            for r in 0u64..if way.moves { k.timing.ticks.to_u64() } else { 1 } { let at = way.at.to_u64()+3*r; go = std.num.max(go,length(c.samples[at..at+3])) }
+            for r in 0u64..if sizes.moves { k.timing.ticks.to_u64() } else { 1 } {
+                let at = sizes.at.to_u64()+3*r
+                let (a, b) = ends(c.samples[at..at+3])
+                size = (std.num.min(size.0,a), std.num.max(size.1,b))
+            }
+        }
+        let up = c.joints[j].parent.to_u64()
+        if up != 0 { low[j] = low[up-1]; high[j] = high[up-1]; away[j] = away[up-1] }
+        away[j] += high[j]*go
+        low[j] *= size.0
+        high[j] *= size.1
+        if !(low[j] >= 1.0/CHAIN && high[j] <= CHAIN && away[j] <= FAR) { fail invalid("Joint ${c.joints[j].name} and those above it make it too small, too large or too far away.") }
+    }
+}
+priv fn ends(s: [f32]) -> (f64, f64) { let (x, y, z) = (s[0].to_f64(), s[1].to_f64(), s[2].to_f64()); (std.num.min(x,std.num.min(y,z)), std.num.max(x,std.num.max(y,z))) }
+priv fn length(p: [f32]) -> f64 { let (x, y, z) = (p[0].to_f64(), p[1].to_f64(), p[2].to_f64()); (x*x+y*y+z*z).sqrt() }

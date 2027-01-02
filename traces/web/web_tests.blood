@@ -1,0 +1,98 @@
+namespace traceweb
+
+// A page whose every frame takes 20 ms, and whose clock the test turns.
+priv fn fly(fault: murmuration.Fault, gpu: bool) -> Option<traces.Trace> {
+    let l = Live.new(fault, if gpu { .Timed } else { .Gl }, ["test", "fake", "none"])?
+    let at = 0u32
+    loop {
+        let .Some(ticks) = l.due(at) else { break }
+        for _ in 0u32..ticks {
+            l.tick()
+            let _ = l.note(GAME, murmuration.TICK, 0, at, .Some(300))
+            l.check()
+        }
+        let count = l.paint(ticks)
+        let _ = l.note(DRAWING, murmuration.PAINT, count, at+400, .Some(50))
+        let late = l.note(GPU, murmuration.PRESENT, 1, at+450, .None)
+        if late is .Some(n) { let _ = l.settle(n, 1000) }
+        let _ = l.note(GAME, murmuration.FRAME, 0, at, .Some(500))
+        at += 20000
+    }
+    Live.finish(move l)
+}
+
+test "a capture has every tick after the warmup, and the same output with any fault" {
+    let (plain, waste) = (fly(.None, true), fly(.Allocation, false))
+    let .Some(a) = plain else { assert false; return }
+    let .Some(b) = waste else { assert false; return }
+    let .Some(c) = a.compare(b) else { assert false; return }
+    assert c.same_output == .Some(true) && a.about().output != 0
+    // 600 ticks at 50 frames a second. The device's times exist only if the
+    // host can measure them.
+    let s = a.summary()
+    assert s[0].name == murmuration.TICK && s[0].samples == 600 && s[1].name == murmuration.FRAME && s[1].samples >= 500 && s[1].samples <= 502
+    assert c.only_left == ["GPU / present"] && c.only_right.is_empty()
+    let found = b.spikes(4)
+    assert found.len() == 2 && found[0].cause == .Allocations && found[0].value == 40000
+    for f in found { let .Some(k) = b.at(f.index) else { assert false; return }; assert k.tick == murmuration.FAULT || k.tick == murmuration.FAULT+1 }
+}
+
+test "the lens serves both runs and a picture of any tick" {
+    let l = Lens {}
+    assert !l.overview(false) && !l.compare() && !l.events(true) && !l.file(false)
+    l.put(false, fly(.None, false))
+    l.put(true, fly(.Cpu, false))
+    assert l.overview(true) && l.compare() && l.around(false, 300, 1) && l.series(false, 0, 0) && l.series(false, 99, 99)
+    assert l.text() == b"[]"
+    assert l.file(false)
+    let back = traces.Trace.decode(l.text())
+    assert back is .Some(_)
+    // A seek in any order shows what a straight flight shows.
+    let n = (murmuration.WIDTH*murmuration.HEIGHT).to_u64()
+    let (one, two) = (Vec.filled(n, 0u32), Vec.filled(n, 0u32))
+    let f = murmuration.Flock.new()
+    for t in 0u32..=130 { f.step_alone(murmuration.wind(t), .None) }
+    let _ = f.paint(mut two, .None)
+    for t in [599u32, 0, 130] { assert l.picture(t, mut one) }
+    assert one == two && !l.picture(600, mut one) && !l.picture(0, mut one[1..])
+}
+
+test "a finished or stopped capture gives its handle back" {
+    let id = new()
+    let old: Vec<u64> = []
+    let dot = [0u32; 1]
+    for i in 0u32..40 {
+        let live = begin(0, i%3, std.bytes.of_str("host\nclock\nbuild"))
+        assert live != 0
+        old.push(live)
+        if i%2 == 0 { abort(live) } else { assert !finish(id, live, false) }
+        // A late call from the page finds nothing.
+        assert !finish(id, live, false) && !pixels(live, mut dot)
+    }
+    for live in old { abort(live); assert !finish(id, live, true) }
+    assert begin(0, 3, std.bytes.of_str("a\nb\nc")) == 0 && begin(0, 1, std.bytes.of_str("a\nb")) == 0
+}
+
+test "memory has a place on the timeline" {
+    let lanes: Vec<traces.Lane> = [
+        traces.Lane { name: "Game", device: .Cpu, cover: traces.Cover { time: true } }
+        traces.Lane { name: "Heap", device: .Memory, cover: traces.Cover { bytes: true } }
+        traces.Lane { name: "GPU", device: .Gpu, cover: traces.Cover {} }
+    ]
+    let .Some(t) = traces.Trace.new(move lanes, ["work", "in use"], 64) else { assert false; return }
+    for f in 0u32..10 {
+        for k in 0u32..2 { let _ = t.add(traces.Sample { lane: 0, name: 0, tick: 2*f+k, frame: f, start: f.to_u64() }) }
+        // Without a tick of its own, a size belongs to the last of its frame.
+        let _ = t.add(traces.Sample { lane: 1, name: 1, frame: f, start: f.to_u64(), bytes: if f < 6 { 1000 } else { 9000 } })
+    }
+    let _ = t.add(traces.Sample { lane: 2, name: 0, tick: 4, start: 1 })
+    let l = Lens {}
+    l.put(false, .Some(move t))
+    assert l.series(false, 1, 1) && std.text.from_utf8_lossy(l.text()).starts_with("[[1,1000],[3,1000],")
+    assert l.series(false, 2, 0) && l.text() == b"[[4,-1]]"
+    // The list of samples agrees with the timeline.
+    assert l.around(false, 3, 0)
+    let near = std.text.from_utf8_lossy(l.text())
+    assert near.starts_with("{\"total\":7,") && near.contains("\"lane\":1,\"name\":1,\"tick\":3,") && !near.contains("\"tick\":${traces.NONE}")
+    assert l.overview(false) && std.text.from_utf8_lossy(l.text()).contains("\"tick\":13,\"cause\":\"Memory\"")
+}

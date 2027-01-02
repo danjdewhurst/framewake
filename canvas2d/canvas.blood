@@ -1,0 +1,235 @@
+namespace canvas2d
+
+/// The widest and tallest canvas, in pixels.
+pub const MAX_SIZE: i32 = 2048
+pub const MAX_QUADS: u64 = 65536
+pub const MAX_LIGHTS: u64 = 64
+pub const MAX_OCCLUDERS: u64 = 1024
+/// Occluders that one light can see. They are taken in the order of `occlude`.
+pub const LIGHT_OCCLUDERS: u64 = 64
+pub const MAX_RADIUS: i32 = 1024
+/// The light that leaves a colour as it is. Twice as much doubles it.
+pub const FULL: u32 = 128
+
+/// One sprite. `at` is the world position of its top left, as in
+/// `draw.View.sprite`. `tint` multiplies each channel. An unlit sprite keeps
+/// its colours in the dark.
+@derive(Copy)
+pub struct Sprite {
+    pub atlas: u32
+    pub source: draw.Rect
+    pub at: framewake.Vec2
+    pub flip_x: bool = false
+    pub tint: u32 = 0xffffffff
+    pub material: u32 = 0
+    pub lit: bool = true
+}
+
+/// A lamp at a world point. `colour` is its light at the centre, where a
+/// channel of `FULL` is full light. It falls to nothing at `radius`. `size`
+/// makes the edge of its shadows softer.
+@derive(Copy, Eq)
+pub struct Light { pub at: framewake.Vec2, pub radius: i32, pub colour: u32, pub size: i32 = 0 }
+
+/// The last step of a frame, on the whole picture. `saturation` 256 and
+/// `vignette` 0 change nothing. Saturation goes up to 512 and vignette to 256.
+@derive(Copy, Eq)
+pub struct Post { pub saturation: i32 = 256, pub vignette: i32 = 0 }
+
+pub fn Post.valid(p: Post) -> bool { inside(p.saturation, 0, 512) && inside(p.vignette, 0, 256) }
+
+/// What holds for a whole frame. `ambient` is the light away from every lamp.
+/// `tick` moves the materials and comes from the simulation.
+@derive(Copy)
+pub struct Scene {
+    pub background: u32 = 0xff000000
+    pub ambient: u32 = 0xff808080
+    pub post: Post = Post {}
+    pub tick: u64 = 0
+}
+
+// A piece of a sprite or a solid that is on the canvas. `x` and `y` are on the
+// canvas, `u` and `v` are where that corner lies in the sprite.
+@derive(Copy, Eq)
+struct Quad {
+    x: i32, y: i32, width: i32, height: i32
+    u: i32, v: i32, full_width: i32, full_height: i32
+    source_x: i32, source_y: i32
+    tint: u32, flags: u32
+    atlas: u32
+}
+
+const FLIP: u32 = 1
+const LIT: u32 = 2
+const SOLID: u32 = 4
+
+/// A frame to draw, in order. It reserves everything at the start. The same
+/// canvas goes to the software painter or into a plan for a GPU.
+pub struct Canvas {
+    width: i32
+    height: i32
+    most: u64
+    scene: Scene = Scene {}
+    camera: framewake.Vec2 = framewake.Vec2 {}
+    clip: draw.Rect
+    quads: Vec<Quad>
+    lights: Vec<Light>
+    // Canvas coordinates, clamped to a little more than any light can reach.
+    occluders: Vec<draw.Rect>
+    dropped: u64 = 0
+}
+
+pub fn Canvas.new(width: i32, height: i32, quads: u64) -> Option<Canvas> {
+    if !inside(width, 1, MAX_SIZE) || !inside(height, 1, MAX_SIZE) || quads == 0 || quads > MAX_QUADS { return .None }
+    .Some(Canvas {
+        width, height, most: quads, clip: draw.Rect { x: 0, y: 0, width, height }
+        quads: Vec.with_capacity(quads), lights: Vec.with_capacity(MAX_LIGHTS), occluders: Vec.with_capacity(MAX_OCCLUDERS)
+    })
+}
+
+pub fn Canvas.size(c: Canvas) -> framewake.Vec2 { framewake.Vec2 { x: c.width, y: c.height } }
+/// Visible pieces in the frame so far.
+pub fn Canvas.quads(c: Canvas) -> u64 { c.quads.len() }
+/// Pieces, lights and occluders of this frame that found no room.
+pub fn Canvas.dropped(c: Canvas) -> u64 { c.dropped }
+
+/// Start a frame. The background must be opaque.
+pub fn Canvas.begin(mut c: Canvas, s: Scene) -> bool {
+    if s.background >> 24 != 255 || !s.post.valid() { return false }
+    c.scene = s
+    c.camera = framewake.Vec2 {}
+    c.clip = draw.Rect { x: 0, y: 0, width: c.width, height: c.height }
+    c.quads.clear()
+    c.lights.clear()
+    c.occluders.clear()
+    c.dropped = 0
+    true
+}
+
+/// The world position of the top left for what follows. Use the camera of a
+/// `view2d` layer.
+pub fn Canvas.look(mut c: Canvas, camera: framewake.Vec2) { c.camera = camera }
+
+/// Keep what follows inside a rectangle of the canvas, or inside all of it.
+/// Lights ignore the clip.
+pub fn Canvas.clip(mut c: Canvas, area: Option<draw.Rect>) {
+    let whole = draw.Rect { x: 0, y: 0, width: c.width, height: c.height }
+    let r = area ?? whole
+    let (x, y) = (std.num.clamp(r.x, 0, c.width), std.num.clamp(r.y, 0, c.height))
+    let right = std.num.clamp(r.x.to_i64()+r.width.to_i64(), x.to_i64(), c.width.to_i64()).to_i32()
+    let bottom = std.num.clamp(r.y.to_i64()+r.height.to_i64(), y.to_i64(), c.height.to_i64()).to_i32()
+    c.clip = draw.Rect { x, y, width: right-x, height: bottom-y }
+}
+
+// The part of an extent at a world position that is inside the clip, as its
+// first pixel, its length and how much of the extent comes before it.
+priv fn cut(at: i32, camera: i32, extent: i32, low: i32, length: i32) -> Option<(i32, i32, i32)> {
+    let origin = at.to_i64()-camera.to_i64()
+    let first = std.num.max(origin, low.to_i64())
+    let end = std.num.min(origin+extent.to_i64(), low.to_i64()+length.to_i64())
+    if first >= end { return .None }
+    .Some((first.to_i32(), (end-first).to_i32(), (first-origin).to_i32()))
+}
+
+priv fn Canvas.put(mut c: Canvas, at: framewake.Vec2, source: draw.Rect, tint: u32, flags: u32, atlas: u32) -> bool {
+    let .Some((x, width, u)) = cut(at.x, c.camera.x, source.width, c.clip.x, c.clip.width) else { return true }
+    let .Some((y, height, v)) = cut(at.y, c.camera.y, source.height, c.clip.y, c.clip.height) else { return true }
+    if c.quads.len() == c.most { c.dropped += 1; return false }
+    c.quads.push(Quad { x, y, width, height, u, v, full_width: source.width, full_height: source.height, source_x: source.x, source_y: source.y, tint, flags, atlas })
+    true
+}
+
+/// Draw a sprite over what is there. Returns false for a source outside its
+/// atlas, an unknown material or a full canvas.
+pub fn Canvas.sprite(mut c: Canvas, art: Art, s: Sprite) -> bool {
+    let size = art.size(s.atlas) ?? return false
+    let r = s.source
+    if r.x < 0 || r.y < 0 || r.width <= 0 || r.height <= 0 || r.x > size.x-r.width || r.y > size.y-r.height || s.material.to_u64() >= art.materials().len { return false }
+    if s.tint >> 24 == 0 { return true }
+    c.put(s.at, r, s.tint, (if s.flip_x { FLIP } else { 0 }) | (if s.lit { LIT } else { 0 }) | s.material << 8, s.atlas)
+}
+
+/// Draw a solid world rectangle.
+pub fn Canvas.fill(mut c: Canvas, rect: draw.Rect, colour: u32, lit: bool = true) -> bool {
+    if rect.width <= 0 || rect.height <= 0 { return false }
+    if colour >> 24 == 0 { return true }
+    // A solid has no source, so only its visible part matters.
+    let .Some((x, width, _)) = cut(rect.x, c.camera.x, rect.width, c.clip.x, c.clip.width) else { return true }
+    let .Some((y, height, _)) = cut(rect.y, c.camera.y, rect.height, c.clip.y, c.clip.height) else { return true }
+    if c.quads.len() == c.most { c.dropped += 1; return false }
+    c.quads.push(Quad { x, y, width, height, u: 0, v: 0, full_width: width, full_height: height, source_x: 0, source_y: 0, tint: colour, flags: SOLID | (if lit { LIT } else { 0 }), atlas: 0 })
+    true
+}
+
+/// Draw the visible cells of a tile map, as `draw.View.tiles` does.
+pub fn Canvas.tiles(mut c: Canvas, art: Art, atlas: u32, sheet: draw.Sheet, map: framewake.TileMap, lit: bool = true) -> bool {
+    let size = art.size(atlas) ?? return false
+    let cell = map.cell()
+    if size.x != sheet.width || size.y != sheet.height || sheet.frame_width != cell.x || sheet.frame_height != cell.y ||
+        sheet.frame(std.num.max(1u64, map.frames().to_u64())-1) is .None { return false }
+    let origin = map.origin()
+    let (left, right) = cells(c.camera.x.to_i64()+c.clip.x.to_i64()-origin.x.to_i64(), c.clip.width, cell.x, map.columns())
+    let (top, bottom) = cells(c.camera.y.to_i64()+c.clip.y.to_i64()-origin.y.to_i64(), c.clip.height, cell.y, map.rows())
+    let flags = if lit { LIT } else { 0u32 }
+    for y in top..bottom { for x in left..right {
+        let tile = map.get(framewake.Vec2 { x, y }) ?? return false
+        if tile.frame == 0 { continue }
+        let source = sheet.frame(tile.frame.to_u64()-1) ?? return false
+        if !c.put(framewake.Vec2 { x: origin.x+x*cell.x, y: origin.y+y*cell.y }, source, 0xffffffff, flags, atlas) { return false }
+    } }
+    true
+}
+
+priv fn cells(near: i64, extent: i32, size: i32, count: i32) -> (i32, i32) {
+    let limit = size.to_i64()*count.to_i64()
+    let first = std.num.clamp(near, 0, limit)/size.to_i64()
+    let end = (std.num.clamp(near+extent.to_i64(), 0, limit)+size.to_i64()-1)/size.to_i64()
+    (first.to_i32(), end.to_i32())
+}
+
+/// Add a lamp to the frame. One that cannot reach the canvas costs nothing.
+pub fn Canvas.light(mut c: Canvas, l: Light) -> bool {
+    if !inside(l.radius, 1, MAX_RADIUS) || !inside(l.size, 0, 32) || l.size > l.radius { return false }
+    let (x, y) = (l.at.x.to_i64()-c.camera.x.to_i64(), l.at.y.to_i64()-c.camera.y.to_i64())
+    let r = l.radius.to_i64()
+    if x+r <= 0 || y+r <= 0 || x-r >= c.width.to_i64() || y-r >= c.height.to_i64() || l.colour & 0xffffff == 0 { return true }
+    if c.lights.len() == MAX_LIGHTS { c.dropped += 1; return false }
+    c.lights.push(Light { at: framewake.Vec2 { x: x.to_i32(), y: y.to_i32() }, ..l })
+    true
+}
+
+/// Let a world rectangle throw shadows. Pixels inside it stay lit, so a wall
+/// shows its face. One that holds the centre of a lamp does not block that lamp.
+pub fn Canvas.occlude(mut c: Canvas, r: draw.Rect) -> bool {
+    if r.width <= 0 || r.height <= 0 { return false }
+    let far = 2*MAX_RADIUS.to_i64()+MAX_SIZE.to_i64()
+    let (x0, y0) = (std.num.clamp(r.x.to_i64()-c.camera.x.to_i64(), -far, far), std.num.clamp(r.y.to_i64()-c.camera.y.to_i64(), -far, far))
+    let x1 = std.num.clamp(r.x.to_i64()-c.camera.x.to_i64()+r.width.to_i64(), -far, far)
+    let y1 = std.num.clamp(r.y.to_i64()-c.camera.y.to_i64()+r.height.to_i64(), -far, far)
+    if x0 >= x1 || y0 >= y1 { return true }
+    if c.occluders.len() == MAX_OCCLUDERS { c.dropped += 1; return false }
+    c.occluders.push(draw.Rect { x: x0.to_i32(), y: y0.to_i32(), width: (x1-x0).to_i32(), height: (y1-y0).to_i32() })
+    true
+}
+
+// A box that can shade a light, in half pixels from its centre.
+@derive(Copy, Eq)
+struct Blocker { x0: i32, y0: i32, x1: i32, y1: i32 }
+
+// The occluders within reach of a light. A line from the lamp to a lit pixel
+// stays inside the square of its radius, so a box can end there.
+fn Canvas.blockers(c: Canvas, l: Light, mut out: Vec<Blocker>) -> u64 {
+    let (n, lost) = (0u64, 0u64)
+    let reach = 2*l.radius+2
+    for o in c.occluders {
+        let x0 = std.num.max(2*(o.x-l.at.x), -reach)
+        let y0 = std.num.max(2*(o.y-l.at.y), -reach)
+        let x1 = std.num.min(2*(o.x+o.width-l.at.x), reach)
+        let y1 = std.num.min(2*(o.y+o.height-l.at.y), reach)
+        if x0 >= x1 || y0 >= y1 || (x0 <= 0 && x1 > 0 && y0 <= 0 && y1 > 0) { continue }
+        if n == LIGHT_OCCLUDERS { lost += 1; continue }
+        out.push(Blocker { x0, y0, x1, y1 })
+        n += 1
+    }
+    lost
+}

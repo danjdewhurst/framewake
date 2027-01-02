@@ -1,0 +1,150 @@
+namespace rig3d
+
+// The file that a game loads: a magic word, a version, the lists in the order
+// of `Character`, and a checksum. All numbers are little-endian.
+
+const MAGIC: u32 = 0x31475746
+pub const PACK_LIMIT: u64 = 33_554_432
+
+priv struct Out { d: std.bytes.Bytes }
+priv fn Out.num(mut o: Out, n: u32) { o.d.push_u32_le(n) }
+priv fn Out.int(mut o: Out, n: u64) { o.d.push_u32_le(n.to_u32()) }
+priv fn Out.real(mut o: Out, list: [f32]) { for x in list { o.d.push_u32_le(x.to_bits()) } }
+priv fn Out.text(mut o: Out, s: str) { o.int(s.len()); o.d.push_bytes(std.bytes.of_str(s)) }
+
+// A cursor that turns bad instead of reading past the end.
+@derive(Copy)
+priv struct In { at: u64, end: u64, bad: bool = false }
+priv fn In.take(mut r: In, n: u64) -> u64 {
+    if r.bad || n > r.end-r.at { r.bad = true; return 0 }
+    let at = r.at
+    r.at += n
+    at
+}
+priv fn In.num(mut r: In, d: [u8]) -> u32 { let at = r.take(4); if r.bad { 0 } else { std.bytes.load_u32_le(d,at) } }
+// The length of a list whose items take at least `size` bytes each.
+priv fn In.count(mut r: In, d: [u8], size: u64, max: u64) -> u64 {
+    let n = r.num(d).to_u64()
+    if n > max || n*size > r.end-r.at { r.bad = true; return 0 }
+    n
+}
+priv fn In.real(mut r: In, d: [u8]) -> f32 { std.f32.from_bits(r.num(d)) }
+priv fn In.fill(mut r: In, d: [u8], mut out: [f32]) { for i in 0u64..out.len() { out[i] = r.real(d) } }
+priv fn In.flag(mut r: In, d: [u8]) -> bool { let n = r.num(d); if n > 1 { r.bad = true }; n == 1 }
+priv fn In.text(mut r: In, d: [u8]) -> str {
+    let n = r.count(d,1,512)
+    let at = r.take(n)
+    if r.bad { return "" }
+    let s = std.text.from_utf8_slice(d[at..at+n]) ?? { r.bad = true; return "" }
+    s.clone()
+}
+
+fn Character.encode(c: Character) -> Vec<u8> fails { Invalid } {
+    let o = Out { d: std.bytes.Bytes.new() }
+    o.num(MAGIC)
+    o.num(1)
+    o.int(c.key.project)
+    o.int(c.key.id)
+    o.text(c.source)
+    o.text(c.licence)
+    o.text(c.credit)
+    o.int(c.joints.len())
+    for j in c.joints { o.text(j.name); o.num(j.parent); o.real(j.rest); o.real(j.unbind) }
+    o.int(c.materials.len())
+    for m in c.materials { o.num(m.id); o.real(m.colour); o.real(m.glow); o.int(if m.double_sided { 1 } else { 0 }) }
+    o.int(c.points.len())
+    for p in c.points {
+        o.real(p.at); o.real(p.normal); o.real(p.weights); o.num(p.material)
+        for k in p.joints { o.d.push_byte(k) }
+    }
+    o.int(c.indices.len())
+    for i in c.indices { o.num(i) }
+    o.int(c.shapes.len())
+    for s in c.shapes {
+        o.text(s.name)
+        o.int(s.at.len())
+        for i in 0u64..s.at.len() { o.num(s.at[i]); o.real(s.by[i]) }
+    }
+    o.int(c.samples.len())
+    o.real(c.samples)
+    o.int(c.clips.len())
+    for k in c.clips {
+        o.text(k.name)
+        o.num(k.timing.ticks)
+        o.int(if k.timing.looping { 1 } else { 0 })
+        o.int(k.marks.len())
+        for m in k.marks { o.num(m.tick); o.num(m.event) }
+        o.int(k.travel.len())
+        for t in k.travel { o.num(t.cast_unsigned()) }
+        o.int(k.tracks.len())
+        for t in k.tracks { o.num(t.at); o.int(if t.moves { 1 } else { 0 }) }
+    }
+    if o.d.len()+4 > PACK_LIMIT { fail invalid("The pack is larger than 32 MiB.") }
+    let sum = std.hash.crc32(o.d.view_of())
+    o.num(sum)
+    let Out { d } = move o
+    d.into_vec()
+}
+
+/// Read a pack. A failure leaves every other character as it is.
+pub fn load(d: [u8]) -> Character fails { Invalid } {
+    let broken = "This is no whole character pack of version 1."
+    if d.len() < 16 || d.len() > PACK_LIMIT || std.bytes.load_u32_le(d,0) != MAGIC || std.bytes.load_u32_le(d,4) != 1 ||
+       std.hash.crc32(d[..d.len()-4]) != std.bytes.load_u32_le(d,d.len()-4) { fail invalid(broken) }
+    let r = In { at: 8, end: d.len()-4 }
+    let revision = std.num.max(1u64,std.bytes.load_u64_le(std.hash.blake3(d),0))
+    let key = inspection.Asset { project: r.num(d).to_u64(), id: r.num(d).to_u64(), revision }
+    let c = Character { key, source: r.text(d), licence: r.text(d), credit: r.text(d), joints: [], materials: [], shapes: [], points: [], indices: [], clips: [], samples: [] }
+    for _ in 0u64..r.count(d,96,MAX_JOINTS) {
+        let j = Joint { name: r.text(d), parent: r.num(d), rest: [0.0f32; 10], unbind: [0.0f32; 12] }
+        r.fill(d,mut j.rest)
+        r.fill(d,mut j.unbind)
+        c.joints.push(move j)
+    }
+    for _ in 0u64..r.count(d,32,MAX_MATERIALS) {
+        let m = Material { id: r.num(d), colour: [0.0f32; 3], glow: [0.0f32; 3], double_sided: false }
+        r.fill(d,mut m.colour)
+        r.fill(d,mut m.glow)
+        m.double_sided = r.flag(d)
+        c.materials.push(m)
+    }
+    let points = r.count(d,48,MAX_VERTICES)
+    c.points = Vec.with_capacity(points)
+    for _ in 0u64..points {
+        let p = Point { at: [0.0f32; 3], normal: [0.0f32; 3], joints: [0u8; 4], weights: [0.0f32; 4], material: 0 }
+        r.fill(d,mut p.at)
+        r.fill(d,mut p.normal)
+        r.fill(d,mut p.weights)
+        p.material = r.num(d)
+        let at = r.take(4)
+        if !r.bad { for k in 0u64..4 { p.joints[k] = d[at+k] } }
+        c.points.push(p)
+    }
+    let corners = r.count(d,4,MAX_INDICES)
+    c.indices = Vec.with_capacity(corners)
+    for _ in 0u64..corners { c.indices.push(r.num(d)) }
+    for _ in 0u64..r.count(d,8,MAX_SHAPES) {
+        let s = Shape { name: r.text(d), at: [], by: [] }
+        for _ in 0u64..r.count(d,28,MAX_VERTICES) {
+            s.at.push(r.num(d))
+            let by = [0.0f32; 6]
+            r.fill(d,mut by)
+            s.by.push(by)
+        }
+        c.shapes.push(move s)
+    }
+    let samples = r.count(d,4,MAX_SAMPLES)
+    c.samples = Vec.filled(samples,0.0f32)
+    r.fill(d,mut c.samples)
+    for _ in 0u64..r.count(d,24,MAX_CLIPS) {
+        let k = Clip { name: r.text(d), timing: clips.Timing { ticks: r.num(d), looping: false }, marks: [], travel: [], tracks: [] }
+        k.timing.looping = r.flag(d)
+        for _ in 0u64..r.count(d,8,MAX_MARKS) { k.marks.push(clips.Marker { tick: r.num(d), event: r.num(d) }) }
+        for _ in 0u64..r.count(d,4,MAX_TICKS+1) { k.travel.push(r.num(d).cast_signed()) }
+        for _ in 0u64..r.count(d,8,3*MAX_JOINTS+MAX_SHAPES) { k.tracks.push(Track { at: r.num(d), moves: r.flag(d) }) }
+        c.clips.push(move k)
+    }
+    if r.bad || r.at != r.end || c.key.project == 0 || c.key.id == 0 { fail invalid(broken) }
+    c.check()?
+    c
+}

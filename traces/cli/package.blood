@@ -1,0 +1,7 @@
+Package {
+    name: "tracecli"
+    version: "0.1.0"
+    entry: "tracecli.main"
+    deps: [Dep { name: "traces" }, Dep { name: "murmuration" }, Dep { name: "framewake" }, Dep { name: "draw" }]
+    caps: [.Env, .Fs, .Stdio, .Scheduler]
+}

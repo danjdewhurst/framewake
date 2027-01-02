@@ -1,0 +1,168 @@
+namespace tracecli
+
+struct Problem { message: str }
+
+priv const USAGE: str = "usage: trace capture OUT.fwtc [none|cpu|draw|allocation] [KEEP]
+       trace report FILE
+       trace around FILE TICK [RADIUS]
+       trace compare LEFT RIGHT
+       trace export FILE OUT.json
+       trace overhead
+capture runs 600 ticks of the flock and injects the fault at tick 300. It
+keeps the newest 32768 samples, or KEEP of them.
+overhead compares runs with the capture off and on, without a fault and with
+each one.
+export writes Chrome trace events for a local viewer. Nothing is uploaded.
+No command replaces a file."
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+fn refuse(message: str) -> Problem { Problem { message: message.clone() } }
+
+priv fn read(path: str) -> traces.Trace needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, traces.MAX_FILE)?
+    traces.Trace.decode(bytes) ?? fail refuse("$path is not a complete trace.")
+}
+
+// Publish a finished file under a name that nothing has.
+priv fn publish(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let stage = std.sys.AtomicFile.create(path, 0o644)?
+    let (temporary, file) = std.sys.AtomicFile.into_parts(move stage)
+    defer { let _ = try std.sys.Fs.remove_os(temporary) }
+    let written = try std.sys.Fs.write_all(file, bytes)
+    let closed = try std.sys.Fs.close(move file)
+    if written is .Err(_) || closed is .Err(_) { fail refuse("Cannot write $path.") }
+    let source = temporary.to_str() ?? fail refuse("Cannot write $path.")
+    let .Ok(size) = try std.sys.Fs.copy_file_with(source, path, std.sys.CopyOptions { overwrite: .FailIfExists }) else { fail refuse("Cannot create $path. Choose a new name.") }
+    if size != bytes.len { fail refuse("Cannot write all of $path.") }
+}
+
+// The system, and a checksum of this program to tell two builds apart.
+fn place_of() -> Place needs { std.sys.Fs } fails { std.sys.IoError } {
+    let program = std.sys.Fs.read_regular_bounded("/proc/self/exe", 64*1024*1024)?
+    Place { build: "Blood 0.0.25, program ${std.hash.crc32(program)}", system: "${kernel("ostype")} ${kernel("arch")}" }
+}
+
+priv fn kernel(name: str) -> str needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded("/proc/sys/kernel/$name", 64) else { return "unknown" }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return "unknown" }
+    text.trim().clone()
+}
+
+priv fn number(text: str) -> u32 fails { Problem } {
+    let n = std.num.parse_u64(text) ?? fail refuse(USAGE)
+    if n >= traces.NONE.to_u64() { fail refuse(USAGE) }
+    n.to_u32()
+}
+
+priv fn us(ns: u64) -> str { "${ns/1000}.${ns%1000/100} us" }
+
+// A number that the lane does not measure is never shown as zero.
+priv fn measured(on: bool, text: str) -> str { if on { text.clone() } else { "not measured" } }
+priv fn timed(l: traces.Lane, s: traces.Stats, ns: u64) -> str { if s.timed() { us(ns) } else if l.cover.time { "unknown" } else { "not measured" } }
+
+priv fn report(t: traces.Trace) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let a = t.about()
+    say("Workload: ${a.workload}\nBuild: ${a.build}\nHost: ${a.host}\nClock: ${a.clock}\nOutput: ${a.output}")?
+    say("${t.len()} samples kept, ${t.dropped()} dropped.")?
+    for l in t.lanes() {
+        let c = l.cover
+        let list: Vec<str> = []
+        for (on, name) in [(c.time, "time"), (c.allocations, "allocations"), (c.copies, "buffer copies"), (c.bytes, "bytes")] { if on { list.push(name.clone()) } }
+        let what = if list.is_empty() { "nothing" } else { std.text.join(list, ", ") }
+        say("Lane ${l.name} (${kind(l.device)}) measures $what. ${l.note}")?
+    }
+    say("")?
+    for s in t.summary() {
+        let l = t.lanes()[s.lane.to_u64()].clone()
+        let name = "${l.name} / ${t.names()[s.name.to_u64()]}"
+        if l.device == .Memory { say("$name: ${s.samples} samples, largest ${s.peak} bytes")?; continue }
+        let late = if s.unknown == 0 || !l.cover.time { "" } else { ", ${s.unknown} without a duration" }
+        say("$name: ${s.samples} samples$late, median ${timed(l, s, s.median)}, p99 ${timed(l, s, s.p99)}, longest ${timed(l, s, s.most)}, allocations ${measured(l.cover.allocations, "${s.allocations}")}, copies ${measured(l.cover.copies, "${s.copies}")}")?
+    }
+    say("")?
+    let found = t.spikes(5)
+    if found.is_empty() { say("No sample stands out.")? }
+    let ticks = t.ticks()
+    for s in found {
+        let k = t.at(s.index) ?? continue
+        k.tick = ticks[s.index]
+        let name = "${t.lanes()[k.lane.to_u64()].name} / ${t.names()[k.name.to_u64()]}"
+        let what = match s.cause {
+            .Time => "took ${us(s.value)}, usually ${us(s.usual)}"
+            .Allocations => "allocated ${s.value} times, usually ${s.usual}"
+            .Memory => "grew to ${s.value} bytes from ${s.usual}"
+        }
+        say("Spike: $name at ${place(k)} $what")?
+    }
+}
+
+priv fn kind(d: traces.Device) -> str { match d { .Cpu => "a thread", .Gpu => "the device", .Memory => "sizes", .Display => "the display" } }
+
+priv fn place(s: traces.Sample) -> str {
+    let tick = if s.tick == traces.NONE { "no tick" } else { "tick ${s.tick}" }
+    if s.frame == traces.NONE { tick } else { "$tick in frame ${s.frame}" }
+}
+
+priv fn around(t: traces.Trace, tick: u32, radius: u32) needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let found = t.around(tick, radius)
+    if found.is_empty() { fail refuse("The trace has no sample near tick $tick.") }
+    let ticks = t.ticks()
+    for i in found {
+        let s = t.at(i) ?? continue
+        s.tick = ticks[i]
+        let l = t.lanes()[s.lane.to_u64()].clone()
+        let name = t.names()[s.name.to_u64()].clone()
+        let time = if l.device == .Memory { "${s.bytes} bytes" } else if !l.cover.time { "not measured" } else if s.known { us(s.duration) } else { "unknown duration" }
+        say("${us(s.start)}  ${l.name} / $name  ${place(s)}  $time")?
+    }
+}
+
+priv fn compare(a: traces.Trace, b: traces.Trace) needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let c = a.compare(b) ?? fail refuse("These traces measured different workloads. Their ticks do not match.")
+    if c.same_output is .Some(same) { say(if same { "Both runs made the same output." } else { "The runs made different output. Their times are not comparable." })? }
+    else { say("A trace does not say what its run made.")? }
+    if !c.same_build { say("The builds differ.")? }
+    if !c.same_host { say("The hosts differ.")? }
+    if c.left_dropped+c.right_dropped != 0 { say("The first lost ${c.left_dropped} samples and the second ${c.right_dropped}. Medians and totals leave those out.")? }
+    for k in c.changes {
+        let l = a.lanes()[k.left.lane.to_u64()].clone()
+        let name = "${l.name} / ${a.names()[k.left.name.to_u64()]}"
+        if l.device == .Memory { say("$name: largest ${k.left.peak} then ${k.right.peak} bytes")?; continue }
+        let r = b.lanes()[k.right.lane.to_u64()].clone()
+        let counts = "${measured(l.cover.allocations, "${k.left.allocations}")} then ${measured(r.cover.allocations, "${k.right.allocations}")}"
+        say("$name: median ${timed(l, k.left, k.left.median)} then ${timed(r, k.right, k.right.median)}, p99 ${timed(l, k.left, k.left.p99)} then ${timed(r, k.right, k.right.p99)}, allocations $counts")?
+        if k.ticks == 0 { say("    No tick has a known time in both.")? }
+        if k.tick is .Some(t) { say("    Most extra time at tick $t: ${us(k.left_ns)} then ${us(k.right_ns)}")? }
+    }
+    for n in c.only_left { say("Only in the first: $n")? }
+    for n in c.only_right { say("Only in the second: $n")? }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.tasks.PoolTasks } { run() }
+}
+
+priv fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    let args = std.os.args()
+    let n = args.len()
+    try {
+        if n >= 2 && n <= 4 && args[0] == "capture" {
+            let word = if n > 2 { args[2].clone() } else { "none" }
+            let fault: murmuration.Fault = match word { "none" => .None, "cpu" => .Cpu, "draw" => .Draw, "allocation" => .Allocation, _ => fail refuse(USAGE) }
+            let t = capture(fault, true, if n == 4 { number(args[3])?.to_u64() } else { KEEP }, place_of()?)?
+            publish(args[1], t.trace.encode())?
+            say("Kept ${t.trace.len()} samples of 600 ticks and dropped ${t.trace.dropped()}.")?
+        } else if n == 2 && args[0] == "report" { report(read(args[1])?)? }
+        else if (n == 3 || n == 4) && args[0] == "around" { around(read(args[1])?, number(args[2])?, if n == 4 { number(args[3])? } else { 2 })? }
+        else if n == 3 && args[0] == "compare" { compare(read(args[1])?, read(args[2])?)? }
+        else if n == 3 && args[0] == "export" {
+            publish(args[2], read(args[1])?.events())?
+            say("Saved ${args[2]}.")?
+        } else if n == 1 && args[0] == "overhead" { overhead()? }
+        else { fail refuse(USAGE) }
+        0
+    } catch {
+        Problem { message } => { std.sys.Stdio.eprintln("$message"); 1 }
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Cannot read or write a file."); 1 }
+    }
+}
