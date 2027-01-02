@@ -1,0 +1,294 @@
+namespace hoist
+
+// Draw a tick. Bodies come from the last result of a solver, and the green frames
+// from the game. Nothing here changes a run.
+
+pub const CORNERS: u64 = 65_535
+pub const PICTURE: u64 = geometry3d.HEADER+CORNERS*geometry3d.STRIDE
+// How the shader treats a surface.
+const PLAIN: i32 = 0
+const YARD_FLOOR: i32 = 1
+const SHADOW: i32 = 2
+const LINE: i32 = 3
+const WOOD: i32 = 4
+const METAL: i32 = 5
+const BLOCKS: i32 = 6
+
+/// `yaw` zero looks south over the yard. `near` goes from 0 to 1. With `solid` each
+/// body shows what it is for the person.
+@derive(Copy)
+pub struct Look { pub aspect: f64, pub yaw: f64, pub pitch: f64, pub near: f64, pub solid: bool }
+
+fn Look.camera(l: Look) -> Option<camera3d.Camera> {
+    if !(l.aspect > 0.0) || !l.yaw.is_finite() || !(l.pitch >= 0.1 && l.pitch <= 1.5) || !(l.near >= 0.0 && l.near <= 1.0) { return .None }
+    let room = (if l.aspect < 1.5 { 1.5/l.aspect.max(0.4) } else { 1.0 })*(19.0-11.0*l.near)
+    camera3d.orbit(camera3d.vec(0.6,2.2,-0.4),camera3d.Orbit { yaw: -std.f64.PI*0.5+l.yaw, pitch: l.pitch, distance: room },camera3d.Perspective { aspect: l.aspect, scale: 2.5, near: 0.2, far: 120.0, lead: if l.aspect > 1.3 { -0.13 } else { 0.0 }, rise: -0.04 })
+}
+
+// A body as it is in a picture: its middle and its three axes.
+priv struct Pose { at: camera3d.Vec3, x: camera3d.Vec3, y: camera3d.Vec3, z: camera3d.Vec3 }
+priv fn three(a: [f64; 3]) -> camera3d.Vec3 { camera3d.vec(a[0],a[1],a[2]) }
+priv fn pose(words: [u32]) -> Pose {
+    let a = axes(number(words,TURN),number(words,TURN+1),number(words,TURN+2),number(words,TURN+3))
+    Pose { at: camera3d.vec(number(words,AT),number(words,AT+1),number(words,AT+2)), x: three(a[0]), y: three(a[1]), z: three(a[2]) }
+}
+priv fn upright(at: [f32; 3]) -> Pose { Pose { at: camera3d.vec(at[0].to_f64(),at[1].to_f64(),at[2].to_f64()), x: camera3d.vec(1.0,0.0,0.0), y: camera3d.vec(0.0,1.0,0.0), z: camera3d.vec(0.0,0.0,1.0) } }
+// The place of a body that only its box tells. If it did not go more than 2 cm from
+// its last place, it still lies that way.
+priv fn controller3d.Bounds.pose(b: controller3d.Bounds, last: Pose) -> Pose {
+    let at = camera3d.vec(b.lo.x.to_f64()+b.hi.x.to_f64(),b.lo.y.to_f64()+b.hi.y.to_f64(),b.lo.z.to_f64()+b.hi.z.to_f64()).mul(1.0/72_000.0)
+    let d = at.sub(last.at)
+    if d.dot(d) < 0.0004 { last } else { Pose { at, ..upright([0.0f32,0.0,0.0]) } }
+}
+// The place of a body that is at (x, y, z) in its own axes.
+priv fn Pose.to(p: Pose, x: f64, y: f64, z: f64) -> camera3d.Vec3 { p.at.add(p.x.mul(x)).add(p.y.mul(y)).add(p.z.mul(z)) }
+
+priv struct Pen { w: geometry3d.Writer, eye: camera3d.Vec3 }
+// The way of the light.
+priv fn sun() -> camera3d.Vec3 { camera3d.vec(0.42,-1.0,0.5) }
+
+// A box at a place of a body, with its own half size.
+priv fn Pen.part(mut p: Pen, mut out: [f32], at: Pose, x: f64, y: f64, z: f64, h: [f64; 3], tint: u32, surface: i32) {
+    p.w.mat = surface
+    p.w.solid(mut out,at.to(x,y,z),at.x.mul(2.0*h[0]),at.y.mul(2.0*h[1]),at.z.mul(2.0*h[2]),tint)
+}
+priv fn Pen.face(mut p: Pen, mut out: [f32], a: camera3d.Vec3, b: camera3d.Vec3, c: camera3d.Vec3, d: camera3d.Vec3, tint: u32, surface: i32) {
+    let n = b.sub(a).cross(c.sub(a)).unit()
+    if n.dot(a.sub(p.eye)) > 0.0 { return }
+    p.w.mat = surface
+    p.w.quad(mut out,a.sub(p.eye),b.sub(p.eye),c.sub(p.eye),d.sub(p.eye),n,geometry3d.rgb(tint))
+}
+// What a face leaves dark on the ground. All shadows have one colour, so they can
+// lie on each other.
+priv fn Pen.shade(mut p: Pen, mut out: [f32], v: [camera3d.Vec3; 4]) {
+    let (s, q) = (sun(), v)
+    for i in 0u64..4 {
+        let k = v[i].y.max(0.0)
+        q[i] = camera3d.vec(v[i].x+s.x*k,0.004,v[i].z+s.z*k).sub(p.eye)
+    }
+    p.w.mat = SHADOW
+    p.w.quad(mut out,q[0],q[1],q[2],q[3],camera3d.vec(0.0,1.0,0.0),geometry3d.rgb(0xb7b3a6))
+}
+priv fn Pen.dark(mut p: Pen, mut out: [f32], at: Pose, h: [f64; 3]) {
+    for side in 0u64..3 {
+        // Of two opposite sides, one is enough.
+        let (a, b) = ((side+1)%3, (side+2)%3)
+        let v = [at.at; 4]
+        for (i, j, k) in [(0u64,-1.0f64,-1.0f64), (1,1.0,-1.0), (2,1.0,1.0), (3,-1.0,1.0)] {
+            let c = [0.0f64; 3]
+            c[side] = h[side]
+            c[a] = h[a]*j
+            c[b] = h[b]*k
+            v[i] = at.to(c[0],c[1],c[2])
+        }
+        p.shade(mut out,v)
+        for i in 0u64..4 { v[i] = v[i].sub((match side { 0 => at.x, 1 => at.y, _ => at.z }).mul(2.0*h[side])) }
+        p.shade(mut out,v)
+    }
+}
+// The twelve edges of a box.
+priv fn Pen.frame(mut p: Pen, mut out: [f32], at: Pose, h: [f64; 3], thick: f64, tint: u32, surface: i32) {
+    for (a, b, c) in [(0u64,1u64,2u64), (1,2,0), (2,0,1)] { for (i, j) in [(-1.0f64,-1.0f64), (1.0,-1.0), (1.0,1.0), (-1.0,1.0)] {
+        let (m, s) = ([0.0f64; 3], [thick; 3])
+        m[b] = h[b]*i
+        m[c] = h[c]*j
+        s[a] = h[a]+thick
+        p.part(mut out,at,m[0],m[1],m[2],s,tint,surface)
+    } }
+}
+// A can along its second axis with its half height and radius.
+priv fn Pen.can(mut p: Pen, mut out: [f32], at: Pose, tall: f64, wide: f64, sides: u32, tint: u32, cap: u32, surface: i32) {
+    let step = 2.0*std.f64.PI/sides.to_f64()
+    for i in 0u32..sides {
+        let (a, b) = (step*i.to_f64(), step*(i+1).to_f64())
+        let (x0, z0, x1, z1) = (wide*a.cos(), wide*a.sin(), wide*b.cos(), wide*b.sin())
+        p.face(mut out,at.to(x1,-tall,z1),at.to(x0,-tall,z0),at.to(x0,tall,z0),at.to(x1,tall,z1),tint,surface)
+        p.face(mut out,at.to(0.0,tall,0.0),at.to(x1,tall,z1),at.to(x0,tall,z0),at.to(x0,tall,z0),cap,surface)
+        p.face(mut out,at.to(0.0,-tall,0.0),at.to(x0,-tall,z0),at.to(x1,-tall,z1),at.to(x1,-tall,z1),cap,surface)
+    }
+}
+priv fn Pen.ball(mut p: Pen, mut out: [f32], at: Pose, r: f64, tint: u32, other: u32, surface: i32) {
+    let (rings, sides) = (8u32, 14u32)
+    for j in 0u32..rings { for i in 0u32..sides {
+        let corner = [at.at; 4]
+        for (k, m, n) in [(0u64,0u32,0u32), (1,0,1), (2,1,1), (3,1,0)] {
+            let (u, v) = (std.f64.PI*(j+m).to_f64()/rings.to_f64(), 2.0*std.f64.PI*(i+n).to_f64()/sides.to_f64())
+            corner[k] = at.to(r*u.sin()*v.cos(),r*u.cos(),r*u.sin()*v.sin())
+        }
+        // At the poles two corners are one.
+        let paint = if (i*2/sides+j*2/rings)%2 == 0 { tint } else { other }
+        if j == 0 { p.face(mut out,corner[0],corner[2],corner[3],corner[3],paint,surface) } else { p.face(mut out,corner[0],corner[1],corner[2],corner[3],paint,surface) }
+    } }
+}
+
+// --- The yard ---------------------------------------------------------------------
+
+priv fn halves(p: Part) -> [f64; 3] { [p.half[0].to_f64(),p.half[1].to_f64(),p.half[2].to_f64()] }
+
+priv fn Pen.yard(mut p: Pen, mut out: [f32], trolley: [f32; 3]) {
+    let (lo, hi) = (-60.0f64, 60.0f64)
+    p.face(mut out,camera3d.vec(lo,0.0,lo),camera3d.vec(lo,0.0,hi),camera3d.vec(hi,0.0,hi),camera3d.vec(hi,0.0,lo),0xb7b3a6,YARD_FLOOR)
+    for w in walls() {
+        let (at, h) = (upright(w.at), halves(w))
+        if w.id == FIXED { continue }
+        if w.id != FIXED+2 { p.dark(mut out,at,h) }
+        match w.id-FIXED {
+            1 => {
+                p.part(mut out,at,0.0,0.0,0.0,h,0xd9982a,METAL)
+                p.part(mut out,at,0.0,-3.45,0.0,[0.55f64,0.15,0.55],0x6b6a66,BLOCKS)
+                for k in 0u32..5 { p.part(mut out,at,0.0,-3.1+0.36*k.to_f64(),0.0,[0.262f64,0.09,0.262],0x34383c,METAL) }
+            }
+            2 => {
+                p.part(mut out,at,0.0,0.0,0.0,h,0xd9982a,METAL)
+                p.part(mut out,at,0.0,-h[1]-0.02,0.0,[h[0],0.03,0.2],0x54585c,METAL)
+                for k in 0u32..9 { p.part(mut out,at,-6.4+1.6*k.to_f64(),0.0,0.0,[0.05f64,h[1]+0.02,h[2]+0.03],0xb47b1c,METAL) }
+            }
+            3 => { for k in 0u32..13 { p.part(mut out,at,0.0,0.0,-5.94+0.99*k.to_f64(),[0.05f64,1.1,0.04],0x5c6a70,METAL) }; p.part(mut out,at,0.0,0.0,0.0,h,0x9fb0b4,METAL) }
+            4 | 5 | 6 => p.part(mut out,at,0.0,0.0,0.0,h,0x8d9aa0,BLOCKS)
+            7 | 8 => p.part(mut out,at,0.0,0.0,0.0,h,0x3c4247,METAL)
+            _ => p.part(mut out,at,0.0,0.0,0.0,h,0xb5664a,BLOCKS)
+        }
+    }
+    // The arm is not joined to the post by anything in the solver. Here it looks so.
+    let t = upright(trolley)
+    p.part(mut out,t,0.0,0.0,0.0,[0.35f64,0.12,0.3],0x33383d,METAL)
+    for x in [-0.22f64, 0.22] { for z in [-0.2f64, 0.2] { p.part(mut out,t,x,0.16,z,[0.07f64,0.07,0.04],0x15181a,METAL) } }
+    p.part(mut out,upright([-5.99f32,6.99,-0.6]),0.0,0.0,0.0,[0.22f64,0.2,0.72],0xd9982a,METAL)
+    // Where the stack stood at the start, and where the person begins.
+    for (x, z, w, d) in [(5.02f64,0.25f64,1.5f64,0.75f64), (4.2,1.4,0.62,0.55), (-2.0,2.0,0.45,0.45)] {
+        let at = upright([x.to_f32(),0.003,z.to_f32()])
+        for (i, j, a, b) in [(0.0f64,-d,w,0.03f64), (0.0,d,w,0.03), (-w,0.0,0.03,d), (w,0.0,0.03,d)] { p.part(mut out,at,i,0.0,j,[a,0.002,b],0xe9e2c8,LINE) }
+    }
+}
+
+priv fn Pen.body(mut p: Pen, mut out: [f32], part: Part, at: Pose) {
+    let h = halves(part)
+    match part.shape {
+        .Box => {
+            if part.id != LOAD || at.at.y < 4.0 { p.dark(mut out,at,h) }
+            if part.id == LOAD {
+                p.part(mut out,at,0.0,0.0,0.0,[h[0]-0.03,h[1]-0.03,h[2]-0.03],0x2f6f98,METAL)
+                p.frame(mut out,at,[h[0]-0.05,h[1]-0.05,h[2]-0.05],0.05,0x24536f,METAL)
+                for i in 0u32..4 { let k = -0.39+0.26*i.to_f64(); p.part(mut out,at,k,0.0,0.0,[0.03f64,h[1]-0.01,h[2]-0.008],0x3a80ab,METAL); p.part(mut out,at,0.0,0.0,k,[h[0]-0.008,h[1]-0.01,0.03],0x3a80ab,METAL) }
+            } else if part.id == DOOR {
+                p.part(mut out,at,0.0,0.0,0.0,h,0x2c7a6e,METAL)
+                for (y, d) in [(0.52f64,0.34f64), (-0.44,0.42)] { p.part(mut out,at,0.0,y,0.0,[0.56f64,d,h[2]+0.012],0x35907f,METAL) }
+                p.part(mut out,at,0.6,-0.02,0.0,[0.05f64,0.1,h[2]+0.05],0xe2e4df,METAL)
+            } else {
+                let tint = if part.id%3 == 0 { 0xb48748u32 } else if part.id%3 == 1 { 0xa97b42 } else { 0xbd9152 }
+                p.part(mut out,at,0.0,0.0,0.0,[h[0]-0.025,h[1]-0.025,h[2]-0.025],tint,WOOD)
+                p.frame(mut out,at,[h[0]-0.045,h[1]-0.045,h[2]-0.045],0.045,0x8f6633,WOOD)
+            }
+        }
+        .Can => { p.dark(mut out,at,[h[1]*0.8,h[0],h[1]*0.8]); p.can(mut out,at,h[0],h[1],18,0x2f8f86,0x256f69,METAL); for y in [-0.47f64, -0.16, 0.16, 0.47] { p.can(mut out,Pose { at: at.to(0.0,y,0.0), ..at },0.025,h[1]+0.012,18,0x256f69,0x256f69,METAL) } }
+        .Ball => { if h[0] > 0.1 { p.dark(mut out,at,[h[0]*0.7,h[0]*0.7,h[0]*0.7]); p.ball(mut out,at,h[0],0xdb5a2b,0xf1e7d2,PLAIN) } else { p.ball(mut out,at,h[0]*1.15,0x1d2124,0x1d2124,METAL) } }
+        .Pill => p.can(mut out,at,h[0]+h[1],0.032,6,0x23272a,0x23272a,METAL)
+        .Wedge => {
+            let (a, b, c) = (h[0], h[1], h[2])
+            let (e, f, g, i, j, k) = (at.to(-a,-b,-c), at.to(-a,-b,c), at.to(a,-b,-c), at.to(a,-b,c), at.to(a,b,-c), at.to(a,b,c))
+            for v in [[e,f,k,j], [g,j,k,i], [e,j,g,g], [f,i,k,k]] { p.shade(mut out,v) }
+            let tint = 0x5b6f8eu32
+            p.face(mut out,e,f,k,j,tint,METAL)
+            p.face(mut out,g,j,k,i,tint,METAL)
+            p.face(mut out,e,j,g,g,tint,METAL)
+            p.face(mut out,f,i,k,k,tint,METAL)
+            p.face(mut out,e,g,i,f,tint,METAL)
+        }
+    }
+}
+
+priv fn Pen.person(mut p: Pen, mut out: [f32], g: Game) {
+    let feet = g.feet()
+    let (x, z) = (g.face_x.to_f64(), g.face_z.to_f64())
+    let k = 1.0/(x*x+z*z).sqrt()
+    // Its own X axis looks ahead.
+    let at = Pose { at: camera3d.vec(feet.x.to_f64()/36_000.0,feet.y.to_f64()/36_000.0,feet.z.to_f64()/36_000.0), x: camera3d.vec(x*k,0.0,z*k), y: camera3d.vec(0.0,1.0,0.0), z: camera3d.vec(-z*k,0.0,x*k) }
+    let v = g.person.velocity
+    let going = v.x != 0 || v.z != 0
+    let swing = if going { 0.16*(g.tick.to_f64()*0.28).sin() } else { 0.0 }
+    p.dark(mut out,Pose { at: at.to(0.0,0.85,0.0), ..at },[0.14f64,0.85,0.2])
+    for (side, s) in [(-1.0f64,swing), (1.0,-swing)] {
+        p.part(mut out,at,s*0.5,0.44,side*0.11,[0.075f64,0.38,0.08],0x2b3e55,PLAIN)
+        p.part(mut out,at,s+0.03,0.05,side*0.11,[0.13f64,0.05,0.08],0x2a2522,PLAIN)
+        p.part(mut out,at,-s*0.6,1.05,side*0.255,[0.055f64,0.3,0.055],0xef7c22,PLAIN)
+    }
+    p.part(mut out,at,0.0,1.11,0.0,[0.115f64,0.31,0.19],0xf08a24,PLAIN)
+    for y in [0.98f64, 1.2] { p.part(mut out,at,0.0,y,0.0,[0.12f64,0.03,0.196],0xe9ecd8,LINE) }
+    p.part(mut out,at,0.01,1.53,0.0,[0.095f64,0.115,0.09],0xc68a62,PLAIN)
+    p.part(mut out,at,0.0,1.66,0.0,[0.125f64,0.07,0.12],0xf4f1e6,PLAIN)
+    p.part(mut out,at,0.12,1.61,0.0,[0.07f64,0.014,0.11],0xf4f1e6,PLAIN)
+}
+
+/// What a body is for the person, each with its own colour.
+const KINDS: [u32; 6] = [0x1f9d55, 0xe5761c, 0x9a3fd0, 0x2a79d0, 0xd02f3d, 0x6c757d]
+
+/// The words of a picture. It returns how many corners it has, or -1.
+pub fn Session.frame(s: Session, l: Look, mut out: [f32]) -> i32 {
+    let .Some(camera) = l.camera() else { return -1 }
+    let t = s.takes[s.take]
+    let g = t.games[s.tick.to_u64()].clone()
+    if out.len() != PICTURE || !geometry3d.write_view(mut out,camera,geometry3d.Uniforms { time: s.tick.to_f64()/60.0 }) { return -1 }
+    let .Some(w) = geometry3d.Writer.for_camera(out,geometry3d.HEADER,camera) else { return -1 }
+    let p = Pen { w: move w, eye: camera.eye() }
+    p.w.reset(camera3d.vec(0.0,0.0,0.0))
+    p.yard(mut out,trolley_at(g.trolley))
+    p.person(mut out,g)
+    // Without a solver the last result stays in the picture. It shows nothing that
+    // the game counts on.
+    let words: Vec<u32> = match t.last(s.tick) { .Some(k) => t.results[k.to_u64()].clone(), .None => [] }
+    let made = !t.results[s.tick.to_u64()].is_empty()
+    let r = result(words)
+    let all = parts()
+    for b in g.shots { all.push(bolt(b.n,START,1,0)) }
+    for b in all {
+        if b.motion != .Free { continue }
+        let at = if r is .Some(x) && x.body(b.id) is .Some(w) { pose(w) } else if b.layer == SHOT || r is .Some(_) { continue } else { upright(b.at) }
+        // Without a result, what rests is where its box is. Its turn is not known then.
+        let rest = g.rests.find(|o| o.id == b.id)
+        if !made && rest is .Some(o) { at = o.bounds.pose(at) }
+        p.body(mut out,b,at)
+        if b.id == LOAD && g.hooked { for x in [-0.5f64, 0.5] { for z in [-0.5f64, 0.5] { p.w.mat = METAL; p.w.beam(mut out,at.to(x,0.45,z),at.to(0.0,0.58,0.0),0.025,0x23272a) } } }
+        if !l.solid || !can_rest(b) { continue }
+        if rest is .Some(_) { continue }
+        // An old place says nothing about now.
+        let kind = if !made && s.tick > 0 { 5u64 } else if r is .Some(x) && x.body(b.id) is .Some(w) { match g.verdict(b,w).0 { .Solid => 0u64, .Moves => 1, .Leans => 2, .Round => 3, .Near => 4 } } else { 1 }
+        let h = halves(b)
+        if b.shape == .Can { h = [h[1],h[0],h[1]] }
+        p.frame(mut out,at,h,0.014,KINDS[kind],LINE)
+    }
+    if l.solid {
+        for o in g.rests { p.outline(mut out,o.bounds,KINDS[0]) }
+        p.outline(mut out,g.person.bounds,0x1b3a66)
+    }
+    (p.w.count() ?? return -1).to_i32()
+}
+priv fn Pen.outline(mut p: Pen, mut out: [f32], b: controller3d.Bounds, tint: u32) {
+    let (lo, hi) = (camera3d.vec(b.lo.x.to_f64(),b.lo.y.to_f64(),b.lo.z.to_f64()).mul(1.0/36_000.0), camera3d.vec(b.hi.x.to_f64(),b.hi.y.to_f64(),b.hi.z.to_f64()).mul(1.0/36_000.0))
+    let (c, d) = (lo.add(hi).mul(0.5), hi.sub(lo).mul(0.5))
+    p.frame(mut out,Pose { at: c, ..upright([0.0f32,0.0,0.0]) },[d.x,d.y,d.z],0.014,tint,LINE)
+}
+
+test "without a solver a crate is drawn where its box is, and only there" {
+    let s = session("")
+    let crate = parts().find(|p| p.id == CRATE+STACKED-1) ?? return
+    let (from, to) = (camera3d.vec(crate.at[0].to_f64(),crate.at[1].to_f64(),crate.at[2].to_f64()), camera3d.vec(0.0,0.4,1.0))
+    let bounds = bounds_of([-14_400,0,21_600,14_400,28_800,50_400])
+    let rests: Vec<Rest> = [Rest { id: crate.id, bounds }]
+    s.takes[1].alone(0,.Some(rests))
+    s.take = 1
+    s.tick = 1
+    let l = Look { aspect: 1.6, yaw: 0.0, pitch: 0.34, near: 0.1, solid: true }
+    let .Some(camera) = l.camera() else { assert false; return }
+    let out = Vec.filled(PICTURE,0.0f32)
+    let n = s.frame(l,mut out)
+    assert n > 0
+    let (there, here) = (0u32, 0u32)
+    for k in 0u64..n.to_u64() {
+        let i = geometry3d.HEADER+10*k
+        let at = camera3d.vec(out[i].to_f64(),out[i+1].to_f64(),out[i+2].to_f64()).add(camera.eye())
+        // Only this crate has an edge up there.
+        if at.y > from.y+0.35 && at.x > from.x+0.35 && at.x < from.x+0.45 && at.z > from.z-0.45 && at.z < from.z+0.45 { there += 1 }
+        if at.sub(to).dot(at.sub(to)) < 0.5 { here += 1 }
+    }
+    assert here > 30 && there == 0
+}

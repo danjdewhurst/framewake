@@ -1,0 +1,166 @@
+namespace hoist
+
+// What a solver may tell the game. A solver never moves the person. It only says
+// which bodies lie still, and the game takes a whole-number box of each of those.
+// Those boxes and the keys are all that the person depends on.
+
+pub const WORDS: u64 = 15
+const AT: u64 = 1
+const TURN: u64 = 4
+const PACE: u64 = 8
+const ASLEEP: u64 = 14
+
+/// Why a body is solid for the person, or not.
+@derive(Copy, Eq)
+pub enum Verdict {
+    Solid
+    /// It moves, or it came to rest a moment ago.
+    Moves
+    Leans
+    /// A ball or a barrel on its side has no flat top.
+    Round
+    /// The person is in the way of its box.
+    Near
+}
+/// A body that the game counts on, as its box.
+@derive(Copy, Eq)
+pub struct Rest { pub id: u32, pub bounds: controller3d.Bounds }
+
+fn number(words: [u32], k: u64) -> f64 { std.f32.from_bits(words[k]).to_f64() }
+priv fn unit(v: f64) -> Option<i32> { if v.is_finite() && v.abs() < 1000.0 { .Some((v*36_000.0).round().to_i32()) } else { .None } }
+
+/// The three axes of a turn, each as a column.
+pub fn axes(x: f64, y: f64, z: f64, w: f64) -> [[f64; 3]; 3] {
+    [[1.0-2.0*(y*y+z*z),2.0*(x*y+z*w),2.0*(x*z-y*w)],[2.0*(x*y-z*w),1.0-2.0*(x*x+z*z),2.0*(y*z+x*w)],[2.0*(x*z+y*w),2.0*(y*z-x*w),1.0-2.0*(x*x+y*y)]]
+}
+
+/// Is a body of a result solid for the person? `words` are its 15. It becomes solid
+/// when it is asleep. It stays so, with the same box, until it has gone a centimetre
+/// from there. A pile often wakes for a moment and hardly moves.
+pub fn judge(part: Part, words: [u32], held: Option<controller3d.Bounds>) -> (Verdict, Option<controller3d.Bounds>) {
+    let (v, b) = shaped(part,words)
+    if held is .Some(h) && b is .Some(n) {
+        let far = 0i32
+        for (p, q) in [(h.lo.x,n.lo.x),(h.lo.y,n.lo.y),(h.lo.z,n.lo.z),(h.hi.x,n.hi.x),(h.hi.y,n.hi.y),(h.hi.z,n.hi.z)] { far = std.num.max(far,(p-q).abs()) }
+        if far <= DRIFT { return (.Solid, .Some(h)) }
+    }
+    if words[ASLEEP] == 0 { (.Moves, .None) } else { (v, b) }
+}
+const DRIFT: i32 = 360
+// Its box if it lies flat. The box has the height of the body and fits into its
+// outline from above. A body that leans by the one and a half degrees that count as
+// flat has edges up to 22 mm lower than that, and a box that stays can be 10 mm off.
+priv fn shaped(part: Part, words: [u32]) -> (Verdict, Option<controller3d.Bounds>) {
+    if part.shape == .Ball || part.shape == .Pill || part.shape == .Wedge { return (.Round, .None) }
+    let a = axes(number(words,TURN),number(words,TURN+1),number(words,TURN+2),number(words,TURN+3))
+    // Which side is up? About one and a half degrees of lean is flat enough.
+    let up = 3u64
+    for k in 0u64..3 { if a[k][1].abs() > 0.99966 { up = k } }
+    if up == 3 { return (.Leans, .None) }
+    if part.shape == .Can && up != 1 { return (.Round, .None) }
+    let h = [part.half[0].to_f64(),part.half[1].to_f64(),part.half[2].to_f64()]
+    let (tall, wide, deep) = (0.0f64,0.0f64,0.0f64)
+    if part.shape == .Can {
+        tall = h[0]
+        wide = h[1]*0.707
+        deep = wide
+    } else {
+        // The widest box along the axes of the game that fits into one that is turned.
+        tall = h[up]
+        let (p, q) = ((up+1)%3, (up+2)%3)
+        let (c, s) = (a[p][0].abs(), a[p][2].abs())
+        if c >= s { let r = fit(h[p],h[q],c,s); wide = r.0; deep = r.1 } else { let r = fit(h[q],h[p],s,c); wide = r.0; deep = r.1 }
+    }
+    let (x, y, z) = (number(words,AT), number(words,AT+1), number(words,AT+2))
+    let (.Some(x0), .Some(y0), .Some(z0)) = (unit(x-wide),unit(y-tall),unit(z-deep)) else { return (.Moves, .None) }
+    let (.Some(x1), .Some(y1), .Some(z1)) = (unit(x+wide),unit(y+tall),unit(z+deep)) else { return (.Moves, .None) }
+    (.Solid, .Some(controller3d.Bounds { lo: controller3d.V3 { x: x0, y: y0, z: z0 }, hi: controller3d.V3 { x: x1, y: y1, z: z1 } }))
+}
+// Keep the form of a turned rectangle and make it smaller until it fits.
+priv fn fit(a: f64, b: f64, c: f64, s: f64) -> (f64, f64) {
+    let k = (a/(a*c+b*s)).min(b/(a*s+b*c)).min(1.0)
+    (a*k,b*k)
+}
+
+/// How far the nearest side of a body is from level, in degrees.
+pub fn lean(words: [u32]) -> f64 {
+    let a = axes(number(words,TURN),number(words,TURN+1),number(words,TURN+2),number(words,TURN+3))
+    a[0][1].abs().max(a[1][1].abs()).max(a[2][1].abs()).clamp(0.0,1.0).acos()*180.0/std.f64.PI
+}
+
+fn touches(a: controller3d.Bounds, b: controller3d.Bounds) -> bool { a.lo.x < b.hi.x && a.hi.x > b.lo.x && a.lo.y < b.hi.y && a.hi.y > b.lo.y && a.lo.z < b.hi.z && a.hi.z > b.lo.z }
+
+/// The fixed boxes, and then all that rests.
+pub fn ground(rests: [Rest]) -> Vec<controller3d.Body> {
+    let out: Vec<controller3d.Body> = []
+    for w in walls() {
+        let (lo, hi) = (controller3d.V3 { x: whole(w.at[0]-w.half[0]), y: whole(w.at[1]-w.half[1]), z: whole(w.at[2]-w.half[2]) }, controller3d.V3 { x: whole(w.at[0]+w.half[0]), y: whole(w.at[1]+w.half[1]), z: whole(w.at[2]+w.half[2]) })
+        // Nothing of the crane is as low as the person can jump.
+        if lo.y > 5*UNIT { continue }
+        out.push(controller3d.Body { id: w.id, bounds: controller3d.Bounds { lo, hi }, filter: controller3d.Filter { layer: YARD } })
+    }
+    for r in rests { out.push(controller3d.Body { id: r.id, bounds: r.bounds, filter: controller3d.Filter { layer: LOOSE } }) }
+    out
+}
+priv fn whole(v: f32) -> i32 { (v.to_f64()*36_000.0).round().to_i32() }
+
+fn walk_rules() -> controller3d.Rules { controller3d.Rules { speed: 126_000, acceleration: 12_600, jump_speed: 194_400, gravity: 9_600, grace: 4, buffer: 4, filter: controller3d.Filter { layer: BODY, mask: YARD|LOOSE } } }
+
+fn rested(x: f64, y: f64, z: f64, w: f64) -> [u32; 15] {
+    let out = [0u32; 15]
+    for (k, v) in [(1u64,2.0f64),(2,0.4),(3,-1.0),(4,x),(5,y),(6,z),(7,w)] { out[k] = v.to_f32().to_bits() }
+    out[14] = 1
+    out
+}
+fn leaning(d: f64) -> [u32; 15] { rested((d*std.f64.PI/360.0).sin(),0.0,0.0,(d*std.f64.PI/360.0).cos()) }
+test "a box stands out of a body that leans by less than 23 mm" {
+    let most = 0.0f64
+    for half in [[0.4f32,0.4,0.4],[0.6f32,0.45,0.6]] {
+        let p = Part { id: 40, shape: .Box, motion: .Free, at: [0.0f32,0.0,0.0], half, layer: LOOSE, mask: 1 }
+        for way in 0u32..16 { for turned in 0u32..4 {
+            // Turn it on the spot first, and then lean it to one of 16 sides.
+            let (a, b, d) = (way.to_f64()*std.f64.PI/8.0, turned.to_f64()*std.f64.PI/12.0, 1.49*std.f64.PI/360.0)
+            let (x, z, w) = (a.cos()*d.sin(),a.sin()*d.sin(),d.cos())
+            let (s, c) = (b.sin(),b.cos())
+            let words = rested(x*c-z*s,w*s,x*s+z*c,w*c)
+            let .Some(r) = judge(p,words,.None).1 else { assert false; return }
+            let t = axes(number(words,TURN),number(words,TURN+1),number(words,TURN+2),number(words,TURN+3))
+            for k in 0u32..8 {
+                let v = [(if k&1 == 0 { r.lo.x } else { r.hi.x }).to_f64()/36_000.0-2.0,(if k&2 == 0 { r.lo.y } else { r.hi.y }).to_f64()/36_000.0-number(words,AT+1),(if k&4 == 0 { r.lo.z } else { r.hi.z }).to_f64()/36_000.0+1.0]
+                for i in 0u64..3 { most = most.max((v[0]*t[i][0]+v[1]*t[i][1]+v[2]*t[i][2]).abs()-half[i].to_f64()) }
+            }
+        } }
+    }
+    assert most > 0.015 && most < 0.023
+}
+test "only what lies still and flat is solid, and its box fits into it" {
+    let crate = Part { id: 40, shape: .Box, motion: .Free, at: [0.0f32,0.0,0.0], half: [0.4f32,0.4,0.4], layer: LOOSE, mask: 1 }
+    let flat = rested(0.0,0.0,0.0,1.0)
+    let (v, b) = judge(crate,flat,.None)
+    assert v == .Solid && b == .Some(controller3d.Bounds { lo: controller3d.V3 { x: 57_600, y: 0, z: -50_400 }, hi: controller3d.V3 { x: 86_400, y: 28_800, z: -21_600 } })
+    flat[14] = 0
+    assert judge(crate,flat,.None).0 == .Moves
+    // It wakes up where it is. Then it goes half a centimetre, and then two.
+    assert judge(crate,flat,b) == (.Solid, b)
+    flat[1] = 2.005f32.to_bits()
+    assert judge(crate,flat,b) == (.Solid, b)
+    flat[1] = 2.02f32.to_bits()
+    assert judge(crate,flat,b).0 == .Moves
+    // On its side it is as good as before.
+    let r = (0.5f64).sqrt()
+    assert judge(crate,rested(r,0.0,0.0,r),.None).1 == b
+    // Turned on the spot by 30 degrees the box is smaller, and all its corners are in the crate.
+    let (c, s) = ((std.f64.PI/12.0).cos(), (std.f64.PI/12.0).sin())
+    let (v, b) = judge(crate,rested(0.0,s,0.0,c),.None)
+    let .Some(b) = b else { assert false }
+    let half = (b.hi.x-b.lo.x).to_f64()/72_000.0
+    assert v == .Solid && half*((std.f64.PI/6.0).cos()+(std.f64.PI/6.0).sin()) < 0.40002 && half > 0.29
+    // Two degrees are too much, and one is not.
+    assert judge(crate,leaning(1.0),.None).0 == .Solid && judge(crate,leaning(2.0),.None).0 == .Leans
+    let can = Part { shape: .Can, half: [0.5f32,0.36,0.36], ..crate }
+    assert judge(can,rested(0.0,0.0,0.0,1.0),.None).0 == .Solid && judge(can,rested(r,0.0,0.0,r),.None).0 == .Round
+    assert judge(Part { shape: .Ball, ..crate },rested(0.0,0.0,0.0,1.0),.None).0 == .Round
+    flat[14] = 1
+    flat[1] = std.f32.NAN.to_bits()
+    assert judge(crate,flat,.None).0 == .Moves
+}

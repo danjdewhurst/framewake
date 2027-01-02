@@ -1,0 +1,201 @@
+namespace hoist
+
+// One tick of the game. It makes the commands for a solver, and it takes the
+// result. All that it keeps is in whole numbers.
+
+pub const LEFT: u32 = 1
+pub const RIGHT: u32 = 2
+pub const UP: u32 = 4
+pub const DOWN: u32 = 8
+pub const JUMP: u32 = 16
+pub const CRANE_LEFT: u32 = 32
+pub const CRANE_RIGHT: u32 = 64
+pub const SHOVE: u32 = 128
+pub const FIRE: u32 = 256
+pub const DROP: u32 = 512
+pub const KEYS: u32 = 1_023
+
+const COOL: u32 = 20
+const SHOTS: u64 = 6
+const GONE: u32 = 240
+// What the two questions of a tick are for.
+const REACHES: u32 = 1
+const SEES: u32 = 2
+
+@derive(Copy, Eq)
+pub struct Shot { pub n: u32, pub tick: u32 }
+
+/// The game at a boundary. `push` and `sees` are only for the solver and for show.
+/// All else is the same without a solver.
+@derive(Eq)
+pub struct Game {
+    pub tick: u32 = 0
+    pub person: controller3d.State
+    /// Which way the person looks along X and Z.
+    pub face_x: i32 = 1
+    pub face_z: i32 = 0
+    pub trolley: i32 = TROLLEY_FROM
+    pub pace: i32 = 0
+    pub hooked: bool = true
+    pub fired: u32 = 0
+    pub shots: Vec<Shot> = []
+    /// The body that gets a push in the next tick, and which way.
+    pub push: Option<(u32, i32, i32)> = .None
+    /// All that the person can stand on or walk against, by ID.
+    pub rests: Vec<Rest> = []
+    /// What the person looks at, as the solver says.
+    pub sees: u32 = 0
+}
+
+@derive(Copy, Eq)
+pub enum What { Rests, Moves, Shoves, Fires, Drops, Hits, Falls, Misses }
+/// Something that happened up to this tick. `id` is a body, or zero.
+@derive(Copy, Eq)
+pub struct Note { pub tick: u32, pub what: What, pub id: u32 }
+
+pub fn game() -> Game {
+    Game { person: controller3d.State { bounds: box_of(START) } }
+}
+fn box_of(feet: controller3d.V3) -> controller3d.Bounds {
+    controller3d.Bounds { lo: controller3d.V3 { x: feet.x-HALF, y: feet.y, z: feet.z-HALF }, hi: controller3d.V3 { x: feet.x+HALF, y: feet.y+TALL, z: feet.z+HALF } }
+}
+pub fn Game.feet(g: Game) -> controller3d.V3 { let b = g.person.bounds; controller3d.V3 { x: b.lo.x+HALF, y: b.lo.y, z: b.lo.z+HALF } }
+
+/// Every number of the game that counts, for a comparison.
+pub fn Game.words(g: Game) -> Vec<i32> {
+    let (b, v, c) = (g.person.bounds, g.person.velocity, g.person.carry)
+    let out: Vec<i32> = [
+        g.tick.to_i32(), b.lo.x, b.lo.y, b.lo.z, b.hi.x, b.hi.y, b.hi.z, v.x, v.y, v.z, c.x, c.y, c.z
+        g.person.grace.to_i32(), g.person.pending.to_i32(), g.face_x, g.face_z, g.trolley, g.pace, if g.hooked { 1 } else { 0 }, g.fired.to_i32()
+        g.shots.len().to_i32(), g.rests.len().to_i32()
+    ]
+    for s in g.shots { out.push(s.n.to_i32()); out.push(s.tick.to_i32()) }
+    for r in g.rests { for n in [r.id.to_i32(),r.bounds.lo.x,r.bounds.lo.y,r.bounds.lo.z,r.bounds.hi.x,r.bounds.hi.y,r.bounds.hi.z] { out.push(n) } }
+    out
+}
+
+fn axis(keys: u32, less: u32, more: u32) -> i32 { (if keys&more != 0 { 1i32 } else { 0 })-(if keys&less != 0 { 1 } else { 0 }) }
+
+// What the person and the crane do with these keys. No solver has a part in it.
+fn Game.led(g: Game, keys: u32, mut log: Vec<Note>) -> Game {
+    let n = g.clone()
+    n.tick = g.tick+1
+    let (x, z) = (axis(keys,LEFT,RIGHT), axis(keys,UP,DOWN))
+    if x != 0 || z != 0 { n.face_x = x; n.face_z = z }
+    if controller3d.tick(g.person,walk_rules(),controller3d.Input { x, z, jump: keys&JUMP != 0 },ground(g.rests)) is .Some(row) { n.person = row.next }
+    let want = axis(keys,CRANE_LEFT,CRANE_RIGHT)*1_500
+    n.pace += std.num.max(-50,std.num.min(50,want-n.pace))
+    n.trolley += n.pace
+    if n.trolley < TROLLEY_FROM || n.trolley > TROLLEY_TO { n.trolley = std.num.max(TROLLEY_FROM,std.num.min(TROLLEY_TO,n.trolley)); n.pace = 0 }
+    n.push = .None
+    if keys&DROP != 0 && g.hooked { n.hooked = false; log.push(Note { tick: n.tick, what: .Drops, id: LOAD }) }
+    let kept: Vec<Shot> = []
+    for s in g.shots { if s.tick+GONE > g.tick { kept.push(s) } }
+    let cool = g.shots.is_empty() || g.shots[g.shots.len()-1].tick+COOL <= g.tick
+    if keys&FIRE != 0 && cool && kept.len() < SHOTS && g.fired < BOLTS {
+        kept.push(Shot { n: g.fired, tick: g.tick })
+        log.push(Note { tick: n.tick, what: .Fires, id: BOLT+g.fired })
+        n.fired += 1
+    }
+    n.shots = move kept
+    n
+}
+
+// The commands for one tick. With `before`, which rested one tick earlier, they are
+// only what comes and goes.
+fn commands(g: Game, next: Game, keys: u32, before: Option<Vec<Rest>>, mut out: Vec<u32>) {
+    for s in g.shots { if s.tick+GONE <= g.tick { remove(mut out,BOLT+s.n) } }
+    if g.hooked && !next.hooked { cut(mut out,HOOK); cut(mut out,REACH) }
+    if next.fired > g.fired { add(mut out,bolt(g.fired,g.feet(),g.face_x,g.face_z)) }
+    // The person in the solver would wake what they stand on. So they go through what
+    // rests, and the game keeps them apart. What moves can still meet them.
+    for p in parts() {
+        if !can_rest(p) { continue }
+        let rests = g.rests.any(|r| r.id == p.id)
+        if before is .Some(b) && b.any(|r| r.id == p.id) == rests { continue }
+        meet(mut out,p.id,p.layer,if rests { p.mask&~BODY } else { p.mask })
+    }
+    if before is .Some(_) { return }
+    if next.fired > g.fired {
+        let k = if g.face_x != 0 && g.face_z != 0 { 0.70710677f32 } else { 1.0 }
+        speed(mut out,BOLT+g.fired,[BOLT_SPEED*k*g.face_x.to_f32(),0.0,BOLT_SPEED*k*g.face_z.to_f32()])
+    }
+    lead(mut out,PERSON,person_at(next.feet()))
+    lead(mut out,TROLLEY,trolley_at(next.trolley))
+    if g.push is .Some((id, x, z)) { push(mut out,id,[PUSH_BY*x.to_f32(),PUSH_BY*0.25,PUSH_BY*z.to_f32()]) }
+    let at = person_at(g.feet())
+    let (x, z) = (g.face_x.to_f32(), g.face_z.to_f32())
+    if keys&SHOVE != 0 { sweep(mut out,REACHES,reach(),at,[0.7*x,0.0,0.7*z],[0.2f32,0.7,0.2]) }
+    ray(mut out,SEES,sight(),at,[6.0*x,0.0,6.0*z])
+}
+const PUSH_BY: f32 = 260.0
+/// Only loose bodies can be pushed.
+pub fn reach() -> controller3d.Probe { controller3d.Probe { filter: controller3d.Filter { layer: HAND, mask: LOOSE }, exclude: PERSON } }
+pub fn sight() -> controller3d.Probe { controller3d.Probe { filter: controller3d.Filter { layer: HAND, mask: YARD|LOOSE }, exclude: PERSON } }
+
+// --- Results ------------------------------------------------------------------------
+
+const TOUCH: u64 = 7
+const HIT: u64 = 6
+
+/// A result in its parts. Nothing if its counts do not fit its length.
+@derive(Copy)
+pub struct Result { pub bodies: [u32], pub touches: [u32], pub hits: [u32], pub awake: u32 }
+pub fn result(words: [u32]) -> Option<Result> {
+    if words.len() < 4 || words[0] > 1_000 || words[1] > 1_000 || words[2] > 1_000 { return .None }
+    let a = 4+words[0].to_u64()*WORDS
+    let b = a+words[1].to_u64()*TOUCH
+    if words.len() != b+words[2].to_u64()*HIT { return .None }
+    .Some(Result { bodies: words[4..a], touches: words[a..b], hits: words[b..], awake: words[3] })
+}
+/// The 15 words of a body.
+pub fn Result.body(r: Result, id: u32) -> Option<[u32]> {
+    let n = r.bodies.len()/WORDS
+    for k in 0u64..n { if r.bodies[k*WORDS] == id { return .Some(r.bodies[k*WORDS..(k+1)*WORDS]) } }
+    .None
+}
+priv fn Result.first(r: Result, question: u32) -> u32 {
+    for k in 0u64..r.hits.len()/HIT { if r.hits[k*HIT] == question { return r.hits[k*HIT+1] } }
+    0
+}
+
+/// The bodies that can be solid for the person. The door hangs on its post and a
+/// bolt is too small, so those never are.
+pub fn can_rest(p: Part) -> bool { p.motion == .Free && p.layer == LOOSE && p.id != DOOR }
+
+/// Why each body is solid or not, at a boundary of a game.
+pub fn Game.verdict(g: Game, p: Part, words: [u32]) -> (Verdict, Option<controller3d.Bounds>) {
+    let held = Option<controller3d.Bounds>.None
+    for r in g.rests { if r.id == p.id { held = .Some(r.bounds) } }
+    let (v, b) = judge(p,words,held)
+    let .Some(b) = b else { return (v, .None) }
+    // It can come to rest where the person is. Then they are no ground for it.
+    if touches(b,g.person.bounds) { (.Near, .None) } else { (v, .Some(b)) }
+}
+
+fn Game.took(mut next: Game, g: Game, keys: u32, r: Result, mut log: Vec<Note>) {
+    let rests: Vec<Rest> = []
+    for p in parts() {
+        if !can_rest(p) { continue }
+        let .Some(w) = r.body(p.id) else { continue }
+        if next.verdict(p,w).1 is .Some(bounds) { rests.push(Rest { id: p.id, bounds }) }
+    }
+    next.rest(g,move rests,mut log)
+    next.sees = r.first(SEES)
+    if keys&SHOVE != 0 {
+        let id = r.first(REACHES)
+        log.push(Note { tick: next.tick, what: if id == 0 { .Misses } else { .Shoves }, id })
+        if id != 0 { next.push = .Some((id,g.face_x,g.face_z)) }
+    }
+}
+// What rests from now on, with a note of each change.
+fn Game.rest(mut next: Game, g: Game, move rests: Vec<Rest>, mut log: Vec<Note>) {
+    for o in g.rests { if !rests.any(|r| r.id == o.id) {
+        log.push(Note { tick: next.tick, what: .Moves, id: o.id })
+        // The person stood on it.
+        let (b, p) = (o.bounds, g.person.bounds)
+        if p.lo.y == b.hi.y && p.lo.x < b.hi.x && p.hi.x > b.lo.x && p.lo.z < b.hi.z && p.hi.z > b.lo.z { log.push(Note { tick: next.tick, what: .Falls, id: o.id }) }
+    } }
+    for r in rests { if !g.rests.any(|o| o.id == r.id) { log.push(Note { tick: next.tick, what: .Rests, id: r.id }) } }
+    next.rests = move rests
+}
