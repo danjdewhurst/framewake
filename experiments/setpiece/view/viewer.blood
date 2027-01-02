@@ -223,20 +223,25 @@ pub fn Viewer.press(mut v: Viewer, x: f64, y: f64, radius: f64) -> bool {
     v.hot = .Some(grip)
     v.drag is .Some(_)
 }
-/// Show what the drag would do so far. A place that is refused keeps the last
-/// good one, and the reason comes back.
+/// Show what the drag would do so far. At a place that is refused the thing is
+/// back where it began, and the reason comes back. So only the place where the
+/// pointer is counts, and not the way to it.
 pub fn Viewer.pull(mut v: Viewer, x: f64, y: f64, free: bool) -> Option<layout3d.Refusal> {
     let l = v.lens()?
     let step = if free { 0.0 } else { v.step() }
     let .Some(d) = v.drag else { return .None }
-    let pull = d.to(l,x,y)?
+    // Beyond the horizon there is no place for the pointer.
+    let .Some(pull) = d.to(l,x,y) else { v.editor.cancel(); v.last = .None; return .Some(.Number) }
     let edit = layout3d.Edit.Shift { path: d.path.clone(), world: pull.world, by: pull.by, step }
     let c = layout3d.Command { at: v.editor.revision(), action: .Try(edit.clone()) }
     match try v.editor.apply(c) {
         .Ok(_) => { v.last = .Some(move edit); .None }
-        // Back at the start there is nothing to change.
-        .Err(.Nothing) => { v.editor.cancel(); v.last = .None; .None }
-        .Err(e) => .Some(e)
+        .Err(e) => {
+            v.editor.cancel()
+            v.last = .None
+            // Back at the start there is nothing to change.
+            if e == .Nothing { .None } else { .Some(e) }
+        }
     }
 }
 /// Make the edit that the drag shows, in one step of the history.
@@ -254,7 +259,9 @@ pub fn Viewer.dragging(v: Viewer) -> bool { v.drag is .Some(_) }
 /// One step with the keyboard: right, away from the viewer, and up.
 pub fn Viewer.nudge(mut v: Viewer, right: i32, ahead: i32, up: i32) -> Option<layout3d.Refusal> {
     if v.editor.selected().is_empty() { return .Some(.Gone) }
-    let step = if v.step() > 0.0 { v.step() } else { match v.tool { .Move => 0.1, .Turn => 5.0, .Size => 0.1 } }
+    // A key goes one step. Without steps it goes a little, and does not snap.
+    let grid = v.step()
+    let step = if grid > 0.0 { grid } else { match v.tool { .Move => 0.1, .Turn => 5.0, .Size => 0.1 } }
     // The world axis that is nearest to the way of the key.
     let q = quarter(v.orbit.yaw)
     let (x,z) = turned(q,right,ahead)
@@ -269,14 +276,23 @@ pub fn Viewer.nudge(mut v: Viewer, right: i32, ahead: i32, up: i32) -> Option<la
             let i = v.stage().find(v.editor.selected()) ?? return .Some(.Gone)
             let s = v.stage().pieces[i].place.size
             let n = right+ahead+up
-            layout3d.Delta.Size(layout3d.vector(grow(s.x,n,step),grow(s.y,n,step),grow(s.z,n,step)))
+            // All three sizes grow together. They are those of its own axes, or
+            // how long these are in the world. So a thing at an angle does not bend.
+            let long = if v.world { let m = v.stage().pose(i) ?? return .Some(.Number); layout3d.vector(m.x.dot(m.x).sqrt(),m.y.dot(m.y).sqrt(),m.z.dot(m.z).sqrt()) } else { s }
+            layout3d.Delta.Size(layout3d.vector(grow(long.x,n,step,grid),grow(long.y,n,step,grid),grow(long.z,n,step,grid)))
         }
     }
-    let world = v.world && v.tool != .Size
-    let c = layout3d.Command { at: v.editor.revision(), action: .Edit(.Shift { path: v.editor.selected().to_vec(), world, by, step }) }
+    // A size has its steps already.
+    let size = v.tool == .Size
+    let world = v.world && !size
+    let c = layout3d.Command { at: v.editor.revision(), action: .Edit(.Shift { path: v.editor.selected().to_vec(), world, by, step: if size { 0.0 } else { grid } }) }
     match try v.editor.apply(c) { .Ok(_) => .None, .Err(e) => .Some(e) }
 }
-priv fn grow(size: f64, n: i32, step: f64) -> f64 { std.num.max(size.abs()+n.to_f64()*step,step)/size.abs() }
+// The factor to the next size. It is a whole number of steps, and at least one.
+priv fn grow(size: f64, n: i32, step: f64, grid: f64) -> f64 {
+    let to = size.abs()+n.to_f64()*step
+    (if grid > 0.0 { std.num.max((to/grid).round(),1.0)*grid } else { std.num.max(to,layout3d.SMALLEST) })/size.abs()
+}
 fn quarter(yaw: f64) -> i32 { ((yaw/(0.5*std.f64.PI)).round().to_i64()%4+4).to_i32()%4 }
 // Zero looks along X with Z on the right. Each quarter more turns to the left.
 fn turned(q: i32, right: i32, ahead: i32) -> (i32,i32) {

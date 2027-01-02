@@ -70,6 +70,61 @@ test "the keys follow the camera in quarters" {
     assert v.nudge(0,1,0) is .None && v.chosen() is .Some(d) && d.size == layout3d.vector(1.25,1.25,1.25)
 }
 
+test "a drag that ends at a refused place changes nothing, whatever the way" {
+    let v = viewer(.Causeway)
+    let path = [15u32]
+    let far = layout3d.Edit.Set(layout3d.Change { path: path.to_vec(), at: .Some(layout3d.vector(9999.5,0.0,0.0)) })
+    assert (try v.editor.apply(layout3d.Command { at: v.editor.revision(), action: .Edit(move far) })) is .Ok(_)
+    assert (try v.editor.apply(layout3d.Command { at: v.editor.revision(), action: .Select { path: path.to_vec() } })) is .Ok(_)
+    v.orbit.yaw = 0.5*std.f64.PI
+    assert v.frame(path)
+    let before = v.editor.project().encode() ?? ""
+    let revision = v.editor.revision()
+    let (x,y) = v.centre(path,0.0)
+    let .Some(h) = v.handles() else { assert false }
+    let .Some(l) = v.lens() else { assert false }
+    // Take the arrow along X. It points to the right in this view.
+    let (grip,found) = (x,false)
+    for n in 0u32..200 { if h.hit(l,x+n.to_f64(),y,6.0) is .Some(_) { grip = x+n.to_f64(); found = true } }
+    assert found
+    for (near,out) in [(true,200.0f64),(false,200.0),(true,2000.0),(false,2000.0)] {
+        assert v.press(grip,y,6.0)
+        if near { assert v.pull(grip+4.0,y,true) is .None && v.editor.trying() }
+        assert v.pull(grip+out,y,true) == .Some(.Number) && !v.editor.trying()
+        assert v.release(true) is .None
+        assert v.editor.project().encode() == .Some(before.clone()) && v.editor.revision() == revision
+    }
+    // A later place that is good counts again.
+    assert v.press(grip,y,6.0) && v.pull(grip+2000.0,y,true) is .Some(_) && v.pull(grip-40.0,y,true) is .None && v.release(true) is .None
+    assert v.editor.revision() == revision+1
+}
+
+test "the keys size on the chosen axes, and do not snap without steps" {
+    let v = viewer(.Causeway)
+    let path = [15u32,31]
+    assert (try v.editor.apply(layout3d.Command { at: v.editor.revision(), action: .Edit(.Set(layout3d.Change { path: path.to_vec(), size: .Some(layout3d.vector(0.4,0.4,0.4)) })) })) is .Ok(_)
+    assert (try v.editor.apply(layout3d.Command { at: v.editor.revision(), action: .Select { path: path.to_vec() } })) is .Ok(_)
+    assert (try v.editor.apply(layout3d.Command { at: v.editor.revision(), action: .Edit(.Set(layout3d.Change { path: [15], size: .Some(layout3d.vector(2.5,1.0,1.0)) })) })) is .Ok(_)
+    assert (try v.editor.apply(layout3d.Command { at: v.editor.revision(), action: .Select { path: path.to_vec() } })) is .Ok(_)
+    v.tool = .Size
+    for (world,grid,want) in [(true,0.25f64,1.25f64),(false,0.25,1.875),(true,0.0,1.1),(false,0.0,1.25)] {
+        v.world = world
+        v.steps[2] = grid
+        assert v.nudge(1,0,0) is .None
+        let .Some(i) = v.stage().find(path) else { assert false }
+        let .Some(m) = v.stage().pose(i) else { assert false }
+        let size = m.x.dot(m.x).sqrt()
+        assert (size-want).abs() < 1e-5
+        assert (try v.editor.apply(layout3d.Command { at: v.editor.revision(), action: .Undo })) is .Ok(_)
+    }
+    v.tool = .Move
+    v.world = true
+    v.steps[0] = 0.0
+    v.orbit.yaw = 0.5*std.f64.PI
+    assert (try v.editor.apply(layout3d.Command { at: v.editor.revision(), action: .Edit(.Set(layout3d.Change { path: [15], at: .Some(layout3d.vector(0.34,0.0,0.0)) })) })) is .Ok(_)
+    assert v.nudge(1,0,0) is .None && v.chosen() is .Some(c) && (c.at.x-0.44).abs() < 1e-6
+}
+
 test "play starts from the text of a save, and editing waits" {
     let v = viewer(.Swift)
     assert v.play().is_empty() && v.live is .Some(_)

@@ -90,6 +90,12 @@ test "a tool on a mirrored part of a copy leaves the other values to the source"
     assert odd.does(shift([4,22],true,.Size(vector(2.0,2.0,2.0)),0.0)) is .None
     let .Some(c) = odd.change([4,22]) else { assert false }
     assert c.turn is .None && c.size == .Some(vector(2.0,2.0,2.0))
+    // A turn that snaps back, and the same turn from a form, are no change.
+    for world in [true,false] { assert odd.does(shift([4,22],world,.Turn { axis: .Y, degrees: 1.0 },15.0)) == .Some(.Nothing) }
+    assert odd.does(.Set(Change { path: [4,22], turn: .Some(Turn.angles(0.0,-30.0,0.0)) })) == .Some(.Nothing)
+    assert odd.acts(.Open { scene: 20 }) is .None && odd.does(.Set(Change { path: [22], turn: .Some(Turn.angles(0.0,90.0,0.0)) })) is .None && odd.acts(.Open { scene: 1 }) is .None
+    assert odd.place([4,22]).turn == Turn.angles(0.0,90.0,0.0)
+    assert odd.does(.Set(Change { path: [4,22], turn: .Some(Turn { x: 0.0, y: 0.0, z: 0.0, w: 2.0 }) })) == .Some(.Number)
     // A factor below zero mirrors and does not turn.
     let e = open()
     assert e.does(shift([5],true,.Size(vector(-1.0,-2.0,1.0)),0.0)) is .None

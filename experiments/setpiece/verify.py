@@ -268,6 +268,11 @@ def refuse(page):
         put(page, name, text)
         says(page, why)
     assert revision(page) == here and numbers(page, "at") == at and rows(page) == all_rows
+    # Escape leaves a field as it was.
+    page.locator("#at0").focus()
+    page.keyboard.type("77")
+    page.keyboard.press("Escape")
+    assert revision(page) == here and numbers(page, "at") == at
     thing(page, "Start")
     page.check("#hidden")
     page.click("#play")

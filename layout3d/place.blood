@@ -53,6 +53,8 @@ pub fn Turn.after(a: Turn, b: Turn) -> Turn {
 
 priv fn Turn.square(q: Turn) -> f64 { q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w }
 
+fn Turn.sound(q: Turn) -> bool { (q.square()-1.0).abs() < 1e-6 }
+
 // Both signs are the same turn. Keep the one with a positive first number.
 priv fn Turn.tidy(q: Turn) -> Turn {
     let n = q.square().sqrt()
@@ -80,7 +82,7 @@ pub fn Turn.degrees(q: Turn) -> scene3d.Vector {
 pub fn Place.valid(p: Place) -> bool {
     for v in [p.at.x,p.at.y,p.at.z] { if !(v.abs() <= REACH) { return false } }
     for v in [p.size.x,p.size.y,p.size.z] { if !(v.abs() >= SMALLEST && v.abs() <= LARGEST) { return false } }
-    (p.turn.square()-1.0).abs() < 1e-6
+    p.turn.sound()
 }
 
 /// Only sums, products and one division, so both hosts get the same bits.

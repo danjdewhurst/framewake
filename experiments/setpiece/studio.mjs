@@ -136,15 +136,17 @@ async function start() {
     }
 
     // --- Fields ------------------------------------------------------------------
+    let undone = null
     for (const input of document.querySelectorAll("input:not([type=checkbox]):not([type=file])")) {
         input.addEventListener("input",() => input.dataset.dirty = "1")
         input.addEventListener("keydown",event => {
             if (event.key === "Enter") input.blur()
-            if (event.key === "Escape") { delete input.dataset.dirty; input.blur(); refresh() }
+            // The field still says that it changed when it loses the keys. Do not listen.
+            if (event.key === "Escape") { delete input.dataset.dirty; undone = input; input.blur(); undone = null; refresh() }
         })
     }
     // A field gives its value once. After a refusal it shows the old one again.
-    const field = (id,work) => el(id).addEventListener("change",guard(() => { const text = el(id).value.trim(); delete el(id).dataset.dirty; work(text) }))
+    const field = (id,work) => el(id).addEventListener("change",guard(() => { if (el(id) === undone) return; const text = el(id).value.trim(); delete el(id).dataset.dirty; work(text) }))
     field("project",name => edit({Rename:{name}}))
     field("sceneName",name => edit({RenameScene:{name}}))
     field("name",name => change({name}))

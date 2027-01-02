@@ -62,6 +62,8 @@ priv fn Turn.meets(a: Turn, b: Turn) -> f64 {
     let size = (a.x*a.x+a.y*a.y+a.z*a.z+a.w*a.w)*(b.x*b.x+b.y*b.y+b.z*b.z+b.w*b.w)
     (a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w).abs()/size.sqrt()
 }
+// Nearer than this is the same turn. It is a ten-millionth of a radian.
+priv fn Turn.same(a: Turn, b: Turn) -> bool { a.sound() && b.sound() && a.meets(b) > 1.0-1e-15 }
 // An axis of a thing in the world with a whole size there.
 priv fn whole(was: scene3d.Vector, now: scene3d.Vector, step: f64) -> scene3d.Vector {
     let size = now.dot(now).sqrt()
@@ -76,7 +78,7 @@ priv fn sized(a: scene3d.Affine, was: Place) -> Option<Place> {
         let next = Place.of(a,vector(1.0,y,z)) ?? continue
         if next.turn.meets(was.turn) > best.turn.meets(was.turn)+1e-6 { best = next }
     }
-    if best.turn.meets(was.turn) > 1.0-1e-15 { best.turn = was.turn }
+    if best.turn.same(was.turn) { best.turn = was.turn }
     .Some(best)
 }
 
@@ -132,10 +134,13 @@ priv fn Change.drop(mut c: Change, f: Field) -> bool {
 
 // A thing of the open scene takes the value. A part of a copy keeps its source
 // and the copy remembers the difference.
-priv fn Draft.set(mut d: Draft, c: Change) fails { Refusal } {
+priv fn Draft.set(mut d: Draft, given: Change) fails { Refusal } {
     let scene = d.project.scenes[d.scene].id
-    let .Some(links) = d.project.chain(scene,c.path) else { fail .Gone }
-    let before = d.project.piece(links,c.path,0)
+    let .Some(links) = d.project.chain(scene,given.path) else { fail .Gone }
+    let before = d.project.piece(links,given.path,0)
+    // The same turn can have other signs. It is not a difference.
+    let c = given.clone()
+    if c.turn is .Some(q) && q.same(before.place.turn) { c.turn = .Some(before.place.turn) }
     let first = links[0]
     if c.path.len() == 1 {
         c.apply(mut d.project.scenes[first.scene].things[first.row])?
