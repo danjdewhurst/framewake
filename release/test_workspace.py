@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SEPARATE = {"experiments", "reload", "site", "release/archive", "release/compat", "release/checks"}
 ASSIST = "release/assist"
 THREE_D = {"camera3d", "controller3d", "effects3d", "geometry3d", "renderer3d", "scene3d", "stage3d",
-           "scenery3d", "scenery3d/tool", "scenery3d/probe", "lighting3d"}
+           "scenery3d", "scenery3d/tool", "scenery3d/probe", "lighting3d",
+           "gltf3d", "gltf3d/publish", "rig3d", "rig3d/tool", "rig3d/probe"}
 SDL = "desktop.SDL2 lifetimes, events, software scaling and buffered audio"
 
 

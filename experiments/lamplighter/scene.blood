@@ -1,0 +1,201 @@
+namespace lamplighter
+
+// Draw a tick. Nothing here changes the session, apart from the pose.
+
+/// Corners of the figure, of its joints and of the street. A frame has room
+/// for the most of each, so what fits at the start fits at every tick.
+const FIGURE: u64 = 12_288
+/// Each joint is a block and a bar to its parent.
+const JOINTS: u64 = 64
+/// A box shows three sides, so 18 corners, or all six while it crosses the
+/// near plane. There are 162 for houses, ground and lamps, and then the prints
+/// and the dust. That leaves room for 129 of the 212 to cross it at once. The
+/// ground does when the camera is closest.
+const STREET: u64 = 6_144
+const PRINTS: u64 = 14
+const DUST: u64 = 6
+pub const CORNERS: u64 = FIGURE+72*JOINTS+STREET
+// How the shader treats a surface.
+const PLAIN: i32 = 0
+const GLOWS: i32 = 1
+const WATER: i32 = 2
+const BONE: i32 = 3
+const PRINT: i32 = 4
+
+/// A place of the character in the street. Local Z is ahead.
+pub fn stand(w: Walker, p: camera3d.Vec3) -> camera3d.Vec3 { turned(w,p).add(camera3d.vec(w.x.to_f64()/UNITS.to_f64(),0.0,0.0)) }
+priv fn turned(w: Walker, p: camera3d.Vec3) -> camera3d.Vec3 {
+    // It turns by the side of the viewer.
+    let x = w.face.to_f64()/16.0
+    let z = (1.0-x*x).sqrt()
+    camera3d.vec(z*p.x+x*p.z,p.y,z*p.z-x*p.x)
+}
+
+// Colours are the square roots of linear ones. The shader squares them.
+priv fn root(c: [f32; 3]) -> camera3d.Vec3 { camera3d.vec(c[0].to_f64().sqrt(),c[1].to_f64().sqrt(),c[2].to_f64().sqrt()) }
+priv fn box(mut p: geometry3d.Writer, mut out: [f32], centre: (f64, f64, f64), size: (f64, f64, f64), colour: camera3d.Vec3, surface: i32) {
+    let (x, y, z) = centre
+    let (w, h, d) = size
+    let tint = (byte(colour.x) << 16)|(byte(colour.y) << 8)|byte(colour.z)
+    p.reset(camera3d.vec(0.0,0.0,0.0))
+    p.mat = surface
+    p.solid(mut out,camera3d.vec(x,y,z),camera3d.vec(w,0.0,0.0),camera3d.vec(0.0,h,0.0),camera3d.vec(0.0,0.0,d),tint)
+}
+priv fn byte(v: f64) -> u32 { (v.clamp(0.0,1.0)*255.0+0.5).to_u32() }
+
+/// Seven houses: the left side, the width, the height and a colour.
+const HOUSES: [(f64, f64, f64, u32); 7] = [
+    (-13.0, 3.4, 3.5, 0x5b6c7d), (-9.5, 4.2, 4.3, 0x7d5a52), (-5.2, 3.3, 3.2, 0x58706a), (-1.8, 4.6, 4.7, 0x6a5f80)
+    (2.9, 3.2, 3.6, 0x80684e), (6.2, 3.9, 4.4, 0x50697f), (10.2, 3.4, 3.3, 0x7a5660)
+]
+
+priv fn houses(mut p: geometry3d.Writer, mut out: [f32]) {
+    let n = 0u64
+    for (x, wide, high, colour) in HOUSES {
+        let mid = x+wide*0.5
+        box(mut p,mut out,(mid, high*0.5, -3.1),(wide, high, 1.0),geometry3d.rgb(colour),PLAIN)
+        box(mut p,mut out,(mid, high+0.07, -3.0),(wide+0.14, 0.14, 1.2),geometry3d.rgb(0x27313f),PLAIN)
+        box(mut p,mut out,(mid, 0.14, -2.58),(wide, 0.28, 0.06),geometry3d.rgb(0x38434f),PLAIN)
+        let columns = (wide/1.05).to_u64()
+        for row in 0u64..3 {
+            let y = 1.15+1.25*row.to_f64()
+            if y+0.55 > high { break }
+            for col in 0u64..columns {
+                let at = x+wide*(col.to_f64()+0.5)/columns.to_f64()
+                n += 1
+                if row == 0 && col == (n%columns) {
+                    box(mut p,mut out,(at, 0.85, -2.58),(0.62, 1.7, 0.06),geometry3d.rgb(0x2c3644),PLAIN)
+                    continue
+                }
+                let awake = (n*7+row*3)%5 == 0
+                box(mut p,mut out,(at, y+0.1, -2.585),(0.56, 0.78, 0.05),geometry3d.rgb(0x2b333f),PLAIN)
+                box(mut p,mut out,(at, y+0.1, -2.56),(0.42, 0.64, 0.05),if awake { geometry3d.rgb(0xd99a4e) } else { geometry3d.rgb(0x1a2536) },if awake { GLOWS } else { PLAIN })
+            }
+        }
+    }
+}
+
+priv fn ground(mut p: geometry3d.Writer, mut out: [f32]) {
+    let (near, far) = (NEAR.to_f64()/UNITS.to_f64()+0.15, FAR.to_f64()/UNITS.to_f64()-0.15)
+    let stone = geometry3d.rgb(0x6d7480)
+    for (from, to) in [(-13.0f64, near), (far, 13.6)] {
+        box(mut p,mut out,((from+to)*0.5, -0.2, -0.75),(to-from, 0.4, 3.9),stone,PLAIN)
+        box(mut p,mut out,((from+to)*0.5, -0.17, 1.28),(to-from, 0.4, 0.16),geometry3d.rgb(0x8d939c),PLAIN)
+    }
+    box(mut p,mut out,((near+far)*0.5, -0.33, 0.4),(far-near, 0.2, 7.0),geometry3d.rgb(0x173044),WATER)
+    box(mut p,mut out,(-4.5, -0.34, 4.9),(18.4, 0.3, 7.1),geometry3d.rgb(0x3c444f),PLAIN)
+    box(mut p,mut out,(9.5, -0.34, 4.9),(8.4, 0.3, 7.1),geometry3d.rgb(0x3c444f),PLAIN)
+}
+
+priv fn lamps(mut p: geometry3d.Writer, mut out: [f32], light: [f64; 4]) {
+    let iron = geometry3d.rgb(0x222c3a)
+    for i in 0u64..4 {
+        let x = LAMPS[i].to_f64()/UNITS.to_f64()
+        box(mut p,mut out,(x, 0.14, -0.95),(0.3, 0.28, 0.3),iron,PLAIN)
+        box(mut p,mut out,(x, 1.25, -0.95),(0.09, 2.3, 0.09),iron,PLAIN)
+        box(mut p,mut out,(x, 2.38, -0.95),(0.3, 0.06, 0.3),iron,PLAIN)
+        box(mut p,mut out,(x, 2.58, -0.95),(0.22, 0.34, 0.22),geometry3d.rgb(0x31405a).mul(1.0-light[i]).add(camera3d.vec(1.0,0.72,0.3).mul(light[i])),if light[i] > 0.0 { GLOWS } else { PLAIN })
+        box(mut p,mut out,(x, 2.8, -0.95),(0.34, 0.1, 0.34),iron,PLAIN)
+    }
+}
+
+/// How bright each lamp is. It takes a third of a second to burn.
+priv fn Session.light(s: Session) -> [f64; 4] {
+    let out = [0.0f64; 4]
+    for e in s.seen() {
+        if e.lamp == 0 { continue }
+        let i = e.lamp.to_u64()-1
+        out[i] = std.num.max(out[i],std.num.min(1.0,(s.tick-e.tick.to_u64()+1).to_f64()/20.0))
+    }
+    out
+}
+
+// Only events of the recording leave a print, so a print never moves and never
+// comes twice.
+priv fn Session.prints(s: Session, mut p: geometry3d.Writer, mut out: [f32]) {
+    let list = s.seen()
+    let (n, puffs) = (0u64, 0u64)
+    for back in 0u64..list.len() {
+        let e = list[list.len()-1-back]
+        let age = (s.tick-e.tick.to_u64()).to_f64()
+        let (x, z) = (e.place[0].to_f64(), e.place[2].to_f64())
+        if e.kind == LANDING || e.kind == TAKE_OFF {
+            // A character with more marks than that only shows the last ones.
+            if age >= 26.0 || puffs == DUST { continue }
+            puffs += 1
+            let size = (if e.kind == LANDING { 0.085 } else { 0.05 })*(1.0-age/26.0)
+            for (dx, dz) in [(1.0f64, 0.2f64), (0.4, 0.9), (-0.6, 0.8), (-1.0, -0.1), (-0.4, -0.8), (0.6, -0.7)] {
+                let out_by = 0.14+0.016*age
+                box(mut p,mut out,(x+dx*out_by, 0.03+0.006*age, z+dz*out_by*0.7),(size, size, size),geometry3d.rgb(0xaab2bd),PLAIN)
+            }
+        } else if e.kind != HAND_UP && n < PRINTS {
+            n += 1
+            let fade = std.num.max(0.0,1.0-age/240.0)
+            if fade == 0.0 { break }
+            let colour = if e.kind == LEFT_FOOT { camera3d.vec(0.95,0.45,0.18) } else { camera3d.vec(0.2,0.62,0.9) }
+            box(mut p,mut out,(x+0.04*s.takes[s.take].states[e.tick.to_u64()].side().to_f64(), 0.002, z),(0.24, 0.006, 0.085),colour.mul(0.4+0.6*fade),PRINT)
+        }
+    }
+}
+
+priv fn Session.bones(s: Session, w: Walker, mut p: geometry3d.Writer, mut out: [f32]) {
+    p.coverage = .AllFaces
+    let joints = s.kit.character.joints()
+    for j in 0u64..joints.len() {
+        let .Some(own) = s.figure.joint(j.to_u32()) else { return }
+        let at = stand(w,own.at)
+        p.reset(camera3d.vec(0.0,0.0,0.0))
+        p.mat = BONE
+        p.solid(mut out,at,turned(w,own.x).unit().mul(0.045),turned(w,own.y).unit().mul(0.045),turned(w,own.z).unit().mul(0.045),0xd9ff8f)
+        if joints[j].parent > 1 { if s.figure.joint(joints[j].parent-1) is .Some(up) { p.beam(mut out,stand(w,up.at),at,0.022,0x86d136) } }
+    }
+    p.coverage = .Camera
+}
+
+priv fn Session.body(mut s: Session, w: Walker, eye: camera3d.Vec3, mut out: [f32], at: u64) -> bool {
+    if s.figure.skin(s.kit.character,mut s.skin) is .None { return false }
+    let c = s.kit.character
+    let word = at
+    for i in c.indices() {
+        let v = s.skin[i.to_u64()]
+        let m = c.materials()[v.custom_f32.to_u64()]
+        let glow = m.glow[0]+m.glow[1]+m.glow[2] > 0.0
+        let colour = root(if glow { m.glow } else { m.colour })
+        if !geometry3d.write_vertex(mut out,word,stand(w,v.position).sub(eye),turned(w,v.normal),colour,if glow { GLOWS } else { PLAIN }) { return false }
+        word += geometry3d.STRIDE
+    }
+    true
+}
+
+/// Write one frame and return its corners. `near` is how close the camera is,
+/// from 0 to 1. Less than zero is a failure, and nothing to draw.
+pub fn Session.frame(mut s: Session, aspect: f64, yaw: f64, near: f64, joints: bool, mut out: [f32]) -> i32 {
+    if !yaw.is_finite() || !(near >= 0.0 && near <= 1.0) || !(aspect > 0.0) || !s.pose() { return -1 }
+    let w = s.now()
+    let x = w.x.to_f64()/UNITS.to_f64()
+    // A tall window needs more room to see the same street.
+    let room = (if aspect < 1.0 { 1.0/aspect.max(0.45) } else { 1.0 })*(6.4-3.5*near)
+    let lens = camera3d.Perspective { aspect, scale: 2.35, near: 0.1, far: 60.0 }
+    let pose = camera3d.Orbit { yaw: std.f64.PI*0.5+yaw, pitch: 0.13, distance: room }
+    let camera = camera3d.orbit(camera3d.vec(x,1.0-0.02*near,0.0),pose,lens) ?? return -1
+    let light = s.light()
+    if !geometry3d.write_view(mut out,camera,geometry3d.Uniforms { time: s.tick.to_f64()/60.0 }) { return -1 }
+    for i in 0u64..4 { out[20+i] = light[i].to_f32() }
+    for i in 0u64..2 {
+        let .Some(foot) = s.figure.joint(s.kit.feet[i]) else { return -1 }
+        let p = stand(w,foot.at)
+        out[24+4*i] = p.x.to_f32()
+        out[25+4*i] = p.y.to_f32()
+        out[26+4*i] = p.z.to_f32()
+        out[27+4*i] = 1.0
+    }
+    let p = geometry3d.Writer.for_camera(out,geometry3d.HEADER,camera) ?? return -1
+    houses(mut p,mut out)
+    ground(mut p,mut out)
+    lamps(mut p,mut out,light)
+    if s.clip == 0 { s.prints(mut p,mut out) }
+    if joints { s.bones(w,mut p,mut out) }
+    let n = p.count() ?? return -1
+    if !s.body(w,camera.eye(),mut out,geometry3d.HEADER+n*geometry3d.STRIDE) { return -1 }
+    (n+s.kit.character.indices().len()).to_i32()
+}

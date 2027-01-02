@@ -38,11 +38,11 @@ priv struct Access {
 // accessor across primitives. Count its decoded cost on every reference.
 priv fn stream(list: std.json.Value, key: std.json.Value, field: str,
                mut spans: [Block], mut table: Access) -> Option<Stream> {
-    let i = index(key,list.len())?
+    let i = gltf3d.index(key,list.len())?
     let a = list.at_view(i)?
-    if !only(a,["name","bufferView","byteOffset","type","componentType","count","min","max"]) { return .None }
+    if !gltf3d.only(a,["name","bufferView","byteOffset","type","componentType","count","min","max"]) { return .None }
     if a.get_view("byteOffset") is .Some(s) && s.as_i64()? != 0 { return .None }
-    let slot = index(a.get_view("bufferView")?,spans.len())?
+    let slot = gltf3d.index(a.get_view("bufferView")?,spans.len())?
     let b = spans[slot]
     if b.used != 0 && b.used != i+2 { return .None }
     let scalar = field == "indices"
@@ -57,13 +57,13 @@ priv fn stream(list: std.json.Value, key: std.json.Value, field: str,
         if c != 5126 || b.target == 34963 { return .None }
         if kind == "VEC4" { 16u64 } else if kind == "VEC2" { 8 } else { 12 }
     }
-    let count = index(a.get_view("count")?,if scalar { INDICES+1 } else { VERTICES+1 })?
+    let count = gltf3d.index(a.get_view("count")?,if scalar { INDICES+1 } else { VERTICES+1 })?
     if count < 3 || stride*count != b.source_size || b.end-b.start != b.source_size ||
        (scalar && count%3 != 0) { return .None }
     let result = Stream { at: b.start, count, stride }
     if field == "POSITION" {
-        if !vector(a.get_view("min")?,-1e6,1e6,mut result.min) ||
-           !vector(a.get_view("max")?,-1e6,1e6,mut result.max) { return .None }
+        if !gltf3d.vector(a.get_view("min")?,-1e6,1e6,mut result.min) ||
+           !gltf3d.vector(a.get_view("max")?,-1e6,1e6,mut result.max) { return .None }
     } else if a.get_view("min") is .Some(_) || a.get_view("max") is .Some(_) { return .None }
     spans[slot].used = i+2
     table.used[i] = true
@@ -169,11 +169,11 @@ priv fn elements(data: [u8], indices: Stream, mut result: Primitive) -> bool {
 
 priv fn primitive(data: [u8], p: std.json.Value, list: std.json.Value, materials: u64,
                   mut spans: [Block], mut table: Access) -> Option<Primitive> {
-    if !only(p,["attributes","indices","material","mode"]) { return .None }
+    if !gltf3d.only(p,["attributes","indices","material","mode"]) { return .None }
     if p.get_view("mode") is .Some(mode) && mode.as_i64()? != 4 { return .None }
-    let material = index(p.get_view("material")?,materials)?
+    let material = gltf3d.index(p.get_view("material")?,materials)?
     let a = p.get_view("attributes")?
-    if !only(a,["POSITION","NORMAL","TEXCOORD_0","TANGENT"]) { return .None }
+    if !gltf3d.only(a,["POSITION","NORMAL","TEXCOORD_0","TANGENT"]) { return .None }
     let pos = stream(list,a.get_view("POSITION")?,"POSITION",mut spans,mut table)?
     let n = stream(list,a.get_view("NORMAL")?,"NORMAL",mut spans,mut table)?
     let uv = stream(list,a.get_view("TEXCOORD_0")?,"TEXCOORD_0",mut spans,mut table)?
@@ -192,7 +192,7 @@ priv fn primitive(data: [u8], p: std.json.Value, list: std.json.Value, materials
 fn geometry(root: std.json.Value, data: [u8], materials: u64, mut spans: [Block]) -> Option<(Vec<Mesh>,Vec<Primitive>)> {
     let list = root.get_view("accessors")?
     let meshes = root.get_view("meshes")?
-    if !array(list,MAX_VIEWS) || !array(meshes,512) { return .None }
+    if !gltf3d.array(list,MAX_VIEWS) || !gltf3d.array(meshes,512) { return .None }
     let ids = Set.new<u32>()
     let shapes: Vec<Mesh> = Vec.with_capacity(meshes.len())
     let parts: Vec<Primitive> = []
@@ -200,10 +200,10 @@ fn geometry(root: std.json.Value, data: [u8], materials: u64, mut spans: [Block]
     let used = Vec.filled(materials,false)
     for i in 0u64..meshes.len() {
         let mesh = meshes.at_view(i)?
-        if !only(mesh,["name","extras","primitives"]) { return .None }
-        let key = id(mesh)?
+        if !gltf3d.only(mesh,["name","extras","primitives"]) { return .None }
+        let key = gltf3d.id(mesh)?
         let prims = mesh.get_view("primitives")?
-        if !ids.insert(key) || !array(prims,PRIMITIVES-parts.len()) { return .None }
+        if !ids.insert(key) || !gltf3d.array(prims,PRIMITIVES-parts.len()) { return .None }
         shapes.push(Mesh { id: key, first: parts.len(), count: prims.len() })
         for j in 0u64..prims.len() {
             let part = primitive(data,prims.at_view(j)?,list,materials,mut spans,mut table)?

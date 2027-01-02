@@ -2,7 +2,7 @@ Package {
     name: "scenery3d"
     version: "0.1.0"
     deps: [
-        Dep { name: "draw" }, Dep { name: "inspection" }, Dep { name: "scene3d" }
+        Dep { name: "draw" }, Dep { name: "gltf3d" }, Dep { name: "inspection" }, Dep { name: "scene3d" }
         Dep { name: "camera3d" }, Dep { name: "geometry3d" }, Dep { name: "renderer3d" }
     ]
     caps: []
