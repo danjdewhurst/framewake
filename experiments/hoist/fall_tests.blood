@@ -1,0 +1,45 @@
+namespace hoist
+
+priv fn track_game() -> Game { take(.Track).games[0].clone() }
+
+test "a person gets up on what is under them, and only where they have room" {
+    let g = track_game()
+    let crate = Rest { id: 40, bounds: controller3d.Bounds { lo: controller3d.V3 { x: 0, y: 0, z: 7*UNIT }, hi: controller3d.V3 { x: UNIT, y: UNIT/2, z: 8*UNIT } } }
+    let rests: Vec<Rest> = [crate]
+    let (on, beside) = (controller3d.V3 { x: UNIT/2, y: 0, z: 7*UNIT+UNIT/2 }, controller3d.V3 { x: 3*UNIT, y: 0, z: 7*UNIT })
+    // Over the crate, and not if they lie lower than its top.
+    assert g.floor(rests,on,UNIT) is .Some(y) && y == UNIT/2
+    assert g.floor(rests,on,UNIT/4) is .None
+    assert g.floor(rests,beside,UNIT) is .Some(y) && y == 0
+    // Half in the low wall there is no room, and far outside there is no ground.
+    assert g.floor(rests,controller3d.V3 { x: 0, y: 0, z: -UNIT },UNIT/4) is .None
+    assert g.floor(rests,controller3d.V3 { x: 40*UNIT, y: 0, z: 0 },UNIT) is .None
+}
+
+test "a person looks one of eight ways, and turns there on whole numbers" {
+    for k in 0u32..8 {
+        let a = k.to_f64()*std.f64.PI/4.0
+        let (s, c) = a.sin_cos()
+        for off in [-0.35f64, 0.0, 0.35] {
+            let (p, q) = (a+off).sin_cos()
+            assert eighth(q,p) == (c.round().to_i32(),s.round().to_i32())
+        }
+        let (x, z) = eighth(c,s)
+        // From ahead along X to there, over the shorter side and never through zero.
+        let look = facing(1,0)
+        for _ in 0u32..60 {
+            look = look_next(look,x,z)
+            let size = look[0].to_i64()*look[0].to_i64()+look[1].to_i64()*look[1].to_i64()
+            assert size > 268_000_000 && size < 269_000_000
+        }
+        let end = facing(x,z)
+        assert (look[0]-end[0]).abs() < 30 && (look[1]-end[1]).abs() < 30
+    }
+    assert eighth(0.0,0.0) == (1,0) && eighth(std.f64.NAN,1.0) == (1,0)
+}
+
+test "each part hangs on one before it, and left is as heavy as right" {
+    let all = bones()
+    for i in 1u64..PARTS { assert all[i].up < i }
+    for (l, r) in [(3u64,5u64), (4,6), (7,9), (8,10)] { assert all[l].half == all[r].half && all[l].mid == all[r].mid && all[l].density == all[r].density }
+}

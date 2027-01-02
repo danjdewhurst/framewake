@@ -155,6 +155,7 @@ priv fn script(here: str, work: str, spec: Viewer, vert: str, frag: str, mut hea
     } else if spec.prefix == "hst" {
         // Only the page needs the solver as Wasm. The window has its own library.
         code.push_str("\"solver\": \"${encoded("$work/solver.wasm", b"\x00asm\x01\x00\x00\x00")?}\", ")
+        sample(mut code, mut header, work, "walker", "walker")?
     } else if spec.prefix == "lamp" { sample(mut code, mut header, work, "walker", "walker")? }
     else {
         let files: Vec<str> = match spec.prefix {

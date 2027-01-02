@@ -1,0 +1,117 @@
+namespace hoist
+
+// Draw the track: its walls and course, the cart with its wheels, and the person.
+
+priv fn flat(x: f32, z: f32) -> Pose { upright([x,0.004,z]) }
+
+fn Pen.track(mut p: Pen, mut out: [f32], stage: u32) {
+    let (lo, hi) = (-60.0f64, 60.0f64)
+    p.face(mut out,camera3d.vec(lo,0.0,lo),camera3d.vec(lo,0.0,hi),camera3d.vec(hi,0.0,hi),camera3d.vec(hi,0.0,lo),0xa9aaa4,YARD_FLOOR)
+    for w in track_walls() {
+        let (at, h) = (upright(w.at), halves(w))
+        if w.id == FIXED { continue }
+        if w.id >= BOARD { p.part(mut out,at,0.0,0.0,0.0,h,0xd8b23a,WOOD); for k in [-0.13f64, 0.0, 0.13] { p.part(mut out,at,k,0.001,0.0,[0.03f64,h[1],h[2]-0.03],0x3a3a38,LINE) }; continue }
+        p.dark(mut out,at,h)
+        p.part(mut out,at,0.0,0.0,0.0,h,0x8d9aa0,BLOCKS)
+        // Tyres lie along the low wall in the middle.
+        if w.id == POST { for k in 0u32..9 { p.can(mut out,upright([-8.0+2.0*k.to_f32(),0.77,w.at[2]]),0.07,0.27,12,0x2b2e30,0x3b3f42,PLAIN) } }
+    }
+    // A gate that the cart still has to go through is bright.
+    for i in 0u64..GATES.len() {
+        let g = GATES[i]
+        let tint = if i.to_u32() < stage { 0x8fa39bu32 } else if i.to_u32() == stage { 0xf4f6ef } else { 0xcfd3c6 }
+        for k in 0u32..6 {
+            let s = -1.1f64+0.44*k.to_f64()
+            if g.along { p.part(mut out,flat(g.x,g.z),0.0,0.0,s,[0.11f64,0.002,0.11],tint,LINE) } else { p.part(mut out,flat(g.x,g.z),s,0.0,0.0,[0.11f64,0.002,0.11],tint,LINE) }
+        }
+    }
+    let (w, d) = (BAY[2].to_f64()+0.4, BAY[3].to_f64()+0.1)
+    let tint = if stage == PARKED { 0x1f9d55u32 } else if stage == LAST_GATE { 0xf4f6ef } else { 0xcfd3c6 }
+    for (i, j, a, b) in [(0.0f64,-d,w,0.05f64), (0.0,d,w,0.05), (-w,0.0,0.05,d)] { p.part(mut out,flat(BAY[0],BAY[1]),i,0.0,j,[a,0.002,b],tint,LINE) }
+}
+
+/// How far the cart has gone ahead up to a tick, to turn its wheels.
+fn Take.rolled(t: Take, tick: u32) -> f64 {
+    let sum = 0.0f64
+    for k in 1u64..tick.to_u64()+1 {
+        let .Some(r) = result(t.results[k]) else { continue }
+        let .Some(w) = r.body(CART) else { continue }
+        let a = axes(number(w,TURN),number(w,TURN+1),number(w,TURN+2),number(w,TURN+3))
+        sum += dot([number(w,PACE),number(w,PACE+1),number(w,PACE+2)],a[0])*TICK
+    }
+    sum
+}
+
+fn Pen.cart(mut p: Pen, mut out: [f32], words: [u32], steer: i32, rolled: f64) {
+    let at = pose(words)
+    let h = [CART_HALF[0].to_f64(),CART_HALF[1].to_f64(),CART_HALF[2].to_f64()]
+    p.dark(mut out,at,h)
+    // All of it stays in the box of the solver, apart from the wheels.
+    p.part(mut out,at,0.0,-0.1,0.0,[h[0]-0.06,0.07,h[2]-0.1],0x2b3238,METAL)
+    p.part(mut out,at,0.0,0.06,0.0,[h[0]-0.16,0.1,h[2]-0.03],0xc8402c,METAL)
+    p.part(mut out,at,-0.1,0.165,0.0,[0.62f64,0.012,h[2]-0.1],0x3a4147,METAL)
+    for x in [-0.95f64, 0.95] { p.part(mut out,at,x,0.0,0.0,[0.05f64,0.11,h[2]],0x23292e,PLAIN) }
+    for z in [-0.28f64, 0.28] { p.part(mut out,at,0.94,0.06,z,[0.062f64,0.04,0.08],0xf7efcf,LINE); p.part(mut out,at,-0.94,0.06,z,[0.062f64,0.03,0.08],0x8f1d16,LINE) }
+    p.part(mut out,at,0.62,0.168,0.0,[0.14f64,0.011,0.3],0xf1e7d2,METAL)
+    let all = wheels(words)
+    let (sine, cosine) = steered(steer)
+    let turn = rolled/WHEEL
+    let (s, c) = turn.sin_cos()
+    for i in 0u64..4 {
+        let m = MOUNTS[i]
+        let hub = at.to(m[0],m[1]-all[i].down,m[2]+(if m[2] < 0.0 { -0.1 } else { 0.1 }))
+        let (ahead, side) = if i < 2 { (at.x.mul(cosine).add(at.z.mul(sine)),at.z.mul(cosine).sub(at.x.mul(sine))) } else { (at.x,at.z) }
+        // The axis of a can is its Y, so that is the axle here.
+        let wheel = Pose { at: hub, x: ahead.mul(c).sub(at.y.mul(s)), y: side, z: ahead.mul(s).add(at.y.mul(c)).mul(-1.0) }
+        p.can(mut out,wheel,0.085,WHEEL,16,0x1f2224,0x2b2f31,PLAIN)
+        p.can(mut out,wheel,0.092,0.15,8,0xb9c0c2,0xb9c0c2,METAL)
+        for k in 0u32..2 { p.part(mut out,wheel,0.0,0.0,0.0,if k == 0 { [0.2f64,0.095,0.02] } else { [0.02f64,0.095,0.2] },0x54595c,METAL) }
+        // The spring from its mount to the hub.
+        p.w.mat = METAL
+        p.w.beam(mut out,at.to(m[0],m[1]+0.05,m[2]),at.to(m[0],m[1]-all[i].down,m[2]),0.05,0x9aa1a4)
+    }
+}
+
+/// The person with their skin. It returns how many corners there are then, or nothing.
+fn Rig.draw(r: Rig, g: Game, fallen: [u32], eye: camera3d.Vec3, mut skin: [geometry3d.Vertex], mut out: [f32], n: u64) -> Option<u64> {
+    let f = r.pose(g,fallen)
+    let _ = f.skin(r.character,mut skin)?
+    let stand = g.stand()
+    let word = geometry3d.HEADER+n*geometry3d.STRIDE
+    let count = r.character.indices().len()
+    if word+count*geometry3d.STRIDE > out.len() { return .None }
+    let hard = [0.0f64; 3]
+    for i in r.character.indices() {
+        let v = skin[i.to_u64()]
+        let m = r.character.materials()[v.custom_f32.to_u64()]
+        let glow = m.glow[0]+m.glow[1]+m.glow[2] > 0.0
+        for k in 0u64..3 { hard[k] = (if glow { m.glow[k] } else { m.colour[k] }).to_f64().sqrt() }
+        if !geometry3d.write_vertex(mut out,word,stand.turned(v.position.mul(SIZE)).add(stand.at).sub(eye),stand.turned(v.normal),three(hard),PLAIN) { return .None }
+        word += geometry3d.STRIDE
+    }
+    .Some(n+count)
+}
+/// What the person leaves dark on the ground: a box around each part, or around them.
+fn Pen.person_dark(mut p: Pen, mut out: [f32], g: Game, r: Option<Result>) {
+    if g.fall is .Some(_) && r is .Some(x) && x.body(LIMB) is .Some(_) {
+        for i in 0u64..PARTS {
+            let .Some(w) = x.body(LIMB+i.to_u32()) else { continue }
+            let h = bones()[i].half
+            let own = match bones()[i].shape { .Pill => [h[1].to_f64(),h[0].to_f64()+h[1].to_f64(),h[1].to_f64()], .Ball => [h[0].to_f64()*0.8,h[0].to_f64()*0.8,h[0].to_f64()*0.8], _ => [h[0].to_f64(),h[1].to_f64(),h[2].to_f64()] }
+            p.dark(mut out,pose(w),own)
+        }
+        return
+    }
+    let s = g.stand()
+    p.dark(mut out,Pose { at: s.at.add(s.y.mul(0.85)), x: s.x, y: s.y, z: s.z },[0.2f64,0.85,0.13])
+}
+/// The parts as the solver has them, over the picture.
+fn Pen.limbs(mut p: Pen, mut out: [f32], r: Result) {
+    for i in 0u64..PARTS {
+        let .Some(w) = r.body(LIMB+i.to_u32()) else { continue }
+        let (b, at) = (bones()[i], pose(w))
+        let h = [b.half[0].to_f64(),b.half[1].to_f64(),b.half[2].to_f64()]
+        let own = match b.shape { .Pill => [h[1],h[0]+h[1],h[1]], .Ball => [h[0],h[0],h[0]], _ => h }
+        p.frame(mut out,at,own,0.007,if w[ASLEEP] != 0 { 0x1f9d55 } else { 0xe5761c },LINE)
+    }
+}

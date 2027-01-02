@@ -1,6 +1,6 @@
 Package {
     name: "hoist"
-    deps: [Dep { name: "controller3d" }, Dep { name: "camera3d" }, Dep { name: "geometry3d" }]
+    deps: [Dep { name: "controller3d" }, Dep { name: "rig3d" }, Dep { name: "camera3d" }, Dep { name: "geometry3d" }]
     caps: []
     ffi: Ffi { symbols: ["hst_*"] }
 }

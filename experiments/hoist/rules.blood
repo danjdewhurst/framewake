@@ -90,20 +90,21 @@ pub fn lean(words: [u32]) -> f64 {
 
 fn touches(a: controller3d.Bounds, b: controller3d.Bounds) -> bool { a.lo.x < b.hi.x && a.hi.x > b.lo.x && a.lo.y < b.hi.y && a.hi.y > b.lo.y && a.lo.z < b.hi.z && a.hi.z > b.lo.z }
 
+fn bounds_of_part(w: Part) -> controller3d.Bounds {
+    controller3d.Bounds { lo: controller3d.V3 { x: units(w.at[0]-w.half[0]), y: units(w.at[1]-w.half[1]), z: units(w.at[2]-w.half[2]) }, hi: controller3d.V3 { x: units(w.at[0]+w.half[0]), y: units(w.at[1]+w.half[1]), z: units(w.at[2]+w.half[2]) } }
+}
 /// The fixed boxes, and then all that rests.
-pub fn ground(rests: [Rest]) -> Vec<controller3d.Body> {
+pub fn ground(place: Place, rests: [Rest]) -> Vec<controller3d.Body> {
     let out: Vec<controller3d.Body> = []
-    for w in walls() {
-        let (lo, hi) = (controller3d.V3 { x: whole(w.at[0]-w.half[0]), y: whole(w.at[1]-w.half[1]), z: whole(w.at[2]-w.half[2]) }, controller3d.V3 { x: whole(w.at[0]+w.half[0]), y: whole(w.at[1]+w.half[1]), z: whole(w.at[2]+w.half[2]) })
+    for w in walls(place) {
+        let bounds = bounds_of_part(w)
         // Nothing of the crane is as low as the person can jump.
-        if lo.y > 5*UNIT { continue }
-        out.push(controller3d.Body { id: w.id, bounds: controller3d.Bounds { lo, hi }, filter: controller3d.Filter { layer: YARD } })
+        if bounds.lo.y > 5*UNIT { continue }
+        out.push(controller3d.Body { id: w.id, bounds, filter: controller3d.Filter { layer: YARD } })
     }
     for r in rests { out.push(controller3d.Body { id: r.id, bounds: r.bounds, filter: controller3d.Filter { layer: LOOSE } }) }
     out
 }
-priv fn whole(v: f32) -> i32 { (v.to_f64()*36_000.0).round().to_i32() }
-
 fn walk_rules() -> controller3d.Rules { controller3d.Rules { speed: 126_000, acceleration: 12_600, jump_speed: 194_400, gravity: 9_600, grace: 4, buffer: 4, filter: controller3d.Filter { layer: BODY, mask: YARD|LOOSE } } }
 
 fn rested(x: f64, y: f64, z: f64, w: f64) -> [u32; 15] {

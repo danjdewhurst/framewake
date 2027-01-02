@@ -1,7 +1,8 @@
 # Which parts of a jump need a rigid-body solver?
 
 [Hoist](../hoist/README.md) answers this in a game with a stack, a swinging load
-and a person. It has the supported subset, the costs and the fallback.
+and a person. It has the supported subset, the costs and the fallback. Its
+[track](../hoist/track.md) adds a cart on wheels and a person whose body falls.
 
 Keep the Blood controller responsible for gameplay. Use the optional
 solver adapters only for experiments with decoration that cannot change

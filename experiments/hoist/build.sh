@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the yard for Linux and as one offline page, each with its solver.
+# Build the yard and the track for Linux and as one offline page, each with its solver.
 set -euo pipefail
 verify=false
 alone=false
@@ -39,7 +39,7 @@ src=experiments/hoist
 work=$(mktemp -d "$(dirname "$out")/.hoist.XXXXXXXX")
 mkdir "$work"/{bin,src}
 members=
-for p in controller3d camera3d geometry3d "$src"; do
+for p in inspection clips scene3d controller3d camera3d geometry3d gltf3d gltf3d/publish rig3d rig3d/tool "$src"; do
     mkdir -p "$work/src/$p"
     cp "$p"/*.blood "$work/src/$p/"
     members+="${members:+, }\"$p\""
@@ -53,12 +53,16 @@ echo "Workspace { toolchain: \"0.0.25\", members: [$members] }" > "$work/src/wor
         run blood test hoist --engine native --frozen
         run blood test hoist --engine native --release --frozen
     fi
+    run blood build rig.main --release --frozen -o "$work/rig"
     run blood build hoist --release --frozen --emit cdylib --emit-header "$work/hst.h" -o "$work/bin/hst.so"
     run blood build hoist --release --frozen --emit cdylib --target wasm32-unknown-unknown -o "$work/hst.wasm"
 )
+# The person of the track is the Lamplighter.
+"$work/rig" build rig3d/lamplighter.glb "$work/walker.pack" > "$work/pack.json"
 if $verify; then
     run node "$src/alone.mjs" "$work/hst.wasm" "$src/recording.json" "$work/alone.trace"
-    run python3 -IB "$src/verify.py" --alone "$work/bin" "$work/alone.trace"
+    run node "$src/track.mjs" "$work/hst.wasm" "$work/walker.pack" "$src/track.json" "$work/track_alone.trace"
+    run python3 -IB "$src/verify.py" --alone "$work/bin" "$work/walker.pack" "$work/alone.trace" "$work/track_alone.trace"
 fi
 if $alone; then exit; fi
 # The solver is C++, and both hosts get it from the same sources.
@@ -73,7 +77,8 @@ for part in "Jolt Physics 5.5.0|$cache/LICENSE" "Emscripten|$sdk/LICENSE" "musl|
 done > "$work/solver-license.txt"
 if $verify; then
     run node "$src/trace.mjs" "$work/hst.wasm" "$work/solver.wasm" "$work/wasm.trace" "$src/recording.json"
-    run python3 -IB "$src/verify.py" --numbers "$work/bin" "$work/wasm.trace"
+    run node "$src/track.mjs" "$work/hst.wasm" "$work/walker.pack" "$src/track.json" "$work/track.trace" "$work/solver.wasm"
+    run python3 -IB "$src/verify.py" --numbers "$work/bin" "$work/walker.pack" "$work/wasm.trace" "$work/track.trace"
 fi
 run bash experiments/viewerpack/build.sh hoist "$work"
 run cc -std=c11 -O2 -Wall -Wextra -Werror -I"$work" -I"$src" "$src/host.c" -L"$work/bin" -lm \
@@ -84,9 +89,9 @@ if $verify; then
     if ! python3 -IB -c 'import playwright.sync_api' 2>/dev/null; then
         python=(uv run --offline --no-project --with playwright python -IB)
     fi
-    run "${python[@]}" "$src/verify.py" --page "$work/bin" "$work/hst.wasm" "$work/solver.wasm"
+    run "${python[@]}" "$src/verify.py" --page "$work/bin" "$work/hst.wasm" "$work/solver.wasm" "$work/walker.pack"
     echo 'The same ticks in Node:'
-    run node "$src/cost.mjs" "$work/hst.wasm" "$work/solver.wasm"
+    run node "$src/cost.mjs" "$work/hst.wasm" "$work/solver.wasm" "$work/walker.pack"
 fi
 mv -T -n -- "$work/bin" "$out"
 [[ ! -e "$work/bin" ]] || { echo 'Output already exists' >&2; exit 1; }

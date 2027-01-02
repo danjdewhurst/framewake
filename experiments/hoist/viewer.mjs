@@ -12,7 +12,7 @@ function showFailure(error) {
     el("message").textContent = error.message
 }
 
-async function startHoist({wasm,solver:library,vert,frag}) {
+async function startHoist({wasm,solver:library,walker,vert,frag}) {
     const bytes = text => Uint8Array.from(atob(text),x=>x.charCodeAt(0))
     const {instance:{exports:a}} = await WebAssembly.instantiate(bytes(wasm))
     a.__wasm_call_ctors()
@@ -26,8 +26,11 @@ async function startHoist({wasm,solver:library,vert,frag}) {
     const canvas = document.querySelector("canvas")
     let view = createRenderer(canvas,vert,frag)
     const gl = canvas.getContext("webgl2",{alpha:false,antialias:true})
-    let id = 0n, take = 0, tick = 0, lost = false, drag = null, state = null
-    let yaw = -.32, pitch = .34, near = .1, solid = true
+    let id = 0n, take = 0, tick = 0, lost = false, drag = null, state = null, solid = true
+    // The yard and the track. Each has its session, its solver and its camera. The
+    // track begins when somebody goes there.
+    let track = false, drives = true, yaw = -.32, pitch = .34, near = .1
+    const places = [null,{yaw:0,pitch:.66,near:.3,checked:""}]
     // `mode` is "still", "play" for ticks that are there and "live" for new ones.
     let mode = "still", began = 0, done = 0, loop = 0
     const held = new Map()
@@ -40,6 +43,10 @@ async function startHoist({wasm,solver:library,vert,frag}) {
     const metres = v => (v/M).toFixed(2)+" m"
     function name(body) {
         if (!body) return "nothing"
+        if (track && body === 5) return "the cart"
+        if (track && body>=30 && body<40) return "a board"
+        if (track && body>=60 && body<70) return "can "+(body-59)
+        if (track && body>=20 && body<30) return {20:"the ground",25:"the low wall"}[body] ?? "the fence"
         if (body === 3) return "the load"
         if (body === 4) return "the door"
         if (body === 20) return "the ground"
@@ -50,7 +57,8 @@ async function startHoist({wasm,solver:library,vert,frag}) {
     }
     const KINDS = [["Solid","#1f9d55"],["Moves","#e5761c"],["Leans","#9a3fd0"],["No flat top","#2a79d0"],["In the way","#d02f3d"],["Old place","#6c757d"]]
     const WHY = ["solid","it moves","it leans","it has no flat top","the person is in the way"]
-    const SAID = [n=>n+" is solid now",n=>n+" is no longer solid",n=>"Shoves "+n,()=>"Fires a bolt",()=>"Drops the load",n=>"Hits "+n,n=>n+" goes from under the person",()=>"Shoves at nothing"]
+    const SAID = [n=>n+" is solid now",n=>n+" is no longer solid",n=>"Shoves "+n,()=>"Fires a bolt",()=>"Drops the load",n=>"Hits "+n,n=>n+" goes from under the person",()=>"Shoves at nothing",
+        ()=>"The person trips",n=>big(n)+" hits the person",()=>"The person gets up",(_,n)=>"The cart is through gate "+n,()=>"The cart is parked"]
     const big = text => text[0].toUpperCase()+text.slice(1)
     for (const [text,colour] of KINDS) {
         const li = document.createElement("li"), dot = document.createElement("i")
@@ -65,20 +73,26 @@ async function startHoist({wasm,solver:library,vert,frag}) {
         rows.flat().forEach((text,i)=>put(box.children[i],text))
     }
     function told() {
-        const s = state, rows = Array.from({length:20},(_,i)=>s.subarray(40+4*i,44+4*i)), of = n => rows.find(r=>r[0] === n)
+        const s = state, rows = Array.from({length:20},(_,i)=>s.subarray(40+4*i,44+4*i)), of = n => rows.find(r=>r[0] === n), bodies = rows.filter(r=>r[0]).length
         put(el("title"),take ? "Your run" : "Recording")
         put(el("differs"),s[24]<0 ? "Your run is the same as the recording." : s[24] ? "Both runs are the same up to tick "+(s[24]-1)+"." : "The runs are not the same from the start.")
         const look = of(s[14])
         const sees = name(s[14])+(!look ? "" : look[1]<0 ? "" : look[1] === 0 ? ", solid" : ", "+WHY[look[1]]+(look[1] === 2 ? " "+(look[3]/10).toFixed(1)+"°" : ""))
-        facts([["Stands on",s[8] ? name(s[8])+(s[6] ? " at "+metres(s[6]) : "") : "nothing, in the air"],["Looks at",sees],
-            ["Load",s[12] ? "hangs" : "fell"],["Solid",s[15]+" of "+rows.length],["Solver",s[27] ? s[16]+" awake, "+s[17]+(s[17] === 1 ? " touch" : " touches") : "none at this tick"]])
+        const solver = ["Solver",s[27] ? s[16]+" awake, "+s[17]+(s[17] === 1 ? " touch" : " touches") : "none at this tick"]
+        if (track) {
+            const turned = Math.round(Math.atan(Math.abs(s[30])/1000)*360/Math.PI)
+            facts([["Person",s[35] === 1 ? `down for ${s[36]} ticks` : s[35] ? "gets up" : s[8] ? "stands on "+name(s[8]) : "in the air"],
+                ["Cart",(s[34]/1000).toFixed(1)+" m/s"+(s[27] ? ", "+(s[37] || "no")+(s[37] === 1 || !s[37] ? " wheel down" : " wheels down") : "")],["Steers",turned ? `${turned}° to the ${s[30]<0 ? "left" : "right"}` : "straight"],
+                ["Course",s[31] === 6 ? "parked" : s[31] === 5 ? "5 gates, now park" : s[31]+" of 5 gates"],solver])
+        } else facts([["Stands on",s[8] ? name(s[8])+(s[6] ? " at "+metres(s[6]) : "") : "nothing, in the air"],["Looks at",sees],
+            ["Load",s[12] ? "hangs" : "fell"],["Solid",s[15]+" of "+bodies],solver])
         const alone = s[1]>s[18]
         el("source").className = alone ? "alone" : ""
         put(el("source"),checked || (s[22]>=0 && take ? `From tick ${s[22]} on this solver had other bodies than the file. The boxes of the file went on.`
             : alone ? "No solver made this tick. What is solid stays so, or is as the file says." : ""))
         el("source").hidden = !el("source").textContent
         const n = a.hst_log(id,notes,3*NOTES), v = new Int32Array(a.memory.buffer,notes,3*NOTES).slice()
-        const lines = Array.from({length:n},(_,i)=>[v[3*i],big(SAID[v[3*i+1]](name(v[3*i+2])))])
+        const lines = Array.from({length:n},(_,i)=>[v[3*i],big(SAID[v[3*i+1]](name(v[3*i+2]),v[3*i+2]))])
         const key = JSON.stringify(lines)
         if (el("log").dataset.key === key) return
         el("log").dataset.key = key
@@ -174,8 +188,11 @@ async function startHoist({wasm,solver:library,vert,frag}) {
     // --- Controls --------------------------------------------------------------
     // To the right on the screen, wherever the camera is.
     const quarter = () => ((Math.round(yaw/(Math.PI/2))%4)+4)%4, AROUND = [DOWN,RIGHT,UP,LEFT]
+    const GAS = 1024, BACK = 2048, BRAKE = 4096, STEER_LEFT = 8192, STEER_RIGHT = 16384, TRIP = 32768
+    const walks = n => () => AROUND[(quarter()+n)%4], either = (n,bit) => () => track && drives ? bit : walks(n)()
+    const keyed = (yard,other) => () => track ? other : yard()
     const WAYS = {
-        up:()=>AROUND[quarter()], left:()=>AROUND[(quarter()+1)%4], down:()=>AROUND[(quarter()+2)%4], right:()=>AROUND[(quarter()+3)%4],
+        up:either(0,GAS), left:either(1,STEER_LEFT), down:either(2,BACK), right:either(3,STEER_RIGHT),
         "crane-left":()=>Math.cos(yaw)>=0 ? CRANE_RIGHT : CRANE_LEFT, "crane-right":()=>Math.cos(yaw)>=0 ? CRANE_LEFT : CRANE_RIGHT,
     }
     function hold(what,bits) {
@@ -194,12 +211,12 @@ async function startHoist({wasm,solver:library,vert,frag}) {
         // Enter and space on the button itself.
         b.onclick = event => { if (!event.detail) { hold(b,bits); release(b) } }
     }
-    const KEYS = {ArrowUp:WAYS.up,KeyW:WAYS.up,ArrowLeft:WAYS.left,KeyA:WAYS.left,ArrowDown:WAYS.down,KeyS:WAYS.down,ArrowRight:WAYS.right,KeyD:WAYS.right,
-        KeyQ:WAYS["crane-left"],KeyE:WAYS["crane-right"],Space:()=>16,KeyF:()=>128,KeyR:()=>256,KeyX:()=>512}
+    const KEYS = {ArrowUp:walks(0),KeyW:keyed(walks(0),GAS),ArrowLeft:walks(1),KeyA:keyed(walks(1),STEER_LEFT),ArrowDown:walks(2),KeyS:keyed(walks(2),BACK),ArrowRight:walks(3),KeyD:keyed(walks(3),STEER_RIGHT),
+        KeyQ:keyed(WAYS["crane-left"],0),KeyE:keyed(WAYS["crane-right"],0),Space:()=>16,KeyF:()=>128,KeyR:keyed(()=>256,0),KeyX:keyed(()=>512,BRAKE),KeyT:keyed(()=>0,TRIP)}
     addEventListener("keydown",event => {
         if (event.ctrlKey || event.metaKey || event.altKey) return
         const on = event.target.closest?.("input,summary,details,button")
-        if (event.code in KEYS && !(on && (event.code === "Space" || on.matches("input")))) { if (!event.repeat) hold(event.code,KEYS[event.code]) }
+        if (event.code in KEYS && KEYS[event.code]() && !(on && (event.code === "Space" || on.matches("input")))) { if (!event.repeat) hold(event.code,KEYS[event.code]) }
         else if (on?.matches("input,summary,details")) return
         else if (event.code === "KeyP") { if (!event.repeat) play() }
         else if (event.code === "Comma") step(-1)
@@ -260,7 +277,7 @@ async function startHoist({wasm,solver:library,vert,frag}) {
         const n = a.hst_write(id,0,0)
         const data = lend(a,new Uint8Array(n),p=>{ a.hst_write(id,p,n); return new Uint8Array(a.memory.buffer,p,n).slice() }), link = document.createElement("a")
         link.href = URL.createObjectURL(new Blob([data]))
-        link.download = "hoist.json"
+        link.download = track ? "track.json" : "hoist.json"
         link.click()
         setTimeout(()=>URL.revokeObjectURL(link.href),1000)
     }
@@ -302,15 +319,57 @@ async function startHoist({wasm,solver:library,vert,frag}) {
         stop()
         if (!event.persisted && id) {
             view.destroy()
-            a.hst_drop(id)
-            solver?.close()
+            keep()
+            for (const p of places) if (p?.id) { a.hst_drop(p.id); p.solver?.close() }
             id = 0n
         }
     })
+    // --- Yard and track --------------------------------------------------------
+    const SEEN = ["A yard with a crane. A load hangs from it over a stack of crates. There are barrels, a ball, a wedge, a door and a person. Arrow keys walk, space jumps, Q and E drive the crane, F shoves, R fires a bolt and X drops the load.",
+        "A track with a low wall in the middle, boards across one side, five gates and a bay. There is a cart with four wheels, crates, cans and a person. W, A, S and D drive the cart, X brakes, arrow keys walk, space jumps, F shoves and T lets the person fall."]
+    const keep = () => { places[track ? 1 : 0] = {id,solver,yaw,pitch,near,checked} }
+    async function go(to) {
+        if (to === track || lost) return
+        stop()
+        held.clear()
+        tapped = 0
+        const next = places[to ? 1 : 0]
+        if (!next.id) {
+            let own = null
+            try { own = solver && await openSolver(bytes(library)) } catch (error) { console.error(error) }
+            if (to === track || next.id) { own?.close(); return }
+            const pack = bytes(walker), title = new TextEncoder().encode(own?.name ?? "")
+            next.id = lend(a,title,p=>lend(a,pack,q=>a.hst_track(p,title.length,q,pack.length)))
+            if (!next.id) { own?.close(); throw Error("The track of this page does not work.") }
+            next.solver = own
+        }
+        stop()
+        keep()
+        track = to
+        ;({id,solver,yaw,pitch,near,checked} = next)
+        jobs()
+        el("message").hidden = true
+        el("log").dataset.key = ""
+        named()
+        draw()
+    }
+    function named() {
+        for (const p of [0,1]) el("place"+p).setAttribute("aria-pressed",String(track === (p === 1)))
+        for (const x of document.querySelectorAll(".does")) x.hidden = x.dataset.place !== (track ? "1" : "0")
+        canvas.setAttribute("aria-label",SEEN[track ? 1 : 0])
+        el("who").textContent = drives ? "Drive" : "Walk"
+        el("who").setAttribute("aria-pressed",String(drives))
+        const words = track && drives ? ["Drive ahead","Steer left","Drive back","Steer right"] : ["Walk away","Walk left","Walk nearer","Walk right"]
+        ;["up","left","down","right"].forEach((way,i)=>document.querySelector(`[data-way="${way}"]`).setAttribute("aria-label",words[i]))
+    }
+    for (const p of [0,1]) el("place"+p).onclick = () => { go(p === 1).catch(showFailure) }
+    el("who").onclick = () => { drives = !drives; held.clear(); named() }
+
     const title = new TextEncoder().encode(solver?.name ?? "")
     id = lend(a,title,p=>a.hst_open(p,title.length))
     if (!id) throw Error("The yard of this page does not work.")
     jobs()
+    named()
     new ResizeObserver(draw).observe(canvas)
     draw()
     if (!solver) showFailure(Error("This browser cannot run the solver. The yard goes on without it."))

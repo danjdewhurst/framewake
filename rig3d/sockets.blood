@@ -184,7 +184,7 @@ pub fn Joined.mix(a: Joined, b: Joined, u: f64) -> Joined {
 }
 // The turn of square axes. The largest part comes first, so nothing is divided
 // by a small number.
-priv fn turn_of(m: Joined) -> Turn {
+fn turn_of(m: Joined) -> Turn {
     let (a, b, c) = (m.x.x, m.y.y, m.z.z)
     (if a+b+c > 0.0 { Turn { x: m.y.z-m.z.y, y: m.z.x-m.x.z, z: m.x.y-m.y.x, w: 1.0+a+b+c } }
     else if a >= b && a >= c { Turn { x: 1.0+a-b-c, y: m.x.y+m.y.x, z: m.z.x+m.x.z, w: m.y.z-m.z.y } }

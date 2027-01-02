@@ -21,6 +21,7 @@ const GONE: u32 = 240
 // What the two questions of a tick are for.
 const REACHES: u32 = 1
 const SEES: u32 = 2
+const STRIKES: u32 = 3
 
 @derive(Copy, Eq)
 pub struct Shot { pub n: u32, pub tick: u32 }
@@ -45,17 +46,26 @@ pub struct Game {
     pub rests: Vec<Rest> = []
     /// What the person looks at, as the solver says.
     pub sees: u32 = 0
+    pub place: Place = .Yard
+    /// Only on the track, from here on. Which way the body is turned along X and Z,
+    /// out of 16,384, and what the legs do.
+    pub look: [i32; 2] = [16_384,0]
+    pub motion: rig3d.Motion = rig3d.Motion {}
+    /// How far the cart steers, and how far it is on the course.
+    pub steer: i32 = 0
+    pub stage: u32 = 0
+    /// The person fell, and when they last got up.
+    pub fall: Option<Fall> = .None
+    pub rose: u32 = 0
 }
 
 @derive(Copy, Eq)
-pub enum What { Rests, Moves, Shoves, Fires, Drops, Hits, Falls, Misses }
+pub enum What { Rests, Moves, Shoves, Fires, Drops, Hits, Falls, Misses, Trips, Struck, Rises, Passes, Parks }
 /// Something that happened up to this tick. `id` is a body, or zero.
 @derive(Copy, Eq)
 pub struct Note { pub tick: u32, pub what: What, pub id: u32 }
 
-pub fn game() -> Game {
-    Game { person: controller3d.State { bounds: box_of(START) } }
-}
+pub fn game(place: Place) -> Game { Game { place, person: controller3d.State { bounds: box_of(if place == .Track { TRACK_START } else { START }) } } }
 fn box_of(feet: controller3d.V3) -> controller3d.Bounds {
     controller3d.Bounds { lo: controller3d.V3 { x: feet.x-HALF, y: feet.y, z: feet.z-HALF }, hi: controller3d.V3 { x: feet.x+HALF, y: feet.y+TALL, z: feet.z+HALF } }
 }
@@ -71,18 +81,36 @@ pub fn Game.words(g: Game) -> Vec<i32> {
     ]
     for s in g.shots { out.push(s.n.to_i32()); out.push(s.tick.to_i32()) }
     for r in g.rests { for n in [r.id.to_i32(),r.bounds.lo.x,r.bounds.lo.y,r.bounds.lo.z,r.bounds.hi.x,r.bounds.hi.y,r.bounds.hi.z] { out.push(n) } }
+    if g.place == .Track {
+        let m = g.motion
+        for n in [g.look[0],g.look[1],g.steer,g.stage.to_i32(),g.rose.to_i32(),m.pace.to_i32(),(m.phase>>1).to_i32(),m.idle.to_i32(),if g.fall is .Some(f) { f.since.to_i32() } else { -1 }] { out.push(n) }
+        if g.fall is .Some(f) { for l in f.limbs { for v in l.at { out.push(v) }; for v in l.turn { out.push(v) }; for v in l.speed { out.push(v) } } }
+    }
     out
 }
 
 fn axis(keys: u32, less: u32, more: u32) -> i32 { (if keys&more != 0 { 1i32 } else { 0 })-(if keys&less != 0 { 1 } else { 0 }) }
 
-// What the person and the crane do with these keys. No solver has a part in it.
-fn Game.led(g: Game, keys: u32, mut log: Vec<Note>) -> Game {
+/// Can the person do something? Who fell, or is getting up, cannot.
+pub fn Game.ready(g: Game) -> bool { g.fall is .None && (g.rose == 0 || g.tick >= g.rose+RISING) }
+
+// What the person, the crane and the steering do with these keys. No solver has a part
+// in it.
+fn Game.led(g: Game, keys: u32, rig: Option<Rig>, mut log: Vec<Note>) -> Game {
     let n = g.clone()
     n.tick = g.tick+1
-    let (x, z) = (axis(keys,LEFT,RIGHT), axis(keys,UP,DOWN))
+    let (x, z) = if g.ready() { (axis(keys,LEFT,RIGHT), axis(keys,UP,DOWN)) } else { (0i32, 0i32) }
     if x != 0 || z != 0 { n.face_x = x; n.face_z = z }
-    if controller3d.tick(g.person,walk_rules(),controller3d.Input { x, z, jump: keys&JUMP != 0 },ground(g.rests)) is .Some(row) { n.person = row.next }
+    if g.fall is .None && controller3d.tick(g.person,walk_rules(),controller3d.Input { x, z, jump: g.ready() && keys&JUMP != 0 },ground(g.place,g.rests)) is .Some(row) { n.person = row.next }
+    if rig is .Some(r) {
+        n.steer = steer_next(g.steer,keys)
+        n.look = look_next(g.look,n.face_x,n.face_z)
+        let (a, b) = (g.feet(), n.feet())
+        let (dx, dz) = ((b.x-a.x).to_f64(), (b.z-a.z).to_f64())
+        if r.moves.step(g.motion,((dx*dx+dz*dz).sqrt()/SIZE).round().to_i32(),0) is .Some(s) { n.motion = s.motion }
+        if keys&TRIP != 0 && g.ready() { n.falls(r,true); log.push(Note { tick: n.tick, what: .Trips, id: 0 }) }
+        return n
+    }
     let want = axis(keys,CRANE_LEFT,CRANE_RIGHT)*1_500
     n.pace += std.num.max(-50,std.num.min(50,want-n.pace))
     n.trolley += n.pace
@@ -101,15 +129,32 @@ fn Game.led(g: Game, keys: u32, mut log: Vec<Note>) -> Game {
     n
 }
 
+fn Game.falls(mut n: Game, r: Rig, trip: bool) {
+    n.fall = .Some(r.fall(n,trip))
+    n.person.velocity = controller3d.V3 { x: 0, y: 0, z: 0 }
+    n.person.carry = n.person.velocity
+    n.person.grace = 0
+    n.person.pending = 0
+    n.push = .None
+}
+
 // The commands for one tick. With `before`, which rested one tick earlier, they are
-// only what comes and goes.
-fn commands(g: Game, next: Game, keys: u32, before: Option<Vec<Rest>>, mut out: Vec<u32>) {
+// only what comes and goes. `last` is what the solver said at this boundary.
+fn commands(g: Game, next: Game, keys: u32, rig: Option<Rig>, before: Option<Vec<Rest>>, last: [u32], mut out: Vec<u32>) {
+    if rig is .Some(r) {
+        // The parts of a person come one tick after the fall begins, and then the
+        // person themselves meets nothing. They stand in their new place for a tick
+        // before something can push them again.
+        if g.fall is .Some(f) && f.since == g.tick { meet(mut out,PERSON,BODY,0); r.drop(f,mut out) }
+        if g.rose != 0 && g.rose == g.tick { lift(mut out) }
+        if g.rose != 0 && g.rose+1 == g.tick && g.fall is .None { meet(mut out,PERSON,BODY,LOOSE) }
+    }
     for s in g.shots { if s.tick+GONE <= g.tick { remove(mut out,BOLT+s.n) } }
     if g.hooked && !next.hooked { cut(mut out,HOOK); cut(mut out,REACH) }
     if next.fired > g.fired { add(mut out,bolt(g.fired,g.feet(),g.face_x,g.face_z)) }
     // The person in the solver would wake what they stand on. So they go through what
     // rests, and the game keeps them apart. What moves can still meet them.
-    for p in parts() {
+    for p in parts(g.place) {
         if !can_rest(p) { continue }
         let rests = g.rests.any(|r| r.id == p.id)
         if before is .Some(b) && b.any(|r| r.id == p.id) == rests { continue }
@@ -121,11 +166,17 @@ fn commands(g: Game, next: Game, keys: u32, before: Option<Vec<Rest>>, mut out: 
         speed(mut out,BOLT+g.fired,[BOLT_SPEED*k*g.face_x.to_f32(),0.0,BOLT_SPEED*k*g.face_z.to_f32()])
     }
     lead(mut out,PERSON,person_at(next.feet()))
-    lead(mut out,TROLLEY,trolley_at(next.trolley))
+    if g.place == .Yard { lead(mut out,TROLLEY,trolley_at(next.trolley)) }
     if g.push is .Some((id, x, z)) { push(mut out,id,[PUSH_BY*x.to_f32(),PUSH_BY*0.25,PUSH_BY*z.to_f32()]) }
     let at = person_at(g.feet())
+    if g.place == .Track {
+        if result(last) is .Some(w) && w.body(CART) is .Some(c) { for (by, where) in drive(c,g.steer,keys) { if by != [0.0f64; 3] { push_at(mut out,CART,[by[0].to_f32(),by[1].to_f32(),by[2].to_f32()],[where[0].to_f32(),where[1].to_f32(),where[2].to_f32()]) } } }
+        else if last.is_empty() && g.tick == 0 { for (by, where) in drive(cart_start(),g.steer,keys) { push_at(mut out,CART,[by[0].to_f32(),by[1].to_f32(),by[2].to_f32()],[where[0].to_f32(),where[1].to_f32(),where[2].to_f32()]) } }
+        if g.fall is .Some(_) { return }
+        overlap(mut out,STRIKES,controller3d.Probe { filter: controller3d.Filter { layer: HAND, mask: CARTS }, exclude: PERSON },at,[0.25f32,0.85,0.25])
+    }
     let (x, z) = (g.face_x.to_f32(), g.face_z.to_f32())
-    if keys&SHOVE != 0 { sweep(mut out,REACHES,reach(),at,[0.7*x,0.0,0.7*z],[0.2f32,0.7,0.2]) }
+    if keys&SHOVE != 0 && g.ready() { sweep(mut out,REACHES,reach(),at,[0.7*x,0.0,0.7*z],[0.2f32,0.7,0.2]) }
     ray(mut out,SEES,sight(),at,[6.0*x,0.0,6.0*z])
 }
 const PUSH_BY: f32 = 260.0
@@ -161,7 +212,7 @@ priv fn Result.first(r: Result, question: u32) -> u32 {
 
 /// The bodies that can be solid for the person. The door hangs on its post and a
 /// bolt is too small, so those never are.
-pub fn can_rest(p: Part) -> bool { p.motion == .Free && p.layer == LOOSE && p.id != DOOR }
+pub fn can_rest(p: Part) -> bool { p.motion == .Free && p.layer&LOOSE != 0 && p.id != DOOR }
 
 /// Why each body is solid or not, at a boundary of a game.
 pub fn Game.verdict(g: Game, p: Part, words: [u32]) -> (Verdict, Option<controller3d.Bounds>) {
@@ -173,20 +224,64 @@ pub fn Game.verdict(g: Game, p: Part, words: [u32]) -> (Verdict, Option<controll
     if touches(b,g.person.bounds) { (.Near, .None) } else { (v, .Some(b)) }
 }
 
-fn Game.took(mut next: Game, g: Game, keys: u32, r: Result, mut log: Vec<Note>) {
-    let rests: Vec<Rest> = []
-    for p in parts() {
+// What a result tells the game.
+fn Game.learns(next: Game, g: Game, r: Result) -> Facts {
+    let f = Facts {}
+    for p in parts(g.place) {
         if !can_rest(p) { continue }
         let .Some(w) = r.body(p.id) else { continue }
-        if next.verdict(p,w).1 is .Some(bounds) { rests.push(Rest { id: p.id, bounds }) }
+        if next.verdict(p,w).1 is .Some(bounds) { f.rests.push(Rest { id: p.id, bounds }) }
     }
-    next.rest(g,move rests,mut log)
+    if g.place == .Yard { return f }
+    let .Some(c) = r.body(CART) else { return f }
+    let (x, z) = (number(c,AT), number(c,AT+2))
+    f.stage = x.abs() < 1_000.0 && z.abs() < 1_000.0 && reaches_stage(g.stage,units64(x),units64(z),c[ASLEEP] != 0)
+    match next.fall {
+        .None => {
+            // Who gets up cannot fall again before they stand.
+            let v = [number(c,PACE),number(c,PACE+1),number(c,PACE+2)]
+            if g.ready() && r.first(STRIKES) == CART && dot(v,v) > HURTS*HURTS { f.struck = CART }
+        }
+        .Some(o) => {
+            let age = next.tick-o.since
+            if age >= LIES[0] && (age >= LIES[1] || still(r)) { f.rise = g.rises(f.rests,r) }
+        }
+    }
+    f
+}
+fn Game.took(mut next: Game, g: Game, keys: u32, r: Result, rig: Option<Rig>, mut log: Vec<Note>) {
+    next.hears(g,next.learns(g,r),rig,mut log)
     next.sees = r.first(SEES)
-    if keys&SHOVE != 0 {
+    if keys&SHOVE != 0 && g.ready() {
         let id = r.first(REACHES)
         log.push(Note { tick: next.tick, what: if id == 0 { .Misses } else { .Shoves }, id })
-        if id != 0 { next.push = .Some((id,g.face_x,g.face_z)) }
+        if id != 0 && next.fall is .None { next.push = .Some((id,g.face_x,g.face_z)) }
     }
+}
+/// The facts that made this game from the one before it.
+fn Game.facts_after(n: Game, g: Game, keys: u32) -> Facts {
+    let f = Facts { rests: n.rests.clone(), stage: n.stage > g.stage }
+    if g.fall is .None && n.fall is .Some(_) && !(keys&TRIP != 0 && g.ready()) { f.struck = CART }
+    if g.fall is .Some(_) && n.fall is .None { f.rise = .Some((n.feet(),n.face_x,n.face_z)) }
+    f
+}
+// The facts of one tick change the game, whether they come from a solver or a file.
+fn Game.hears(mut next: Game, g: Game, f: Facts, rig: Option<Rig>, mut log: Vec<Note>) {
+    next.rest(g,f.rests.clone(),mut log)
+    let .Some(r) = rig else { return }
+    if f.stage { next.stage += 1; log.push(Note { tick: next.tick, what: if next.stage == PARKED { .Parks } else { .Passes }, id: next.stage }) }
+    if f.struck != 0 && next.fall is .None { next.falls(r,false); log.push(Note { tick: next.tick, what: .Struck, id: f.struck }) }
+    if f.rise is .Some((feet, x, z)) { next.rises_at(feet,x,z,mut log) }
+}
+fn Game.rises_at(mut next: Game, feet: controller3d.V3, x: i32, z: i32, mut log: Vec<Note>) {
+    next.fall = .None
+    next.rose = next.tick
+    next.person = controller3d.State { bounds: box_of(feet) }
+    next.motion = rig3d.Motion {}
+    next.face_x = x
+    next.face_z = z
+    next.look = facing(x,z)
+    log.push(Note { tick: next.tick, what: .Rises, id: 0 })
 }
 // What rests from now on, with a note of each change.
 fn Game.rest(mut next: Game, g: Game, move rests: Vec<Rest>, mut log: Vec<Note>) {

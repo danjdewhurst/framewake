@@ -1,0 +1,118 @@
+namespace hoist
+
+// The track: a place for a cart with wheels and a person who can fall. The same
+// solver, session and hosts as the yard have it.
+
+/// Where a game plays. Each place has its own parts, keys and recording.
+@derive(Copy, Eq)
+pub enum Place { Yard, Track }
+pub fn Place.number(p: Place) -> u32 { match p { .Yard => 0, .Track => 1 } }
+pub fn place_of(n: u32) -> Option<Place> { match n { 0 => .Some(.Yard), 1 => .Some(.Track), _ => .None } }
+
+pub const GAS: u32 = 1_024
+pub const BACK: u32 = 2_048
+pub const BRAKE: u32 = 4_096
+pub const STEER_LEFT: u32 = 8_192
+pub const STEER_RIGHT: u32 = 16_384
+pub const TRIP: u32 = 32_768
+/// All keys that a place has.
+pub fn Place.keys(p: Place) -> u32 { match p { .Yard => KEYS, .Track => LEFT|RIGHT|UP|DOWN|JUMP|SHOVE|GAS|BACK|BRAKE|STEER_LEFT|STEER_RIGHT|TRIP } }
+
+const BOARD: u32 = FIXED+10
+const POST: u32 = FIXED+5
+fn track_walls() -> Vec<Part> {
+    let out = [
+        wall(FIXED,[0.0f32,-0.5,0.0],[17.0f32,0.5,11.0])
+        wall(FIXED+1,[16.5f32,0.35,0.0],[0.2f32,0.35,10.0])
+        wall(FIXED+2,[-16.5f32,0.35,0.0],[0.2f32,0.35,10.0])
+        wall(FIXED+3,[0.0f32,0.35,-10.0],[16.7f32,0.35,0.2])
+        wall(FIXED+4,[0.0f32,0.35,10.0],[16.7f32,0.35,0.2])
+        // Two posts on a low wall part the two straights.
+        wall(POST,[0.0f32,0.35,-0.5],[9.0f32,0.35,0.3])
+    ]
+    // Boards for one wheel after the other, and then two across both.
+    for (i, x, z, deep) in [(0u32,-7.0f32,5.56f32,0.45f32), (1,-5.6,4.44,0.45), (2,-4.2,5.56,0.45), (3,-2.8,4.44,0.45), (4,-0.9,5.0,1.1), (5,0.5,5.0,1.1)] {
+        out.push(wall(BOARD+i,[x,0.045,z],[0.22f32,0.045,deep]))
+    }
+    out
+}
+fn track_parts() -> Vec<Part> {
+    let all = std.u32.MAX
+    let out = track_walls()
+    out.push(Part { id: PERSON, shape: .Box, motion: .Led, at: person_at(TRACK_START), half: PERSON_HALF, layer: BODY, mask: LOOSE })
+    out.push(cart_part())
+    for i in 0u32..4 { out.push(Part { id: CRATE+i, shape: .Box, motion: .Free, at: [-12.6+0.82*(i%2).to_f32(),0.4+0.8*(i/2).to_f32(),-7.9], half: [0.4f32,0.4,0.4], layer: LOOSE, mask: all, density: 220.0 }) }
+    // Cans beside each gate. The cart can knock them over.
+    for i in 0u32..GATES.len().to_u32()*2 {
+        let g = GATES[i.to_u64()/2]
+        let (x, z) = if g.along { (g.x, g.z+(if i%2 == 0 { -1.5f32 } else { 1.5 })) } else { (g.x+(if i%2 == 0 { -1.5f32 } else { 1.5 }), g.z) }
+        out.push(Part { id: BARREL+i, shape: .Can, motion: .Free, at: [x,0.35,z], half: [0.35f32,0.15,0.15], layer: LOOSE, mask: all, density: 120.0 })
+    }
+    out
+}
+pub const TRACK_START: controller3d.V3 = controller3d.V3 { x: -5*UNIT, y: 0, z: -8*UNIT }
+
+/// A gate of the course. `along` is one that you go through along X.
+@derive(Copy)
+pub struct Gate { pub x: f32, pub z: f32, pub along: bool }
+/// In this order, and then into the bay.
+pub const GATES: [Gate; 5] = [
+    Gate { x: 3.2, z: 5.0, along: true }, Gate { x: 7.2, z: 3.4, along: true }, Gate { x: 12.6, z: 0.0, along: false }
+    Gate { x: 7.0, z: -4.6, along: true }, Gate { x: 1.0, z: -4.6, along: true }
+]
+pub const BAY: [f32; 4] = [-12.6f32,-4.6,1.5,1.0]
+/// The stage after the last gate, and the one when the cart stands in the bay.
+pub const LAST_GATE: u32 = 5
+pub const PARKED: u32 = 6
+
+/// Is the cart at the place for the next stage? It depends on whole numbers only.
+fn reaches_stage(stage: u32, x: i32, z: i32, asleep: bool) -> bool {
+    if stage >= PARKED { return false }
+    if stage == LAST_GATE { return asleep && (x-units(BAY[0])).abs() <= units(BAY[2]) && (z-units(BAY[1])).abs() <= units(BAY[3]) }
+    let g = GATES[stage.to_u64()]
+    let (dx, dz) = ((x-units(g.x)).abs(), (z-units(g.z)).abs())
+    if g.along { dx <= UNIT/2 && dz <= 3*UNIT/2 } else { dz <= UNIT/2 && dx <= 3*UNIT/2 }
+}
+
+/// What a solver tells a game in one tick. The game takes nothing else from it. A
+/// file keeps these, so the same game comes back without a solver.
+@derive(Eq)
+pub struct Facts {
+    pub rests: Vec<Rest> = []
+    /// What hit the person so that they fall, or zero.
+    pub struck: u32 = 0
+    /// Where the person gets up, and which way they look.
+    pub rise: Option<(controller3d.V3, i32, i32)> = .None
+    /// The cart is at the next gate, or in the bay.
+    pub stage: bool = false
+}
+
+const TRACK_RECORDED: u32 = 1_020
+fn track_recording(tick: u32) -> u32 {
+    let keys = 0u32
+    for (from, to, k) in TRACK_KEYS { if tick >= from && tick < to { keys |= k } }
+    keys
+}
+// The person trips. The cart goes over the boards and through the gates, meets the
+// person, and parks. Then the person climbs on it.
+const TRACK_KEYS: [(u32, u32, u32); 49] = [
+    (24u32, 144u32, GAS), (90, 132, RIGHT), (130, 131, TRIP), (156, 168, GAS), (180, 192, GAS), (204, 216, GAS)
+    (228, 240, GAS), (252, 276, STEER_LEFT), (276, 300, GAS), (276, 312, STEER_RIGHT), (312, 324, STEER_LEFT), (324, 336, STEER_RIGHT)
+    (336, 348, GAS), (336, 372, STEER_LEFT), (340, 391, LEFT), (360, 372, GAS), (384, 396, GAS), (384, 396, STEER_LEFT)
+    (408, 420, GAS), (408, 420, STEER_LEFT), (432, 444, GAS), (432, 444, STEER_LEFT), (456, 468, GAS), (456, 468, STEER_LEFT)
+    (480, 492, STEER_LEFT), (480, 516, GAS), (504, 516, STEER_LEFT), (528, 540, GAS), (528, 540, STEER_LEFT), (540, 564, STEER_RIGHT)
+    (552, 612, GAS), (576, 588, STEER_RIGHT), (583, 636, DOWN), (600, 612, STEER_RIGHT), (624, 636, GAS), (624, 636, STEER_LEFT)
+    (636, 648, STEER_RIGHT), (648, 660, GAS), (672, 684, GAS), (696, 732, GAS), (720, 732, STEER_LEFT), (732, 756, STEER_RIGHT)
+    (756, 768, STEER_LEFT), (768, 780, STEER_RIGHT), (780, 804, STEER_LEFT), (804, 852, BRAKE), (877, 878, JUMP), (877, 898, DOWN)
+    (877, 904, LEFT)
+]
+
+test "the keys of a place fit, and the course goes on one stage at a time" {
+    assert Place.Track.keys() == 65_535-CRANE_LEFT-CRANE_RIGHT-FIRE-DROP
+    for p in [Place.Yard, Place.Track] { for t in 0u32..recorded(p) { assert recording(p,t)&~p.keys() == 0 } }
+    for stage in 0u32..LAST_GATE {
+        let g = GATES[stage.to_u64()]
+        for next in 0u32..PARKED { assert reaches_stage(next,units(g.x),units(g.z),true) == (next == stage) }
+    }
+    assert reaches_stage(LAST_GATE,units(BAY[0]),units(BAY[1]),true) && !reaches_stage(LAST_GATE,units(BAY[0]),units(BAY[1]),false) && !reaches_stage(PARKED,units(BAY[0]),units(BAY[1]),true)
+}

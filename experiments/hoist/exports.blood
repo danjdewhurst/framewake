@@ -13,6 +13,14 @@ pub fn open(solver: [u8]) -> u64 {
     if name.is_empty() { s.done(0,false,[],[]) }
     std.hot.box_new(Live { s: move s, words: [], bytes: [] })
 }
+/// The track, with the pack of its person. Zero is a pack that does not fit.
+@export("hst_track")
+pub fn open_track(solver: [u8], pack: [u8]) -> u64 {
+    let .Ok(name) = try std.bytes.to_str(solver) else { return 0 }
+    let .Ok(s) = try track(name,pack) else { return 0 }
+    if name.is_empty() { s.done(0,false,[],[]) }
+    std.hot.box_new(Live { s: move s, words: [], bytes: [] })
+}
 @export("hst_drop")
 pub fn close(id: u64) { std.hot.box_drop<Live>(id) }
 
@@ -100,16 +108,19 @@ pub const ROW: u64 = 4
 ///  22 the tick from which a file went on alone or -1, 23 last tick of the other
 ///  take, 24 first tick at which both takes differ or -1, 25 bytes of the saved
 ///  states, 26 how many, 27 whether this tick came from a solver, 28 up to which tick
-///  the take should be played again, 29 whether the solver failed at that.
-/// From 40 on each body that can rest has 4: its ID, why it is solid or not, or -1
+///  the take should be played again, 29 whether the solver failed at that. Only on
+///  the track: 30 how far the cart steers, 31 the stage of the course, 32 to 33 where
+///  the cart is, 34 how fast, in millimetres in a second, 35 whether the person stands,
+///  lies or gets up, 36 for how many ticks, 37 wheels on the ground.
+/// From 40 on each body that can rest has 4, and the rest is zero: its ID, why it is solid or not, or -1
 /// without a result, how often it is touched, and its lean in tenths of a degree.
 @export("hst_read")
 pub fn read(id: u64, mut out: [i32]) -> bool {
     let l = std.hot.try_box_take<Live>(id) ?? return false
     defer std.hot.box_put(id,move l)
     let free: Vec<Part> = []
-    for p in parts() { if can_rest(p) { free.push(p) } }
-    if out.len() != HEAD+ROW*free.len() { return false }
+    for p in parts(l.s.place) { if can_rest(p) { free.push(p) } }
+    if out.len() < HEAD+ROW*free.len() { return false }
     for i in 0u64..out.len() { out[i] = 0 }
     let s = l.s
     let t = s.takes[s.take]
@@ -120,7 +131,7 @@ pub fn read(id: u64, mut out: [i32]) -> bool {
     for c in t.copies { saved += c.bytes.len() }
     let r = result(t.results[n])
     let report = if s.report.take == s.take { s.report } else { Report {} }
-    let on = controller3d.inspect(g.person.bounds,walk_rules().filter,ground(g.rests))
+    let on = controller3d.inspect(g.person.bounds,walk_rules().filter,ground(g.place,g.rests))
     let head = [
         s.take.to_i32(), s.tick.to_i32(), t.end().to_i32(), if s.busy() { 1 } else { 0 }, if s.live { 1 } else { 0 }, feet.x, feet.y, feet.z
         if on is .Some(o) { o.id.to_i32() } else { 0 }, g.face_x, g.face_z, g.trolley, if g.hooked { 1 } else { 0 }, g.fired.to_i32(), g.sees.to_i32(), g.rests.len().to_i32()
@@ -130,6 +141,18 @@ pub fn read(id: u64, mut out: [i32]) -> bool {
         report.to.to_i32(), if report.failed { 1 } else { 0 }
     ]
     for i in 0u64..head.len() { out[i] = head[i] }
+    if g.place == .Track {
+        out[30] = g.steer
+        out[31] = g.stage.to_i32()
+        if r is .Some(x) && x.body(CART) is .Some(c) {
+            let v = [number(c,PACE),number(c,PACE+1),number(c,PACE+2)]
+            out[32] = units64(number(c,AT))
+            out[33] = units64(number(c,AT+2))
+            out[34] = (dot(v,v).sqrt()*1_000.0).round().to_i32()
+            for w in wheels(c) { if w.ground is .Some(_) { out[37] += 1 } }
+        }
+        if g.fall is .Some(f) { out[35] = 1; out[36] = (g.tick-f.since).to_i32() } else if !g.ready() { out[35] = 2; out[36] = (g.tick-g.rose).to_i32() }
+    }
     for k in 0u64..free.len() {
         let row = [free[k].id.to_i32(), -1, 0, 0]
         if r is .Some(x) && x.body(free[k].id) is .Some(w) {
@@ -152,7 +175,7 @@ pub fn log(id: u64, mut out: [i32]) -> i32 {
         k -= 1
         let v = t.log[k]
         if v.tick > l.s.tick { continue }
-        let what = match v.what { .Rests => 0i32, .Moves => 1, .Shoves => 2, .Fires => 3, .Drops => 4, .Hits => 5, .Falls => 6, .Misses => 7 }
+        let what = match v.what { .Rests => 0i32, .Moves => 1, .Shoves => 2, .Fires => 3, .Drops => 4, .Hits => 5, .Falls => 6, .Misses => 7, .Trips => 8, .Struck => 9, .Rises => 10, .Passes => 11, .Parks => 12 }
         for (i, x) in [(0u64,v.tick.to_i32()), (1,what), (2,v.id.to_i32())] { out[3*n+i] = x }
         n += 1
     }
@@ -176,6 +199,18 @@ pub fn result_of(id: u64, mut out: [u32]) -> i32 {
     if r.len() <= out.len() { for i in 0u64..r.len() { out[i] = r[i] } }
     r.len().to_i32()
 }
+/// Where the joints of the person are in the picture of this tick, in metres: 11 on
+/// the track, and none in the yard. For a test.
+@export("hst_pose")
+pub fn pose_of(id: u64, mut out: [f32]) -> i32 {
+    let l = std.hot.try_box_take<Live>(id) ?? return -1
+    defer std.hot.box_put(id,move l)
+    let .Some(r) = l.s.rig else { return 0 }
+    let t = l.s.takes[l.s.take]
+    let v = r.joints(t.games[l.s.tick.to_u64()].clone(),t.fallen(l.s.tick))
+    if v.len() <= out.len() { for i in 0u64..v.len() { out[i] = v[i] } }
+    v.len().to_i32()
+}
 
 /// Ask the collision of the person instead of a solver. `kind` is 0 for a ray, 1 for
 /// a box on its way and 2 for a box that stands. `at`, `way` and `half` are in the
@@ -191,7 +226,8 @@ pub fn ask(id: u64, kind: u32, layer: u32, mask: u32, exclude: u32, v: [i32], mu
     let probe = controller3d.Probe { filter: controller3d.Filter { layer, mask }, exclude }
     let hits = [controller3d.Hit {}; 32]
     let rest = [controller3d.Hit {}; 32]
-    let .Some(r) = probe.query(shape,ground(l.s.takes[l.s.take].games[l.s.tick.to_u64()].rests),mut hits[..],mut rest[..]) else { return -1 }
+    let g = l.s.takes[l.s.take].games[l.s.tick.to_u64()].clone()
+    let .Some(r) = probe.query(shape,ground(g.place,g.rests),mut hits[..],mut rest[..]) else { return -1 }
     if r.accepted > 32 || r.accepted*2 > out.len() { return -1 }
     for i in 0u64..r.accepted { out[2*i] = hits[i].id.to_i32(); out[2*i+1] = (hits[i].at.numerator.to_u64()*1_000_000/hits[i].at.denominator.to_u64()).to_i32() }
     r.accepted.to_i32()

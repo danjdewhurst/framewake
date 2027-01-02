@@ -1,0 +1,57 @@
+namespace rig3d
+
+// A pose that no clip made, such as the bodies of a solver, and the way from there
+// back to the clips. Like the limbs, this is for the picture only.
+
+/// A pose that stays, so that you can go from it to another one.
+pub struct Still { priv key: inspection.Asset, priv pose: Pose }
+
+/// Keep the pose of now. After `reach` or `shift` this is the pose before them.
+pub fn Figure.still(f: Figure) -> Still {
+    Still { key: f.key, pose: Pose { places: f.pose.places.clone(), shapes: f.pose.shapes.clone() } }
+}
+
+/// Go from the pose of now towards a kept one. `weight` is its share, from 0 to 1.
+/// False changes nothing.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Figure.towards(mut f: Figure, c: Character, s: Still, weight: f64) -> bool {
+    if f.key != c.key || s.key != c.key || !(weight >= 0.0 && weight <= 1.0) { return false }
+    if weight > 0.0 { f.pose.mix(s.pose,weight,[]) }
+    f.place(c)
+    true
+}
+
+/// Turn joints as something else has them. Each part is the row of a joint and where
+/// it is, relative to the character, with square axes of length one. A joint without a
+/// part stays as it is on its parent. Only the first part also moves its joint. All
+/// others just turn, so no part of the body gets longer. Parents come first. False
+/// changes nothing: a joint that is not there, comes twice or has a size.
+pub fn Figure.lie(mut f: Figure, c: Character, parts: [(u32, Joined)]) -> bool {
+    if f.key != c.key || parts.is_empty() { return false }
+    for i in 0u64..parts.len() {
+        let (row, at) = parts[i]
+        if row.to_u64() >= c.joints.len() || (i > 0 && row <= parts[i-1].0) || !at.at.finite() { return false }
+        for (a, b) in [(at.x,at.y), (at.y,at.z), (at.z,at.x)] { if !a.finite() || (a.dot(a)-1.0).abs() > 1e-3 || a.dot(b).abs() > 1e-3 { return false } }
+    }
+    for j in 0u64..c.joints.len() { for n in 7u64..PLACE { if (f.pose.places[j*PLACE+n]-1.0).abs() > 1e-3 { return false } } }
+    let (turns, spots) = (Vec.filled(c.joints.len(),AT_REST), Vec.filled(c.joints.len(),camera3d.vec(0.0,0.0,0.0)))
+    let next = 0u64
+    for j in 0u64..c.joints.len() {
+        let at = j*PLACE
+        let up = c.joints[j].parent.to_u64()
+        let (turn, spot) = if up == 0 { (AT_REST, camera3d.vec(0.0,0.0,0.0)) } else { (turns[up-1], spots[up-1]) }
+        if next < parts.len() && parts[next].0.to_u64() == j {
+            let p = parts[next].1
+            turn.back().after(turn_of(p)).unit().put(mut f.pose.places,at+3)
+            if next == 0 {
+                let v = turn.back().move_to(p.at.sub(spot))
+                f.pose.places[at] = v.x; f.pose.places[at+1] = v.y; f.pose.places[at+2] = v.z
+            }
+            next += 1
+        }
+        turns[j] = turn.after(turn_at(f.pose.places,at+3)).unit()
+        spots[j] = spot.add(turn.move_to(camera3d.vec(f.pose.places[at],f.pose.places[at+1],f.pose.places[at+2])))
+    }
+    f.place(c)
+    true
+}

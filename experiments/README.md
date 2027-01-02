@@ -112,7 +112,8 @@ Keep the scene runnable without either host.
 - [Porters](porters/README.md) gives both of them tools and loads. Swap what two
   hands hold, go back before the swap and move a socket while the game runs.
 - [Hoist](hoist/README.md) swings a load into a stack that a person climbs. A physics
-  solver says what lies still, and the run plays again without it.
+  solver says what lies still, and the run plays again without it. On its [track](hoist/track.md)
+  you drive a cart on springs, and a person falls and gets up.
 - [Cinders](cinders/README.md) puts one particle effect over Gantry and
   Skyhook. Seek around a landing, try the other take and fill the pool.
 - [Longshore](longshore/README.md) runs a courier along 1.1 km of coast

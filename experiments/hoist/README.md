@@ -7,6 +7,9 @@ the [character controller](../../controller3d/README.md), and no solver moves th
 
 ![After · Tick 620. A person stands on a crate of a stack that fell over. Green frames mark what is solid for the person, and orange ones what moves. A panel says that they stand on crate 4 at 1.60 m, and that 10 of 20 bodies are solid.](stand.png)
 
+The [track](track.md) is a second place, with a cart on springs and a person whose body
+falls and gets up again. It asks the same question.
+
 ## The answer
 
 **A solver may tell the game where something lies. It may not move anybody.** Use it
@@ -109,9 +112,9 @@ speed, sleep, touching pairs and hits.
   another result is not used any further. What a check said goes when its run gets
   other ticks.
 - **A solver that fails** stays off, and the game goes on with what was solid. Without a
-  result, what is solid is drawn at its box. It keeps its last turn if it did not go
-  more than 2 cm, and is upright if it did. What moved stays where it was. If it could
-  have come to rest, it has a grey frame, as an old place.
+  result, what is solid is drawn at its box. If the last place was less than 2 cm from
+  there, it keeps its turn and that place. At 2 cm or more it is upright. What moved
+  stays where it was. If it could have come to rest, it has a grey frame, as an old place.
 - **Fast bodies.** A bolt goes four metres in a tick and stops at a fence of four
   centimetres. It goes through without `fast` in its part.
 - **The same questions.** Rays, moving boxes and standing boxes went to the solver and to
@@ -136,6 +139,7 @@ time and says what came out.
 | Questions before the first tick | Yes | **Not supported** |
 | Worker threads | Yes, same result | **Not supported** |
 | Count what memory it asks for | Yes | **Not supported** |
+| Push at a place, limits of a limb | Yes | **Not supported** |
 | Play the yard twice, go on from a saved state | Same bits | Same bits |
 | Play the saved run of Jolt | Same bits | Same game, by its boxes |
 | The same bodies as the other solver | No | No |
@@ -164,10 +168,10 @@ step of the solver and reading all bodies. Times are milliseconds.
 
 | | Median | 99 of 100 | Most | With 15 or more awake, median |
 |---|---:|---:|---:|---:|
-| Linux, on the calling thread | 0.012 | 0.080 | 0.133 | 0.044 |
-| Linux, 1 worker | 0.028 | 0.115 | 0.150 | 0.071 |
-| Linux, 3 workers | 0.040 | 0.112 | 0.162 | 0.073 |
-| WebAssembly in Node | 0.019 | 0.101 | 1.08 | 0.056 |
+| Linux, on the calling thread | 0.013 | 0.084 | 0.130 | 0.044 |
+| Linux, 1 worker | 0.024 | 0.095 | 0.128 | 0.056 |
+| Linux, 3 workers | 0.047 | 0.121 | 0.461 | 0.081 |
+| WebAssembly in Node | 0.018 | 0.100 | 0.279 | 0.056 |
 
 Chrome only tells tenths of a millisecond. There the median was under one tenth, 99 of
 100 ticks took at most 0.2 ms, and the slowest took 0.3 ms. With other heavy work on the
@@ -176,18 +180,18 @@ Workers cost more than they save in a yard of this size.
 
 | | With Jolt | Without |
 |---|---:|---:|
-| A tick of the game, Linux | 0.030 ms | 0.0027 ms |
-| A tick of the game, Chrome | 0.045 ms | 0.0037 ms |
-| Wasm memory for the game and the solver | 38.5 MB | 2.4 MB |
-| Linux library | 1,370,520 bytes more | 398,392 bytes |
-| WebAssembly | 1,254,919 bytes more | 274,584 bytes |
+| A tick of the game, Linux | 0.031 ms | 0.0028 ms |
+| A tick of the game, Chrome | 0.047 ms | 0.0041 ms |
+| Wasm memory for the game and the solver | 38.6 MB | 2.9 MB |
+| Linux library | 1,374,616 bytes more | 640,168 bytes |
+| WebAssembly | 1,258,368 bytes more | 503,326 bytes |
 | Solver ready on the page | 8 ms | – |
 
 Without a solver, the time is for opening a file, which plays each tick twice. The memory
 is what the modules took in Chrome while they only played. To draw, the page reserves
 another 2.6 MB on both sides, and Chrome needs more for its own work and for WebGL.
 
-The page is one file of 2.2 MB, and it has the licences of Jolt and of the run time that
+The page is one file of 2.8 MB with the track in it, and it has the licences of Jolt and of the run time that
 its compiler adds. Jolt asked for memory twice in a median tick and five
 times in 99 of 100. So it breaks the rule of the engine that a warm tick asks for none.
 A saved state is at most 8,228 bytes. The Rapier library has 8,798,408 bytes.
@@ -212,7 +216,7 @@ bash experiments/hoist/build.sh --check "$cache" "$HOME/hoist-check"
 
 This needs Node, Python 3.10 or later with Playwright, and Chrome. It does all of the
 above but the comparison of both solvers. Then it compares five pictures of both hosts,
-and uses the page with keys, pointer and touch. It turns the solver off and on, opens
+and uses the page with keys, pointer and touch. It does the same for the track. It turns the solver off and on, opens
 files that are no good, takes the graphics device away, and tries five window sizes and
 a browser that has no solver. Use `--regression` with no directory for the part that
 needs no solver and no screen. CI runs that part.
