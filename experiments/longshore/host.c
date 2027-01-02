@@ -287,6 +287,8 @@ static void check(const char *dir) {
             look();
             uint64_t a[3],b[3];
             need(shore_counters(a,3),"Counters");
+            uint64_t t=clock_ns();
+            need(shore_write(id),"List");
             uint64_t t0=clock_ns();
             need(shore_draw(id,why,sizeof why)>0,"Picture");
             uint64_t t1=clock_ns();
@@ -294,8 +296,8 @@ static void check(const char *dir) {
             glReadPixels(0,0,WIDE,HIGH,RGBA,UNSIGNED_BYTE,pixels);
             uint64_t t2=clock_ns();
             need(shore_read(id,now,NUMBERS),"State");
-            if (i>=0) printf("[%u,%u,%.4f,%.4f,%d,%d,%d,%llu,%llu]\n",route,options,(double)(t1-t0)/1e6,(double)(t2-t0)/1e6,now[11],now[12],now[17],
-                (unsigned long long)(b[0]-a[0]),(unsigned long long)(b[2]-a[2]));
+            if (i>=0) printf("[%u,%u,%.4f,%.4f,%d,%d,%d,%llu,%llu,%.4f]\n",route,options,(double)(t1-t0)/1e6,(double)(t2-t0)/1e6,now[11],now[12],now[17],
+                (unsigned long long)(b[0]-a[0]),(unsigned long long)(b[2]-a[2]),(double)(t0-t)/1e6);
         }
     }
     // Load one region while the game runs: what it adds to a frame.

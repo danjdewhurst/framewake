@@ -52,7 +52,7 @@ def cost(name, rows, cold, loads, memory):
         for options, label in WAYS.items():
             some = [r for r in rows if r[0] == route and r[1] == options]
             assert len(some) == 60
-            print(f"  {ROUTES[route]}, {label}: list and send {mid([r[2] for r in some]):.2f} ({p95([r[2] for r in some]):.2f}) ms, with readback {mid([r[3] for r in some]):.1f} ({p95([r[3] for r in some]):.1f}) ms, "
+            print(f"  {ROUTES[route]}, {label}: list {mid([r[9] for r in some]):.2f} ({p95([r[9] for r in some]):.2f}) ms, list and send {mid([r[2] for r in some]):.2f} ({p95([r[2] for r in some]):.2f}) ms, with readback {mid([r[3] for r in some]):.1f} ({p95([r[3] for r in some]):.1f}) ms, "
                   f"{mid([r[4] for r in some]):,.0f} draws, {mid([r[5] for r in some]):,.0f} triangles, {mid([r[6] for r in some]) / 1024:,.0f} KB sent")
     parts = [[c["cold"][i] for c in cold] for i in range(3)]
     print(f"  Cold: map, shaders and shapes {mid(parts[0]):.1f} ms, {cold[0]['regions']} regions {mid(parts[1]):.1f} ms, first picture {mid(parts[2]):.1f} ms. The first time {sum(cold[0]['cold']):.1f} ms, later {mid([sum(c['cold']) for c in cold[1:]]):.1f} ms")
@@ -65,7 +65,8 @@ def compare(page, root):
     lines = [json.loads(x) for x in (root / "check/rows.jsonl").read_text().splitlines()]
     dicts = [x for x in lines if isinstance(x, dict)]
     views = [x for x in dicts if "route" in x]
-    for a, b in zip(views, web["views"], strict=True):
+    assert len(views) == len(web["views"])
+    for a, b in zip(views, web["views"]):
         # The lists are the same. Only the devices differ.
         assert [a[k] for k in ("route", "tick", "draws", "triangles")] == [b[k] for k in ("route", "tick", "draws", "triangles")]
         assert all(a[k][:2] == b[k][:2] for k in ("batch", "cull", "levels", "none"))
@@ -87,12 +88,8 @@ def compare(page, root):
 
 
 def still(page):
-    """Wait until nothing is on its way any more."""
-    page.wait_for_function("""() => new Promise(done => {
-        const text = () => document.getElementById("memory").textContent+document.getElementById("moves").textContent+document.getElementById("tick").textContent
-        const before = text()
-        setTimeout(() => done(before === text() && document.getElementById("wait").hidden),250)
-    })""")
+    """Wait until nothing changes and nothing is on its way."""
+    page.wait_for_function("() => document.body.dataset.still === 'true'")
 
 
 def text(page, name):

@@ -56,12 +56,14 @@ window.check = async () => {
         for (let o=0;o<5;o++) {
             const options = [7,6,5,3,0][(o+i+60)%5]
             view.look(route,0,0,options,1000)
-            const a = view.counters(), t0 = performance.now()
+            const a = view.counters(), t = performance.now()
+            view.write()
+            const t0 = performance.now()
             view.draw()
             const t1 = performance.now(), b = view.counters()
             read()
             const t2 = performance.now(), now = view.read()
-            if (i>=0) frames.push([route,options,t1-t0,t2-t0,now[11],now[12],now[17],b[0]-a[0],b[2]-a[2]])
+            if (i>=0) frames.push([route,options,t1-t0,t2-t0,now[11],now[12],now[17],b[0]-a[0],b[2]-a[2],t0-t])
         }
         need(memory === wasm.api.memory.buffer.byteLength,"Steady memory")
     }

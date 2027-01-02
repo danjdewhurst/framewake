@@ -37,7 +37,7 @@ async function start() {
         playing = false
         el("play").setAttribute("aria-label","Play")
     }
-    function wake() { if (!loop && !lost) { last = performance.now(); loop = requestAnimationFrame(turn) } }
+    function wake() { if (!loop && !lost) { last = performance.now(); loop = requestAnimationFrame(turn); document.body.dataset.still = "false" } }
     const turn = guard(() => {
         loop = 0
         const at = performance.now()
@@ -62,6 +62,7 @@ async function start() {
         show()
         // Rest when nothing changes. An arrival starts it again.
         if (playing || arrived.length || (now[0] !== now[1] && !now[3] && now[4] < 0)) wake()
+        document.body.dataset.still = String(!loop && !now[8])
     })
 
     function show() {
@@ -156,7 +157,7 @@ async function start() {
         try { if (lost) { view.install(canvas.width,canvas.height); lost = false } tell(); size(); wake() }
         catch (error) { tell(error.message,recover) }
     }
-    canvas.addEventListener("webglcontextlost",event => { event.preventDefault(); stop(); lost = true; view.lost(); tell("The browser lost the graphics device. It plays on when the device is back.") })
+    canvas.addEventListener("webglcontextlost",event => { event.preventDefault(); stop(); cancelAnimationFrame(loop); loop = 0; lost = true; view.lost(); tell("The browser lost the graphics device. It plays on when the device is back.") })
     canvas.addEventListener("webglcontextrestored",recover)
 
     view.install(canvas.width,canvas.height)
