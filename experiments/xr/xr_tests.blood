@@ -1,0 +1,252 @@
+namespace xr
+
+priv fn held(x: i32, y: i32, z: i32, grip: bool) -> Hand { Hand { here: true, grip, at: [x, y, z+ROD], aim: [0, 0, -ONE] } }
+priv fn right(h: Hand, fresh: bool = false) -> Input { Input { hands: [Hand {}, h], fresh } }
+priv fn mm(l: Lamp) -> [i32; 3] { [l.at[0]/16, l.at[1]/16, l.at[2]/16] }
+// A game with the first lamp in the right hand, and where that hand is.
+priv fn taken() -> (Game, [i32; 3]) {
+    let g = Game.new()
+    let at = mm(g.lamps[0])
+    for grip in [false, true] { assert g.step(right(held(at[0],at[1],at[2],grip))) }
+    assert g.held(1) == .Some(0)
+    (g, at)
+}
+
+test "the sample hangs all lamps, and its recording plays again" {
+    let t = sample()
+    let r = t.replay()
+    assert r.hung == 4 && r.done > 0 && r.differs is .None && r.ticks == t.inputs.len()
+    let again = load(t.save())?
+    assert again.inputs == t.inputs && again.marks == t.marks
+    // One press that is missing is found at its tick.
+    let n = 0u64
+    while !again.inputs[n].hands[1].grip { n += 1 }
+    again.inputs[n].hands[1].grip = false
+    assert again.replay().differs == .Some(n+1)
+}
+test "a lamp follows the hand and goes on with the speed of a throw" {
+    let (g, at) = taken()
+    for _ in 0u64..5 { at[0] += 20; at[1] += 30; assert g.step(right(held(at[0],at[1],at[2],true))) && mm(g.lamps[0]) == at }
+    at[0] += 20
+    at[1] += 30
+    assert g.step(right(held(at[0],at[1],at[2],false))) && g.lamps[0].state == .Fall && g.lamps[0].speed == [320, 480, 0]
+    let top = 0i32
+    while g.lamps[0].state == .Fall { let _ = g.step(right(held(at[0],at[1],at[2],false))); top = std.num.max(top,mm(g.lamps[0])[1]); assert g.tick < 600 }
+    // 30 mm in a tick is 1.8 m/s, and that is 165 mm high.
+    assert top-at[1] > 145 && top-at[1] < 170 && g.lamps[0].state == .Drift
+}
+test "a hand that gets lost holds for half a second, and then the lamp falls straight down" {
+    let (g, at) = taken()
+    for _ in 0u64..3 { at[0] += 40; let _ = g.step(right(held(at[0],at[1],at[2],true))) }
+    for _ in 1u32..GRACE { let _ = g.step(Input {}); assert g.lamps[0].state == .Held && mm(g.lamps[0]) == at }
+    let back = g.clone()
+    let _ = g.step(Input {})
+    assert g.lamps[0].state == .Fall && g.lamps[0].speed == [0, 0, 0]
+    // If it comes back in time, at another place, it still has the lamp, and a release is no throw.
+    assert back.step(right(held(at[0]+600,at[1],at[2],true))) && back.held(1) == .Some(0)
+    let _ = back.step(right(held(at[0]+600,at[1],at[2],false)))
+    assert back.lamps[0].speed == [0, 0, 0]
+}
+test "a new middle of the floor and a pause are no throw and no press" {
+    let (g, at) = taken()
+    for _ in 0u64..3 { let _ = g.step(right(held(at[0],at[1],at[2],true))) }
+    let _ = g.step(right(held(at[0]-900,at[1],at[2],true),true))
+    assert g.held(1) == .Some(0)
+    let _ = g.step(right(held(at[0]-900,at[1],at[2],false)))
+    assert g.lamps[0].state == .Fall && g.lamps[0].speed == [0, 0, 0]
+    // The button went down in the pause. That takes nothing until it is pressed again.
+    let g = Game.new()
+    let at = mm(g.lamps[0])
+    let _ = g.step(right(held(at[0],at[1],at[2],true),true))
+    for _ in 0u64..3 { let _ = g.step(right(held(at[0],at[1],at[2],true))) }
+    assert g.held(1) is .None
+}
+test "a throw at a hook hangs the lamp, and a full hook takes no second one" {
+    let g = Game.new()
+    let to = hook(0)
+    for (i, want) in [(0u64, State.Hung), (1, State.Drift)] {
+        g.lamps[i] = Lamp { state: .Fall, at: [to[0]*16, (to[1]+300)*16, to[2]*16], phase: 0 }
+        for _ in 0u64..60 { let _ = g.step(Input {}) }
+        assert g.lamps[i].state == want
+    }
+    assert g.hung() == 1 && g.lamps[0].place == 0
+}
+test "two hands take two lamps, and not one from each other" {
+    let g = Game.new()
+    let at = mm(g.lamps[0])
+    let hand = held(at[0],at[1],at[2],true)
+    let _ = g.step(Input { hands: [hand, hand] })
+    assert g.held(0) == .Some(0) && g.held(1) is .None
+}
+test "a device gives a place and a turn, and bad values are no hand" {
+    let here = camera3d.vec(0.1,1.2,-0.3)
+    let .Some(p) = pose(here,[0.0, 0.0, 0.0, 1.0]) else { assert false; return }
+    assert p.hand(true) == Hand { here: true, grip: true, at: [100, 1_200, -300], aim: [0, 0, -ONE] }
+    // A quarter around Y points at -X, and one around X points up.
+    let half = std.f64.sqrt(0.5)
+    let (.Some(left), .Some(up)) = (pose(here,[0.0, half, 0.0, half]), pose(here,[half, 0.0, 0.0, half])) else { assert false; return }
+    assert left.hand(false).aim == [-ONE, 0, 0] && up.hand(false).aim == [0, ONE, 0] && up.hand(false).tip() == [100, 1_200+ROD, -300]
+    for bad in [[0.0f64, 0.0, 0.0, 0.0], [std.f64.NAN, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 2.0]] { assert pose(here,bad) is .None }
+    for x in [std.f64.NAN, std.f64.INFINITY] { assert pose(camera3d.vec(x,0.0,0.0),[0.0, 0.0, 0.0, 1.0]) is .None }
+    let .Some(far) = pose(camera3d.vec(4.5,0.0,0.0),[0.0, 0.0, 0.0, 1.0]) else { assert false; return }
+    assert far.hand(true) == Hand {}
+    // The game refuses a hand that this did not make, and nothing changes.
+    let g = Game.new()
+    let was = g.clone()
+    for bad in [Hand { here: false, grip: true }, Hand { here: true }, Hand { here: true, at: [REACH+1, 0, 0], aim: [0, 0, -ONE] }] { assert !g.step(right(bad)) && g == was }
+}
+// The picture of a point, from -1 to 1 each way.
+priv fn seen(m: [f32; 16], p: camera3d.Vec3) -> [f64; 3] {
+    let row = [0.0f64; 4]
+    for r in 0u64..4 { row[r] = m[r].to_f64()*p.x+m[4+r].to_f64()*p.y+m[8+r].to_f64()*p.z+m[12+r].to_f64() }
+    [row[0]/row[3], row[1]/row[3], row[2]/row[3]]
+}
+priv fn same(a: f64, b: f64) -> bool { (a-b).abs() < 0.00001 }
+// Edges of a view as tangents, as a device has them.
+priv fn lens(left: f64, right: f64, down: f64, up: f64) -> Vec<f64> {
+    let (near, far) = (0.1f64, 100.0f64)
+    [2.0/(right-left), 0.0, 0.0, 0.0, 0.0, 2.0/(up-down), 0.0, 0.0, (right+left)/(right-left), (up+down)/(up-down), -(far+near)/(far-near), -1.0, 0.0, 0.0, -2.0*far*near/(far-near), 0.0]
+}
+test "each eye has its own place and its own edges" {
+    let (none, apart) = ([0.0f64, 0.0, 0.0, 1.0], 0.064f64)
+    let (.Some(a), .Some(b)) = (eye(lens(-1.2,0.8,-1.0,0.9),camera3d.vec(-apart/2.0,1.6,0.0),none), eye(lens(-0.8,1.2,-1.0,0.9),camera3d.vec(apart/2.0,1.6,0.0),none)) else { assert false; return }
+    for deep in [0.5f64, 2.0, 50.0] {
+        let p = camera3d.vec(0.0,1.6,-deep)
+        // The tangent from each eye to the point, and where that is between the edges.
+        assert same(seen(a,p)[0],(apart/2.0/deep+1.2)/2.0*2.0-1.0) && same(seen(b,p)[0],(-apart/2.0/deep+0.8)/2.0*2.0-1.0)
+        assert same(seen(a,p)[1],1.0/1.9*2.0-1.0)
+    }
+    // Near the eyes the two pictures are far apart, and at the far shore they are one.
+    assert gap_at(a,b,0.5) > 10.0*gap_at(a,b,50.0)
+    // A head that turns left sees what was left of it in the middle.
+    let half = std.f64.sqrt(0.5)
+    let .Some(c) = eye(lens(-1.0,1.0,-1.0,1.0),camera3d.vec(0.0,1.6,0.0),[0.0, half, 0.0, half]) else { assert false; return }
+    assert same(seen(c,camera3d.vec(-3.0,1.6,0.0))[0],0.0) && seen(c,camera3d.vec(-3.0,1.6,-1.0))[0] > 0.3 && same(seen(c,camera3d.vec(-3.0,4.6,0.0))[1],1.0)
+    for bad in [[0.0f64].to_vec(), Vec.filled(16,0.0f64), Vec.filled(16,std.f64.NAN)] { assert eye(bad,camera3d.vec(0.0,0.0,0.0),none) is .None }
+    assert eye(lens(-1.0,1.0,-1.0,1.0),camera3d.vec(0.0,std.f64.NAN,0.0),none) is .None && eye(lens(-1.0,1.0,-1.0,1.0),camera3d.vec(0.0,0.0,0.0),[0.0, 0.0, 0.0, 0.0]) is .None
+}
+priv fn gap_at(a: [f32; 16], b: [f32; 16], deep: f64) -> f64 { let p = camera3d.vec(0.0,1.6,-deep); (seen(a,p)[0]-0.2-(seen(b,p)[0]+0.2)).abs() }
+test "the new middle is below the head, and the front is where the player looks" {
+    for angle in [-170.0f64, -90.0, -10.0, 0.0, 45.0, 120.0] { for pitch in [-85.0f64, -30.0, 0.0, 30.0, 85.0] {
+        let (a, b) = (angle*std.f64.PI/360.0, pitch*std.f64.PI/360.0)
+        // First up or down, then around.
+        let turn = [a.cos()*b.sin(), a.sin()*b.cos(), -a.sin()*b.sin(), a.cos()*b.cos()]
+        let .Some(c) = centre(camera3d.vec(0.4,1.7,-0.9),turn) else { assert false; return }
+        assert c.x == 0.4 && c.z == -0.9 && same(c.yaw,angle*std.f64.PI/180.0)
+    } }
+}
+test "the screen puts the rod where the pointer is" {
+    for aspect in [0.5f64, 1.0, 16.0/9.0] { let .Some(m) = screen(aspect) else { assert false; return }; for (x, y) in [(0.0f64, 0.0f64), (-0.7, 0.4), (1.0, -1.0)] {
+        let .Some(p) = pointer(x,y,aspect) else { assert false; return }
+        let at = seen(m,p.at.add(p.aim.mul(ROD.to_f64()/1000.0)))
+        assert same(at[0],x) && same(at[1],y)
+        // All hooks are on the screen.
+        for h in 0u64..HOOKS { let k = hook(h); let s = seen(m,camera3d.vec(k[0].to_f64()/1000.0,k[1].to_f64()/1000.0,k[2].to_f64()/1000.0)); assert s[0].abs() < 0.9 && s[1].abs() < 0.9 }
+    } }
+    assert pointer(1.1,0.0,1.0) is .None && pointer(0.0,std.f64.NAN,1.0) is .None && screen(0.0) is .None
+}
+test "a picture changes nothing, and a lamp in a hand is at the newest place of it" {
+    let (g, _) = taken()
+    let out = Vec.filled(WORDS,0.0f32)
+    let was = g.clone()
+    let p = pose(camera3d.vec(0.2,1.3,-0.2),[0.0, 0.0, 0.0, 1.0])
+    let .Some(n) = draw(g,g,0.5,[.None, p],mut out) else { assert false; return }
+    assert n > 1000 && n*10 < WORDS*9/10 && g == was
+    let .Some(without) = draw(g,g,0.5,[.None, .None],mut out) else { assert false; return }
+    assert n-without == 3*36
+    assert draw(g,g,0.5,[.None, p],mut out[..1000]) is .None
+}
+test "a recording that is damaged is refused" {
+    let good = sample().save()
+    assert load(good)?.inputs.len() > 0
+    for n in [0u64, 3, 11, 15, good.len()-1] { assert refused(good[..n]) != "" }
+    for i in 0u64..good.len() { if i > 400 && i%97 != 0 { continue }; let bad = good.clone(); bad[i] = bad[i] ^ 16; assert refused(bad) != "" }
+    // A sum that fits does not make a hand possible.
+    let t = Tape.new()
+    let _ = t.add(right(Hand { here: true, at: [0, 0, 0], aim: [5, 0, 0] }),1)
+    assert refused(t.save()).contains("no possible place")
+}
+priv fn refused(bytes: [u8]) -> str { try { let _ = load(bytes)?; "" } catch { Refused { reason } => reason } }
+test "ten minutes are the end of a tape" {
+    let t = Tape.new()
+    for _ in 0u64..MAX_TICKS { assert t.add(Input {},0) }
+    assert !t.add(Input {},0) && t.inputs.len() == MAX_TICKS
+}
+priv fn moving(seconds: f64) -> Option<Pose> { pose(camera3d.vec(-0.5+0.6*seconds,1.0+0.3*seconds,-0.3),[0.0, 0.0, 0.0, 1.0]) }
+test "the ticks get the hands of their own time, at each rate of a device" {
+    // The same hand, in pictures at four rates. In 1.5 seconds each tick gets the same place, to
+    // the millimetre that it is rounded to.
+    let first: Vec<Input> = []
+    for rate in [60u64, 72, 90, 120] {
+        let r = Room.new()
+        r.tape = .Some(Tape.new())
+        let now = 0u64
+        for i in 0u64..rate*3/2+1 {
+            let at = i*1_000_000_000/rate
+            let _ = r.frame(at-now,[.None, moving(at.to_f64()/1000000000.0)],[false, false],false)
+            now = at
+        }
+        let t = r.tape.take() ?? Tape.new()
+        assert t.inputs.len() >= 89 && t.inputs.len() <= 90
+        if first.is_empty() { first = t.inputs.clone(); continue }
+        for i in 1u64..89 { for k in 0u64..3 { assert (first[i].hands[1].at[k]-t.inputs[i].hands[1].at[k]).abs() <= 1 } }
+    }
+}
+test "a finger that comes down takes what is there" {
+    let r = Room.new()
+    let (from, to) = (pointer(0.9,-0.9,1.6), r.game.lamps[3].metres())
+    for _ in 0u64..3 { let _ = r.frame(16_666_667,[.None, from],[false, false],false) }
+    let there = pose(camera3d.vec(to[0],to[1],to[2]+0.35),[0.0, 0.0, 0.0, 1.0])
+    for _ in 0u64..2 { let _ = r.frame(11_111_111,[.None, there],[false, true],false) }
+    assert r.game.held(1) == .Some(3)
+}
+test "a picture that is late loses no tick, and a page that stood still is a pause" {
+    let r = Room.new()
+    let none: [Option<Pose>; 2] = [.None, .None]
+    assert r.frame(16_666_667,none,[false, false],false) == 1 && r.frame(400_000_000,none,[false, false],false) == 24 && r.skipped == 0
+    r.tape = .Some(Tape.new())
+    assert r.frame(3_000_000_000,[.None, moving(0.0)],[false, true],false) == 0 && r.skipped == 180 && r.game.tick == 25
+    assert r.frame(16_666_667,[.None, moving(0.1)],[false, true],false) == 1
+    assert r.frame(16_666_667,[.None, moving(0.2)],[false, true],false) == 1
+    let t = r.tape.take() ?? Tape.new()
+    assert t.inputs.len() == 2 && t.inputs[0].fresh && !t.inputs[1].fresh
+}
+test "a recording of a room shows the same game, forward and back" {
+    let r = Room.new()
+    r.tape = .Some(Tape.new())
+    let s = sample()
+    for i in 0u64..s.inputs.len() {
+        let input = s.inputs[i]
+        let hands: [Option<Pose>; 2] = [.None, .None]
+        for h in 0u64..2 { if input.hands[h].here { hands[h] = .Some(input.hands[h].pose()) } }
+        let _ = r.frame(16_666_667,hands,[input.hands[0].grip, input.hands[1].grip],input.fresh)
+    }
+    let t = r.tape.take() ?? Tape.new()
+    let end = t.replay()
+    assert end.differs is .None && end.ticks >= s.inputs.len()-1 && end.hung >= 3
+    let want: Vec<Game> = [Game.new()]
+    for input in t.inputs { let g = want[want.len()-1].clone(); let _ = g.step(input); want.push(move g) }
+    let total = t.inputs.len()
+    r.restart()
+    r.show = .Some(move t)
+    let id = std.hot.box_new(move r)
+    for to in [total, 7, 120, 119, 0, 200] {
+        assert seek(id,to.to_u32())
+        let now = std.hot.try_box_take<Room>(id) ?? return
+        assert now.game == want[to] && now.differs == 0
+        std.hot.box_put(id,move now)
+    }
+    assert !seek(id,total.to_u32()+1)
+    close(id)
+}
+test "calls that are wrong change nothing" {
+    let id = open()
+    let facts = [0i32; 12]
+    let (good, log) = ([0.0f64; 18], [0u8; 80])
+    assert frame(id,-1.0,good,false) == -1 && frame(id,std.f64.NAN,good,false) == -1 && frame(id,1.0,good[..17],false) == -1 && frame(9_999,1.0,good,false) == -1
+    assert !show(id,b"nothing",mut log) && log[0] == 'T' && !seek(id,0) && tape(id,mut log) == -1
+    assert restart(id,true) && frame(id,100.0,good,false) == 6 && state(id,mut facts) && facts[0] == 6 && facts[6] == 1 && facts[7] == 6 && tape(id,mut log[..3]) == 190
+    // No, after a yes: what was there is gone.
+    assert restart(id,false) && tape(id,mut log) == -1 && state(id,mut facts) && facts[0] == 0 && facts[6] == 0
+    close(id)
+}

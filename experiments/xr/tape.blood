@@ -1,0 +1,77 @@
+namespace xr
+
+// A recording of the hands. It is movement of a person, so nothing is kept before they say yes.
+// It has what the game got, tick by tick, and the number of the state after each one. It never
+// has the head, the eyes or the room.
+
+pub const MAX_TICKS: u64 = 36_000
+const MAGIC: [u8] = b"FWXR"
+const VERSION: u32 = 1
+const HEAD: u64 = 12
+const ROW: u64 = 29
+
+pub struct Refused { pub reason: str }
+fn no(reason: str) -> Refused { Refused { reason: reason.clone() } }
+
+pub struct Tape { pub inputs: Vec<Input>, pub marks: Vec<u32> }
+pub fn Tape.new() -> Tape { Tape { inputs: [], marks: [] } }
+/// False if ten minutes are full. Then the tape stays as it is.
+pub fn Tape.add(mut t: Tape, input: Input, mark: u32) -> bool {
+    if t.inputs.len() >= MAX_TICKS { return false }
+    t.inputs.push(input)
+    t.marks.push(mark)
+    true
+}
+pub fn Tape.save(t: Tape) -> Vec<u8> {
+    let out = MAGIC.to_vec()
+    put(mut out,VERSION.to_i64())
+    put(mut out,t.inputs.len().to_i64())
+    for i in 0u64..t.inputs.len() {
+        let input = t.inputs[i]
+        let flags = if input.fresh { 16u8 } else { 0 }
+        for h in 0u64..2 { if input.hands[h].here { flags = flags | (1u8 << (2*h.to_u8())) }; if input.hands[h].grip { flags = flags | (2u8 << (2*h.to_u8())) } }
+        out.push(flags)
+        for hand in input.hands { for three in [hand.at, hand.aim] { for v in three { let n = v.to_i64(); out.push((n & 255).to_u8()); out.push(((n >> 8i64) & 255).to_u8()) } } }
+        put(mut out,t.marks[i].to_i64())
+    }
+    let check = std.hash.crc32(out)
+    put(mut out,check.to_i64())
+    out
+}
+pub fn load(bytes: [u8]) -> Tape fails { Refused } {
+    if bytes.len() < HEAD+4 || bytes[..4] != MAGIC { fail no("This is no recording of this game.") }
+    let (version, count) = (std.bytes.load_u32_le(bytes,4), std.bytes.load_u32_le(bytes,8).to_u64())
+    if version != VERSION { fail no("This recording has version $version, and this game reads version $VERSION.") }
+    if count > MAX_TICKS || bytes.len() != HEAD+ROW*count+4 { fail no("This recording is cut short or too long.") }
+    if std.hash.crc32(bytes[..bytes.len()-4]) != std.bytes.load_u32_le(bytes,bytes.len()-4) { fail no("This recording is damaged.") }
+    let t = Tape.new()
+    for i in 0u64..count {
+        let at = HEAD+ROW*i
+        let (flags, input) = (bytes[at], Input {})
+        if flags > 31 { fail no("Tick ${i+1} of this recording has an unknown sign.") }
+        input.fresh = flags & 16 != 0
+        for h in 0u64..2 {
+            let (n, from) = (2*h.to_u8(), at+1+12*h)
+            let hand = Hand { here: flags & (1u8 << n) != 0, grip: flags & (2u8 << n) != 0 }
+            for k in 0u64..3 { hand.at[k] = two(bytes,from+2*k); hand.aim[k] = two(bytes,from+6+2*k) }
+            if !hand.valid() { fail no("Tick ${i+1} of this recording has a hand in no possible place.") }
+            input.hands[h] = hand
+        }
+        let _ = t.add(input,std.bytes.load_u32_le(bytes,at+25))
+    }
+    t
+}
+priv fn two(bytes: [u8], at: u64) -> i32 { let n = bytes[at].to_i32()+256*bytes[at+1].to_i32(); if n > 32_767 { n-65_536 } else { n } }
+
+/// `differs` is the first tick after which the state is another one than in the recording.
+@derive(Copy, std.Json)
+pub struct Result { pub ticks: u64, pub hung: u64, pub done: u32, pub digest: u32, pub differs: Option<u64> }
+pub fn Tape.replay(t: Tape) -> Result {
+    let g = Game.new()
+    let differs: Option<u64> = .None
+    for i in 0u64..t.inputs.len() {
+        let _ = g.step(t.inputs[i])
+        if differs is .None && g.digest() != t.marks[i] { differs = .Some(i+1) }
+    }
+    Result { ticks: t.inputs.len(), hung: g.hung(), done: g.done, digest: g.digest(), differs }
+}

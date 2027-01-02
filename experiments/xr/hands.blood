@@ -1,0 +1,58 @@
+namespace xr
+
+// What the game gets from a player: where the hands are, in whole millimetres, and if they
+// hold. A headset, a mouse, a finger and a recording all give the same. The head is not here.
+// It only decides what the two pictures show.
+
+/// The length of the rod in a hand, and how far a hand can be from the middle of the floor.
+pub const ROD: i32 = 350
+pub const REACH: i32 = 4_000
+/// The length of `Hand.aim`.
+pub const ONE: i32 = 1_024
+
+/// A hand that nobody can see has zero in all other fields, so a recording says nothing of it.
+@derive(Copy, Eq)
+pub struct Hand { pub here: bool = false, pub grip: bool = false, pub at: [i32; 3] = [0, 0, 0], pub aim: [i32; 3] = [0, 0, 0] }
+
+/// `fresh` is true if the hands did not move here from where they were: the first tick after a
+/// pause or after the middle of the floor moved. Then a jump is not a throw.
+@derive(Copy, Eq)
+pub struct Input { pub hands: [Hand; 2] = [Hand {}, Hand {}], pub fresh: bool = false }
+
+pub fn Hand.valid(h: Hand) -> bool {
+    if !h.here { return h == Hand {} }
+    let square = 0i32
+    for k in 0u64..3 {
+        if h.at[k] < -REACH || h.at[k] > REACH || h.aim[k] < -ONE || h.aim[k] > ONE { return false }
+        square += h.aim[k]*h.aim[k]
+    }
+    square >= (ONE-4)*(ONE-4) && square <= (ONE+4)*(ONE+4)
+}
+pub fn Hand.tip(h: Hand) -> [i32; 3] { [h.at[0]+h.aim[0]*ROD/ONE, h.at[1]+h.aim[1]*ROD/ONE, h.at[2]+h.aim[2]*ROD/ONE] }
+
+/// Where a hand is for the picture. A picture can be newer than the last tick.
+@derive(Copy)
+pub struct Pose { pub at: camera3d.Vec3, pub aim: camera3d.Vec3 }
+
+/// A place in metres and a turn as a quaternion X, Y, Z, W, as a device gives them. The rod
+/// points along -Z. Values that no device should give are no pose.
+pub fn pose(at: camera3d.Vec3, turn: [f64; 4]) -> Option<Pose> {
+    let (x, y, z, w) = (turn[0], turn[1], turn[2], turn[3])
+    let size = x*x+y*y+z*z+w*w
+    if !at.finite() || !(size > 0.98 && size < 1.02) { return .None }
+    let k = 2.0/size
+    .Some(Pose { at, aim: camera3d.vec(-k*(x*z+y*w),-k*(y*z-x*w),k*(x*x+y*y)-1.0) })
+}
+priv fn round(v: f64) -> i32 { (v+0.5).floor().to_i32() }
+/// The hand of one tick. Out of reach is the same as not seen.
+pub fn Pose.hand(p: Pose, grip: bool) -> Hand {
+    let (at, limit) = (p.at.mul(1000.0), REACH.to_f64())
+    if !(at.x.abs() < limit && at.y.abs() < limit && at.z.abs() < limit) { return Hand {} }
+    let aim = p.aim.unit().mul(ONE.to_f64())
+    Hand { here: true, grip, at: [round(at.x), round(at.y), round(at.z)], aim: [round(aim.x), round(aim.y), round(aim.z)] }
+}
+/// The place between two poses, for a picture that pays for more than one tick.
+pub fn Pose.toward(a: Pose, b: Pose, part: f64) -> Pose {
+    let aim = a.aim.add(b.aim.sub(a.aim).mul(part))
+    Pose { at: a.at.add(b.at.sub(a.at).mul(part)), aim: if aim.dot(aim) > 0.0001 { aim.unit() } else { b.aim } }
+}

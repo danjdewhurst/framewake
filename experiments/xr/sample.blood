@@ -1,0 +1,31 @@
+namespace xr
+
+/// A player made of rules, so the recordings in the tests are of nobody. The right hand brings
+/// each lamp to its hook. On the way the hand gets lost for a moment, and the floor moves once.
+pub fn sample() -> Tape {
+    let (t, g) = (Tape.new(), Game.new())
+    let (tip, grip) = ([100i32, 1_100, -400], false)
+    while g.done == 0 && g.tick < 3_600 {
+        let at = g.tick
+        let goal = [0i32, 1_200, -500]
+        if g.held(1) is .Some(_) {
+            goal = hook(g.hung())
+        } else {
+            for i in 0u64..LAMPS { if g.lamps[i].state == .Drift { let m = g.lamps[i].at; goal = [m[0]/16, m[1]/16, m[2]/16]; break } }
+        }
+        let far = 0i32
+        for k in 0u64..3 {
+            let step = std.num.clamp(goal[k]-tip[k],-17,17)
+            tip[k] += step
+            far = std.num.max(far,(goal[k]-tip[k]).abs())
+        }
+        grip = if g.held(1) is .Some(_) { far > 20 } else { far < 40 && !grip }
+        let input = Input { fresh: at == 200 }
+        // The left hand only rests.
+        input.hands[0] = Hand { here: true, at: [-250, 950, -150], aim: [0, 0, -ONE] }
+        if at < 90 || at > 100 { input.hands[1] = Hand { here: true, grip, at: [tip[0], tip[1], tip[2]+ROD], aim: [0, 0, -ONE] } }
+        let _ = g.step(input)
+        let _ = t.add(input,g.digest())
+    }
+    t
+}

@@ -1,0 +1,154 @@
+namespace xr
+
+// Moorings: four lamps drift past on the water. Take each with the end of a rod and hang it on a
+// hook. All places are whole sixteenths of a millimetre, with Y up and the front at -Z.
+
+pub const LAMPS: u64 = 4
+pub const HOOKS: u64 = 4
+const FINE: i32 = 16
+/// How near the end of a rod has to be to take a lamp, and a lamp to a hook.
+pub const GRAB: i32 = 120
+pub const CATCH: i32 = 110
+/// A lamp stays where it is for half a second if its hand gets lost, and then it falls.
+pub const GRACE: u32 = 30
+const WATER: i32 = 60
+// 9.81 m/s² is 2.725 mm in a tick for each tick, and 44 of these units.
+const FALL: i32 = 44
+// No throw is faster than 9 m/s.
+const FASTEST: i32 = 2_400
+/// The steps of a hand that make a throw.
+const TRAIL: u64 = 4
+
+@derive(Copy, Eq)
+pub enum State { Drift, Held, Fall, Hung }
+
+@derive(Copy, Eq)
+pub struct Lamp { pub state: State, pub at: [i32; 3], pub speed: [i32; 3] = [0, 0, 0], pub phase: i32, pub place: i32 = 0 }
+
+@derive(Copy, Eq)
+struct Arm { down: bool = false, lost: u32 = 0, known: u64 = 0, trail: [[i32; 3]; 4] = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]] }
+
+@derive(Eq)
+pub struct Game { pub tick: u32 = 0, pub done: u32 = 0, pub lamps: [Lamp; 4], priv arms: [Arm; 2] = [Arm {}, Arm {}] }
+
+/// In millimetres.
+pub fn hook(i: u64) -> [i32; 3] { [300*i.to_i32()-450, 1_450, -700] }
+priv fn drift(i: u64, phase: i32) -> [i32; 3] {
+    // Over and back in 16 seconds, and up and down in 3.
+    let (way, wave) = ((phase+240*i.to_i32())%960, (phase+45*i.to_i32())%180)
+    let x = if way < 480 { way } else { 960-way }
+    let y = if wave < 90 { wave } else { 180-wave }
+    [(x*10/3-800)*FINE, (880+50*i.to_i32())*FINE+y*8, (-760+30*i.to_i32())*FINE]
+}
+priv fn lamp(i: u64) -> Lamp { Lamp { state: .Drift, at: drift(i,0), phase: 0 } }
+pub fn Game.new() -> Game { Game { lamps: [lamp(0), lamp(1), lamp(2), lamp(3)] } }
+/// The place of a lamp in millimetres, for the picture and for tests.
+pub fn Lamp.metres(l: Lamp) -> [f64; 3] { [l.at[0].to_f64()/16000.0, l.at[1].to_f64()/16000.0, l.at[2].to_f64()/16000.0] }
+
+priv fn apart(a: [i32; 3], b: [i32; 3]) -> i64 {
+    let out = 0i64
+    for k in 0u64..3 { let d = (a[k]-b[k]).to_i64(); out += d*d }
+    out
+}
+priv fn fine(mm: [i32; 3]) -> [i32; 3] { [mm[0]*FINE, mm[1]*FINE, mm[2]*FINE] }
+priv fn within(mm: i32) -> i64 { (mm*FINE).to_i64()*(mm*FINE).to_i64() }
+
+pub fn Game.hung(g: Game) -> u64 { let n = 0u64; for l in g.lamps { if l.state == .Hung { n += 1 } }; n }
+/// The lamp in a hand.
+pub fn Game.held(g: Game, hand: u64) -> Option<u64> { for i in 0u64..LAMPS { if g.lamps[i].state == .Held && g.lamps[i].place == hand.to_i32() { return .Some(i) } }; .None }
+priv fn Game.free(g: Game, at: [i32; 3]) -> Option<u64> {
+    for h in 0u64..HOOKS {
+        if apart(at,fine(hook(h))) > within(CATCH) { continue }
+        let taken = false
+        for l in g.lamps { if l.state == .Hung && l.place == h.to_i32() { taken = true } }
+        if !taken { return .Some(h) }
+    }
+    .None
+}
+
+/// One sixtieth of a second. An input that is not valid changes nothing.
+pub fn Game.step(mut g: Game, input: Input) -> bool {
+    if !input.hands[0].valid() || !input.hands[1].valid() { return false }
+    let takes = [false, false]
+    for h in 0u64..2 {
+        let (hand, arm) = (input.hands[h], g.arms[h])
+        if input.fresh || !hand.here { arm.known = 0 }
+        if hand.here {
+            // A button that was down before the pause is no new press.
+            takes[h] = hand.grip && !arm.down && !input.fresh
+            arm.down = hand.grip
+            arm.lost = 0
+            for k in 1u64..TRAIL { arm.trail[TRAIL-k] = arm.trail[TRAIL-k-1] }
+            arm.trail[0] = fine(hand.tip())
+            arm.known = std.num.min(arm.known+1,TRAIL)
+        } else if arm.lost < GRACE { arm.lost += 1 }
+        g.arms[h] = arm
+    }
+    for i in 0u64..LAMPS {
+        let lamp = g.lamps[i]
+        match lamp.state {
+            .Drift => { lamp.phase = (lamp.phase+1)%2880; lamp.at = drift(i,lamp.phase) }
+            .Held => {
+                let h = lamp.place.to_u64()
+                let arm = g.arms[h]
+                if !input.hands[h].here {
+                    if arm.lost >= GRACE { lamp.state = .Fall; lamp.speed = [0, 0, 0] }
+                } else if arm.down { lamp.at = arm.trail[0] } else {
+                    lamp.state = .Fall
+                    lamp.at = arm.trail[0]
+                    lamp.speed = [0, 0, 0]
+                    if arm.known == TRAIL {
+                        for k in 0u64..3 { lamp.speed[k] = std.num.clamp((arm.trail[0][k]-arm.trail[TRAIL-1][k])/(TRAIL.to_i32()-1),-FASTEST,FASTEST) }
+                    }
+                }
+            }
+            .Fall => {
+                lamp.speed[1] = std.num.max(lamp.speed[1]-FALL,-FASTEST)
+                for k in 0u64..3 { lamp.at[k] += lamp.speed[k] }
+                if g.free(lamp.at) is .Some(h) { lamp.state = .Hung; lamp.at = fine(hook(h)); lamp.place = h.to_i32() }
+                else if lamp.at[1] <= WATER*FINE { lamp.state = .Drift; lamp.at = drift(i,lamp.phase) }
+            }
+            .Hung => {}
+        }
+        if lamp.state != .Fall { lamp.speed = [0, 0, 0] }
+        g.lamps[i] = lamp
+    }
+    for h in 0u64..2 {
+        if !takes[h] { continue }
+        let best: Option<u64> = .None
+        let near = within(GRAB)
+        for i in 0u64..LAMPS {
+            let lamp = g.lamps[i]
+            if lamp.state == .Held { continue }
+            let far = apart(lamp.at,g.arms[h].trail[0])
+            // With the same distance, the lamp with the lower number wins.
+            if far < near || (far == near && best is .None) { best = .Some(i); near = far }
+        }
+        if best is .Some(i) { g.lamps[i].state = .Held; g.lamps[i].place = h.to_i32(); g.lamps[i].at = g.arms[h].trail[0]; g.lamps[i].speed = [0, 0, 0] }
+    }
+    g.tick += 1
+    if g.done == 0 && g.hung() == LAMPS { g.done = g.tick }
+    true
+}
+
+fn put(mut b: Vec<u8>, v: i64) { for k in 0i64..4 { b.push(((v >> (8*k)) & 255).to_u8()) } }
+/// A number for the whole state, to compare two runs at each tick.
+pub fn Game.digest(g: Game) -> u32 {
+    let b: Vec<u8> = []
+    put(mut b,g.tick.to_i64())
+    put(mut b,g.done.to_i64())
+    for l in g.lamps {
+        put(mut b,match l.state { .Drift => 0, .Held => 1, .Fall => 2, .Hung => 3 })
+        for k in 0u64..3 { put(mut b,l.at[k].to_i64()); put(mut b,l.speed[k].to_i64()) }
+        put(mut b,l.phase.to_i64())
+        put(mut b,l.place.to_i64())
+    }
+    for a in g.arms {
+        put(mut b,if a.down { 1 } else { 0 })
+        put(mut b,a.lost.to_i64())
+        put(mut b,a.known.to_i64())
+        // Older steps than these do not count any more.
+        for n in 0u64..a.known { for k in 0u64..3 { put(mut b,a.trail[n][k].to_i64()) } }
+    }
+    std.hash.crc32(b)
+}

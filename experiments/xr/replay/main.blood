@@ -1,0 +1,50 @@
+namespace xrreplay
+
+const USAGE: str = "xrreplay sample FILE   write the recording of a player made of rules\nxrreplay play FILE     play a recording again and compare each tick\nxrreplay bench         time the sample, without a headset"
+const LIMIT: u64 = 1_100_000
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args: Vec<str> = []
+    for raw in std.os.args_bytes() { let .Ok(s) = try raw.to_str() else { std.sys.Stdio.eprintln("Expected UTF-8 arguments."); return 1 }; args.push(move s) }
+    let what = if args.is_empty() { "" } else { args[0].clone() }
+    if !((args.len() == 2 && (what == "sample" || what == "play")) || (args.len() == 1 && what == "bench")) { std.sys.Stdio.eprintln(USAGE); return 1 }
+    let out = try {
+        if what == "sample" { std.sys.Fs.write(args[1],xr.sample().save())?; "" }
+        else if what == "play" {
+            let r = xr.load(std.sys.Fs.read_regular_bounded(args[1],LIMIT)?)?.replay()
+            if r.differs is .Some(n) { std.sys.Stdio.eprintln("Tick $n came out in another way than in the recording."); return 2 }
+            std.json.encode(r)
+        } else { bench() }
+    } catch {
+        xr.Refused { reason } => { std.sys.Stdio.eprintln("xrreplay: $reason"); return 1 }
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("xrreplay: $kind at $path"); return 1 }
+    }
+    if out.is_empty() { return 0 }
+    try { std.sys.Stdio.write_out("$out\n")?; 0 } catch { std.sys.IoError { .. } => 1 }
+}
+
+@derive(Copy, std.Json)
+struct Times { ticks: u64, tick_ns: u64, pictures: u64, picture_ns: u64, corners: u64 }
+// The sample over and over for the ticks, and a picture of each tenth state.
+priv fn bench() -> str needs { std.sys.Clock } {
+    let (t, rounds) = (xr.sample(), 200u64)
+    let begin = std.sys.Clock.now()
+    let sum = 0u64
+    for _ in 0u64..rounds { let r = t.replay(); sum += r.hung }
+    let ticks = std.sys.Clock.now()-begin
+    let (words, g, hand) = (Vec.filled(xr.WORDS,0.0f32), xr.Game.new(), xr.pointer(0.0,0.0,1.0))
+    let (pictures, corners, spent) = (0u64, 0u64, 0u64)
+    for i in 0u64..t.inputs.len() {
+        let was = g.clone()
+        let _ = g.step(t.inputs[i])
+        if i%10 != 0 { continue }
+        for _ in 0u64..20 {
+            let from = std.sys.Clock.now()
+            corners = std.num.max(corners,xr.draw(g,was,0.5,[hand, hand],mut words) ?? 0)
+            spent += std.sys.Clock.now()-from
+            pictures += 1
+        }
+    }
+    let count = rounds*t.inputs.len()
+    std.json.encode(Times { ticks: count, tick_ns: ticks/count, pictures, picture_ns: spent/pictures, corners })
+}
