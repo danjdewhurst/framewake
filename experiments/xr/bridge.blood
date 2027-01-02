@@ -51,12 +51,17 @@ fn Room.again(mut r: Room) -> bool {
 /// before. Each tick gets what was so at its own time: a hand on the straight line between the
 /// two pictures, and a button as the last picture before the tick had it. So a press never
 /// counts for a tick before it, and the rate of the pictures does not matter. After a jump
-/// (`fresh`), there is no line from the hands before. The result is how many ticks there were.
+/// (`fresh`), there is no line from the hands before, and a hand is at its new place at once. The result is how many ticks there were.
 fn Room.frame(mut r: Room, elapsed: u64, hands: [Option<Pose>; 2], grips: [bool; 2], fresh: bool) -> u64 {
     let (time, jump) = (elapsed, fresh)
     if elapsed > STALL { r.skipped += elapsed*60/TICK; time = 0; jump = true }
     // The mark of a jump says more than a hand that was lost before it.
-    if jump { r.fresh = true; r.last = hands; r.gone = [false, false] }
+    if jump {
+        r.fresh = true
+        r.gone = [false, false]
+        // A hand that was not there stays away until this picture, which is the first to know its button.
+        for h in 0u64..2 { if r.last[h] is .Some(_) { r.last[h] = hands[h] } }
+    }
     let n = r.clock.advance(time,MOST)
     r.rest = (r.rest+time*60)%TICK
     r.hands = hands

@@ -132,7 +132,7 @@ IWER="$PWD/package/build/iwer.min.js" bash experiments/xr/build.sh --check "$HOM
 - **In Chrome with the emulator**: the two pictures are as far apart as the eyes. Taking, hanging and dropping a lamp. The menu,
   a headset that is hidden, a controller that is lost or only guessed, a new middle from the page and from the headset, no floor, no session, and the
   way back to the screen. Then native Blood plays the recording of all that again.
-- **In Chrome without it**: a lamp that a mouse, the keys and a finger take and hang. The times of more than ten minutes. A yes and a no to the recording, a page that stood
+- **In Chrome without it**: a lamp that a mouse and a finger take and hang, and that the keys take down again. The times of more than ten minutes. A yes and a no to the recording, a page that stood
   still, and a graphics device that was lost.
 
 Chrome draws in software here, and the emulator draws 60 pictures in a second and calls it 90. So its times say

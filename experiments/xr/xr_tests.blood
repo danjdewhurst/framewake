@@ -266,47 +266,76 @@ test "a hand that is back just in time keeps its lamp, at each rate" {
     } }
 }
 @derive(Copy)
-struct Seen { time: u64, here: bool, grip: bool, jump: bool }
-// What tick `k` has to get, from the pictures and not from how the room keeps them: the hand and the
-// button of the last picture, no hand if it was lost since the tick before, and a mark after a jump.
-priv fn due(seen: [Seen], k: u64) -> (bool, bool, bool) {
-    let (at, lost, fresh) = (0u64, false, false)
-    for i in 0u64..seen.len() {
-        let time = seen[i].time*60
-        // A jump takes no time, so it comes after a tick of the same time.
-        if time > k*TICK || (time == k*TICK && seen[i].jump) { break }
-        at = i
-        if time >= (k-1)*TICK && seen[i].jump { lost = false; fresh = true }
-        else if time > (k-1)*TICK && !seen[i].here && seen[i-1].here { lost = true }
+struct Seen { time: u64, x: i32, here: bool, grip: bool, jump: bool }
+// The picture that pays for a tick is the first one at its time or later. A jump can take no time.
+priv fn payer(seen: [Seen], k: u64) -> u64 {
+    let i = 1u64
+    while seen[i].time*60 < k*TICK || seen[i].time == seen[i-1].time { i += 1 }
+    i
+}
+// What tick `k` has to get, from the list of pictures and not from how the room keeps them.
+priv fn due(seen: [Seen], k: u64) -> Input {
+    let to = payer(seen,k)
+    let (a, b, from) = (seen[to-1], seen[to], if k == 1 { 0u64 } else { payer(seen,k-1) })
+    let (here, grip, x) = (a.here, a.grip, a.x)
+    if b.time*60 == k*TICK { here = b.here; grip = b.grip; x = b.x }
+    else if b.jump { here = a.here && b.here; x = b.x }
+    else if b.here { x = a.x+((b.x-a.x).to_i64()*((k*TICK-a.time*60)/1_000).to_i64()/((b.time-a.time)*60/1_000).to_i64()).to_i32() }
+    // A picture after the last tick, and before this one, can have lost the hand.
+    for i in std.num.max(from,1)..to {
+        // That picture was at the time of the tick before, so the tick saw it.
+        if i == from && seen[i].time*60 <= (k-1)*TICK { continue }
+        if seen[i].here || !seen[i-1].here { continue }
+        // The mark of a jump, then or later, says more.
+        let marked = false
+        for n in i..to+1 { if seen[n].jump { marked = true } }
+        if !marked { here = false }
     }
-    (seen[at].here && !lost, seen[at].grip, fresh)
+    let input = Input { fresh: k == 1 }
+    for i in from+1..to+1 { if seen[i].jump { input.fresh = true } }
+    if here { input.hands[1] = held(x,1_000,-700,grip) }
+    input
 }
 test "each tick gets the hand, the button and the mark that the pictures before it say" {
-    let .Some(there) = player(0).0 else { assert false; return }
-    let (seed, lost) = (1u64, 0u64)
-    for _ in 0u64..300 {
+    let (seed, lost, marks) = (1u64, 0u64, 0u64)
+    for _ in 0u64..400 {
         let (r, seen, now) = (Room.new(), Vec.new<Seen>(), 0u64)
         r.tape = .Some(Tape.new())
         for i in 0u64..40 {
             seed = (seed*48_271)%2_147_483_647
             let n = seed/1_000
-            // A jump takes no time, as the page does it after each pause. Some pictures are at the time of a tick.
-            let jump = i == 0 || n%23 == 0
-            let gap = if jump { 0u64 } else if n%5 == 0 { 50_000_000 } else { (1+n%37)*1_000_000 }
-            let (here, grip) = (n%3 != 0, n%3 != 0 && n%7 < 4)
-            let _ = r.frame(gap,[.None, if here { .Some(there) } else { .None }],[false, grip],jump)
+            // After a pause a jump takes no time. With a new middle it does. Some pictures are at the time of a tick.
+            let jump = i == 0 || n%11 == 0
+            let gap = if i == 0 || n%22 == 0 { 0u64 } else if n%5 == 0 { 50_000_000 } else { (1+n%37)*1_000_000 }
+            let (here, grip, x) = (n%3 != 0, n%3 != 0 && n%7 < 4, (n%1_999).to_i32()-999)
+            let hand = held(x,1_000,-700,grip).pose()
+            let _ = r.frame(gap,[.None, if here { .Some(hand) } else { .None }],[false, grip],jump)
             now += gap
-            seen.push(Seen { time: now, here, grip, jump })
+            seen.push(Seen { time: now, x, here, grip, jump })
         }
         let t = r.tape.take() ?? Tape.new()
         assert t.inputs.len() == now*60/TICK
         for k in 1u64..t.inputs.len()+1 {
-            let (input, (here, grip, fresh)) = (t.inputs[k-1], due(seen,k))
-            assert input.hands[1] == if here { there.hand(grip) } else { Hand {} } && input.fresh == fresh
-            if !here { lost += 1 }
+            let (got, want) = (t.inputs[k-1], due(seen,k))
+            // The place is whole millimetres, and the two can round another way.
+            assert (got.hands[1].at[0]-want.hands[1].at[0]).abs() <= 1
+            want.hands[1].at[0] = got.hands[1].at[0]
+            assert got == want
+            if !got.hands[1].here { lost += 1 }
+            if got.fresh { marks += 1 }
         }
     }
-    assert lost > 1_000
+    assert lost > 1_000 && marks > 500
+}
+test "a controller that comes back with a new middle takes nothing until it is pressed again" {
+    let r = Room.new()
+    let .Some(there) = player(0).0 else { assert false; return }
+    let _ = r.frame(0,[.None, .None],[false, false],true)
+    let _ = r.frame(20_000_000,[.None, .None],[false, false],false)
+    let _ = r.frame(20_000_000,[.None, .Some(there)],[false, true],true)
+    for _ in 0u64..5 { let _ = r.frame(20_000_000,[.None, .Some(there)],[false, true],false); assert r.game.held(1) is .None }
+    for grip in [false, false, true, true] { let _ = r.frame(20_000_000,[.None, .Some(there)],[false, grip],false) }
+    assert r.game.held(1) == .Some(0)
 }
 test "a button that went down in the menu takes nothing" {
     // One hand is there again at once. The controller of another takes a few ticks more.
