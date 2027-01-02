@@ -12,7 +12,7 @@ for (const path of files) {
     const input = api.blood_alloc(file.length, 16) >>> 0, output = api.blood_alloc(room, 16) >>> 0
     new Uint8Array(api.memory.buffer, input, file.length).set(file)
     const size = api.tool_convert(name.length, input, file.length, output, room)
-    const reply = readReply(new Uint8Array(api.memory.buffer, output, size).slice())
-    made[basename(path)] = {...reply, file: Buffer.from(reply.file ?? []).toString("base64")}
+    const {text, name: called, file: sound} = await readReply(new Uint8Array(api.memory.buffer, output, size).slice())
+    made[basename(path)] = {text, name: called, file: Buffer.from(sound ?? []).toString("base64")}
 }
 console.log(JSON.stringify(made))

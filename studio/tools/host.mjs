@@ -5,6 +5,7 @@ export const TOOL_CONTRACT = 1
 export const TOOL_FILE_LIMIT = 12582912
 export const TOOL_INPUT_LIMIT = 8388608
 const TOOL_ANSWER_LIMIT = 1048576
+const TOOL_PICTURE_LIMIT = 4194304
 const TOOL_TIMES = {start: 15000, panel: 4000, convert: 40000}
 const PLAIN_NAME = /^[a-z][a-z0-9-]{0,31}$/, PLAIN_VERSION = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/
 
@@ -112,26 +113,92 @@ export function checkPanel(panel, subject) {
     return panel
 }
 
+// These two read a whole file by the rules of decode_wav and decode_png in Blood, which each
+// game has. What a tool says about its own file is no proof.
+const tagAt = (data, at) => String.fromCharCode(...data.subarray(at, at + 4))
+function soundIn(data) {
+    const view = new DataView(data.buffer, data.byteOffset, data.length), word = at => view.getUint32(at, true)
+    if (data.length < 12 || tagAt(data, 0) !== "RIFF" || word(4) !== data.length - 8 || tagAt(data, 8) !== "WAVE") return null
+    let at = 12, form = false, pcm = null
+    while (at < data.length) {
+        if (data.length - at < 8) return null
+        const name = tagAt(data, at), size = word(at + 4), body = at + 8
+        if (size + size % 2 > data.length - body) return null
+        if (name === "fmt ") {
+            if (form || size !== 16 || word(body) !== 0x10001 || word(body + 4) !== 48000 || word(body + 8) !== 96000 || word(body + 12) !== 0x100002) return null
+            form = true
+        } else if (name === "data") {
+            if (!form || pcm || !size || size % 2) return null
+            pcm = Int16Array.from({length: size / 2}, (_, i) => view.getInt16(body + 2 * i, true))
+        }
+        at = body + size + size % 2
+    }
+    return pcm
+}
+async function pictureIn(data) {
+    const view = new DataView(data.buffer, data.byteOffset, data.length), packed = []
+    if (data.length < 8 || view.getBigUint64(0) !== 0x89504e470d0a1a0an) return false
+    let at = 8, row = 0, rows = 0, palette = false, ended = false
+    for (let last = false; !last;) {
+        if (data.length - at < 12) return false
+        const size = view.getUint32(at), name = tagAt(data, at + 4), body = at + 8
+        if (size > data.length - at - 12 || crcOf(data.subarray(at + 4, body + size)) !== view.getUint32(body + size)) return false
+        at = body + size + 4
+        if (!rows) {
+            const colour = data[body + 9], width = view.getUint32(body)
+            rows = view.getUint32(body + 4)
+            if (name !== "IHDR" || size !== 13 || data[body + 8] !== 8 || (colour !== 6 && colour !== 2) || data[body + 10] || data[body + 11] || data[body + 12]) return false
+            if (!width || !rows || width * rows > TOOL_PICTURE_LIMIT) return false
+            row = width * (colour === 6 ? 4 : 3) + 1
+        } else if (name === "IDAT") {
+            if (ended) return false
+            packed.push(data.subarray(body, body + size))
+        } else if (name === "IEND") {
+            if (size || at !== data.length || !packed.length) return false
+            last = true
+        } else if (name === "PLTE") {
+            if (palette || packed.length || !size || size > 768 || size % 3) return false
+            palette = true
+        } else {
+            if (!/^[a-z][A-Za-z]{3}$/.test(name) || name === "tRNS") return false
+            ended = packed.length > 0
+        }
+    }
+    // Stop at the size that the header says, so a small file cannot fill the memory.
+    let seen = 0
+    const reader = new Blob(packed).stream().pipeThrough(new DecompressionStream("deflate")).getReader()
+    try {
+        for (;;) {
+            const {done, value} = await reader.read()
+            if (done) return seen === row * rows
+            if (seen + value.length > row * rows) { reader.cancel().catch(() => {}); return false }
+            for (let i = (row - seen % row) % row; i < value.length; i += row) if (value[i] > 4) { reader.cancel().catch(() => {}); return false }
+            seen += value.length
+        }
+    } catch { return false }
+}
+
 // The reply of an importer: the length of its words, the words and the file.
-export function readReply(data) {
+export async function readReply(data) {
     const broken = new Error("It gave no valid answer.")
     if (data.length < 4) throw broken
     const head = new DataView(data.buffer, data.byteOffset).getUint32(0, true)
-    if (head > data.length - 4) throw broken
+    if (head > data.length - 4 || head > 4096) throw broken
     let say
     try { say = JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(data.subarray(4, 4 + head))) } catch { throw broken }
     const file = data.subarray(4 + head)
-    if (typeof say?.ok !== "boolean" || typeof say.text !== "string" || say.size !== file.length) throw broken
-    if (!say.ok) return {text: say.text}
-    const sound = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,75}\.wav$/.test(say.name) && file.length > 44 &&
-        String.fromCharCode(...file.subarray(0, 4), ...file.subarray(8, 16)) === "RIFFWAVEfmt "
-    const picture = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,75}\.png$/.test(say.name) && String.fromCharCode(...file.subarray(1, 4)) === "PNG"
-    if (!sound && !picture) throw broken
-    return {text: say.text, name: say.name, file, kind: sound ? "sound" : "picture"}
+    if (typeof say?.ok !== "boolean" || typeof say.text !== "string" || say.text.length > 400 || say.size !== file.length || file.length > TOOL_INPUT_LIMIT) throw broken
+    if (!say.ok) { if (file.length || !say.text.trim()) throw broken; return {text: say.text} }
+    const unfit = new Error("It made a file that no game can read.")
+    if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,75}\.(wav|png)$/.test(say.name)) throw unfit
+    const kind = say.name.endsWith(".wav") ? "sound" : "picture", pcm = kind === "sound" ? soundIn(file) : null
+    if (kind === "sound" ? !pcm : !await pictureIn(file)) throw unfit
+    return {text: say.text, name: say.name, file, kind, pcm}
 }
 
-// Start a tool and keep it until it stops. "stopped" hears why, once.
-export async function startTool(tool, stopped, times = TOOL_TIMES) {
+// Start a tool and keep it until it stops. "stopped" hears why, once. The signal ends it at
+// any time, also before it has started.
+export async function startTool(tool, stopped, signal) {
     const url = URL.createObjectURL(new Blob([TOOL_WORKER], {type: "text/javascript"}))
     const worker = new Worker(url), waiting = new Map()
     let next = 0, ended = false
@@ -151,17 +218,18 @@ export async function startTool(tool, stopped, times = TOOL_TIMES) {
         clearTimeout(one.timer)
         if (data.error) { one.fail(new Error(data.error)); stop(data.error) } else one.done(data.answer)
     }
+    signal.addEventListener("abort", () => stop("It was turned off."), {once: true})
     worker.onerror = event => { event.preventDefault(); stop("It could not start.") }
     const ask = (op, data) => new Promise((done, fail) => {
         if (ended) return fail(new Error("It is stopped."))
         const id = ++next
-        waiting.set(id, {done, fail, timer: setTimeout(() => stop("It gave no answer in " + times[op] / 1000 + " seconds."), times[op])})
+        waiting.set(id, {done, fail, timer: setTimeout(() => stop("It gave no answer in " + TOOL_TIMES[op] / 1000 + " seconds."), TOOL_TIMES[op])})
         worker.postMessage({id, op, data})
     })
     // An answer that breaks the rules stops a tool too.
     async function checked(op, data, read) {
         const answer = await ask(op, data)
-        try { return read(answer) } catch (error) { stop(error.message); throw error }
+        try { return await read(answer) } catch (error) { stop(error.message); throw error }
     }
     const {about} = tool
     const reads = await checked("start", {wasm: tool.wasm}, answer => {
@@ -172,8 +240,7 @@ export async function startTool(tool, stopped, times = TOOL_TIMES) {
         return hello.reads
     })
     return {
-        about, reads, stop,
-        get ended() { return ended },
+        reads,
         panel: (question, subject) => checked("panel", {question: JSON.stringify(question)}, answer => answer === "" ? null : checkPanel(JSON.parse(answer), subject)),
         convert(name, bytes) {
             if (!bytes.length || bytes.length > TOOL_INPUT_LIMIT) throw new Error("Choose a file up to 8 MiB.")

@@ -77,7 +77,39 @@ test "a damaged or unknown sound says why, and makes nothing" {
     // A file that says more than it has.
     let liar = good.clone()
     liar[40] = 255
-    assert why("a.wav",liar).contains("ends before")
+    assert why("a.wav",liar).contains("do not fit together")
+}
+test "the longest sound is the one that both games take" {
+    for (rate, frames, ok) in [(48_000u32, 24_000u64, true), (48_000, 24_001, false), (8_000, 4_000, true), (8_000, 4_001, false)] {
+        let said = why("a.wav",wav(rate,1,16,words(Vec.filled(frames,9i16))))
+        assert if ok { said == "made a-48k.wav" } else { said.contains("too long") && said.contains("24000 samples") }
+    }
+}
+// Put other bytes at one place.
+priv fn with(file: [u8], at: u64, new: [u8]) -> Vec<u8> { let out = file.to_vec(); for i in 0u64..new.len() { out[at+i] = new[i] }; out }
+priv fn part(name: str, body: [u8]) -> Vec<u8> { let out = std.bytes.Bytes.new(); out.push_str(name); out.push_u32_le(body.len().to_u32()); out.push_bytes(body); if body.len()%2 == 1 { out.push_str("\0") }; out.into_vec() }
+priv fn riff(parts: [Vec<u8>]) -> Vec<u8> { let body = b"WAVE".to_vec(); for p in parts { for b in p { body.push(b) } }; part("RIFF",body) }
+test "the parts of a file have to agree" {
+    let good = wav(44_100,2,16,words([1, 2, 3, 4]))
+    let (form, data, note) = (good[12..36].to_vec(), good[36..].to_vec(), part("LIST",[1, 2, 3]))
+    for file in [riff([form.clone(), data.clone()]), riff([note.clone(), form.clone(), note.clone(), data.clone(), note.clone()])] { assert why("a.wav",file) == "made a-48k.wav" }
+    // Something behind the end, and an end without the byte that makes it even.
+    let more = good.clone()
+    more.push(7)
+    let odd = riff([form.clone(), data.clone(), note.clone()])
+    let _ = odd.pop()?
+    odd = with(odd,4,[(odd.len()-8).to_u8()])
+    assert why("a.wav",more) == "made a-48k.wav" && why("a.wav",odd) == "made a-48k.wav"
+    for file in [
+        with(good,4,[255]), with(good,4,[30]), with(good,28,[1]), riff([data.clone(), form.clone()]), riff([form.clone(), form.clone(), data.clone()]),
+        riff([form.clone(), data.clone(), data.clone()]), riff([form.clone(), data.clone(), [1u8, 2, 3].to_vec()]), riff([form.clone(), data.clone(), with(note,4,[9])]), riff([form.clone()]), riff([data.clone()])
+    ] { assert !why("a.wav",file).starts_with("made") }
+    // The long form has the kind in a longer name.
+    let long = form[8..].to_vec()
+    for b in [22u8, 0, 16, 0, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113] { long.push(b) }
+    long = with(long,0,[0xfe, 0xff])
+    assert why("a.wav",riff([part("fmt ",long), data.clone()])) == "made a-48k.wav"
+    for (at, new) in [(16u64, 20u8), (18, 17), (24, 3), (26, 1), (39, 0)] { assert !why("a.wav",riff([part("fmt ",with(long,at,[new])), data.clone()])).starts_with("made") }
 }
 test "the module answers as Studio asks" {
     let good = wav(44_100,1,16,words([1, 2, 3, 4]))

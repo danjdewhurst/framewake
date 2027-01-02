@@ -11,7 +11,7 @@ priv fn section(mut out: Vec<u8>, id: u8, body: [u8]) {
 }
 priv fn entry(mut body: Vec<u8>, name: str, kind: u8) { body.push(name.len().to_u8()); for b in std.bytes.of_str(name) { body.push(b) }; body.push(kind); body.push(0) }
 // The smallest file that looks like the module of a tool. The mark makes another build of it.
-priv fn module(mark: u8, call: str = "tool_panel", needs_page: bool = false) -> Vec<u8> {
+priv fn module(mark: u8, call: str = "tool_panel", needs_page: bool = false, contract: u8 = 1) -> Vec<u8> {
     let (out, body): (Vec<u8>, Vec<u8>) = (b"\x00asm\x01\x00\x00\x00".to_vec(), [6])
     if needs_page {
         let wants: Vec<u8> = [1, 3]
@@ -21,6 +21,8 @@ priv fn module(mark: u8, call: str = "tool_panel", needs_page: bool = false) -> 
     }
     for (name, kind) in [("memory", 2u8), ("__wasm_call_ctors", 0), ("blood_alloc", 0), ("tool_contract", 0), ("tool_hello", 0), (call.clone(), 0)] { entry(mut body,name,kind) }
     section(mut out,7,body)
+    // One body: no locals, the number and the end.
+    section(mut out,10,[1, 4, 0, 0x41, contract, 0x0b])
     section(mut out,0,[1, 'x', mark])
     out
 }
@@ -67,11 +69,32 @@ test "a tool comes, changes, goes back and leaves, and no other project notices"
         assert told(["install", "$ROOT/sled", "$ROOT/sled/studio-tools/pins-1.0.0.fwtool"])?.starts_with("Changed pins from 1.1.0 to 1.0.0") && std.sys.Fs.read("$ROOT/sled/$TOOLS")? == first
         // A file of a person, and one of a tool whose name only starts the same.
         put("sled/studio-tools/pins-two-1.0.0.fwtool","mine")?
+        put("sled/studio-tools/pins-9.0.0.fwtool","also mine")?
+        let nails = std.sys.Fs.read_text(packed("8.0.0",1)?)?.replace("\"name\":\"pins\"","\"name\":\"nails\"")
+        assert nails.contains("nails")
+        put("sled/studio-tools/pins-8.0.0.fwtool",nails)?
         assert told(["remove", "$ROOT/sled", "pins"])? == "Removed pins." && std.sys.Fs.read_text("$ROOT/sled/studio-tools/pins-two-1.0.0.fwtool")? == "mine"
         assert !std.sys.Fs.exists("$ROOT/sled/$TOOLS")? && !std.sys.Fs.exists("$ROOT/sled/studio-tools/pins-1.1.0.fwtool")?
+        assert std.sys.Fs.read_text("$ROOT/sled/studio-tools/pins-9.0.0.fwtool")? == "also mine" && std.sys.Fs.read_text("$ROOT/sled/studio-tools/pins-8.0.0.fwtool")? == nails
         std.sys.Fs.remove_tree("$ROOT/sled/studio-tools")?
         assert told(["install", "$ROOT/sled", one.clone()])?.starts_with("Installed") && told(["remove", "$ROOT/sled", "pins"])?.starts_with("Removed")
+        // It stopped halfway: the list is gone, and a file is left.
+        put("sled/studio-tools/pins-1.0.0.fwtool",std.sys.Fs.read_text(one)?)?
+        assert told(["remove", "$ROOT/sled", "pins"])? == "Removed pins." && std.sys.Fs.list("$ROOT/sled/studio-tools")?.is_empty()
+        std.sys.Fs.remove_tree("$ROOT/sled/studio-tools")?
         assert whole("sled")? == sled && whole("post")? == post && told(["remove", "$ROOT/sled", "pins"])?.contains("is not in")
+    }
+}
+test "a tool of one project never reaches another one through a link" {
+    provide { std.sys.MemFs } {
+        homes()?
+        let one = packed("1.0.0",1)?
+        assert told(["install", "$ROOT/post", one.clone()])?.starts_with("Installed")
+        let post = whole("post")?
+        std.sys.Fs.symlink("$ROOT/post/studio-tools","$ROOT/sled/studio-tools")?
+        for words in [["install", "$ROOT/sled", packed("1.1.0",2)?].to_vec(), ["remove", "$ROOT/sled", "pins"].to_vec(), ["tools", "$ROOT/sled"].to_vec()] { assert told(words)?.contains("is not a folder of this project") }
+        put("sled/$TOOLS",std.sys.Fs.read_text("$ROOT/post/$TOOLS")?)?
+        assert told(["remove", "$ROOT/sled", "pins"])?.contains("is not a folder of this project") && whole("post")? == post && std.sys.Fs.exists("$ROOT/sled/$TOOLS")?
     }
 }
 test "one version is one file, and a change is there as a whole or not at all" {
@@ -86,7 +109,7 @@ test "one version is one file, and a change is there as a whole or not at all" {
         for (old, new, said) in [
             ("\"contract\":1", "\"contract\":2", "is for contract 2, and this Studio has 1"), ("\"capabilities\":[]", "\"capabilities\":[\".Fs\"]", "wants .Fs"),
             ("[\"studio\"]", "[\"web\"]", "the one target studio"), ("\"kind\":\"editor\"", "\"kind\":\"importer\"", "has no tool_convert"),
-            ("\"version\":\"1.0.0\"", "\"version\":\"1.0\"", "a version like"), ("\"licence\":\"MIT\"", "\"licence\":\"\"", "a licence"),
+            ("\"version\":\"1.0.0\"", "\"version\":\"1.0\"", "a version like"), ("\"licence\":\"MIT\"", "\"licence\":\"\"", "a licence"), ("\"licence\":\"MIT\"", "\"licence\":\"${"M".repeat(81)}\"", "a licence"),
             ("\"framewake_tool\":1", "\"framewake_tool\":9", "format 9"), ("MIT License", " ", "no text of its licence"), ("\"size\":", "\"size\":1", "is damaged"), ("\"wasm\":\"AGFz", "\"wasm\":\"AGFy", "is damaged"), ("\"wasm\":", "\"wasn\":", "not a whole")
         ] {
             assert good.contains(old)
@@ -114,7 +137,7 @@ test "what a tool needs is there, or packing says what is not" {
             assert text.starts_with("no: ") && text.contains(said) && !std.sys.Fs.exists("$ROOT/out.fwtool")?
         }
         homes()?
-        for (wasm, said) in [(module(1,"tool_panel",true), "needs env.fetch from outside"), (module(1,"tool_other"), "has no tool_panel"), (module(1)[..60].to_vec(), "not a whole"), ([1u8, 2].to_vec(), "not a whole")] {
+        for (wasm, said) in [(module(1,"tool_panel",true), "needs env.fetch from outside"), (module(1,"tool_other"), "has no tool_panel"), (module(1,"tool_panel",false,2), "is for contract 2, and its manifest says 1"), (module(1,"tool_panel",false,65), "as a plain number"), (module(1)[..60].to_vec(), "not a whole"), ([1u8, 2].to_vec(), "not a whole")] {
             keep("pins.wasm",wasm)?
             assert told(args)?.contains(said)
         }

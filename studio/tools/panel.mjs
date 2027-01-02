@@ -5,73 +5,66 @@ function setupTools({pause, tell, sound}) {
     const shelf = [], list = el("deskToolList"), slot = el("deskTool"), SVG = "http://www.w3.org/2000/svg"
     // Everything off is the way back into a page whose tools do harm.
     const safe = () => location.hash === "#safe"
-    let form = null, shown = "", dragging = false
+    // `shown` is the question of now, and `drag` the map that somebody holds.
+    let form = null, shown = "", drag = null
 
     // --- What a tool is doing ------------------------------------------------------------
+    // A tool is on for as long as nobody ends its control. `adding` has those that are on
+    // their way in, so that the newest one counts, and none comes in after all were turned off.
+    const adding = new Map()
     function put(tool) {
-        const entry = {tool, state: "off", reason: "", host: null, tries: 0, result: null}
+        const entry = {tool, state: "off", reason: "", host: null, control: null, file: null, result: null}
         shelf.push(entry)
         return entry
     }
+    function halted(entry, control, reason) {
+        if (control.signal.aborted || entry.control !== control) return
+        Object.assign(entry, {state: "stopped", reason, host: null, file: null})
+        draw()
+        refreshPanel(true)
+    }
     async function turnOn(entry) {
-        const attempt = ++entry.tries
+        const control = entry.control = new AbortController()
         entry.state = "starting"
         entry.reason = ""
         draw()
         try {
-            const host = await startTool(entry.tool, reason => {
-                if (attempt !== entry.tries || entry.state === "off") return
-                entry.state = "stopped"
-                entry.reason = reason
-                entry.host = null
-                draw()
-                if (entry.tool.about.kind === "editor") refreshPanel(true)
-            })
-            if (attempt !== entry.tries) return host.stop("")
+            const host = await startTool(entry.tool, reason => halted(entry, control, reason), control.signal)
+            if (control.signal.aborted || entry.state !== "starting") return
             entry.host = host
             entry.state = "on"
-        } catch (error) {
-            if (attempt !== entry.tries) return
-            entry.state = "stopped"
-            entry.reason = error.message
-        }
+        } catch (error) { return halted(entry, control, error.message) }
         draw()
-        if (entry.tool.about.kind === "editor") refreshPanel(true)
+        refreshPanel(true)
     }
     function turnOff(entry) {
-        entry.state = "off"
-        ++entry.tries
-        entry.host?.stop("")
-        entry.host = null
-        entry.result = null
+        adding.get(entry.tool.about.name)?.abort()
+        entry.control?.abort()
+        Object.assign(entry, {state: "off", host: null, file: null, result: null})
         draw()
         refreshPanel(true)
     }
     // A newer version takes the place of the old one only after it has started.
     async function add(data) {
-        const tool = readTool(data), old = shelf.find(entry => entry.tool.about.name === tool.about.name)
-        const {name, version} = tool.about
-        if (!old && shelf.length >= 16) throw new Error("Sixteen tools are here. Remove one first.")
-        const fresh = {tool, state: "off", reason: "", host: null, tries: 0, result: null}
-        let failed
-        fresh.tries = 1
+        const tool = readTool(data), {name, version} = tool.about, control = new AbortController()
+        const here = () => shelf.findIndex(entry => entry.tool.about.name === name)
+        const room = () => { if (here() < 0 && shelf.length >= 16) { control.abort(); throw new Error("Sixteen tools are here. Remove one first.") } }
+        room()
+        adding.get(name)?.abort()
+        adding.set(name, control)
+        const fresh = {tool, state: "starting", reason: "", host: null, control, file: null, result: null}
         try {
-            fresh.host = await startTool(tool, reason => {
-                failed = reason
-                if (!shelf.includes(fresh) || fresh.state === "off") return
-                fresh.state = "stopped"
-                fresh.reason = reason
-                fresh.host = null
-                draw()
-                refreshPanel(true)
-            })
+            fresh.host = await startTool(tool, reason => { if (shelf.includes(fresh)) halted(fresh, control, reason); else fresh.reason = reason }, control.signal)
+            if (fresh.reason) throw new Error(fresh.reason)
         } catch (error) {
-            throw new Error(name + " " + version + " does not work. " + error.message + (old ? " " + old.tool.about.version + " stays." : ""))
-        }
-        if (failed) throw new Error(name + " " + version + " does not work. " + failed)
-        const at = shelf.findIndex(entry => entry.tool.about.name === name)
-        if (at >= 0) { const [gone] = shelf.splice(at, 1, fresh); gone.state = "off"; ++gone.tries; gone.host?.stop("") } else shelf.push(fresh)
+            const old = shelf[here()]?.tool.about.version
+            throw new Error(name + " " + version + (control.signal.aborted ? " did not come in, because the tools changed before it was ready." : " does not work. " + error.message) +
+                (old ? " " + old + " stays." : ""))
+        } finally { if (adding.get(name) === control) adding.delete(name) }
+        room()
+        const at = here()
         fresh.state = "on"
+        if (at >= 0) { const [gone] = shelf.splice(at, 1, fresh); gone.control?.abort(); gone.host = gone.file = null } else shelf.push(fresh)
         draw()
         refreshPanel(true)
         tell(name + " " + version + (at >= 0 ? " took the place of the one before." : " is here until you close this page."))
@@ -132,22 +125,32 @@ function setupTools({pause, tell, sound}) {
         input.accept = entry.host.reads.join()
         input.click()
     }
-    el("deskImport").onchange = async event => {
-        const item = event.target.files[0], entry = choosing
-        if (!item || !entry?.host) return
-        const {host} = entry
+    el("deskImport").onchange = event => {
+        const item = event.target.files[0]
+        if (!item || !choosing?.host) return
+        choosing.file = item
+        convert(choosing)
+    }
+    // One file at a time, so the time of one is not part of the time of the next. Only the
+    // newest one waits, and only its result stays.
+    async function convert(entry) {
+        if (entry.reading) return
+        entry.reading = true
         const say = text => { const line = make("p", text); line.setAttribute("role", "status"); return line }
-        try {
-            if (item.size > TOOL_INPUT_LIMIT) throw new Error("Choose a file up to 8 MiB.")
-            entry.result = say("Reading " + item.name + "…")
+        while (entry.file && entry.host) {
+            const {file, host} = entry
+            let answer
+            entry.file = null
+            entry.result = say("Reading " + file.name + "…")
             draw()
-            const made = await host.convert(item.name, new Uint8Array(await item.arrayBuffer()))
-            if (entry.host !== host) return
-            entry.result = made.file ? result(made) : say(item.name + ": " + made.text)
-        } catch (error) {
-            if (entry.host !== host && entry.state !== "stopped") return
-            entry.result = entry.state === "stopped" ? null : say(error.message)
+            try {
+                if (file.size > TOOL_INPUT_LIMIT) throw new Error("Choose a file up to 8 MiB.")
+                const made = await host.convert(file.name, new Uint8Array(await file.arrayBuffer()))
+                answer = made.file ? result(made) : say(file.name + ": " + made.text)
+            } catch (error) { answer = say(error.message) }
+            if (!entry.file) entry.result = entry.host === host ? answer : null
         }
+        entry.reading = false
         draw()
     }
     function result(made) {
@@ -156,7 +159,7 @@ function setupTools({pause, tell, sound}) {
         box.append(make("p", made.text))
         bar.className = "bar"
         if (made.kind === "sound") {
-            const pcm = new Int16Array(made.file.slice(44).buffer)
+            const {pcm} = made
             picture.width = 560
             picture.height = 96
             picture.setAttribute("role", "img")
@@ -183,6 +186,7 @@ function setupTools({pause, tell, sound}) {
     // --- The part of the inspector ------------------------------------------------------------
     // Ask each time the form has other values. A tool has one question at a time and then gets
     // the newest one, so a slow tool falls behind alone. An answer to an older question is not shown.
+    const partOf = entry => [...slot.children].find(part => part.dataset.tool === entry.tool.about.name)
     function refreshPanel(again = false) {
         const editors = shelf.filter(entry => entry.tool.about.kind === "editor" && entry.host)
         const question = editors.length ? form?.question() : null
@@ -194,10 +198,11 @@ function setupTools({pause, tell, sound}) {
         slot.dataset.entity = who
         shown = key
         const subject = question.subjects.find(item => entityKey(item.id) === entityKey(question.entity))
-        const parts = editors.map(({tool}) => [...slot.children].find(part => part.dataset.tool === tool.about.name) ?? Object.assign(make("div"), {hidden: true}))
+        const parts = editors.map(entry => partOf(entry) ?? Object.assign(make("div"), {hidden: true}))
         for (const part of [...slot.children]) if (!parts.includes(part)) part.remove()
         parts.forEach((part, i) => {
             part.dataset.tool = editors[i].tool.about.name
+            part.toggleAttribute("data-waiting", part.question !== key)
             if (slot.children[i] !== part) slot.insertBefore(part, slot.children[i] ?? null)
             ask(editors[i], {question, subject, key})
         })
@@ -211,16 +216,23 @@ function setupTools({pause, tell, sound}) {
             entry.want = null
             let panel
             try { panel = await host.panel(question, subject) } catch { break }
-            const part = [...slot.children].find(item => item.dataset.tool === entry.tool.about.name)
-            if (key !== shown || dragging || !part || entry.host !== host) continue
+            const part = partOf(entry)
+            // A map that somebody holds stays until they let go, and then it asks again.
+            if (key !== shown || !part || entry.host !== host || part.contains(drag)) continue
+            part.question = key
+            part.removeAttribute("data-waiting")
+            // The same answer keeps its buttons, so a press that has begun still counts.
+            const looks = JSON.stringify([entry.tool.about.version, panel, panel?.map && form.values([panel.map.x, panel.map.y])])
+            if (part.looks === looks) continue
+            part.looks = looks
             const focus = part.contains(document.activeElement) ? document.activeElement.dataset.part : null
-            part.replaceChildren(...panel ? [box(entry, panel, subject)] : [])
+            part.replaceChildren(...panel ? [box(entry, panel, subject, part)] : [])
             part.hidden = !panel
             if (focus) part.querySelector("[data-part=\"" + CSS.escape(focus) + "\"]")?.focus({preventScroll: true})
         }
         entry.busy = false
     }
-    function box(entry, panel, subject) {
+    function box(entry, panel, subject, home) {
         const {name} = entry.tool.about, part = make("section"), head = make("div")
         part.setAttribute("aria-label", panel.title)
         head.className = "toolHead"
@@ -234,17 +246,25 @@ function setupTools({pause, tell, sound}) {
             const button = make("button", choice.name)
             button.type = "button"
             button.dataset.part = name + ":" + choice.name
-            button.onclick = () => { pause(); form.fill(choice.rows.map(row => [row.field, Object.values(row.value)[0][0]])) }
+            button.onclick = () => {
+                pause()
+                // Its values are for the form as it was when the tool looked at it.
+                if (home.question !== shown) return tell(name + " still has to look at the new values. Try again.")
+                form.fill(choice.rows.map(row => [row.field, Object.values(row.value)[0][0]]))
+            }
             bar.append(button)
         }
         if (bar.childElementCount) part.append(bar)
         return part
     }
+    slot.onpointerdown = () => pause()
     function chart(name, map, subject) {
         const view = document.createElementNS(SVG, "svg"), grip = make("button"), frame = make("div"), here = map.marks.find(mark => mark.here)
         const shape = (tag, values) => { const node = document.createElementNS(SVG, tag); for (const [key, value] of Object.entries(values)) node.setAttribute(key, value); view.append(node); return node }
         const limits = [map.x, map.y].map(id => Object.values(subject.fields.find(field => field.id === id).kind)[0])
-        let at = form.values([map.x, map.y])
+        // The form can have newer values than the answer that this map is from.
+        const now = () => form.values([map.x, map.y])
+        let at = now()
         frame.className = "toolMap"
         frame.style.aspectRatio = map.width + " / " + map.height
         view.setAttribute("viewBox", [map.left, map.top, map.width, map.height].join(" "))
@@ -281,18 +301,19 @@ function setupTools({pause, tell, sound}) {
             if (event.button) return
             event.preventDefault()
             grip.focus({preventScroll: true})
+            at = now()
             frame.setPointerCapture(event.pointerId)
             const [x, y] = spot(event)
             // To take the point by its edge does not move it. Anywhere else, it comes to you.
             grab = event.target === grip ? [at[0] - x, at[1] - y] : [0, 0]
-            dragging = true
+            drag = frame
             if (event.target !== grip) move(x, y)
         }
         frame.onpointermove = event => { if (grab) { const [x, y] = spot(event); move(x + grab[0], y + grab[1]) } }
         frame.onpointerup = frame.onpointercancel = frame.onlostpointercapture = () => {
             if (!grab) return
             grab = null
-            dragging = false
+            drag = null
             refreshPanel(true)
         }
         grip.onkeydown = event => {
@@ -300,6 +321,7 @@ function setupTools({pause, tell, sound}) {
             if (!by || event.ctrlKey || event.metaKey || event.altKey) return
             event.preventDefault()
             event.stopPropagation()
+            at = now()
             move(at[0] + by[0], at[1] + by[1])
         }
         place()
@@ -324,7 +346,9 @@ function setupTools({pause, tell, sound}) {
     }
     addEventListener("hashchange", () => {
         el("deskSafe").hidden = !safe()
-        if (safe()) for (const entry of shelf) turnOff(entry)
+        if (!safe()) return
+        for (const control of adding.values()) control.abort()
+        for (const entry of shelf) turnOff(entry)
     })
     return {add, begin, changed: refreshPanel, attach(next) { form = next }}
 }

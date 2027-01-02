@@ -122,7 +122,7 @@ pub struct Reply { pub ok: bool, pub name: str, pub text: str, pub size: u64 }
 /// The answer for Studio: the length of a reply in four bytes, the reply, and then the file.
 pub fn reply<I: Importer>(name: str, bytes: [u8]) -> Vec<u8> {
     let (say, file): (Reply, Vec<u8>) = try { let m = convert<I>(name,bytes)?; (Reply { ok: true, name: m.name.clone(), text: m.text.clone(), size: m.bytes.len() }, m.bytes.clone()) }
-        catch { Refused { message } => (Reply { ok: false, name: "", text: message, size: 0 }, []) }
+        catch { Refused { message } => (Reply { ok: false, name: "", text: if message.trim().is_empty() || message.len() > 400 { "The tool gave no short reason." } else { message }, size: 0 }, []) }
     let head = std.bytes.of_str(std.json.encode(say))
     let out = std.bytes.Bytes.with_capacity(head.len()+file.len()+4)
     out.push_u32_le(head.len().to_u32())

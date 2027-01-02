@@ -27,7 +27,7 @@ priv fn run(args: [str]) -> str needs { std.sys.Fs } fails { Problem, std.sys.Io
     let all = load(root)?
     all.sound()?
     if what == "pin" {
-        replace("$root/$LOCK",std.bytes.of_str(all.lock()))?
+        std.sys.Fs.write_atomic("$root/$LOCK",std.bytes.of_str(all.lock()))?
         return "Pinned ${all.names()}."
     }
     all.pinned(read(root,LOCK,MOST_BYTES)?)?

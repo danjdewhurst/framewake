@@ -62,8 +62,8 @@ def signed(n):
             return bytes(out)
 
 
-def module(hello, panel=b"", contract=1, code=None, needs=False):
-    """A tool by hand. `code` takes the place of the answer to a question."""
+def module(hello, panel=b"", contract=1, code=None, needs=False, before=b""):
+    """A tool by hand. `code` takes the place of the answer to a question, and `before` runs first."""
     vec = lambda items: number(len(items)) + b"".join(items)
     section = lambda kind, body: bytes([kind]) + number(len(body)) + body
     const = lambda n: b"\x41" + signed(n)
@@ -84,7 +84,7 @@ def module(hello, panel=b"", contract=1, code=None, needs=False):
     parts += [
         section(3, vec([bytes([t]) for t in (0, 1, 2, 1, 3)])), section(5, vec([b"\x00" + number(64)])),
         section(7, vec([b"\x06memory\x02\x00"] + [number(len(n)) + n.encode() + b"\x00" + number(k + shift) for k, n in enumerate(names)])),
-        section(10, vec([body(b""), body(alloc), body(const(contract)), body(say(HELLO, hello)), body(say_panel if code is None else code)])),
+        section(10, vec([body(b""), body(alloc), body(const(contract)), body(say(HELLO, hello)), body(before + (say_panel if code is None else code))])),
         section(11, vec([b"\x00" + const(at) + b"\x0b" + number(len(text)) + text for at, text in ((HELLO, hello), (PANEL, panel))]))]
     return b"\x00asm\x01\x00\x00\x00" + b"".join(parts)
 
@@ -107,6 +107,10 @@ def bad_tools(out):
     tool(out / "long.fwtool", "long", module(hello("long"), code=b"\x41" + signed(1 << 30)))
     tool(out / "lie.fwtool", "lie", module(hello("lie"), panel(choices=[dict(name="Win", rows=[dict(entity=here, field=9999, value=dict(I32={"0": 1}))])])))
     tool(out / "other.fwtool", "other", module(hello("plain"), panel()))
+    # It has a map for a lantern of Mote, and crashes at the second question.
+    drop = dict(name="Drop", x=1, y=2, left=0, top=0, width=320, height=180, marks=[])
+    once = b"\x41\x00\x28\x02\x00\x04\x40\x00\x0b\x41\x00\x41\x01\x36\x02\x00"
+    tool(out / "drop.fwtool", "drop", module(hello("drop"), panel(title="Drop it", map=drop), before=once))
     # An upgrade that says it is newer, and whose module is not ready for this Studio.
     wrong = module(hello("places", "1.2.0"), panel(), contract=2)
     tool(out / "upgrade.fwtool", "places", wrong)
@@ -134,7 +138,7 @@ def wav(path, rate, channels, bits, seconds=.4, longer=False):
 
 
 SOUNDS = [("Dock Bell.wav", 44100, 2, 16, False), ("old-radio.wav", 11025, 1, 8, False), ("field.wav", 96000, 2, 24, False),
-          ("studio take.wav", 192000, 1, 32, False), ("surround.wav", 48000, 6, 16, True)]
+          ("studio take.wav", 192000, 1, 32, False), ("surround.wav", 48000, 6, 16, True), ("longest.wav", 48000, 1, 16, False)]
 
 
 def importer(place, out, fit):
@@ -142,7 +146,8 @@ def importer(place, out, fit):
     sounds = place / "sounds"
     sounds.mkdir()
     for name, rate, channels, bits, longer in SOUNDS:
-        wav(sounds / name, rate, channels, bits, longer=longer)
+        wav(sounds / name, rate, channels, bits, seconds=.5 if name == "longest.wav" else .4, longer=longer)
+    wav(sounds / "too long.wav", 48000, 1, 16, seconds=24001.5 / 48000)
     (sounds / "no.wav").write_bytes(b"RIFF" + b"\x00" * 40)
     made = json.loads(run("node", ROOT / "extensions/fit_test.mjs", ROOT / "target/fit.wasm", *sorted(sounds.iterdir())))
     for name, *_ in SOUNDS:
@@ -152,7 +157,7 @@ def importer(place, out, fit):
         assert base64.b64decode(ours["file"]) == new.read_bytes() and ours["text"] == said, name
         new.unlink()
     run(fit, sounds / "no.wav", place / "native.wav", refused=made["no.wav"]["text"])
-    assert not (place / "native.wav").exists()
+    assert not (place / "native.wav").exists() and "24000 samples" in made["too long.wav"]["text"]
 
     assets, post, logbook = (place / n for n in ("assettool", "post", "logbook"))
     for program in (assets, post, logbook):
@@ -168,15 +173,18 @@ def importer(place, out, fit):
         shutil.copy(sounds / "Dock Bell.wav", project / "sources/bell.wav")
         about = (80, "Synthetic tone", "MIT", "Copyright (c) 2026 Daniel Dewhurst")
         run(assets, "import", project, new, "bell.wav", *about, refused="needs mono 48 kHz PCM16 WAV")
-        name = made["Dock Bell.wav"]["name"]
-        (project / "sources" / name).write_bytes(base64.b64decode(made["Dock Bell.wav"]["file"]))
-        run(assets, "import", project, new, name, *about)
-        inputs = json.loads((project / "project.json").read_text())["packs"][0]["inputs"]
-        inputs[slot - 1] = new
-        run(assets, "set-pack", project, game, *inputs)
-        run(assets, "sync", project)
-        assert pack().read_bytes() != first
-        run(check, "check-assets", pack())
+        # Both games also take the longest sound that the importer makes.
+        for number_of, source in enumerate(("Dock Bell.wav", "longest.wav"), new):
+            name = made[source]["name"]
+            (project / "sources" / name).write_bytes(base64.b64decode(made[source]["file"]))
+            run(assets, "import", project, number_of, name, *about)
+            inputs = json.loads((project / "project.json").read_text())["packs"][0]["inputs"]
+            inputs[slot - 1] = number_of
+            run(assets, "set-pack", project, game, *inputs)
+            run(assets, "sync", project)
+            assert pack().read_bytes() != first
+            first = pack().read_bytes()
+            run(check, "check-assets", pack())
     return made
 
 
@@ -244,12 +252,19 @@ def main(out):
         assert not any(word in data for data in plain.values() for word in (b"studio-tools", b"framewake_tool", b"tool_panel", b"tool_convert"))
 
         # What cannot work never gets in. What only shows when it runs is for Studio to stop.
-        for name, why in (("half", "not a whole"), ("needs", "needs env.fetch from outside")):
+        for name, why in (("half", "not a whole"), ("needs", "needs env.fetch from outside"),
+                          ("upgrade", "The module of places is for contract 2, and its manifest says 1")):
             run(extend, "install", sled, out / f"{name}.fwtool", refused=why)
         contract = place / "contract.fwtool"
         contract.write_bytes(two.read_bytes().replace(b'"contract":1', b'"contract":2'))
         run(extend, "install", sled, contract, refused="Get a build of it for this Studio")
         assert whole(sled, "target") == one
+        # A folder that is a link leads to another project, so nothing there changes.
+        (other / "studio-tools").symlink_to(sled / "studio-tools")
+        for words in (("install", other, two), ("remove", other, "places"), ("studio", other, ROOT / "README.md", place / "no.html")):
+            run(extend, *words, refused="studio-tools is not a folder of this project")
+        (other / "studio-tools").unlink()
+        assert whole(sled, "target") == one and whole(other) == idle
         said = run(extend, "install", sled, two).decode()
         assert "To go back, install studio-tools/places-1.0.0.fwtool" in said
         assert b"places 1.1.0" in run(extend, "tools", sled)

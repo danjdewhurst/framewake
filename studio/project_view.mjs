@@ -38,6 +38,7 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
         playing = false
         loop.stop()
         playButton()
+        tools.changed()
     }
     function playButton() {
         const play = el("deskPlay")
@@ -299,6 +300,8 @@ function setupGameProjects(player, beginOpen, projectsEngine) {
         el("deskLength").textContent = "/ " + end
         el("deskOutcome").textContent = state.status
         inspector.update(subjects.get(key), state, scene, rebuild)
+        // A tool looks at the scene where it stands still.
+        if (!playing) tools.changed()
         showInput(state)
         showStop(state)
         showExplanation(!explanation.hidden)

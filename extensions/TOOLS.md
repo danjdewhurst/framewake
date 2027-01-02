@@ -9,7 +9,8 @@ There are two tools, and both serve two games:
 - [`places`](places/places.blood) is a property editor. It shows where a thing is on a map.
   It works for the lanterns in Mote, the piers in Crossing and the camera in Fernway.
 - [`fit`](fit/fit.blood) is an importer. It makes the one kind of sound that Windpost and
-  Tidewatch read from nearly any PCM WAV file.
+  Tidewatch read from nearly any PCM WAV file. The result can have half a second, which is
+  what both games take.
 
 ![Studio with the map of a lantern in the inspector and two tools in the list](tools.png)
 
@@ -65,10 +66,12 @@ these tools in it. It does not change the page that it reads.
 | --- | --- |
 | Upgrade | `install` the newer file. The old one stays in `studio-tools/`. |
 | Go back | `install` the old file from `studio-tools/`. |
-| Take it out | `remove "my game" places`. It removes the files of all its versions. |
+| Take it out | `remove "my game" places`. It removes the files of all its versions. A file that is no version of this tool stays. |
 
 Only `studio-tools.json` counts, and it changes in one step. If the program stops halfway,
-the project has the old list or the new one. Run `studio` again after each change.
+the project has the old list or the new one. If `remove` stops halfway, the same command
+removes what is left. Run `studio` again after each change. `studio-tools/` must be a folder of
+this project. If it is a link, no command touches it.
 
 One version is one file. If you build a tool again with other bytes, give it a new version.
 
@@ -81,9 +84,10 @@ page, a file, the network or the game. It gets a question and gives an answer.
 | --- | --- |
 | Crashes, or gives an answer that breaks the rules | It is **Stopped**, with the reason. Your trial, the form and the other tools go on. |
 | Does not answer in time | The same, after 4 seconds for a panel, 15 for the start and 40 for a file. |
-| Is for another contract | It does not get in. `extend` and Studio name both numbers. |
+| Is for another contract | It does not get in. `extend` reads the number in the manifest and in the module, and Studio asks the module too. |
 | Needs something from outside | It does not get in, and the message names it. |
-| Is a newer version that does not start | The version that you have stays. |
+| Is a newer version that does not start | If you add it in the page, the version that you have stays. `extend install` does not run a tool, so it cannot know. Then the page shows it as **Stopped**, and you go back with the file in `studio-tools/`. |
+| Makes a sound or a picture that no game can read | It is **Stopped**, and you do not get the file. |
 | Is damaged | It does not get in. If it is in a page already, the page opens without it. |
 
 **Start again** gives a stopped tool a new worker. The game checks each value from a tool as
@@ -94,7 +98,7 @@ them back.
 **To start without any tools**, put `#safe` at the end of the address of the page:
 `studio.html#safe`. All tools are in the list, and all are off. Turn on one at a time to find
 the bad one, and then `remove` it from the project. In a page that is open, `#safe` turns
-them off too. `target/framewake.html` never has tools of its own, so that page is the second
+them off too, and a tool that is still starting does not come in. `target/framewake.html` never has tools of its own, so that page is the second
 way back.
 
 ## Write one
@@ -106,8 +110,8 @@ the packages that it needs. Put all of their folders into `editor` in
 | | |
 | --- | --- |
 | **Editor** | `panel(ask)` gets the selected thing and the values of the whole scene, as the form shows them. It answers with a title, a line of text, a map for two number fields, and up to 16 buttons that fill in fields. It can answer with nothing. |
-| **Importer** | `make(name, bytes)` gets one file of up to 8 MiB. It answers with a WAV or PNG file that the games read, or with the reason why not. |
-| **Order** | Studio asks when the selection or a value in the form changes. A tool has one question at a time, and then gets the newest one. |
+| **Importer** | `make(name, bytes)` gets one file of up to 8 MiB. It answers with a WAV or PNG file that the games read, or with the reason why not, in up to 400 bytes. |
+| **Order** | Studio asks when the selection or a value in the form changes. A tool has one question at a time, and then gets the newest one. While a number in the form is not valid, and while a run plays, it gets none. |
 | **State** | Keep none. Studio can start a tool again at any time, and nothing of it is in a recording. |
 
 `extension.json` says what the tool is. `pack` refuses the package if it does not fit:

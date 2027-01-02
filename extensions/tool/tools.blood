@@ -39,7 +39,7 @@ priv fn check_tool(m: ToolManifest) fails { Problem } {
     if m.contract != desk.CONTRACT { fail Problem { message: "${m.name} is for contract ${m.contract}, and this Studio has ${desk.CONTRACT}. Get a build of it for this Studio" } }
     if !m.capabilities.is_empty() { fail Problem { message: "${m.name} wants ${std.text.join(m.capabilities,", ")}. Studio gives a tool nothing" } }
     if m.targets.len() != 1 || m.targets[0] != "studio" { fail Problem { message: "${m.name} must have the one target studio" } }
-    if m.about.trim().is_empty() || m.about.len() > 120 || m.licence.trim().is_empty() || !folder_ok(m.licence_file) { fail Problem { message: "${m.name} needs a line about it, a licence and the file with its text" } }
+    if m.about.trim().is_empty() || m.about.len() > 120 || m.licence.trim().is_empty() || m.licence.len() > 80 || !folder_ok(m.licence_file) { fail Problem { message: "${m.name} needs a line about it, a licence and the file with its text" } }
 }
 /// Read a tool and look at every part of it. It does not run.
 pub fn open_tool(bytes: [u8]) -> Tool fails { Problem } {
@@ -49,17 +49,10 @@ pub fn open_tool(bytes: [u8]) -> Tool fails { Problem } {
     if t.licence_text.trim().is_empty() || t.licence_text.len() > SOURCE { fail Problem { message: "${t.manifest.name} has no text of its licence" } }
     let .Ok(wasm) = try std.enc.base64_decode_vec(t.wasm,.Standard) else { fail Problem { message: "The module of ${t.manifest.name} is damaged" } }
     if wasm.len() != t.size || wasm.len() > MOST_MODULE || std.hash.crc32(wasm) != t.crc32 { fail Problem { message: "The module of ${t.manifest.name} is damaged" } }
-    check_module(t.manifest.name,t.manifest.kind,wasm.view_of())?
+    check_module(t.manifest.name,t.manifest.kind,t.manifest.contract,wasm.view_of())?
     t
 }
 
-// Write beside the old file, and then take its place.
-priv fn replace(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let at = std.path.file_name(path) ?? path
-    let temporary = "${path[..path.len()-at.len()]}.$at.new"
-    std.sys.Fs.write(temporary,bytes)?
-    std.sys.Fs.rename(temporary,path)?
-}
 priv fn fresh(path: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     if std.sys.Fs.exists(path)? { fail Problem { message: "$path is there already" } }
 }
@@ -88,11 +81,13 @@ priv fn pack(root: str, words: [str]) -> str needs { std.sys.Fs } fails { Proble
     let file = std.bytes.of_str("${std.json.encode(t)}\n")
     let _ = open_tool(file)?
     fresh(out)?
-    replace(out,file)?
+    std.sys.Fs.write_atomic(out,file)?
     "Packed ${t.manifest.name} ${t.manifest.version}."
 }
 priv fn listed(root: str) -> Tools needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     if !std.sys.Fs.exists("$root/workspace.blood")? { fail Problem { message: "$root is not a Blood project" } }
+    // A link here would change or remove the files of another project.
+    if (try std.sys.Fs.lstat("$root/$SHELF")) is .Ok(shelf) && shelf.kind != .Dir { fail Problem { message: "$SHELF is not a folder of this project. Nothing changed" } }
     if !std.sys.Fs.exists("$root/$TOOLS")? { return Tools { format: FORMAT, tools: [] } }
     let .Ok(list) = try std.json.decode_bytes<Tools>(read(root,TOOLS,SOURCE)?) else { fail Problem { message: "$TOOLS is damaged" } }
     if list.format != FORMAT { fail Problem { message: "$TOOLS has format ${list.format}, and this program knows $FORMAT" } }
@@ -127,33 +122,42 @@ priv fn install(root: str, file: str) -> str needs { std.sys.Fs } fails { Proble
     for i in 0u64..list.tools.len() { if list.tools[i].name == m.name { before = .Some(list.tools[i].version.clone()); list.tools[i] = new.clone() } }
     if before.is_none() { list.tools.push(new.clone()) }
     if list.tools.len() > MOST_TOOLS { fail Problem { message: "A project can have $MOST_TOOLS tools" } }
+    let text = list.text()
+    if text.len() > SOURCE { fail Problem { message: "$TOOLS would be too large" } }
     // One version is one file for good. Or going back would bring something else.
     if std.sys.Fs.exists("$root/${new.file}")? {
         if read(root,new.file,MOST_TOOL)? != bytes { fail Problem { message: "${new.file} is there with other bytes. Give a new build a new version" } }
     } else {
         std.sys.Fs.make_dir_all("$root/$SHELF")?
-        replace("$root/${new.file}",bytes)?
+        std.sys.Fs.write_atomic("$root/${new.file}",bytes)?
     }
-    replace("$root/$TOOLS",list.text())?
+    std.sys.Fs.write_atomic("$root/$TOOLS",text)?
     if before is .Some(old) { if old != m.version { return "Changed ${m.name} from $old to ${m.version}. To go back, install ${place(m.name,old)}." } }
     "Installed ${m.name} ${m.version}."
 }
-/// Take a tool out of the list first, and then remove its files.
+// A file in the folder that is a version of this tool, by its name and by what is in it. The
+// module can be damaged or for another Studio. It still has to go.
+priv fn version_of(root: str, name: str, file: str) -> bool needs { std.sys.Fs } {
+    let (start, end) = ("$name-", ".$ENDING")
+    if file.len() <= start.len()+end.len() || !file.starts_with(start) || !file.ends_with(end) { return false }
+    let version = file[start.len()..file.len()-end.len()].clone()
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow("$root/$SHELF/$file",MOST_TOOL) else { return false }
+    let .Ok(t) = try std.json.decode_bytes<Tool>(bytes.view_of()) else { return false }
+    version_ok(version) && t.manifest.name == name && t.manifest.version == version
+}
+/// Take a tool out of the list first, and then remove its files. If that stops halfway, the
+/// same words again remove what is left. A file that only has such a name stays,
+/// and so does the folder.
 priv fn remove(root: str, name: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     let list = listed(root)?
     let left: Vec<Chosen> = [t.clone() for t in list.tools if t.name != name]
-    if left.len() == list.tools.len() { fail Problem { message: "$name is not in $TOOLS" } }
-    let last = left.is_empty()
-    if last { std.sys.Fs.remove("$root/$TOOLS")? } else { replace("$root/$TOOLS",(Tools { format: FORMAT, tools: move left }).text())? }
-    let others = 0u32
-    if std.sys.Fs.exists("$root/$SHELF")? {
-        for e in std.sys.Fs.list("$root/$SHELF")? {
-            let (start, end) = ("$name-", ".$ENDING")
-            let ours = e.kind == .File && e.name.len() > start.len()+end.len() && e.name.starts_with(start) && e.name.ends_with(end) && version_ok(e.name[start.len()..e.name.len()-end.len()])
-            if ours { std.sys.Fs.remove("$root/$SHELF/${e.name}")? } else { others += 1 }
-        }
-        if last && others == 0 { std.sys.Fs.remove_tree("$root/$SHELF")? }
-    }
+    let (mine, others): (Vec<str>, Vec<str>) = ([], [])
+    if std.sys.Fs.exists("$root/$SHELF")? { for e in std.sys.Fs.list("$root/$SHELF")? { if version_of(root,name,e.name) { mine.push(e.name.clone()) } else { others.push(e.name.clone()) } } }
+    let known = left.len() != list.tools.len()
+    if !known && mine.is_empty() { fail Problem { message: "$name is not in $TOOLS" } }
+    if known { if left.is_empty() { std.sys.Fs.remove("$root/$TOOLS")? } else { std.sys.Fs.write_atomic("$root/$TOOLS",(Tools { format: FORMAT, tools: move left }).text())? } }
+    for file in mine { std.sys.Fs.remove("$root/$SHELF/$file")? }
+    for t in list.tools { if t.name == name && others.contains(t.file[SHELF.len()+1..].clone()) { return "Removed $name from the list. ${t.file} is not the file that was installed, so it stays." } }
     "Removed $name."
 }
 /// Say what a project has, and what is wrong with it. One bad tool does not hide the others.
@@ -188,7 +192,7 @@ priv fn studio(root: str, page: str, out: str) -> str needs { std.sys.Fs } fails
         let .Ok(old) = try std.sys.Fs.read_regular_bounded(out,MOST_PAGE) else { fail Problem { message: "$out is there and is not a page" } }
         if !(old.to_str() ?? "").ends_with(MADE) { fail Problem { message: "$out is there, and it is not a page that this program made" } }
     }
-    replace(out,std.bytes.of_str("${parts[0]}${PLACE.replace("[]","[${std.text.join(all,",\n")}]")}${parts[1]}$MADE"))?
+    std.sys.Fs.write_atomic(out,std.bytes.of_str("${parts[0]}${PLACE.replace("[]","[${std.text.join(all,",\n")}]")}${parts[1]}$MADE"))?
     let names: Vec<str> = []
     for c in list.tools { names.push("${c.name} ${c.version}") }
     "Saved $out with ${if names.is_empty() { "no tools" } else { std.text.join(names,", ") }}."

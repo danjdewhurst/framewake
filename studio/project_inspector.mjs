@@ -31,7 +31,7 @@ function projectInspector(send, pause, tools) {
     // What a tool may know and do: the values in the form, and how to put others there.
     tools.attach({
         question() {
-            if (!current || !drafts.length || drafts.some(draft => Number.isNaN(draftOf(draft)))) return null
+            if (!current || !drafts.length || drafts.some(({input}) => !input.validity.valid)) return null
             const {state, scene} = current, subjects = scene.groups.flatMap(group => group.subjects)
             const rows = state.rows.filter(row => !row.value.Asset).map(row => {
                 const draft = entityKey(row.entity) === entityKey(selected.id) && drafts.find(item => item.field.id === row.field)
@@ -51,7 +51,6 @@ function projectInspector(send, pause, tools) {
     })
     function populate(subject, state, scene) {
         selected = subject
-        current = {state, scene}
         el("deskEntity").textContent = subject.name
         el("deskKey").textContent = "ID " + entityKey(subject.id)
         root.replaceChildren()
@@ -101,6 +100,7 @@ function projectInspector(send, pause, tools) {
         dirty()
     }
     function update(subject, state, scene, rebuild) {
+        current = {state, scene}
         if (subject !== selected || rebuild) populate(subject, state, scene)
         for (const {field, output} of readings) {
             const here = valueLabel(projectRow(state.rows, subject.id, field.id).value)

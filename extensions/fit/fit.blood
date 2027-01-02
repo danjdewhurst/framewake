@@ -1,8 +1,8 @@
 namespace fit
 
 // An importer: a sound from a recorder or another program becomes the one kind that the
-// games read, which is mono PCM16 at 48 kHz. All of it is in whole numbers, so each machine
-// makes the same file.
+// games read, which is mono PCM16 at 48 kHz and not longer than half a second. All of it is in
+// whole numbers, so each machine makes the same file.
 
 @derive(Copy)
 pub struct Fit {}
@@ -10,6 +10,10 @@ const RATE: i64 = 48_000
 const SLOWEST: i64 = 4_000
 const FASTEST: i64 = 192_000
 const MOST_CHANNELS: u64 = 8
+/// Tidewatch takes this many samples, and Windpost a few more.
+pub const MOST_SAMPLES: u64 = 24_000
+// What comes after the kind in the long name of PCM.
+const PCM: [u8; 14] = [0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113]
 
 priv fn no(message: str) -> desk.Refused { desk.Refused { message: message.clone() } }
 priv fn le(bytes: [u8], at: u64, count: u64) -> u64 { let n = 0u64; for i in 0u64..count { n += bytes[at+i].to_u64() << (i*8) }; n }
@@ -21,12 +25,15 @@ priv fn shape(body: [u8]) -> Shape fails { desk.Refused } {
     if body.len() < 16 { fail no("The format part of this sound is damaged.") }
     let (kind, channels, rate, bits) = (le(body,0,2), le(body,2,2), le(body,4,4).to_i64(), le(body,14,2))
     // The long form has the real kind in the first two bytes of a longer name.
-    if kind == 0xfffe { if body.len() < 40 { fail no("The format part of this sound is damaged.") }; kind = le(body,24,2) }
+    if kind == 0xfffe {
+        if body.len() < 40 || le(body,16,2) < 22 || le(body,18,2) > bits { fail no("The format part of this sound is damaged.") }
+        kind = if body[26..40] == PCM[..] { le(body,24,2) } else { 0 }
+    }
     if kind != 1 { fail no("This tool reads PCM only. Save the sound as PCM with 8, 16, 24 or 32 bits.") }
     if channels == 0 || channels > MOST_CHANNELS { fail no("A sound can have 1 to $MOST_CHANNELS channels.") }
     if rate < SLOWEST || rate > FASTEST { fail no("The rate must be from $SLOWEST to $FASTEST Hz.") }
     if bits != 8 && bits != 16 && bits != 24 && bits != 32 { fail no("This tool reads PCM only. Save the sound as PCM with 8, 16, 24 or 32 bits.") }
-    if le(body,12,2) != channels*bits/8 { fail no("The format part of this sound is damaged.") }
+    if le(body,12,2) != channels*bits/8 || le(body,8,4).to_i64() != rate*(channels*bits/8).to_i64() { fail no("The format part of this sound is damaged.") }
     Shape { rate, channels, width: bits/8 }
 }
 // One sample with 24 bits. A byte alone has no sign in this format, and all others have one.
@@ -45,20 +52,26 @@ pub struct Sound { pub samples: Vec<i16>, pub rate: i64, pub channels: u64, pub 
 pub fn read(bytes: [u8], most: u64) -> Sound fails { desk.Refused } {
     if bytes.len() < 12 || !tag(bytes,0,"RIFF") || !tag(bytes,8,"WAVE") { fail no("This is not a WAV file.") }
     let (form, start, size): (Option<Shape>, u64, u64) = (.None, 0, 0)
+    // The file says how long it is. Some programs add something of their own after that.
+    let end = le(bytes,4,4)+8
+    if end > bytes.len() { fail no("The file ends before the sound does. Copy it again.") }
+    let damaged = no("The parts of this sound do not fit together. Save it again.")
     let at = 12u64
-    while bytes.len()-at >= 8 {
+    while at < end {
+        if end-at < 8 { fail damaged }
         let (body, n) = (at+8, le(bytes,at+4,4))
-        if n > bytes.len()-body { fail no("The file ends before the sound does. Copy it again.") }
-        if tag(bytes,at,"fmt ") && form.is_none() { form = .Some(shape(bytes[body..body+n])?) }
-        if tag(bytes,at,"data") { start = body; size = n; break }
-        at = std.num.min(body+n+n%2,bytes.len())
+        if n > end-body { fail damaged }
+        if tag(bytes,at,"fmt ") { if form.is_some() { fail damaged }; form = .Some(shape(bytes[body..body+n])?) }
+        if tag(bytes,at,"data") { if start != 0 || form.is_none() { fail damaged }; start = body; size = n }
+        // The last part can lack the byte that makes its size even.
+        at = std.num.min(body+n+n%2,end)
     }
     let .Some(f) = form else { fail no("This file does not say what its sound is like.") }
     let each = f.channels*f.width
     let frames = size/each
     if frames == 0 || size%each != 0 { fail no("There is no whole sound in this file.") }
     let count = (frames.to_i64()*RATE+f.rate-1)/f.rate
-    if count.to_u64() > most { fail no("The sound is too long. It can have $most samples at 48 kHz.") }
+    if count.to_u64() > most { fail no("The sound is too long. It can have $most samples at 48000 Hz, and this one has $count. Cut it first.") }
     let mono: Vec<i64> = Vec.with_capacity(frames)
     for i in 0u64..frames {
         let sum = 0i64
@@ -96,7 +109,7 @@ impl desk.Importer for Fit {
     fn about() -> desk.About { desk.About { name: "fit", version: "1.0.0", contract: 1, kind: "importer" } }
     fn reads() -> Vec<str> { [".wav"] }
     fn make(name: str, bytes: [u8]) -> desk.Made fails { desk.Refused } {
-        let s = read(bytes,desk.MOST_BYTES/2-22)?
+        let s = read(bytes,MOST_SAMPLES)?
         let .Some(file) = sound.mono_wav(s.samples) else { fail no("There is no whole sound in this file.") }
         let many = if s.channels == 1 { "1 channel" } else { "${s.channels} channels" }
         desk.Made { name: "${stem(name)}-48k.wav", bytes: move file, text: "From ${s.rate} Hz, $many and ${s.bits} bits to ${s.samples.len()} samples at 48000 Hz." }

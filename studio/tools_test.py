@@ -196,6 +196,118 @@ def importer(browser, tools, shot):
     done(page)
 
 
+def slow(page, **times):
+    """Hold back the next requests to the workers. Each operation has a list of times in milliseconds."""
+    page.evaluate("""times => {
+        if (!window.slowed) {
+            const post = Worker.prototype.postMessage
+            window.asked = []
+            Worker.prototype.postMessage = function (data, ...rest) {
+                window.asked.push(data)
+                setTimeout(() => post.call(this, data, ...rest), window.slowed[data.op]?.shift() ?? 0)
+            }
+        }
+        window.slowed = times
+    }""", times)
+
+
+def starting(page, times):
+    """Wait until so many tools have been told to start. The page allows no script from text."""
+    for _ in range(100):
+        if page.evaluate("asked.filter(item => item.op === 'start').length") >= times:
+            return
+        page.wait_for_timeout(20)
+    raise AssertionError("no tool starts")
+
+
+def late(browser, tools):
+    """Answers that come late, and hands that are faster than a tool."""
+    page = start(browser)
+    add(page, tools / "places.fwtool")
+    select(page, "Mote", "Lantern 2")
+    x, map_of = field(page, "Centre X"), page.get_by_role("button", name="Place of Lantern 2")
+    # A number that the form refuses gets no map. The next good one does.
+    for bad in ("1.5", "99999", ""):
+        x.fill("99")
+        expect(page.get_by_role("button", name="Snap X to 8")).to_be_visible()
+        x.fill(bad)
+        expect(page.locator("#deskTool section")).to_have_count(0)
+    x.fill("99")
+    snap = page.get_by_role("button", name="Snap X to 8")
+    expect(snap).to_be_visible()
+    # The button is for 99, and the form has 43 by now.
+    slow(page, panel=[900])
+    x.fill("43")
+    snap.click()
+    expect(page.locator("#deskNotice")).to_contain_text("places still has to look at the new values")
+    assert x.input_value() == "43"
+    # The map goes on from the values of now.
+    map_of.press("ArrowRight")
+    assert x.input_value() == "44"
+    expect(map_of).to_have_accessible_name("Place of Lantern 2: X 44, Y " + field(page, "Centre Y").input_value() + ". Move it with the arrow keys.")
+    page.wait_for_timeout(1100)
+    snap.click()
+    assert x.input_value() == "48"
+    page.locator("#deskReset").click()
+
+    # After a step in time, a tool knows where everything is now.
+    page.wait_for_timeout(200)
+    rows = lambda: page.evaluate("JSON.stringify(JSON.parse(asked.filter(item => item.op === 'panel').at(-1).data.question).rows)")
+    before, count = rows(), page.evaluate("asked.length")
+    page.locator("#deskEnd").click()
+    page.wait_for_timeout(300)
+    assert rows() != before and page.evaluate("asked.length") == count + 1
+    expect(map_of).to_be_visible()
+
+    # A tool that stops while somebody holds its map lets go of it.
+    add(page, tools / "drop.fwtool")
+    part = page.locator("#deskTool section").filter(has_text="Drop it")
+    expect(part).to_be_visible()
+    box = part.locator(".toolMap").bounding_box()
+    page.mouse.move(box["x"] + 30, box["y"] + 30)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 60, box["y"] + 40, steps=3)
+    state(page, "drop", "Stopped", "It crashed.")
+    page.mouse.up()
+    x.fill("75")
+    expect(map_of).to_have_accessible_name("Place of Lantern 2: X 75, Y " + field(page, "Centre Y").input_value() + ". Move it with the arrow keys.")
+    row(page, "drop").get_by_role("button", name="Remove").click()
+
+    # Two newer versions: the one that was chosen last counts, also if the other one is slower.
+    slow(page, start=[1200])
+    choose(page, page.locator("#deskAddTool").click, tools / "places-1.1.0.fwtool")
+    starting(page, 2)
+    add(page, tools / "places.fwtool", "places 1.0.0 took the place of the one before.")
+    page.wait_for_timeout(1500)
+    expect(page.locator("#deskToolList li")).to_have_count(1)
+    expect(row(page, "places")).to_contain_text("1.0.0")
+    # A tool on its way in does not get in after it was removed, or after all were turned off.
+    slow(page, start=[700, 700])
+    choose(page, page.locator("#deskAddTool").click, tools / "places-1.1.0.fwtool")
+    starting(page, 4)
+    row(page, "places").get_by_role("button", name="Remove").click()
+    expect(page.locator("#deskNotice")).to_contain_text("places 1.1.0 did not come in, because the tools changed before it was ready.")
+    choose(page, page.locator("#deskAddTool").click, tools / "plain.fwtool")
+    starting(page, 5)
+    page.evaluate("location.hash = '#safe'")
+    expect(page.locator("#deskNotice")).to_contain_text("plain 1.0.0 did not come in")
+    page.wait_for_timeout(900)
+    expect(page.locator("#deskNoTools")).to_be_visible()
+
+    # Two files for one importer: it makes one at a time, and the last one stays.
+    add(page, tools / "fit.fwtool")
+    slow(page, convert=[900])
+    use = page.get_by_role("button", name="Choose a file · fit")
+    for name in ("Dock Bell.wav", "old-radio.wav", "field.wav"):
+        choose(page, use.click, tools / name)
+    save = page.get_by_role("button", name="Save field-48k.wav")
+    expect(save).to_be_visible(timeout=45000)
+    page.wait_for_timeout(300)
+    assert saved(page, save)[0] == (tools / "field-48k.wav").read_bytes()
+    assert page.evaluate("asked.filter(item => item.op === 'convert').map(item => item.data.name)") == ["Dock Bell.wav", "field.wav"]
+    done(page)
+
+
 def upgrade(browser, tools):
     page = start(browser)
     add(page, tools / "places.fwtool")
@@ -346,6 +458,7 @@ def main():
         editor(browser, tools, shot)
         importer(browser, tools, shot)
         upgrade(browser, tools)
+        late(browser, tools)
         trouble(browser, tools, shot)
         embedded(browser, tools, shot)
         small(browser, tools, shot)

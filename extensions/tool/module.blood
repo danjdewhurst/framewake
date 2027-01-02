@@ -37,10 +37,36 @@ priv fn names(body: [u8], imports: bool) -> Option<Vec<str>> {
     }
     .Some(move out)
 }
-fn check_module(name: str, kind: str, data: [u8]) fails { Problem } {
+// Where the function with this name is among the bodies.
+priv fn function(body: [u8], name: str) -> Option<u64> {
+    let at = 0u64
+    for _ in 0u64..number(body,mut at)? {
+        let n = number(body,mut at)?
+        let here = body[at..at+n] == std.bytes.of_str(name).view_of()
+        at += n+1
+        let index = number(body,mut at)?
+        if here { return .Some(index) }
+    }
+    .None
+}
+// The number that a function always gives. The compiler puts it last, before the end. None if
+// it is not a small plain number there. The function does not run here, and Studio asks it again.
+priv fn constant(body: [u8], index: u64) -> Option<u32> {
+    let at = 0u64
+    let count = number(body,mut at)?
+    for i in 0u64..count {
+        let n = number(body,mut at)?
+        if n > body.len()-at { return .None }
+        if i == index { return if n >= 4 && body[at+n-3] == 0x41 && body[at+n-2] < 64 && body[at+n-1] == 0x0b { .Some(body[at+n-2].to_u32()) } else { .None } }
+        at += n
+    }
+    .None
+}
+fn check_module(name: str, kind: str, contract: u32, data: [u8]) fails { Problem } {
     let broken = Problem { message: "The module of $name is not a whole WebAssembly file" }
     if data.len() < 8 || data[..8] != b"\x00asm\x01\x00\x00\x00" { fail broken }
     let (at, has): (u64, Vec<str>) = (8, [])
+    let (wanted, says): (Option<u64>, Option<u32>) = (.None, .None)
     while at < data.len() {
         let section = data[at]
         at += 1
@@ -48,11 +74,15 @@ fn check_module(name: str, kind: str, data: [u8]) fails { Problem } {
         if n > data.len()-at { fail broken }
         if section == 2 || section == 7 {
             let .Some(list) = names(data[at..at+n],section == 2) else { fail broken }
-            if section == 7 { has = move list } else if !list.is_empty() { fail Problem { message: "$name needs ${list[0]} from outside. A tool has only what is in its own module" } }
+            if section == 7 { has = move list; wanted = function(data[at..at+n],"tool_contract") } else if !list.is_empty() { fail Problem { message: "$name needs ${list[0]} from outside. A tool has only what is in its own module" } }
         }
+        // The bodies come after the names.
+        if section == 10 && wanted is .Some(index) { says = constant(data[at..at+n],index) }
         at += n
     }
     for want in ["memory", "__wasm_call_ctors", "blood_alloc", "tool_contract", "tool_hello", if kind == "editor" { "tool_panel" } else { "tool_convert" }] {
         if !has.contains(want) { fail Problem { message: "The module of $name has no $want" } }
     }
+    let .Some(real) = says else { fail Problem { message: "The module of $name does not say its contract as a plain number. Build it with --release" } }
+    if real != contract { fail Problem { message: "The module of $name is for contract $real, and its manifest says $contract. Build it again for this Studio" } }
 }
