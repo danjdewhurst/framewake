@@ -52,7 +52,8 @@ the `filter` of your player too. Then it goes through what your player goes thro
 A `Ferry` goes between two places and waits at each. It carries one walker at a time.
 The bake finds the cells from where somebody can get on and off. The time table is
 part of the ferry. So a plan knows where it will be. Two ferries cannot come through
-the same place, also at other times. The bake refuses that.
+the same place, also at other times. The bake refuses that. Somebody who is wider than
+the platform still has all their room on it.
 
 Doors and carts are yours. Pass them to `crowd.tick` as `movers`, with the way that
 they go in this tick. Give each of them an ID above zero. Ask `crowd.free(mesh, room)`
@@ -80,7 +81,8 @@ let again = crowd.adopt(mesh,next)?
 again for the others. `again` has the IDs of those. It refuses, and tells who, if
 somebody would stand in something, over a hole or on ground that is too steep for them.
 It also refuses if somebody who gets on or off a ferry, or rides on it, would have no
-place to go. Then the crowd is as it was.
+place to go. Then the crowd is as it was. Both meshes must be of the same walker. Ask
+`free` again for your doors and carts after it, as somebody may need more room now.
 
 Keep the level, the goals and their ticks to replay. A `Crowd` is plain data. Clone it
 to keep a tick.
