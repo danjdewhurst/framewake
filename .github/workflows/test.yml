@@ -224,6 +224,8 @@ jobs:
         run: bash experiments/towpath/build.sh --regression
       - name: Swap what two characters carry, and compare Linux with Wasm
         run: bash experiments/porters/build.sh --regression
+      - name: Edit terrain under five walkers, and compare Linux with Wasm
+        run: bash experiments/terrace/build.sh --regression
       - name: Show one particle effect in two games, and compare Linux with Wasm
         run: bash experiments/cinders/build.sh --regression
       - name: Stream a level under four cameras, and compare Linux with Wasm

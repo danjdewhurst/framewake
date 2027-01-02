@@ -311,7 +311,7 @@ async function startTerrace({wasm,vert,frag}) {
     el("mesh").onclick = () => { mesh = !mesh; draw() }
     el("ways").onclick = () => { ways = !ways; draw() }
     for (const name of ["width","height","step","slope"]) el(name).onchange = limits
-    function drawer(open) { el("panel").hidden = !open; el("limits").setAttribute("aria-pressed",String(open)); draw() }
+    function drawer(open) { el("panel").hidden = !open; el("message").hidden = true; el("limits").setAttribute("aria-pressed",String(open)); draw() }
     el("limits").onclick = () => drawer(el("panel").hidden)
     el("close").onclick = () => { drawer(false); el("limits").focus() }
     el("again").onclick = () => ask(()=>a.ter_tool(id,10,0,0,text,room))

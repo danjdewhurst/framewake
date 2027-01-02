@@ -268,6 +268,11 @@ climbed flag and downward adjustment. Save the terrain geometry, limit,
 rules and inputs with the history. Use
 `terrain.restore(mut query, words, filter)` for the actor's 14 saved
 words. This checks the actual incline at the restored footprint.
+`Ramp.height(bounds)` is the height at which a footprint stands on the
+incline. `Terrain.inspect(mut query, bounds, filter)` tells what is under a
+body: the ID, the distance and the height of the highest support. It changes
+nothing. [Navigation](../walk3d/README.md) uses both, so its walkers stand on
+the same ground as your player.
 The static terrain path does not accept moving platforms or actor
 groups. Those use the box-only APIs above.
 

@@ -15,7 +15,7 @@ priv fn separate(path: str) -> bool {
     for name in ["camera3d", "controller3d", "effects3d", "geometry3d", "renderer3d", "scene3d", "stage3d",
                  "scenery3d", "scenery3d/tool", "scenery3d/probe", "lighting3d",
                  "gltf3d", "gltf3d/publish", "rig3d", "rig3d/tool", "rig3d/probe",
-                 "particles3d", "particles3d/draw", "regions3d"] {
+                 "particles3d", "particles3d/draw", "regions3d", "walk3d"] {
         if path == name { return true }
     }
     false
