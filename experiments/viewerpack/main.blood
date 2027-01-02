@@ -96,6 +96,8 @@ priv fn viewer(app: str) -> Viewer fails { Problem } {
             scripts: ["viewer.mjs"] },
         "towpath" => Viewer { prefix: "tow", define: "TOWPATH", start: "startTowpath",
             scripts: ["viewer.mjs"] },
+        "porters" => Viewer { prefix: "por", define: "PORTERS", start: "startPorters",
+            scripts: ["viewer.mjs"] },
         "bloodrush" => Viewer { prefix: "rush", define: "RUSH_SCENE", start: "startRush",
             scripts: ["../material3d/shadow.mjs", "bridge.mjs", "controls.mjs", "play.mjs"] },
         _ => fail Problem { message: "unknown viewer: $app" }
@@ -104,7 +106,7 @@ priv fn viewer(app: str) -> Viewer fails { Problem } {
 
 priv fn shaders(here: str, app: str, define: str) -> (str, str) needs { std.sys.Fs } fails { Problem } {
     let base = match app {
-        "skyview" | "bloodrush" | "lookout" | "lamplighter" | "towpath" => here.clone(),
+        "skyview" | "bloodrush" | "lookout" | "lamplighter" | "towpath" | "porters" => here.clone(),
         "clearance" => "$here/../lookout",
         _ => "$here/../gantryart"
     }
@@ -149,8 +151,13 @@ priv fn script(here: str, work: str, spec: Viewer, vert: str, frag: str, mut hea
             sample(mut code, mut header, work, name, name)?
         }
     } else if spec.prefix == "lamp" { sample(mut code, mut header, work, "walker", "walker")? }
-    else if spec.prefix == "tow" {
-        for name in ["source", "target", "map"] {
+    else {
+        let files: Vec<str> = match spec.prefix {
+            "tow" => ["source", "target", "map"]
+            "por" => ["first", "second", "sockets1", "sockets2", "items"]
+            _ => []
+        }
+        for name in files {
             let .Ok(raw) = try std.sys.Fs.read("$work/$name.pack") else { fail Problem { message: "cannot read $name.pack" } }
             append_file(mut header, name, raw)?
             code.push_str("\"$name\": \"${std.enc.base64_str(raw, .Standard)}\", ")

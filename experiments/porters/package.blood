@@ -1,0 +1,6 @@
+Package {
+    name: "porters"
+    deps: [Dep { name: "rig3d" }, Dep { name: "camera3d" }, Dep { name: "geometry3d" }, Dep { name: "inspection" }]
+    caps: []
+    ffi: Ffi { symbols: ["por_*"] }
+}

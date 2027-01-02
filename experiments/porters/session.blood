@@ -1,0 +1,151 @@
+namespace porters
+
+// Two takes of the same quay. The first one comes with the game and never
+// changes. The second starts at any tick of either one, or at a save.
+
+pub const LIMIT: u64 = 3600
+
+/// Everything that a game is made of. Each can come again alone.
+pub struct Files { pub packs: [Vec<u8>; 2], pub outfits: [rig3d.Outfit; 2], pub wares: rig3d.Wares }
+
+pub struct Take { pub inputs: Vec<u8> = [], pub states: Vec<State> = [], pub log: Vec<Note> = [] }
+
+/// The socket that the page marks, and the item to show there. `who` is 1 or 2,
+/// and zero for no mark.
+@derive(Copy)
+pub struct Trial { pub who: u32 = 0, pub socket: u32 = 0, pub kind: u32 = 0 }
+
+/// A file that comes again.
+@derive(Copy)
+pub enum Again { Pack { lane: u64, bytes: [u8] }, Sockets { lane: u64, bytes: [u8] }, Items { bytes: [u8] } }
+
+pub struct Session {
+    files: Files
+    quay: Quay
+    figures: [rig3d.Figure; 2]
+    skins: [Vec<geometry3d.Vertex>; 2]
+    takes: [Take; 2]
+    take: u64 = 0
+    tick: u64 = 0
+    fork: u64 = 0
+    /// Zero for the quay, one for the rest of both and then idle, walk and run.
+    alone: u32 = 0
+    age: u64 = 0
+    try_on: Trial = Trial {}
+}
+
+/// What the recording does: inputs, and for how many ticks.
+const RECORDED: [(u32, u32); 30] = [
+    (0, 20), (LEFT, 75), (ACT*TAKE, 1), (0, 45), (ACT*STOW, 1), (RIGHT, 62), (ACT*LOAD, 1), (0, 40), (ACT*STOW, 1), (0, 34), (ACT*HANG, 1), (0, 40)
+    (SECOND|LEFT, 20), (SECOND|ACT*TAKE, 1), (SECOND, 40), (SECOND|RIGHT|RUN, 26), (SECOND|ACT*LOAD, 1), (SECOND, 45)
+    (ACT*HANG, 1), (RIGHT|RUN, 90), (SECOND|LEFT|RUN, 60), (SECOND, 30), (ACT*PASS, 1), (0, 50), (ACT*STOW, 1), (LEFT, 90)
+    (SECOND|ACT*HANG, 1), (SECOND|RIGHT, 100), (SECOND|ACT*STOW, 1), (0, 60)
+]
+const WAYS: [str; 3] = ["idle", "walk", "run"]
+
+priv fn skin(c: rig3d.Character) -> Vec<geometry3d.Vertex> {
+    let out: Vec<geometry3d.Vertex> = []
+    for _ in 0u64..c.vertex_count() { out.push(geometry3d.Vertex { position: camera3d.vec(0.0,0.0,0.0) }) }
+    out
+}
+
+/// A quay from its files: two characters, the sockets of each and the items.
+pub fn session(move files: Files) -> Session fails { rig3d.Invalid } {
+    let s = prepared(move files)?
+    let start = s.quay.start()?
+    for t in 0u64..2 { s.takes[t].states.push(start.clone()) }
+    for (input, ticks) in RECORDED { for _ in 0u32..ticks { if !s.append(0,input) { fail refuse("The recording does not fit these characters.") } } }
+    s
+}
+priv fn prepared(move files: Files) -> Session fails { rig3d.Invalid } {
+    let (a, b) = (rig3d.load(files.packs[0])?, rig3d.load(files.packs[1])?)
+    let racks: Vec<rig3d.Rack> = [a.rack(files.outfits[0])?, b.rack(files.outfits[1])?]
+    let goods = files.wares.goods()?
+    for k in files.wares.kinds { if model(k.id) is .None { fail refuse("The quay has no shape for ${k.name}.") } }
+    let (figures, skins) = ([rig3d.Figure.new(a), rig3d.Figure.new(b)], [skin(a), skin(b)])
+    Session { files: move files, figures: move figures, skins: move skins, takes: [Take {}, Take {}], quay: Quay { kits: [kit(move a,0)?, kit(move b,1)?], racks: move racks, goods: move goods } }
+}
+
+priv fn Session.append(mut s: Session, take: u64, input: u32) -> bool {
+    let at = s.takes[take].inputs.len()
+    if at >= LIMIT { return false }
+    let next = s.quay.step(s.takes[take].states[at],input,at.to_u32()+1,mut s.takes[take].log) ?? return false
+    s.takes[take].inputs.push(input.to_u8())
+    s.takes[take].states.push(move next)
+    true
+}
+
+/// The same inputs with another character, other sockets or other items. Everybody must
+/// still have what they have at this tick. If not, or if a file is no good,
+/// the old session stays as it is.
+pub fn Session.with(s: Session, file: Again) -> Session fails { rig3d.Invalid } {
+    let files = Files { packs: s.files.packs.clone(), outfits: s.files.outfits.clone(), wares: s.files.wares.clone() }
+    match file {
+        .Pack { lane, bytes } => {
+            let c = rig3d.load(bytes)?
+            let (new, old) = (c.key(), s.quay.kits[lane].character.key())
+            if new.project != old.project || new.id != old.id { fail refuse("This is another character. Export the same one again.") }
+            files.packs[lane] = bytes.to_vec()
+        }
+        .Sockets { lane, bytes } => files.outfits[lane] = rig3d.read_outfit(bytes)?
+        .Items { bytes } => files.wares = rig3d.read_wares(bytes)?
+    }
+    let next = prepared(move files)?
+    for t in 0u64..2 {
+        if (try s.takes[t].states[0].gear.check(next.quay.goods,next.quay.racks)) is .Err(rig3d.Refused { why }) { fail refuse("Something would have no place: $why") }
+        next.takes[t].states.push(s.takes[t].states[0].clone())
+        for input in s.takes[t].inputs { if !next.append(t,input.to_u32()) { fail refuse("A take does not fit these files.") } }
+        for i in 0u64..s.takes[t].states.len() { if next.takes[t].states[i].gear != s.takes[t].states[i].gear { fail refuse("With this file somebody would hold another thing at tick $i.") } }
+    }
+    next.take = s.take
+    next.tick = s.tick
+    next.fork = s.fork
+    next.alone = s.alone
+    next.age = s.age
+    next.try_on = s.try_on
+    next
+}
+
+pub fn Session.end(s: Session) -> u64 { s.takes[s.take].inputs.len() }
+fn Session.now(s: Session) -> State { s.takes[s.take].states[s.tick].clone() }
+
+pub fn Session.seek(mut s: Session, take: u64, tick: u64) -> bool {
+    if take > 1 || tick > s.takes[take].inputs.len() { return false }
+    s.take = take
+    s.tick = tick
+    true
+}
+
+/// Play on from the tick on the screen. What came after it in the second take
+/// goes, also from its log. The recording stays.
+pub fn Session.drive(mut s: Session, input: u32) -> bool {
+    if s.tick >= LIMIT { return false }
+    // An input that is not possible must cut nothing off, so play it first.
+    let news: Vec<Note> = []
+    let next = s.quay.step(s.takes[s.take].states[s.tick],input,s.tick.to_u32()+1,mut news) ?? return false
+    if s.take == 0 || s.tick < s.end() {
+        let old = s.takes[s.take]
+        let log: Vec<Note> = []
+        for n in old.log { if n.tick.to_u64() <= s.tick { log.push(n) } }
+        let mine = Take { inputs: old.inputs[..s.tick].to_vec(), states: old.states[..s.tick+1].to_vec(), log: move log }
+        s.takes[1] = move mine
+        s.fork = if s.take == 0 { s.tick } else { std.num.min(s.fork,s.tick) }
+        s.take = 1
+    }
+    s.takes[1].inputs.push(input.to_u8())
+    s.takes[1].states.push(move next)
+    for n in news { s.takes[1].log.push(n) }
+    s.tick += 1
+    true
+}
+
+pub fn Session.save(s: Session) -> Vec<u8> { s.takes[s.take].states[s.tick].save() }
+/// Begin your run with a save. False changes nothing.
+pub fn Session.load(mut s: Session, bytes: [u8]) -> bool {
+    let state = s.quay.load(bytes) ?? return false
+    s.takes[1] = Take { states: [move state] }
+    s.take = 1
+    s.tick = 0
+    s.fork = 0
+    true
+}

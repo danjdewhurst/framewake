@@ -1,0 +1,13 @@
+{
+  "kinds": [
+    {"id": 1, "name": "Storm lamp", "class": "tool"},
+    {"id": 2, "name": "Boathook", "class": "tool", "pitch": 75},
+    {"id": 3, "name": "Basket", "class": "load", "z": 0.11, "sockets": [
+      {"id": 1, "name": "hook", "takes": "tool", "x": 0.265, "y": 0.12},
+      {"id": 2, "name": "lid", "takes": "load", "y": 0.26, "z": 0.11}
+    ]},
+    {"id": 4, "name": "Crate", "class": "load", "z": 0.11, "sockets": [
+      {"id": 2, "name": "lid", "takes": "load", "y": 0.27, "z": 0.11}
+    ]}
+  ]
+}

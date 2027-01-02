@@ -1,0 +1,103 @@
+namespace porters
+
+// From a state to poses, and to the place of every item. Only the picture
+// needs this.
+
+/// An item needs so many ticks from its old place to its new one.
+pub const GLIDE: u32 = 10
+const RACK: f64 = -0.5
+
+fn metres(v: i32) -> f64 { v.to_f64()/UNITS.to_f64() }
+
+/// Where a porter stands: its +X is its left side and its +Z is ahead.
+fn Porter.ground(p: Porter) -> rig3d.Joined {
+    let (s, c) = (p.heading.to_f64()*(std.f64.PI/32768.0)).sin_cos()
+    rig3d.Joined { x: camera3d.vec(s,0.0,-c), y: camera3d.vec(0.0,1.0,0.0), z: camera3d.vec(c,0.0,s), at: camera3d.vec(metres(p.x),0.0,0.0) }
+}
+
+/// The frame of a peg or a stand.
+fn lying(x: i32, what: i32) -> rig3d.Joined {
+    if what == 1 { rig3d.Joined { x: camera3d.vec(0.0,0.0,-1.0), y: camera3d.vec(0.0,1.0,0.0), z: camera3d.vec(1.0,0.0,0.0), at: camera3d.vec(metres(x),1.06,RACK+0.05) } }
+    else { rig3d.Joined { at: camera3d.vec(metres(x),0.80,RACK+0.11), ..rig3d.Joined.none() } }
+}
+
+// The frame that a place gives. `depth` stops a circle that cannot be.
+priv fn Session.frame_of(s: Session, state: State, p: rig3d.Place, depth: u32) -> Option<rig3d.Joined> {
+    match p {
+        .Free { x, y, z: _ } => .Some(lying(x,y))
+        .Worn { who, socket } => { let i = who.to_u64(); if i > 1 { return .None }; .Some(state.men[i].ground().then(s.figures[i].socket(s.quay.racks[i],socket)?)) }
+        .Hung { on, socket } => { if depth > 5 { return .None }; s.quay.goods.hook(state.gear.kind(on)?,socket,s.stands(state,on,depth+1)?) }
+    }
+}
+
+// Where an item is. It takes some ticks from its old place to the new one, and
+// what hangs on it goes along. All of it comes from the log, so a seek shows
+// the same.
+priv fn Session.stands(s: Session, state: State, i: rig3d.Item, depth: u32) -> Option<rig3d.Joined> {
+    let kind = state.gear.kind(i)?
+    let to = s.quay.goods.held(kind,s.frame_of(state,state.gear.place(i)?,depth)?)?
+    let log = s.takes[s.take].log
+    let k = log.len()
+    while k > 0 {
+        k -= 1
+        let n = log[k]
+        if n.tick.to_u64()+GLIDE.to_u64() <= s.tick { break }
+        if n.tick.to_u64() > s.tick { continue }
+        let .Some(c) = n.change else { continue }
+        if c.item != i { continue }
+        let u = (s.tick-n.tick.to_u64()).to_f64()/GLIDE.to_f64()
+        let from = s.quay.goods.held(kind,s.frame_of(state,c.from,depth)?)?
+        return .Some(from.mix(to,u*u*(3.0-2.0*u)))
+    }
+    .Some(to)
+}
+pub fn Session.item(s: Session, i: rig3d.Item) -> Option<rig3d.Joined> { s.stands(s.takes[s.take].states[s.tick],i,0) }
+
+/// What the hand of a porter goes to, in the world.
+priv fn Session.goal(s: Session, state: State, who: u64) -> Option<camera3d.Vec3> {
+    let (me, other) = (state.men[who], state.men[1-who])
+    let act = if other.act == PASS { PASS } else { me.act }
+    let list = if act == TAKE { PEGS[..] } else { STANDS[..] }
+    match act {
+        1 | 4 => {
+            let best = list[0]
+            for x in list { if (x-me.x).abs() < (best-me.x).abs() { best = x } }
+            .Some(lying(best,if act == TAKE { 1 } else { 2 }).at.add(if act == TAKE { camera3d.vec(0.0,0.0,0.0) } else { camera3d.vec(0.0,0.13,-0.04) }))
+        }
+        2 => .Some(s.frame_of(state,.Worn { who: who.to_u32(), socket: BELT },0)?.at)
+        3 => {
+            let (a, b) = (metres(state.men[0].x), metres(state.men[1].x))
+            .Some(camera3d.vec(a+(b-a)*0.44,1.08,0.0))
+        }
+        5 => .Some(s.frame_of(state,.Hung { on: state.gear.at(.Worn { who: who.to_u32(), socket: BACK })?, socket: HOOK },0)?.at)
+        _ => .None
+    }
+}
+
+/// Put both porters in their poses. The numbers are what an arm was too short
+/// for, in metres.
+pub fn Session.pose(mut s: Session) -> Option<[f64; 2]> {
+    let short = [0.0f64; 2]
+    if s.alone > 0 {
+        for i in 0u64..2 {
+            let c = s.quay.kits[i].character
+            let fine = if s.alone == 1 { s.figures[i].rest(c) } else { s.figures[i].clip(c,c.clip(WAYS[s.alone.to_u64()-2]) ?? c.clips().len().to_u32(),s.age) }
+            if !fine { return .None }
+        }
+        return .Some(short)
+    }
+    let state = s.now()
+    for i in 0u64..2 { if !s.figures[i].show(s.quay.kits[i].character,s.quay.kits[i].moves,state.men[i].motion) { return .None } }
+    for i in 0u64..2 {
+        let age = if state.men[i].act != 0 { state.men[i].age } else if state.men[1-i].act == PASS { state.men[1-i].age } else { 0 }
+        if age == 0 { continue }
+        // There in the middle, and back at the end.
+        let half = (LONG/2).to_f64()
+        let u = 1.0-(age.to_f64()/half-1.0).abs()
+        let .Some(to) = s.goal(state,i) else { continue }
+        let k = s.quay.kits[i]
+        let p = state.men[i].ground().back().then(rig3d.Joined { at: to, ..rig3d.Joined.none() }).at
+        short[i] = s.figures[i].reach(k.character,k.arm,p,u*u*(3.0-2.0*u),.Follow { palm: k.palm })?
+    }
+    .Some(short)
+}

@@ -1,0 +1,9 @@
+{
+  "project": 720,
+  "id": 9201,
+  "sockets": [
+    {"id": 1, "name": "left hand", "joint": "palm_l", "takes": "tool", "y": 0.06, "pitch": 180},
+    {"id": 2, "name": "belt", "joint": "pelvis", "takes": "tool", "x": 0.22, "y": 0.1, "z": 0.02},
+    {"id": 3, "name": "back", "joint": "ribs", "takes": "load", "y": 0.05, "z": -0.15}
+  ]
+}
