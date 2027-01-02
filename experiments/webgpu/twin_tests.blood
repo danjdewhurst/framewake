@@ -58,7 +58,8 @@ test "a live game draws what the recording draws and ends the same each time" {
                 let .Some(y) = recorded.frame(p,t,1.6,mut b,mut geometry3d.Ledger.off()) else { assert false; return }
                 assert x.count == y.count && x.actor == y.actor
                 for i in 0u64..32+x.count*10 { assert near(a[i],b[i]) }
-                // Drawing does not change the game.
+                // Drawing does not change the game, however often. Its revision is in the state.
+                for _ in 0u32..3 { let _ = live.route.frame(p,t,1.6,mut a,mut geometry3d.Ledger.off()) }
                 assert live.state() == now
             }
             assert live.step() == (t < LAST)

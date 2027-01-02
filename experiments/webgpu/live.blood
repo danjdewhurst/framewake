@@ -79,7 +79,8 @@ fn Live.state(l: Live) -> [i32;8] {
                 for v in [a.bounds.lo,a.bounds.hi,a.velocity,a.carry,m.lift.bounds.lo,m.lift.bounds.hi,m.lift.delta,m.beacon.bounds.lo] {
                     for n in [v.x,v.y,v.z] { words.push(n) }
                 }
-                for n in [a.grace.to_i32(),a.pending.to_i32(),m.dwell.to_i32()] { words.push(n) }
+                // The revision counts each change of the session, so a seek shows too.
+                for n in [a.grace.to_i32(),a.pending.to_i32(),m.dwell.to_i32(),run.revision().to_i32()] { words.push(n) }
                 for t in 0u64..m.end {
                     if run.control(t) is .Some(c) { for n in [c.input.x,c.input.z,if c.input.jump { 1 } else { 0 }] { words.push(n) } }
                 }

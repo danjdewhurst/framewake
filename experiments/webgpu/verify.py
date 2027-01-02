@@ -108,15 +108,17 @@ def parity(pw):
     for game in range(2):
         for tier in (3, 2, 1):
             # A new browser for each row, so no shader of an earlier row is ready.
+            # And nothing has been drawn with either backend.
             chrome = Chrome(pw, *BOTH)
-            page = chrome.open()
+            page = chrome.open("#compare")
+            assert backend(page) == "none"
             report = page.evaluate("async ([game,tier]) => { const {images,...r} = await backends.measure(game,tier,1,3); return r }", [game, tier])
             gl, gpu = report["backends"]
             assert (gl["name"], gpu["name"]) == ("WebGL 2", "WebGPU") and gl["triangles"] == gpu["triangles"] > 2000
             assert gl["uploadBytes"] == gpu["uploadBytes"] and gl["textureBytes"] == gpu["textureBytes"]
             assert gl["frames"] == gpu["frames"] == 39 and len(report["changes"]) == len(report["apart"]) == 13
             assert all(map(alike, report["changes"])), (game, tier, report["changes"])
-            # The picture of the next tick in the list fails the same comparison, each time.
+            # The picture of the next tick in the list, mostly 20 ticks later, fails the same comparison, each time.
             assert not any(map(alike, report["apart"])), (game, tier, report["apart"])
             if (game, tier) == (0, 3):
                 print("Adapters:", gl["adapter"], "|", gpu["adapter"])
@@ -259,7 +261,8 @@ def races(pw, ends):
         settled(page, "WebGPU")
         while state(page)[0] < tick:
             page.evaluate("document.querySelector('#step').click()")
-        page.evaluate("() => { for (let i=0;i<3;i++) last.createBuffer({size:16,usage:0}) }")
+        # Chrome keeps a fault until the next work for the device, and a frame always has some.
+        page.evaluate("() => { for (let i=0;i<3;i++) last.createBuffer({size:16,usage:0}); last.queue.submit([]) }")
         settled(page, "WebGL 2")
         expect(page.locator("#notice")).to_contain_text(f"WebGL 2 continues at tick {tick}")
         page.click("#step")
@@ -267,8 +270,20 @@ def races(pw, ends):
     settled(page, "WebGPU")
     page.click("#lose")
     whole(page, 0, "WebGL 2")
+    # A call that throws in the middle of a frame, in both games. Blood has the game then.
+    for game in range(2):
+        page = chrome.open("#webgpu", HOLD, size=SMALL)
+        page.select_option("#game", str(game))
+        settled(page, "WebGPU")
+        for _ in range(30):
+            page.evaluate("document.querySelector('#step').click()")
+        page.evaluate("() => { GPUQueue.prototype.writeBuffer = () => { throw new TypeError('the queue is gone') } }")
+        page.click("#step")
+        settled(page, "WebGL 2")
+        expect(page.locator("#notice")).to_contain_text("the queue is gone. WebGL 2 continues at tick 31")
+        whole(page, game, "WebGL 2")
     chrome.close()
-    print("Late adapters, late devices, late first frames and late faults each left the game and its picture right.")
+    print("Late adapters, late devices, late first frames, late faults and calls that throw each left the game and its picture right.")
 
 
 def refusals(pw, ends):
@@ -281,6 +296,8 @@ def refusals(pw, ends):
         (BOTH, "const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function(t,o) { return t === 'webgpu' ? null : get.call(this,t,o) }", "no WebGPU context"),
         (BOTH, shader, "shader"),
         (BOTH, "GPUDevice.prototype.createBuffer = function() { throw new RangeError('no room') }", "no room"),
+        # This one comes while Blood draws and has the game in its hands.
+        (BOTH, "const make = GPUDevice.prototype.createBuffer; GPUDevice.prototype.createBuffer = function(o) { if (o.usage & GPUBufferUsage.VERTEX) throw new RangeError('no room for corners'); return make.call(this,o) }", "no room for corners"),
     ]
     for flags, script, reason in cases:
         chrome = Chrome(pw, *flags)

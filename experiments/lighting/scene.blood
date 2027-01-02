@@ -42,8 +42,12 @@ priv fn yard(mut run: gantry.Run, tick: u64, angle: f64, aspect: f64, mut out: [
 
 priv fn lift(mut run: skyhook.Session, tick: u64, angle: f64, aspect: f64, mut out: [f32],
              mut ledger: geometry3d.Ledger) -> Option<Frame> {
-    let rev = run.revision()
-    if !run.seek(rev,tick) { return .None }
+    // A seek plays from a checkpoint again and is a change of the session. To draw the tick
+    // that is there already must not be one.
+    if (run.moment()?).boundary != tick {
+        let rev = run.revision()
+        if !run.seek(rev,tick) { return .None }
+    }
     let m = run.moment()?
     let lo = m.lift.bounds.lo
     let hi = m.lift.bounds.hi

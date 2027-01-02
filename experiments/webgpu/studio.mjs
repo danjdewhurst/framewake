@@ -83,9 +83,14 @@ const openers = {"WebGL 2":openWebGL, "WebGPU":openWebGPU}
 // One Wasm instance holds the game. It can change its device at any time,
 // because Blood keeps only numbers that the active driver gave it.
 async function engine() {
-    let api, device
+    let api, device, trouble
     const env = {}
-    for (const name of Object.keys(webGL(null,null).env)) env[name] = (...args) => device.env[name](...args)
+    // An exception here would leave Blood in the middle of a call, and the game with it.
+    // Blood asks for an error after its work, so give it one then.
+    for (const name of Object.keys(webGL(null,null).env)) env[name] = (...args) => {
+        try { return trouble && name === "fwfx_error" ? 1 : device.env[name](...args) }
+        catch (error) { trouble ??= error; return 0 }
+    }
     const binary = Uint8Array.from(atob(wasmData),ch => ch.charCodeAt(0))
     const {instance} = await WebAssembly.instantiate(binary,{env})
     api = instance.exports
@@ -94,6 +99,7 @@ async function engine() {
     if (!data) throw Error("Cannot reserve the report buffer.")
     const facts = () => [...new Int32Array(api.memory.buffer,data,8)]
     function check(result) {
+        if (trouble) { const error = trouble; trouble = undefined; throw error }
         if (result) return result
         const bytes = new Uint8Array(api.memory.buffer,log,4096)
         throw Error(new TextDecoder().decode(bytes.slice(0,bytes.indexOf(0))) || "Graphics device error.")
@@ -117,6 +123,7 @@ async function engine() {
                     if (!device) return
                     const old = device
                     api.twin_lost(id)
+                    trouble = undefined
                     old.forget()
                     device = undefined
                     old.lose()
@@ -374,6 +381,12 @@ async function start() {
     // For the check: what the game did, and a wait for all that the device has to do.
     window.backends = {measure,engine,made,idle:async () => { await device.wait(); return [device.name,view.state()[0]] }}
     if (location.hash === "#webgpu") backendBox.value = "WebGPU"
-    await choose(backendBox.value)
+    if (location.hash === "#compare") {
+        // Draw nothing yet, so that both backends start cold in a comparison.
+        show()
+        byId("stage").dataset.backend = "none"
+        fact("name","None")
+        say("Choose Compare both, or a backend for the game.")
+    } else await choose(backendBox.value)
 }
 start().catch(error => { byId("notice").textContent = error.message })

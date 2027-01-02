@@ -13,7 +13,7 @@ experiment.** Nothing of it is in the engine, in a template or in an exported ga
 
 | Question | What we found |
 |---|---|
-| Is it faster? | Not here. In two runs on this machine a frame took 1.0 to 1.5 times as long with WebGPU. |
+| Is it faster? | Not here. In two runs on this machine a frame took 1.3 to 1.5 times as long with WebGPU. |
 | Does it need less memory? | No. The pages and textures are the same, and the graphics process of Chrome was four times as large. |
 | Does it look the same? | Yes. The largest mean difference was 0.0031 of 255. |
 | Can every player use it? | No. Chrome gave this machine no adapter without special switches. So each game needs WebGL 2 as well. |
@@ -54,7 +54,8 @@ Open `webgpu.html`. It is one file, and it needs no server and no network.
 4. **Save these results** writes them with the names of your browser and adapters. That
    file is what a decision for your hardware needs. It stays on your computer.
 
-Add `#webgpu` to the address to start with WebGPU. On a computer without a graphics card,
+Add `#webgpu` to the address to start with WebGPU. With `#compare` the page draws nothing
+before you choose **Compare both**, so neither backend has warm shaders then. On a computer without a graphics card,
 start Chrome with these switches. Both backends then use the same software renderer:
 
 ```sh
@@ -91,29 +92,37 @@ ticks of a recording, at 800 by 450, with three frames at each. Each frame is ti
 itself, from the call of the game until the device says that it has drawn. The next frame
 begins after that. The two backends take turns. Times are milliseconds.
 
-| Game and quality | Device | First frame | Median frame | Slowest | Page |
-|---|---:|---:|---:|---:|---:|
-| Gantry, High | 4.6 / 3.8 | 173.7 / 246.2 | 86.9 / 109.7 | 132.4 / 136.7 | 1.9 / 1.4 |
-| Gantry, Standard | 4.4 / 3.5 | 142.4 / 204.4 | 72.1 / 89.9 | 90.1 / 104.9 | 1.8 / 1.7 |
-| Gantry, Direct | 3.8 / 3.7 | 124.6 / 165.0 | 66.7 / 83.6 | 74.3 / 104.5 | 1.2 / 1.2 |
-| Skyhook, High | 12.5 / 3.4 | 134.1 / 188.6 | 48.5 / 66.2 | 66.5 / 86.4 | 1.6 / 0.9 |
-| Skyhook, Standard | 5.4 / 4.5 | 155.9 / 216.7 | 41.2 / 45.9 | 55.8 / 61.1 | 2.1 / 1.0 |
-| Skyhook, Direct | 8.7 / 6.8 | 109.0 / 127.5 | 23.4 / 32.1 | 31.2 / 39.4 | 0.7 / 0.6 |
+| Game and quality | First frame | Median frame | Slowest | Page |
+|---|---:|---:|---:|---:|
+| Gantry, High | 254.4 / 277.0 | 89.5 / 116.0 | 103.8 / 157.2 | 1.8 / 1.7 |
+| Gantry, Standard | 181.4 / 211.5 | 72.4 / 94.4 | 94.6 / 108.0 | 1.6 / 1.7 |
+| Gantry, Direct | 137.7 / 156.4 | 61.3 / 80.1 | 74.7 / 100.0 | 1.0 / 1.1 |
+| Skyhook, High | 185.9 / 249.7 | 47.4 / 64.8 | 71.6 / 93.3 | 1.3 / 0.6 |
+| Skyhook, Standard | 142.8 / 212.9 | 32.6 / 42.7 | 36.6 / 50.0 | 1.1 / 1.0 |
+| Skyhook, Direct | 110.4 / 116.7 | 25.8 / 35.4 | 33.2 / 45.2 | 0.6 / 0.5 |
 
 The first number is WebGL 2 and the second one WebGPU. "First frame" has the shaders in
-it. "Page" is the work before the device begins. Each row had a browser of its own, so no
-row could use shaders that another one left in its cache. The machine also ran other
-work, so between two runs single medians moved by up to 46%. In the other run, Gantry in
-Standard took as long with both, and Gantry in High 1.5 times as long with WebGPU.
+it. "Page" is the work before the device begins. Each row had a browser of its own that
+had drawn nothing before, so neither backend had warm shaders. The machine also ran other
+work, so between two runs single medians moved by up to 37%. In each of the two, WebGPU
+took longer in all six rows.
 
-For the memory, each backend had a browser of its own too. It drew all 240 ticks of Gantry
-in High, and the page waited until the device had done all of it. Then the processes were
-measured four times in six seconds. The numbers stayed within 1%.
+In that comparison WebGL 2 opens first, and the start of the graphics process counts for it
+alone. So the start was measured with one backend in a new browser, with Gantry in High:
+
+| From a cold start, two runs | WebGL 2 | WebGPU |
+|---|---:|---:|
+| The device | 186 and 217 ms | 226 and 193 ms |
+| Then the shaders and the first frame | 294 and 224 ms | 305 and 300 ms |
+
+The memory comes from the same browsers. Each drew all 240 ticks of Gantry in High, and the
+page waited until the device had done all of it. Then the processes were measured four
+times in six seconds. After the first two seconds the numbers stayed within 1%.
 
 | After that | WebGL 2 | WebGPU |
 |---|---:|---:|
-| Graphics process of Chrome, which also draws in software here | 151 MiB | 602 MiB |
-| Process of the page | 47 MiB | 46 MiB |
+| Graphics process of Chrome, which also draws in software here | 151 and 151 MiB | 593 and 603 MiB |
+| Process of the page | 47 and 48 MiB | 46 and 46 MiB |
 | Contents of the textures of the game | 4.99 MiB | 4.99 MiB |
 | Upload for a frame of the comparison | 1.61 MiB | 1.61 MiB |
 | Features that the browser lists | 31 | 21 |
@@ -132,8 +141,8 @@ bash experiments/webgpu/build.sh --check "$HOME/backends-check"
 This needs Chrome, and Python 3.10 or later with Playwright. It takes about twelve
 minutes. In both games it:
 
-- compares 13 pictures in each of three qualities, and sees that the next tick is not
-  the same picture
+- compares 13 pictures in each of three qualities, and sees that each differs from the
+  next one of the 13, which is another tick
 - loses a WebGPU device with the button, ends the graphics process of the browser, and
   loses a WebGL 2 context, each while the game runs. Every tick is made once and in
   order. The state at the end and the last picture are those of a run without a loss.
@@ -141,11 +150,12 @@ minutes. In both games it:
 In Gantry it also holds the adapter, the device and the first frame for a while. Meanwhile
 somebody chooses WebGL 2, another quality or another game, plays on, or loses the device.
 An answer that comes late changes nothing, and the picture is the one of the tick that the
-game has by then. A fault that a device reports long after its start gives WebGL 2 too.
+game has by then. A fault that a device reports long after its start gives WebGL 2 too. So
+does a call that throws in the middle of a frame, in both games.
 
-It also refuses WebGPU in six ways: no adapter, no WebGPU in the browser, no
-device, no context for the canvas, a shader with a fault and no memory. Each one gives
-WebGL 2 and the same game. With no device at all, the game goes on without a picture.
+It also refuses WebGPU in seven ways: no adapter, no WebGPU in the browser, no
+device, no context for the canvas, a shader with a fault, no memory at the start and no
+memory for the first corners. Each one gives WebGL 2 and the same game. With no device at all, the game goes on without a picture.
 Then it uses the page with keys and touch at five window sizes. CI runs the parts that
 need no browser.
 
