@@ -97,7 +97,8 @@ more copies than that.
   haze.
 
 Switch them off one at a time to compare the pictures. `counts.missing` is
-the number of regions that the camera would see but that are not loaded.
+the number of regions within `sight`, with their margin, that the camera
+would see but that are not loaded.
 Show it while you choose a budget. `map.pick(shelf,ray)` finds the nearest
 thing on a ray with the full shapes, whatever level is drawn.
 

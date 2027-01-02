@@ -114,7 +114,10 @@ pub fn Lister.write(mut l: Lister, m: Map, s: Shelf, c: camera3d.Camera, o: Opti
         // The map has the box of every region, so this needs no file.
         let seen = sees_box(around,centre.add(camera3d.vec(0.0,middle,0.0)),camera3d.vec(wide,tall,wide))
         let .Some(g) = s.at(i) else {
-            if seen && m.away(i,(eye.x*METRE).to_i64(),(eye.z*METRE).to_i64()).to_f64() <= o.sight*o.sight*METRE*METRE { out.missing += 1 }
+            // Its things can reach over the edge by the margin, so they can be
+            // in sight before the square is.
+            let (x, z) = (std.num.max(centre.x.abs()-wide,0.0), std.num.max(centre.z.abs()-wide,0.0))
+            if seen && x*x+z*z <= (o.sight+SLACK)*(o.sight+SLACK) { out.missing += 1 }
             continue
         }
         if o.cull && !seen { out.unseen += e.things.to_u64()+1; continue }

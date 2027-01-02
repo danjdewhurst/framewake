@@ -323,6 +323,38 @@ test "nothing that the camera sees is left out, at the edges of view and region 
     assert gone > 1000 && seen > 1000
 }
 
+test "a region that is not loaded is missing if one of its things would be seen" {
+    let (m, regions, packs) = level(8,0)
+    // One box on the west edge of region 6, and 2 metres of it over the edge.
+    let g = regions[6]
+    let (w, n) = m.corner(6)
+    g.things = [Thing { kind: 0, x: w, y: 0, z: n+SIDE/2, turn: 0, size: 1000, tint: 0xffffff }]
+    let .Some(e) = m.describe(g) else { assert false }
+    m.entries[6] = e
+    packs[6] = g.encode()
+    assert m.valid()
+    let s = full(m,packs)
+    let .Some(l) = m.lister(100) else { assert false }
+    let (middle, edge) = ((n+SIDE/2).to_f64()/METRE, w.to_f64()/METRE)
+    let (near, hidden) = (0u32, 0u32)
+    for step in 0u32..60 {
+        // Go away from the box, a quarter of a metre each time, and look at it.
+        let eye = camera3d.vec(edge-1.0-step.to_f64()*0.25,1.0,middle)
+        let .Some(c) = camera3d.orbit(camera3d.vec(eye.x+1.0,1.0,middle),camera3d.Orbit { yaw: std.f64.PI, pitch: 0.0, distance: 1.0 },camera3d.Perspective { aspect: 1.5, scale: 1.7, near: 0.1, far: 90.0 }) else { assert false }
+        let o = Options { height: 720, sight: 10.0 }
+        let .Some(whole) = l.write(m,s,c,o) else { assert false }
+        assert whole.missing == 0
+        let thing = false
+        for a in l.marks { if a.tile == 6 { thing = true } }
+        let held = std.mem.replace(mut s.slots[6],.None)
+        let .Some(without) = l.write(m,s,c,o) else { assert false }
+        s.slots[6] = move held
+        if thing { assert without.missing == 1; near += 1 } else { hidden += if without.missing == 0 { 1 } else { 0 } }
+    }
+    // The square itself is further away than 10 metres for some of them.
+    assert near > 37 && hidden > 0
+}
+
 test "a simpler level is never further off on the screen than allowed" {
     let (m, _, packs) = level(6,80)
     let s = full(m,packs)
