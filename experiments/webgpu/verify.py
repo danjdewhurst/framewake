@@ -1,5 +1,6 @@
 """Draw the same ticks with WebGL 2 and WebGPU. Then take devices away from a live game."""
 
+import functools
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,8 @@ GAMES, TIERS = ("Gantry", "Skyhook"), ("", "Direct", "Standard", "High")
 # Both run in software on the same library, so their times can be compared.
 BOTH = ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-angle=swiftshader", "--use-webgpu-adapter=swiftshader"]
 END = 240
+# Software draws a small window much faster.
+WINDOW, SMALL = (1120, 800), (480, 560)
 
 
 class Chrome:
@@ -22,8 +25,8 @@ class Chrome:
         self.browser = pw.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True, args=list(flags))
         self.errors, self.asked = [], []
 
-    def open(self, mark="", script="", **options):
-        page = self.browser.new_page(offline=True, **{"viewport": {"width": 1120, "height": 800}, **options})
+    def open(self, mark="", script="", size=WINDOW, **options):
+        page = self.browser.new_page(offline=True, viewport={"width": size[0], "height": size[1]}, **options)
         page.on("pageerror", lambda e: self.errors.append(str(e)))
         page.on("request", lambda r: self.asked.append(r.url))
         if script:
@@ -63,57 +66,84 @@ def finish(page):
     if page.locator("#play").inner_text() == "Pause":
         page.click("#play")
     page.evaluate("() => { const b = document.querySelector('#step'); while (!b.disabled) b.click() }")
+    # The game made each tick once, in order, whatever its devices did.
+    assert page.evaluate("backends.made") == list(range(1, END + 1))
     return state(page)
 
 
-def megabytes(pid):
+# One number for all pixels of the live picture. The game draws first, as a browser can
+# drop a picture that it has shown.
+PICTURE = """() => { const c = document.querySelector('#view canvas'), d = document.createElement('canvas'); d.width = c.width; d.height = c.height
+    const x = d.getContext('2d'); x.drawImage(c,0,0); return x.getImageData(0,0,d.width,d.height).data.reduce((h,v) => Math.imul(h^v,16777619),0) }"""
+
+
+@functools.cache
+def fresh(chrome, game, size):
+    """The last picture of a page with one device and no trouble."""
+    page = chrome.open(size=size)
+    page.select_option("#game", str(game))
+    settled(page, "WebGL 2")
+    finish(page)
+    try:
+        return page.evaluate(PICTURE)
+    finally:
+        page.close()
+
+
+def mebibytes(pid):
     for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
         if line.startswith("Pss:"):
             return int(line.split()[1]) / 1024
     raise AssertionError(pid)
 
 
-def parity(chrome):
+def alike(change):
+    """One pixel at an edge may differ a lot, and a picture as a whole may not."""
+    return change["mean"] < .05 and change["channelsOver24"] < 200
+
+
+def parity(pw):
     """The same triangles and lights on both. The pictures may differ where an edge is rounded."""
-    page = chrome.open()
-    rows = []
+    print("game / quality: largest mean difference, channels over 24; then WebGL 2 | WebGPU in ms: device, shaders and first frame, median frame, slowest, page work")
     for game in range(2):
-        pictures = {}
         for tier in (3, 2, 1):
-            report = page.evaluate("""async ([game,tier]) => {
-                const r = await backends.measure(game,tier,1,3), hex = d => btoa(Array.from(d,n => String.fromCharCode(n)).join(""))
-                return {...r,images:r.images.map(hex)}
-            }""", [game, tier])
+            # A new browser for each row, so no shader of an earlier row is ready.
+            chrome = Chrome(pw, *BOTH)
+            page = chrome.open()
+            report = page.evaluate("async ([game,tier]) => { const {images,...r} = await backends.measure(game,tier,1,3); return r }", [game, tier])
             gl, gpu = report["backends"]
             assert (gl["name"], gpu["name"]) == ("WebGL 2", "WebGPU") and gl["triangles"] == gpu["triangles"] > 2000
             assert gl["uploadBytes"] == gpu["uploadBytes"] and gl["textureBytes"] == gpu["textureBytes"]
-            worst = max(c["mean"] for c in report["changes"])
-            over = max(c["channelsOver24"] for c in report["changes"])
-            assert len(report["changes"]) == 13 and worst < .05 and over < 200, (game, tier, worst, over)
-            pictures[tier] = report["images"]
-            # Another quality is another picture, so this comparison can fail.
-            if tier < 3:
-                assert pictures[tier][0] != pictures[3][0] and pictures[tier][1] != pictures[3][1]
-            rows.append((report, worst, over))
-    first = rows[0][0]["backends"]
-    print("Adapters:", first[0]["adapter"], "|", first[1]["adapter"])
-    print("Features:", len(first[0]["features"]), "|", len(first[1]["features"]), first[1]["features"])
-    print("game / quality: largest mean difference, channels over 24; then WebGL 2 | WebGPU in ms: device, shaders and first frame, median frame, slowest, page work")
-    for report, worst, over in rows:
-        times = " | ".join(" ".join(f"{b[k]:.2f}" for k in ("openMs", "firstFrameMs", "frameMs", "slowestMs", "issueMs")) for b in report["backends"])
-        print(f"{report['game']} {report['tier']}: {worst:.4f} {over}; {times}", flush=True)
-    page.close()
+            assert gl["frames"] == gpu["frames"] == 39 and len(report["changes"]) == len(report["apart"]) == 13
+            assert all(map(alike, report["changes"])), (game, tier, report["changes"])
+            # The picture of the next tick in the list fails the same comparison, each time.
+            assert not any(map(alike, report["apart"])), (game, tier, report["apart"])
+            if (game, tier) == (0, 3):
+                print("Adapters:", gl["adapter"], "|", gpu["adapter"])
+                print("Features:", len(gl["features"]), "|", len(gpu["features"]), gpu["features"])
+            worst, over = max(c["mean"] for c in report["changes"]), max(c["channelsOver24"] for c in report["changes"])
+            highest, wrong = max(c["highest"] for c in report["changes"]), min(c["mean"] for c in report["apart"])
+            times = " | ".join(" ".join(f"{b[k]:.2f}" for k in ("openMs", "firstFrameMs", "frameMs", "slowestMs", "issueMs")) for b in report["backends"])
+            print(f"{report['game']} {report['tier']}: {worst:.4f} {over} (one channel {highest}, a wrong tick at least {wrong:.2f}); {times}", flush=True)
+            chrome.close()
 
 
 def memory(pw):
-    """One backend for each browser, after a whole run."""
+    """One backend for each browser, after a whole run and after the device has done all of it."""
     for name in ("WebGL 2", "WebGPU"):
         chrome = Chrome(pw, *BOTH)
         page = chrome.open("#webgpu" if name == "WebGPU" else "")
         assert backend(page) == name
         finish(page)
-        ids = chrome.processes()
-        print(f"{name}: graphics process {megabytes(ids['GPU']):.0f} MB, page process {megabytes(ids['renderer']):.0f} MB. {page.locator('#startup').inner_text()}. {page.locator('#bytes').inner_text()}.", flush=True)
+        ids, samples = chrome.processes(), []
+        # The device has drawn all 240 frames here. Then give Chrome time to clean up.
+        assert page.evaluate("backends.idle()") == [name, END] and backend(page) == name
+        for _ in range(4):
+            samples.append((mebibytes(ids["GPU"]), mebibytes(ids["renderer"])))
+            page.wait_for_timeout(2000)
+        assert chrome.processes() == ids and backend(page) == name
+        gpu, own = zip(*samples)
+        print(f"{name}: graphics process {' '.join(f'{n:.0f}' for n in gpu)} MiB at 0, 2, 4 and 6 s, page process {' '.join(f'{n:.0f}' for n in own)} MiB. {page.locator('#startup').inner_text()}. {page.locator('#bytes').inner_text()}.", flush=True)
         chrome.close()
 
 
@@ -139,8 +169,6 @@ def losses(pw, ends):
             page = chrome.open("" if how == "webgl" else "#webgpu")
             page.select_option("#game", str(game))
             settled(page, "WebGL 2" if how == "webgl" else "WebGPU")
-            page.evaluate("""() => { window.seen = []; new MutationObserver(() => seen.push(Number(document.querySelector("#stage").dataset.state.split(" ")[0])))
-                .observe(document.querySelector("#stage"),{attributes:true,attributeFilter:["data-state"]}) }""")
             page.click("#play")
             page.wait_for_function("() => Number(document.querySelector('#now').textContent) > 15")
             if how == "process":
@@ -152,25 +180,102 @@ def losses(pw, ends):
             settled(page, "WebGL 2")
             expect(page.locator("#notice")).to_contain_text("WebGL 2 continues at tick")
             assert finish(page) == end, (game, how)
-            seen = page.evaluate("seen")
-            assert seen == sorted(seen) and seen[-1] == END, seen
             # And the picture is the one of a page that never lost anything.
-            picture = "() => { const c = document.querySelector('#view canvas'), d = document.createElement('canvas'); d.width = c.width; d.height = c.height; const x = d.getContext('2d'); x.drawImage(c,0,0); return x.getImageData(0,0,d.width,d.height).data.reduce((h,v) => Math.imul(h^v,16777619),0) }"
-            mine = page.evaluate(picture)
-            other = chrome.open()
-            other.select_option("#game", str(game))
-            settled(other, "WebGL 2")
-            finish(other)
-            assert other.evaluate(picture) == mine, (game, how)
+            assert page.evaluate(PICTURE) == fresh(chrome, game, WINDOW), (game, how)
             chrome.close()
     print("A lost WebGPU device, a killed graphics process and a lost WebGL 2 context left both games as they were.")
+
+
+# Each of these waits until the test lets it go on, and the last device is in reach.
+HOLD = """window.gates = {}; window.hold = name => { let open; const gate = new Promise(done => open = done); gates[name] = {gate,open:() => { delete gates[name]; open() }} }
+for (const [name,type,method] of [["adapter",GPU,"requestAdapter"],["device",GPUAdapter,"requestDevice"],["done",GPUBuffer,"mapAsync"]]) {
+    const own = type.prototype[method]
+    type.prototype[method] = async function(...a) { const got = await own.apply(this,a); if (name === "device") window.last = got; window.asked = name; await gates[name]?.gate; return got }
+}"""
+
+
+def races(pw, ends):
+    """Somebody wants something else while a device opens, or a fault comes late."""
+    chrome = Chrome(pw, *BOTH)
+
+    def waiting(gate):
+        """A page whose WebGPU device is held at one moment of its start."""
+        page = chrome.open("", HOLD, size=SMALL)
+        page.evaluate("name => { asked = ''; hold(name) }", gate)
+        page.select_option("#backend", "WebGPU")
+        page.wait_for_function("name => asked === name", arg=gate)
+        return page
+
+    def whole(page, game, name):
+        settled(page, name)
+        assert finish(page) == ends[game]
+        page.evaluate("backends.idle()")
+        if name == "WebGL 2":
+            assert page.evaluate(PICTURE) == fresh(chrome, game, SMALL)
+        page.close()
+
+    for gate in ("adapter", "device", "done"):
+        # WebGL 2 is there again before WebGPU is. The late one changes nothing.
+        page = waiting(gate)
+        page.select_option("#backend", "WebGL 2")
+        settled(page, "WebGL 2")
+        page.click("#step")
+        page.evaluate("name => gates[name].open()", gate)
+        page.wait_for_timeout(500)
+        assert backend(page) == "WebGL 2" and page.locator("#notice").inner_text() == "" and state(page)[0] == 1
+        whole(page, 0, "WebGL 2")
+        # Another quality, and another game.
+        page = waiting(gate)
+        page.select_option("#tier", "1")
+        page.select_option("#game", "1")
+        page.evaluate("name => gates[name].open()", gate)
+        settled(page, "WebGPU")
+        assert state(page)[0] == 0
+        whole(page, 1, "WebGPU")
+    # The game goes on while the first frame is drawn. The picture is the one of now.
+    page = waiting("done")
+    for _ in range(40):
+        page.evaluate("document.querySelector('#step').click()")
+    page.evaluate("gates.done.open()")
+    settled(page, "WebGPU")
+    assert state(page)[0] == 40
+    late = page.evaluate("async () => { await backends.idle(); return (" + PICTURE + ")() }")
+    page.evaluate("document.querySelector('#restart').click()")
+    settled(page, "WebGPU")
+    for _ in range(40):
+        page.evaluate("document.querySelector('#step').click()")
+    assert late == page.evaluate("async () => { await backends.idle(); return (" + PICTURE + ")() }")
+    page.close()
+    # The device goes while it opens.
+    page = waiting("done")
+    page.evaluate("last.destroy()")
+    settled(page, "WebGL 2")
+    expect(page.locator("#notice")).to_contain_text("lost")
+    page.evaluate("gates.done.open()")
+    whole(page, 0, "WebGL 2")
+    # A fault long after the start, from a device that is still there. And then again.
+    page = chrome.open("#webgpu", HOLD, size=SMALL)
+    for tick in (20, 40):
+        settled(page, "WebGPU")
+        while state(page)[0] < tick:
+            page.evaluate("document.querySelector('#step').click()")
+        page.evaluate("() => { for (let i=0;i<3;i++) last.createBuffer({size:16,usage:0}) }")
+        settled(page, "WebGL 2")
+        expect(page.locator("#notice")).to_contain_text(f"WebGL 2 continues at tick {tick}")
+        page.click("#step")
+        page.select_option("#backend", "WebGPU")
+    settled(page, "WebGPU")
+    page.click("#lose")
+    whole(page, 0, "WebGL 2")
+    chrome.close()
+    print("Late adapters, late devices, late first frames and late faults each left the game and its picture right.")
 
 
 def refusals(pw, ends):
     """A browser that cannot do it. The game gets WebGL 2, or goes on without a picture."""
     shader = "const make = GPUDevice.prototype.createShaderModule; GPUDevice.prototype.createShaderModule = function(d) { return make.call(this,{code:d.code.replace('return clip','return nothing')}) }"
     cases = [
-        ([], "", "no adapter"),
+        (BOTH, "GPU.prototype.requestAdapter = () => Promise.resolve(null)", "no adapter"),
         ([], "delete Navigator.prototype.gpu", "no WebGPU"),
         (BOTH, "GPUAdapter.prototype.requestDevice = () => Promise.reject(Error('no device today'))", "no device today"),
         (BOTH, "const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function(t,o) { return t === 'webgpu' ? null : get.call(this,t,o) }", "no WebGPU context"),
@@ -201,6 +306,10 @@ def refusals(pw, ends):
     expect(page.locator("#notice")).to_contain_text("goes on without a picture")
     assert finish(page) == ends[0]
     chrome.close()
+    chrome = Chrome(pw)
+    page = chrome.open()
+    print("Without special switches Chrome has", page.evaluate("async () => !navigator.gpu ? 'no WebGPU' : await navigator.gpu.requestAdapter() ? 'a WebGPU adapter' : 'WebGPU and no adapter'"), "here.")
+    chrome.close()
     print(f"{len(cases)} ways to have no WebGPU gave WebGL 2 and the same game. Without both the game still ends the same.")
 
 
@@ -216,7 +325,7 @@ def use(pw):
 
     for width, height in sizes:
         touch = width < 1000
-        page = chrome.open("#webgpu", viewport={"width": width, "height": height}, has_touch=touch)
+        page = chrome.open("#webgpu", size=(width, height), has_touch=touch)
         press = (lambda s: page.locator(s).tap()) if touch else (lambda s: page.locator(s).press("Enter"))
         press("#step")
         assert state(page)[0] == 1 and backend(page) == "WebGPU"
@@ -251,9 +360,10 @@ if __name__ == "__main__":
         chrome = Chrome(pw, *BOTH)
         print("Chrome", chrome.browser.version, "offline")
         ends = control(chrome)
-        parity(chrome)
         chrome.close()
+        parity(pw)
         memory(pw)
         losses(pw, ends)
+        races(pw, ends)
         refusals(pw, ends)
         use(pw)

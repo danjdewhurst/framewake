@@ -17,6 +17,8 @@ async function openWebGL(canvas, memory) {
     const driver = webGL(gl,memory), tool = gl.getExtension("WEBGL_debug_renderer_info"), pixel = new Uint8Array(4)
     return {
         name:"WebGL 2", env:driver.env, forget:driver.lost, submit() {},
+        // Blood asks for an error after each frame here.
+        listen() {},
         adapter:gl.getParameter(tool ? tool.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
         features:gl.getSupportedExtensions().sort(),
         bytes() {},
@@ -39,8 +41,11 @@ async function openWebGPU(canvas, memory) {
     const adapter = await navigator.gpu.requestAdapter()
     if (!adapter) throw Error("WebGPU has no adapter here")
     const device = await adapter.requestDevice()
+    try { return wrapWebGPU(adapter,device,canvas,memory) } catch (error) { device.destroy(); throw error }
+}
+function wrapWebGPU(adapter, device, canvas, memory) {
     const context = canvas.getContext("webgpu"), format = navigator.gpu.getPreferredCanvasFormat()
-    if (!context) { device.destroy(); throw Error("The canvas has no WebGPU context") }
+    if (!context) throw Error("The canvas has no WebGPU context")
     context.configure({device,format,alphaMode:"opaque",usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC})
     const driver = webGPU(device,context,format,memory), row = Math.ceil(WIDTH*4/256)*256
     const usage = GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ
@@ -57,16 +62,17 @@ async function openWebGPU(canvas, memory) {
         adapter:[vendor,architecture,description].filter(Boolean).join(" ")+(isFallbackAdapter ? " (fallback adapter)" : ""),
         features:[...adapter.features].sort(),
         bytes() { return driver.counts },
-        settled:driver.settled,
+        settled:driver.settled, listen:driver.listen,
         async wait() { await copy(last,1,1); last.unmap() },
         async read() {
             const buffer = device.createBuffer({size:row*HEIGHT,usage})
-            await copy(buffer,WIDTH,HEIGHT)
-            const from = new Uint8Array(buffer.getMappedRange()), out = new Uint8ClampedArray(WIDTH*HEIGHT*4)
-            for (let y=0;y<HEIGHT;y++) out.set(from.subarray(y*row,y*row+WIDTH*4),y*WIDTH*4)
-            if (format === "bgra8unorm") for (let i=0;i<out.length;i+=4) [out[i],out[i+2]] = [out[i+2],out[i]]
-            buffer.destroy()
-            return out
+            try {
+                await copy(buffer,WIDTH,HEIGHT)
+                const from = new Uint8Array(buffer.getMappedRange()), out = new Uint8ClampedArray(WIDTH*HEIGHT*4)
+                for (let y=0;y<HEIGHT;y++) out.set(from.subarray(y*row,y*row+WIDTH*4),y*WIDTH*4)
+                if (format === "bgra8unorm") for (let i=0;i<out.length;i+=4) [out[i],out[i+2]] = [out[i+2],out[i]]
+                return out
+            } finally { buffer.destroy() }
         },
         lost:device.lost.then(info => "WebGPU device lost: "+(info.message || info.reason).replace(/\.$/,"")),
         lose() { device.destroy() }
@@ -95,6 +101,7 @@ async function engine() {
     return {
         memory:() => api.memory,
         use(next) { device = next },
+        uses:one => device === one,
         open(game) {
             const id = api.twin_open(game)
             if (!id) throw Error("Cannot open the game.")
@@ -105,8 +112,16 @@ async function engine() {
                 draw(tick = -1) { const sent = check(api.twin_draw(id,tick,data,8,log,4096)); device.submit(); return [...facts(),sent] },
                 content:() => api.twin_content(id),
                 // The names are dead. Tell Blood first, so that it frees nothing on the next device.
-                lost() { api.twin_lost(id); device?.forget(); device = undefined },
-                close() { api.twin_close(id) }
+                // Then give the device back. This is the only way in which one ends.
+                release() {
+                    if (!device) return
+                    const old = device
+                    api.twin_lost(id)
+                    old.forget()
+                    device = undefined
+                    old.lose()
+                },
+                close() { this.release(); api.twin_close(id) }
             }
         }
     }
@@ -120,19 +135,24 @@ function surface() {
 }
 
 // Open a device, its shaders and its first frame. Nothing is trusted until
-// the device has finished that frame without a fault.
-async function prepare(name, core, view, tier, canvas, tick) {
+// the device has finished that frame without a fault. Somebody can want another
+// device at each wait. Then `wanted` says no, and this one has touched nothing that
+// the next one uses, or the next one has released it already.
+async function prepare(name, core, view, tier, canvas, tick, wanted = () => true) {
     const begin = performance.now()
     const device = await openers[name](canvas,core.memory)
+    if (!wanted()) { device.lose(); return }
     const ready = performance.now()
     core.use(device)
     try {
         const installed = view.load(tier), frame = view.draw(tick)
         const faults = await Promise.race([Promise.all([device.settled(),device.wait()]).then(r => r[0]),device.lost.then(r => [r])])
+        if (!core.uses(device)) return
         if (faults.length) throw Error(faults[0])
         return {device,installed,frame,open:ready-begin,first:performance.now()-ready}
     } catch (error) {
-        view.lost()
+        if (!core.uses(device)) return
+        view.release()
         throw error
     }
 }
@@ -149,48 +169,56 @@ function difference(a, b) {
     return {mean:sum/(a.length/4*3),highest:high,channelsOver24:over}
 }
 
-// Draw the same recorded ticks on both devices. The order of the two changes
-// in each round, so a slow moment does not hit one of them only.
+// Draw the same recorded ticks on both devices. Each frame has to be finished before
+// the next one begins. The order of the two changes in each round, so a slow moment does
+// not hit one of them only.
 async function measure(game, tier, rounds = 2, burst = 6) {
-    const both = []
+    const both = [], opened = []
     try {
         for (const name of ["WebGL 2","WebGPU"]) {
             const core = await engine(), view = core.open(game)
-            const one = {...await prepare(name,core,view,tier,surface(),0),view,frames:[],issue:[],images:[]}
-            both.push(one)
+            opened.push(view)
+            both.push({...await prepare(name,core,view,tier,surface(),0),view,frames:[],issue:[],images:[]})
         }
         const path = Array.from({length:13},(_,i) => i*20)
         for (let round=0;round<=rounds;round++) for (const tick of path) {
             for (const one of round%2 ? both : [...both].reverse()) {
                 const {view,device} = one
-                const start = performance.now()
-                for (let i=0;i<burst;i++) view.draw(tick)
-                const issued = performance.now()
-                await device.wait()
-                // The first round fills caches and programs.
-                if (round) { one.frames.push((performance.now()-start)/burst); one.issue.push((issued-start)/burst) }
-                else { one.frame = view.draw(tick); one.images[tick] = await device.read() }
+                for (let i=0;i<burst;i++) {
+                    const start = performance.now()
+                    one.frame = view.draw(tick)
+                    const issued = performance.now()
+                    await device.wait()
+                    // The first round fills caches and programs.
+                    if (round) { one.frames.push(performance.now()-start); one.issue.push(issued-start) }
+                    if (one.frame[0] !== tick) throw Error(device.name+" drew tick "+one.frame[0]+" for "+tick)
+                }
                 one.facts = one.frame.slice(0,7).join()+" "+view.content()
+                // A new frame, as the page can have shown the last one.
+                if (!round) { view.draw(tick); one.images[tick] = await device.read() }
                 const faults = await device.settled()
                 if (faults.length) throw Error(device.name+": "+faults[0])
             }
             if (both[0].facts !== both[1].facts) throw Error("The two devices got different content at tick "+tick)
         }
-        const changes = path.map(tick => ({tick,...difference(both[0].images[tick],both[1].images[tick])}))
-        return {game:games[game],tier:tiers[tier],rounds,burst,changes,
+        const compare = later => path.map((tick,i) => ({tick,...difference(both[0].images[tick],both[1].images[path[(i+later)%path.length]])}))
+        // `apart` has each picture with the one of the next tick. It says what a wrong picture looks like.
+        return {game:games[game],tier:tiers[tier],rounds,burst,changes:compare(0),apart:compare(1),
             images:both.map(one => one.images[120]),
             backends:both.map(({device,frames,issue,open,first,frame}) => ({
-                name:device.name,adapter:device.adapter,features:device.features,openMs:open,firstFrameMs:first,
+                name:device.name,adapter:device.adapter,features:device.features,openMs:open,firstFrameMs:first,frames:frames.length,
                 frameMs:median(frames),slowestMs:Math.max(...frames),issueMs:median(issue),
                 triangles:frame[5]/3,uploadBytes:frame[8],textureBytes:frame[6],buffers:device.bytes()?.buffers}))}
     } finally {
-        for (const {view,device} of both) { view.close(); device.lose() }
+        for (const view of opened) view.close()
     }
 }
 
 async function start() {
     const core = await engine()
     let view = core.open(0), device, run = 0, playing = false, clock = 0, left = 0, report
+    // Each tick that the game made, in the order in which it did.
+    const made = []
     const gameBox = byId("game"), tierBox = byId("tier"), backendBox = byId("backend"), play = byId("play")
     const say = (text, warn = false) => { byId("notice").textContent = text; byId("notice").classList.toggle("warn",warn) }
     const fact = (id, text) => { byId(id).textContent = text }
@@ -213,41 +241,48 @@ async function start() {
         try { show(view.draw()) } catch (error) { fail(device.name+": "+error.message) }
     }
     function fail(reason) {
-        if (!device) return
-        const from = device
-        view.lost()
-        device = undefined
-        from.lose()
-        choose("WebGL 2",reason)
+        if (device) choose("WebGL 2",reason)
     }
-    // The game keeps its tick while this waits for a device.
+    function step() {
+        const moved = view.step()
+        if (moved) made.push(view.state()[0])
+        return moved
+    }
+    // The game goes on while this waits for a device. Only the last call counts. It
+    // releases what an earlier one has open.
     async function choose(name, reason = "") {
-        const mine = ++run
-        if (device) { const from = device; view.lost(); device = undefined; from.lose() }
+        const mine = ++run, wanted = () => mine === run
+        device = undefined
+        view.release()
         byId("lose").disabled = true
         fact("name","Opening…")
         const reasons = reason ? [reason] : []
         for (const next of name === "WebGPU" ? ["WebGPU","WebGL 2"] : [name]) {
             const canvas = surface()
             try {
-                const made = await prepare(next,core,view,+tierBox.value,canvas)
-                if (mine !== run) { made.device.lose(); return }
-                device = made.device
+                const ready = await prepare(next,core,view,+tierBox.value,canvas,undefined,wanted)
+                if (!wanted()) return
+                // The game can be further by now.
+                const frame = ready.frame[0] === view.state()[0] ? ready.frame : view.draw()
+                const own = device = ready.device
+                own.listen(text => { if (device === own) fail(next+": "+text) })
+                own.lost.then(text => { if (device === own) fail(text) })
                 byId("view").replaceChildren(canvas)
                 byId("lose").disabled = false
                 fact("name",next)
-                fact("adapter",device.adapter)
-                fact("features",device.features.length)
-                byId("features").title = device.features.join(", ")
-                fact("startup",made.open.toFixed(0)+" ms device, "+made.first.toFixed(0)+" ms to the first frame")
+                fact("adapter",own.adapter)
+                fact("features",own.features.length)
+                byId("features").title = own.features.join(", ")
+                fact("startup",ready.open.toFixed(0)+" ms device, "+ready.first.toFixed(0)+" ms to the first frame")
                 byId("stage").dataset.backend = next
-                show(made.frame)
+                show(frame)
                 backendBox.value = next
                 say(reasons.length ? reasons.join(". ")+". "+next+" continues at tick "+view.state()[0]+"." : "",!!reasons.length)
-                made.device.lost.then(text => { if (device === made.device) fail(text) })
                 return
             } catch (error) {
-                if (mine !== run) return
+                if (!wanted()) return
+                device = undefined
+                view.release()
                 reasons.push(next+": "+error.message)
             }
         }
@@ -264,7 +299,7 @@ async function start() {
         let moved = false
         while (left >= 1000/60) {
             left -= 1000/60
-            if (!view.step()) { pause(); break }
+            if (!step()) { pause(); break }
             moved = true
         }
         if (moved) draw()
@@ -278,11 +313,11 @@ async function start() {
         left = 0
         requestAnimationFrame(loop)
     })
-    byId("step").addEventListener("click",() => { pause(); view.step(); draw() })
+    byId("step").addEventListener("click",() => { pause(); step(); draw() })
     function restart() {
         pause()
-        if (device) { const from = device; view.lost(); device = undefined; from.lose() }
-        run++
+        device = undefined
+        made.length = 0
         view.close()
         view = core.open(+gameBox.value)
         show()
@@ -336,7 +371,8 @@ async function start() {
         link.click()
         setTimeout(() => URL.revokeObjectURL(link.href),1000)
     })
-    window.backends = {measure,engine}
+    // For the check: what the game did, and a wait for all that the device has to do.
+    window.backends = {measure,engine,made,idle:async () => { await device.wait(); return [device.name,view.state()[0]] }}
     if (location.hash === "#webgpu") backendBox.value = "WebGPU"
     await choose(backendBox.value)
 }

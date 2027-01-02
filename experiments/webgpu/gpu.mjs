@@ -18,7 +18,8 @@ export function webGPU(device, context, format, memory) {
     const clip = `override side = 1.0;
 fn clip(p: vec4f) -> vec4f { return vec4f(p.x,side*p.y,0.5*(p.z+p.w),p.w); }
 `
-    const objects = new Map(), pending = [], faults = []
+    const objects = new Map(), pending = new Set(), faults = []
+    let alarm
     const counts = {buffers:0, textures:0, draws:0, submits:0}
     const near = device.createSampler()
     // One buffer holds the numbers of all draws in a submission.
@@ -28,13 +29,18 @@ fn clip(p: vec4f) -> vec4f { return vec4f(p.x,side*p.y,0.5*(p.z+p.w),p.w); }
     counts.buffers += room
     let next = 1, used = 0, commands, pass, target, program, deep, screen, dirty = new Set()
 
+    // A fault waits for settled(), or goes to the one who listens. Never inside a call.
+    function fault(text) { if (alarm) { const tell = alarm; queueMicrotask(() => tell(text)) } else faults.push(text) }
     const keep = object => { objects.set(next,object); return next++ }
     function watch(label, work) {
         device.pushErrorScope("validation")
         device.pushErrorScope("out-of-memory")
         try { return work() }
         finally {
-            for (let i=0;i<2;i++) pending.push(device.popErrorScope().then(e => { if (e) faults.push(label+": "+e.message) },() => {}))
+            for (let i=0;i<2;i++) {
+                const done = device.popErrorScope().then(e => { if (e) fault(label+": "+e.message) },() => {}).then(() => pending.delete(done))
+                pending.add(done)
+            }
         }
     }
     function flush() {
@@ -170,13 +176,13 @@ fn clip(p: vec4f) -> vec4f { return vec4f(p.x,side*p.y,0.5*(p.z+p.w),p.w); }
         fwfx_numbers(index,kind,p,n) {
             new Float32Array(program.values).set(new Float32Array(memory().buffer,p>>>0,n),program.fields[index].at)
         },
-        fwfx_integer() { faults.push("this WebGPU driver has no integer uniforms") },
+        fwfx_integer() { fault("this WebGPU driver has no integer uniforms") },
         fwfx_sample(index,unit,id) { program.views[program.fields[index].slot] = id },
         fwfx_draw(ptr,n,vertices,v,count) {
             const b = objects.get(program.buffer), size = count*4
             if (!size) return
             // A buffer write happens before all work that is not submitted yet.
-            if (dirty.has(b)) { faults.push("one draw wrote its vertices twice in a frame"); return }
+            if (dirty.has(b)) { fault("one draw wrote its vertices twice in a frame"); return }
             if (!b.data || b.data.size < size) {
                 if (b.data) { counts.buffers -= b.data.size; b.data.destroy() }
                 b.data = buffer(Math.ceil(size/65536)*65536,GPUBufferUsage.VERTEX)
@@ -210,7 +216,7 @@ fn clip(p: vec4f) -> vec4f { return vec4f(p.x,side*p.y,0.5*(p.z+p.w),p.w); }
                 p.groups.set(names,group)
             }
             if (p.size) {
-                if (used+p.size > room) { faults.push("too many draws in one frame"); return }
+                if (used+p.size > room) { fault("too many draws in one frame"); return }
                 new Uint8Array(numbers).set(new Uint8Array(p.values),used)
             }
             pass.setPipeline(pipeline)
@@ -223,17 +229,19 @@ fn clip(p: vec4f) -> vec4f { return vec4f(p.x,side*p.y,0.5*(p.z+p.w),p.w); }
         fwfx_keep() { return 0 },
         fwfx_discard() {},
         fwfx_rows() {},
-        fwfx_copies() { faults.push("this WebGPU driver has no copies") },
+        fwfx_copies() { fault("this WebGPU driver has no copies") },
         fwfx_error() { return 0 }
     }
-    device.addEventListener("uncapturederror",e => faults.push(e.error.message))
+    device.addEventListener("uncapturederror",e => fault(e.error.message))
     return {
         env, counts, submit:flush,
         /// All faults since the last call. An empty list means that the device took everything.
         async settled() {
-            while (pending.length) await Promise.all(pending.splice(0))
+            while (pending.size) await Promise.all(pending)
             return faults.splice(0)
         },
-        lost() { objects.clear(); pending.length = 0; faults.length = 0; commands = pass = program = screen = undefined; used = 0; dirty.clear() }
+        /// From now on each fault goes to `tell`, also one of a frame that is long gone.
+        listen(tell) { alarm = tell; for (const text of faults.splice(0)) fault(text) },
+        lost() { alarm = () => {}; objects.clear(); pending.clear(); faults.length = 0; commands = pass = program = screen = undefined; used = 0; dirty.clear() }
     }
 }
