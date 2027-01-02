@@ -1,0 +1,38 @@
+namespace browsers
+
+const GUIDE: str = "docs/browsers.md"
+const REPORTS: str = "browsers/reports"
+
+priv fn load() -> Vec<Report> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let out = Vec.new<Report>()
+    for entry in std.sys.Fs.list(REPORTS)? {
+        let name = entry.name
+        if !name.ends_with(".json") { fail Problem { message: "$REPORTS/$name is no report" } }
+        // The biggest one has about 3 KB.
+        let data = std.sys.Fs.read_regular_bounded_nofollow("$REPORTS/$name",64*1024)?
+        match try read(name[..name.len()-5],data) {
+            .Ok(r) => out.push(move r)
+            .Err(e) => fail Problem { message: "$REPORTS/$name ${e.message}" }
+        }
+    }
+    move out
+}
+priv fn run(args: [str]) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError, std.Malformed } {
+    let check = args.len() == 1 && args[0] == "--check"
+    if !args.is_empty() && !check { fail Problem { message: "Usage: blood run browsers.main [-- --check]" } }
+    let (old, reports) = (std.sys.Fs.read_text(GUIDE)?, load()?)
+    let new = place(old,tables(reports))?
+    if old == new { return "$GUIDE has all ${reports.len()} reports" }
+    if check { fail Problem { message: "$GUIDE is older than the reports. Run blood run browsers.main" } }
+    std.sys.write_text(GUIDE,new)?
+    "$GUIDE has ${reports.len()} reports now"
+}
+/// Put the reports of browsers/reports into the guide, or only check that they are there.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let words = try { run(std.os.args())? } catch {
+        Problem { message } => { std.sys.Stdio.eprintln(message); return 1 }
+        _ => { std.sys.Stdio.eprintln("Cannot read or write the files"); return 1 }
+    }
+    std.sys.Stdio.write_out("$words\n") ?? return 2
+    0
+}

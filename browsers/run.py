@@ -1,0 +1,245 @@
+"""Go through the browser check with a script, in the browsers of Playwright, and save one report for each.
+
+python3 -IB browsers/run.py NEW_DIRECTORY [chrome firefox webkit]
+
+Build target/check.html, target/crossing.html and target/pocket.html before, and native `play` from the
+same project for its trace. A script has no ears, and it cannot lock a device. So the report says what
+was simulated, and no report from here is about a phone.
+"""
+
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+from threading import Thread
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+TARGET = ROOT / "target"
+
+
+class Site:
+    """A web server with one game in it, as the guide says to make it."""
+
+    def __init__(self, folder):
+        class Quiet(SimpleHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+        self.folder = folder
+        shutil.copytree(ROOT / "browsers/app", folder)
+        shutil.copy(TARGET / "check.html", folder / "game.html")
+        for name in ("crossing.html", "pocket.html"):
+            shutil.copy(TARGET / name, folder)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=folder))
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class Browser:
+    """One browser with its own profile, so it can close and open again."""
+
+    def __init__(self, playwright, name, profile):
+        self.kind, self.name, self.profile = getattr(playwright, "chromium" if name == "chrome" else name), name, profile
+        self.errors = []
+        self.open()
+
+    def open(self):
+        more = {"channel": "chrome", "chromium_sandbox": True} if self.name == "chrome" else {}
+        self.context = self.kind.launch_persistent_context(self.profile, headless=True, accept_downloads=True, has_touch=self.name == "chrome",
+                                                           viewport={"width": 1000, "height": 700}, **more)
+        self.page = self.context.pages[0] if self.context.pages else self.context.new_page()
+        self.page.set_default_timeout(15000)
+        self.page.on("pageerror", lambda e: self.errors.append(str(e)))
+
+    def again(self):
+        self.context.close()
+        self.open()
+
+    def go(self, url):
+        self.page.goto(url)
+        self.page.wait_for_selector("html[data-ready]")
+
+    def until(self, what, *arg):
+        for _ in range(600):
+            if self.page.evaluate(what, *arg):
+                return
+            self.page.wait_for_timeout(25)
+        raise AssertionError((self.name, what, arg, self.page.inner_text("body")[:600], self.errors))
+
+    def step(self, name):
+        self.page.click(f"[data-step={name}]")
+
+    def answer(self, text):
+        self.page.get_by_role("button", name=text, exact=True).click()
+
+    def result(self, name):
+        self.until("n => document.querySelector(`[data-step=${n}]`).dataset.result", name)
+        return json.loads(self.page.locator("#report").inner_text())["steps"][name]
+
+
+def newer(browser, site):
+    """The app shows what it kept, and the version of the server at the start after that."""
+    page, old = browser.page, (site.folder / "game.html").read_text()
+    marked = "() => document.querySelector('header b').textContent === 'Newer'"
+    (site.folder / "game.html").write_text(old.replace("<b>Framewake</b>", "<b>Newer</b>", 1))
+    browser.go(site.url + "/game.html")
+    assert not page.evaluate(marked), (browser.name, "a new version is there too early")
+    # It comes in the background.
+    for _ in range(40):
+        browser.go(site.url + "/game.html")
+        if page.evaluate(marked):
+            break
+    assert page.evaluate(marked), (browser.name, "no new version")
+    # A server that answers with an error takes nothing away.
+    (site.folder / "game.html").unlink()
+    for _ in range(3):
+        browser.go(site.url + "/game.html")
+        assert page.evaluate(marked), (browser.name, "an error replaced the game")
+    (site.folder / "game.html").write_text(old)
+    for _ in range(40):
+        browser.go(site.url + "/game.html")
+        if not page.evaluate(marked):
+            return
+    raise AssertionError((browser.name, "the first version did not come back"))
+
+
+def drive(browser, work, url):
+    """Every step that a script can do here. The others stay without a result."""
+    page = browser.page
+    browser.go(url)
+    page.fill("#device", "Ubuntu 26.04 on x86-64, without a screen")
+    browser.step("sound")
+    browser.answer("Turn the sound on")
+    browser.until("() => /Did you|answer|off/.test(document.querySelector('#news').textContent)")
+    if "Did you" in page.locator("#news").inner_text():
+        browser.answer("I cannot listen")
+    if browser.name == "chrome":
+        browser.step("touch")
+        touch, points = browser.context.new_cdp_session(page), {}
+
+        def finger(kind, mask, down):
+            box = page.locator(f"[data-mask='{mask}']").bounding_box()
+            if down:
+                points[mask] = {"x": box["x"] + 20, "y": box["y"] + 20, "id": mask}
+            else:
+                del points[mask]
+            touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": list(points.values())})
+        finger("touchStart", 2, True)
+        browser.until("() => document.querySelector('#news').textContent.startsWith('It runs')")
+        finger("touchStart", 4, True)
+        page.wait_for_timeout(50)
+        finger("touchEnd", 4, False)
+        finger("touchEnd", 2, False)
+        browser.result("touch")
+    browser.step("keys")
+    page.keyboard.down("ArrowRight")
+    browser.until("() => document.querySelector('#news').textContent.startsWith('It runs')")
+    page.keyboard.down("Space")
+    page.wait_for_timeout(50)
+    page.keyboard.up("Space")
+    page.keyboard.up("ArrowRight")
+    browser.result("keys")
+    browser.step("turn")
+    page.set_viewport_size({"width": 430, "height": 860})
+    browser.result("turn")
+    page.set_viewport_size({"width": 1000, "height": 700})
+    browser.step("focus")
+    page.keyboard.down("ArrowRight")
+    page.wait_for_timeout(200)
+    page.evaluate("dispatchEvent(new Event('blur'))")
+    page.wait_for_timeout(1200)
+    page.evaluate("dispatchEvent(new Event('focus'))")
+    browser.result("focus")
+    page.keyboard.up("ArrowRight")
+    browser.step("suspend")
+    page.wait_for_timeout(200)
+    page.evaluate("""() => { Object.defineProperty(document,'hidden',{configurable:true,get:() => globalThis.away})
+        globalThis.away = true; document.dispatchEvent(new Event('visibilitychange')) }""")
+    page.wait_for_timeout(3600)
+    page.evaluate("() => { globalThis.away = false; document.dispatchEvent(new Event('visibilitychange')); delete document.hidden }")
+    browser.result("suspend")
+    browser.step("file")
+    with page.expect_download() as got:
+        browser.answer("Save the recording")
+    got.value.save_as(work / "run.json")
+    page.set_input_files("#file", work / "run.json")
+    browser.result("file")
+    browser.step("saves")
+    browser.until("() => document.querySelector('#answers button')")
+    browser.again()
+    browser.go(url)
+    browser.result("saves")
+    return json.loads(browser.page.locator("#report").inner_text())
+
+
+def games(browser, base, trace):
+    """Two games as they ship: one that plays from here, and one that compares all its ticks itself."""
+    page = browser.page
+    page.goto(base + "/pocket.html")
+    page.wait_for_selector("#check:enabled")
+    got = b""
+    for game, level in (("Mote", "Twilight Pond"), ("Crossing", "Old Harbour")):
+        page.get_by_role("button", name=game, exact=True).click()
+        browser.until("n => document.querySelector('#level').textContent === n && !document.querySelector('#check').disabled", level)
+        page.click("#check")
+        browser.until("() => document.querySelector('#notice').textContent.startsWith('Verified boundaries')")
+        with page.expect_download() as file:
+            page.click("#trace")
+        got += Path(file.value.path()).read_bytes()
+    assert got.splitlines() == trace.splitlines(), (browser.name, len(got), len(trace))
+    page.goto(base + "/crossing.html")
+    page.click("#primary")
+    page.keyboard.down("ArrowRight")
+    page.wait_for_timeout(300)
+    page.keyboard.up("ArrowRight")
+    page.keyboard.press("p")
+    with page.expect_download() as file:
+        page.click("#saveRun")
+    assert 2 in json.loads(Path(file.value.path()).read_bytes())["inputs"]
+    return len(got.splitlines())
+
+
+def main():
+    out, names = Path(sys.argv[1]).resolve(), sys.argv[2:] or ["chrome", "firefox", "webkit"]
+    out.mkdir()
+    trace = (TARGET / "trace.jsonl").read_bytes()
+    with sync_playwright() as playwright:
+        for name in names:
+            for delivery in ("file", "hosted", "kept"):
+                with tempfile.TemporaryDirectory(prefix="framewake-browsers-") as d:
+                    work = Path(d)
+                    site = Site(work / "site")
+                    browser = Browser(playwright, name, work / "profile")
+                    try:
+                        base = (work / "site").as_uri() if delivery == "file" else site.url
+                        if delivery == "kept":
+                            browser.page.goto(base + "/")
+                            browser.until("() => document.querySelector('#state').textContent.startsWith('The game is on')")
+                            newer(browser, site)
+                            browser.again()
+                            site.stop()
+                        report = drive(browser, work, base + "/game.html")
+                        assert report["delivery"] == delivery and not browser.errors, (report, browser.errors)
+                        # WebKit does not tell the page that a script drives it.
+                        report["script"] = True
+                        if delivery != "kept":
+                            assert games(browser, base, trace)
+                        (out / f"{name}-linux-{delivery}.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n")
+                        words = ", ".join(f"{k} {v['result']}" for k, v in report["steps"].items())
+                        print(f"{name} {browser.context.browser.version if browser.context.browser else ''} {delivery}: {words}", flush=True)
+                    finally:
+                        browser.context.close()
+                        if delivery != "kept":
+                            site.stop()
+
+
+if __name__ == "__main__":
+    main()

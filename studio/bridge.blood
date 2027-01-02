@@ -120,6 +120,14 @@ pub fn simulate(bytes: [u8], mut out: [i32]) -> i32 {
     (run.ticks()+1).to_i32()
 }
 
+/// The same rows for a native program, without the first word.
+pub fn poses(doc: crossing.Document) -> Option<Vec<i32>> {
+    let run = doc.play()?
+    let out = Vec.filled(1+(run.ticks()+1)*STRIDE, 0i32)
+    store_run(doc.course, run, mut out)
+    .Some(out[1..].to_vec())
+}
+
 priv fn store_run(course: crossing.Course, run: crossing.Run, mut out: [i32]) {
     let count = run.ticks()+1
     out[0] = if run.first_slip() is .Some(tick) { tick.to_i32() } else { -1 }

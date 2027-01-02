@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Browser check · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<header><b>Framewake</b> <span>Browser check</span> <small id="where"></small></header>
+<main>
+    <section id="game" aria-label="Game">
+        <canvas id="view" width="480" height="270" aria-label="A courier runs across a harbour"></canvas>
+        <div class="pad" id="pad">
+            <button data-mask="1" aria-label="Move left">←</button>
+            <button data-mask="2" aria-label="Move right">→</button>
+            <span></span>
+            <button data-mask="4">Jump</button>
+        </div>
+    </section>
+    <section id="step" aria-live="polite">
+        <h1 id="title">Loading…</h1>
+        <p id="how"></p>
+        <p id="news" role="status"></p>
+        <div class="row" id="answers"></div>
+        <input type="file" id="file" accept=".json,application/json" hidden>
+    </section>
+    <section>
+        <h2>Steps</h2>
+        <ol id="steps"></ol>
+    </section>
+    <section>
+        <h2>Report</h2>
+        <p>The report has the results, the name and version of the browser, and the size of the screen. It stays on this device until you save it.</p>
+        <label>Device and system, such as “Pixel 8, Android 16” <input id="device" maxlength="80" autocomplete="off"></label>
+        <div class="row"><button id="save">Save report</button><button id="copy">Copy report</button><button id="again">Start again</button></div>
+        <pre id="report" tabindex="0"></pre>
+    </section>
+</main>
+<script type="application/octet-stream" id="engine">@@ENGINE@@</script>
+<script type="application/octet-stream" id="saves">@@SAVES@@</script>
+<script type="application/octet-stream" id="recording">@@DOCUMENT@@</script>
+<script type="application/json" id="native">@@NATIVE@@</script>
+<script type="text/plain" id="licenses">@@NOTICES@@</script>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>

@@ -16,7 +16,7 @@ Workspace {
         "minimal/controls", "minimal/play", "minimal/web", "minimal/recording",
         "assetindex", "assettool",
         "profiles", "profiles/cli", "profiles/player", "profiles/native",
-        "scaffold/builder", "author", "webexport", "live", "rebuild",
+        "scaffold/builder", "author", "webexport", "browsers", "live", "rebuild",
         "inspection", "inspector", "inspector/cli",
         "actions/map", "actions/bay", "actions/linux", "actions/web",
         "extensions", "extensions/streaks", "extensions/games", "extensions/games/cli", "extensions/games/web", "extensions/tool",

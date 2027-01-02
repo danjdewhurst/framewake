@@ -6,6 +6,7 @@ Package {
         Dep { name: "framewake" }
         Dep { name: "ledgetrial" }
         Dep { name: "postscene" }
+        Dep { name: "studio", caps: [.Stdio] }
         Dep { name: "tidewatch" }
     ]
     caps: [.Env, .Fs, .Process, .Stdio]

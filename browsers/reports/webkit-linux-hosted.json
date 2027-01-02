@@ -1,0 +1,78 @@
+{
+ "version": 1,
+ "build": "6cf71814faf6",
+ "delivery": "hosted",
+ "network": true,
+ "installed": false,
+ "device": "Ubuntu 26.04 on x86-64, without a screen",
+ "agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
+ "full": null,
+ "script": true,
+ "secure": true,
+ "screen": [
+  1000,
+  700,
+  1
+ ],
+ "touch": 0,
+ "has": {
+  "subtle": true,
+  "serviceWorker": true,
+  "persist": true,
+  "fullscreen": true,
+  "orientationLock": false,
+  "gamepad": true,
+  "vibrate": false,
+  "wakeLock": true,
+  "webgl2": true,
+  "webgpu": false,
+  "webxr": false
+ },
+ "storage": true,
+ "steps": {
+  "start": {
+   "result": "pass",
+   "note": "WebAssembly started in 25 ms.",
+   "ms": 25
+  },
+  "same": {
+   "result": "pass",
+   "note": "Ticks 0 to 341 are the same.",
+   "boundaries": 342
+  },
+  "sound": {
+   "result": "part",
+   "note": "It started. Nobody listened.",
+   "before": "suspended"
+  },
+  "keys": {
+   "result": "pass",
+   "note": "Two keys at the same time."
+  },
+  "turn": {
+   "result": "pass",
+   "note": "From wide to high, and the run went on."
+  },
+  "focus": {
+   "result": "pass",
+   "note": "It stopped, and nothing stayed pressed.",
+   "simulated": true
+  },
+  "suspend": {
+   "result": "pass",
+   "note": "The game stood still, and the sound is back.",
+   "seconds": 4,
+   "simulated": true,
+   "sound": true
+  },
+  "file": {
+   "result": "pass",
+   "note": "1204 bytes, out and in again."
+  },
+  "saves": {
+   "result": "pass",
+   "note": "It was there after closing the page.",
+   "after": "close"
+  }
+ }
+}

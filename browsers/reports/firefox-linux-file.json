@@ -1,0 +1,77 @@
+{
+ "version": 1,
+ "build": "6cf71814faf6",
+ "delivery": "file",
+ "installed": false,
+ "device": "Ubuntu 26.04 on x86-64, without a screen",
+ "agent": "Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+ "full": null,
+ "script": true,
+ "secure": true,
+ "screen": [
+  1000,
+  700,
+  1
+ ],
+ "touch": 0,
+ "has": {
+  "subtle": true,
+  "serviceWorker": true,
+  "persist": true,
+  "fullscreen": true,
+  "orientationLock": true,
+  "gamepad": true,
+  "vibrate": false,
+  "wakeLock": true,
+  "webgl2": false,
+  "webgpu": false,
+  "webxr": false
+ },
+ "storage": true,
+ "steps": {
+  "start": {
+   "result": "pass",
+   "note": "WebAssembly started in 67 ms.",
+   "ms": 67
+  },
+  "same": {
+   "result": "pass",
+   "note": "Ticks 0 to 341 are the same.",
+   "boundaries": 342
+  },
+  "sound": {
+   "result": "part",
+   "note": "It started. Nobody listened.",
+   "before": "suspended"
+  },
+  "keys": {
+   "result": "pass",
+   "note": "Two keys at the same time."
+  },
+  "turn": {
+   "result": "pass",
+   "note": "From wide to high, and the run went on."
+  },
+  "focus": {
+   "result": "pass",
+   "note": "It stopped, and nothing stayed pressed.",
+   "simulated": true
+  },
+  "suspend": {
+   "result": "pass",
+   "note": "The game stood still, and the sound is back.",
+   "seconds": 4,
+   "simulated": true,
+   "sound": true
+  },
+  "file": {
+   "result": "pass",
+   "note": "1204 bytes, out and in again."
+  },
+  "saves": {
+   "result": "pass",
+   "note": "It was there after closing the page.",
+   "after": "close"
+  }
+ }
+}

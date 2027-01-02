@@ -1,0 +1,82 @@
+namespace browsers
+
+const CHROME: str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+const PHONE: str = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36"
+const IPHONE: str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1"
+const MAC: str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15"
+const EDGE: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0"
+const FOX: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 Firefox/162.0"
+
+struct Made { agent: str, delivery: str = "file", script: str = "false", touch: u64 = 5, steps: str = "", device: str = "Test phone", version: u64 = 1, build: str = "0123456789ab" }
+fn Made.json(m: Made) -> str {
+    "{\"version\":${m.version},\"build\":\"${m.build}\",\"delivery\":\"${m.delivery}\",\"device\":\"${m.device}\",\"agent\":\"${m.agent}\",\"full\":null,\"script\":${m.script},\"touch\":${m.touch},\"has\":{\"gamepad\":true,\"vibrate\":false},\"steps\":{${m.steps}}}"
+}
+fn got(name: str, m: Made) -> str { match try read(name,std.bytes.of_str(m.json())) { .Ok(r) => r.verdict(), .Err(e) => e.message } }
+// Every step has the result `all`, and `id` has `one`.
+fn each(all: str, id: str, one: str) -> str {
+    let out = ""
+    for (step, _) in steps() {
+        if !out.is_empty() { out.push(",") }
+        let result = if step == id { one } else { all }
+        out.push("\"$step\":$result")
+    }
+    out
+}
+const PASS: str = "{\"result\":\"pass\",\"note\":\"x\",\"boundaries\":342}"
+
+test "only a person who did each step makes a browser work" {
+    let phone = Made { agent: PHONE, steps: each(PASS,"","") }
+    assert got("chrome-android-file",phone) == "Works"
+    let one = "{\"result\":\"none\"}"
+    assert got("chrome-android-file",Made { agent: PHONE, steps: each(PASS,"keys",one) }) == "Works"
+    assert got("chrome-android-file",Made { agent: PHONE, steps: each(PASS,"saves",one) }) == "In part: 9 of 10"
+    for other in ["{\"result\":\"part\"}", "{\"result\":\"pass\",\"simulated\":true}"] {
+        assert got("chrome-android-file",Made { agent: PHONE, steps: each(PASS,"touch",other) }) == "In part: 9 of 10"
+    }
+    assert got("chrome-android-file",Made { agent: PHONE, steps: "\"start\":$PASS" }) == "In part: 1 of 10"
+    assert got("chrome-android-file",Made { agent: PHONE, steps: each(PASS,"sound","{\"result\":\"fail\"}") }) == "Fails: sound"
+    // All of it passes, and still no person was there.
+    assert got("chrome-linux-file",Made { agent: CHROME, script: "true", steps: each(PASS,"focus","{\"result\":\"pass\",\"simulated\":true}") }) == "Script only: 9 of 10, and 1 simulated"
+    assert got("chrome-linux-file",Made { agent: CHROME, script: "true", steps: each(PASS,"focus","{\"result\":\"fail\"}") }) == "Fails: another window"
+}
+test "a report is about the browser and the system in its name" {
+    let all: [(str, str, u64); 7] = [("chrome-linux", CHROME, 0), ("chrome-android", PHONE, 5), ("safari-ios", IPHONE, 5), ("safari-ios", MAC, 5), ("safari-macos", MAC, 0), ("edge-windows", EDGE, 0), ("firefox-windows", FOX, 0)]
+    for (target, agent, touch) in all { for t in targets() {
+        // Nobody uses this one.
+        if t.id == "webkit-linux" { continue }
+        let result = got("${t.id}-hosted",Made { agent: agent.clone(), touch, delivery: "hosted", steps: each(PASS,"","") })
+        if t.id == target { assert result == "Works" } else { assert result.starts_with("is from another browser or system") }
+    } }
+    assert got("webkit-linux-file",Made { agent: MAC, touch: 0, steps: "" }) == "is from no browser that people use"
+    assert got("webkit-linux-file",Made { agent: MAC, touch: 0, script: "true", steps: "" }).starts_with("Script only")
+    assert got("webkit-linux-file",Made { agent: FOX, touch: 0, script: "true", steps: "" }).starts_with("is from another")
+    assert got("safari-macos-file",Made { agent: MAC, touch: 0, script: "true", steps: "" }) == "is from a script, and this one needs a person"
+}
+test "a report that is not right is refused" {
+    let good = Made { agent: PHONE }
+    assert got("chrome-android-hosted",good) == "needs a name such as chrome-android-file.json" && got("opera-android-file",good) == "needs a name such as chrome-android-file.json"
+    assert got("chrome-android-file",Made { agent: PHONE, version: 2 }) == "has another version than 1"
+    for build in ["", "0123", "0123456789a|"] { assert got("chrome-android-file",Made { agent: PHONE, build: build.clone() }) == "has no build" }
+    assert got("chrome-android-file",Made { agent: PHONE, steps: "\"start\":{\"result\":\"great\"}" }) == "has the result great for start"
+    for data in ["", "[]", "{", "{\"version\":1}", "{\"version\":1,\"delivery\":3}"] { assert (try read("chrome-android-file",std.bytes.of_str(data))).is_err() }
+}
+test "the tables say what was not tried, and take no marks from a report" {
+    let none = tables([])
+    assert none.contains("| Safari, iPhone and iPad | – | Not tried | Not tried | Not tried |") && !none.contains("Works")
+    let bad = Made { agent: PHONE, device: "A <b>phone</b> | [x](y) `z`", steps: each(PASS,"","") }
+    let .Ok(r) = try read("chrome-android-file",std.bytes.of_str(bad.json())) else { assert false; return }
+    let text = tables([move r])
+    assert text.contains("| Chrome, Android | 159.0.0.0 | Works | Not tried | Not tried |")
+    assert text.contains("| A  b phone  b     x (y)  z | 342 | start, same ticks,") && !text.contains("<b>")
+    // What a browser offers comes from a page of a server only.
+    assert !text.contains("Yes")
+    let .Ok(r) = try read("chrome-android-hosted",std.bytes.of_str(Made { agent: PHONE, delivery: "hosted" }.json())) else { assert false; return }
+    let text = tables([move r])
+    assert text.contains("| Gamepad | Yes |") && text.contains("| Vibration | No |")
+}
+test "new tables replace the old ones and nothing else" {
+    let .Ok(one) = try place("# A\n\n$BEGIN old\n$END\nB\n","new") else { assert false; return }
+    assert one == "# A\n\n$BEGIN\nnew\n$END\nB\n"
+    assert (try place(one,"new")).ok() == .Some(one)
+    assert (try place("# A\n$END$BEGIN","x")).is_err() && (try place("# A","x")).is_err()
+}
