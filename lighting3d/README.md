@@ -344,15 +344,15 @@ pixel after each of those draws is in the last column.
 
 | Game | Host | Draw 4 pictures | Read 4 pictures | More draws | Time for these |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Gantry | Linux | 103.6 | 1.6 | 20 | 574.7 |
-| Gantry | Chrome | 203.2 | 3.7 | 20 | 1,507.7 |
-| Skyhook | Linux | 75.8 | 1.6 | 18 | 338.8 |
-| Skyhook | Chrome | 110.2 | 3.4 | 18 | 785.0 |
+| Gantry | Linux | 82.1 | 1.2 | 20 | 414.1 |
+| Gantry | Chrome | 165.1 | 3.3 | 20 | 1,193.1 |
+| Skyhook | Linux | 62.2 | 1.2 | 18 | 283.9 |
+| Skyhook | Chrome | 86.5 | 3.2 | 18 | 634.0 |
 
 Ordinary frames do not pay for this. Linux builds with and without the
 inspector ran in alternating order. All 180 frames of each were equal, byte
 for byte. The medians were 30.5 and 30.0 ms in Gantry and 20.9 and 21.5 ms in
-Skyhook. The page grew from 614 to 727 KB.
+Skyhook. The page grew from 614 to 747 KB.
 
 With shadows off and bloom at zero the original High implementation still
 drew both passes. At tick 0, skipping their geometry reduced uploaded bytes
