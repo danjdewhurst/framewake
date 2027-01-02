@@ -25,11 +25,16 @@ impl Screen for extended.Harbour {
     fn won(g: Self) -> bool { g.player.outcome == .Arrived }
 }
 
+// All that decides what the next tick gets: the part of it that has passed, who plays, and
+// a press that waits for it. A trial has its own, and the one of the first run is kept.
+@derive(Copy)
+priv struct Hands { clock: framewake.Clock = framewake.Clock {}, demo: bool = true, tapped: u8 = 0 }
+
 // The registration: the one place that says which extension the games have.
 // Both games are there all the time, and the page shows one.
 priv struct Session {
     game: u32, mote: extended.Reel<extended.Pond, streaks.Streaks>, crossing: extended.Reel<extended.Harbour, streaks.Streaks>
-    clock: framewake.Clock = framewake.Clock {}, demo: bool = true, tapped: u8 = 0, before: bool = true, rest: framewake.Clock = framewake.Clock {}, saves: i32 = 0, same: i32 = -1, pixels: Vec<u32>
+    now: Hands = Hands {}, before: Hands = Hands {}, saves: i32 = 0, same: i32 = -1, pixels: Vec<u32>
 }
 
 priv fn start(game: u32) -> Option<Session> {
@@ -50,7 +55,7 @@ pub fn restart(id: u64, game: u32, demo: bool) -> bool {
     std.hot.with_box_mut<Session, bool>(id) { s =>
         let .Some(new) = start(game) else { return false }
         s = move new
-        s.demo = demo
+        s.now.demo = demo
         true
     }
 }
@@ -61,9 +66,9 @@ priv fn go<G: extended.Base+Clone, E: extensions.Extension+Clone>(mut r: extende
 }
 priv fn Session.tick(mut s: Session, held: u32) -> bool {
     // Crossing takes a jump as a press. To hold the key is not to press it again.
-    let keys = (held&(if s.game == 1 { 15 } else { 3 })).to_u8()|s.tapped
-    s.tapped = 0
-    let went = if s.game == 1 { go(mut s.mote,s.demo,keys) } else { go(mut s.crossing,s.demo,keys&7) }
+    let keys = (held&(if s.game == 1 { 15 } else { 3 })).to_u8()|s.now.tapped
+    s.now.tapped = 0
+    let went = if s.game == 1 { go(mut s.mote,s.now.demo,keys) } else { go(mut s.crossing,s.now.demo,keys&7) }
     if went { s.same = -1 }
     went
 }
@@ -74,9 +79,9 @@ pub fn pass(id: u64, microseconds: u32, held: u32, tapped: u32) -> u32 {
         // To look back stops the clock. Its part of a tick is there when the game goes on.
         let still = if s.game == 1 { s.mote.looking() } else { s.crossing.looking() }
         if still { return 0 }
-        s.tapped |= (tapped&15).to_u8()
+        s.now.tapped |= (tapped&15).to_u8()
         let ran = 0u32
-        for _ in 0u64..s.clock.advance(microseconds.to_u64()*1_000,std.u64.MAX) { if !s.tick(held) { break }; ran += 1 }
+        for _ in 0u64..s.now.clock.advance(microseconds.to_u64()*1_000,std.u64.MAX) { if !s.tick(held) { break }; ran += 1 }
         ran
     }
 }
@@ -100,7 +105,7 @@ priv fn told<G: extended.Base+Screen>(r: extended.Reel<G, streaks.Streaks>, what
 @export("stretch_state")
 pub fn state(id: u64, what: u32) -> i32 {
     std.hot.with_box_mut<Session, i32>(id) { s =>
-        if what == 12 { return if s.demo { 1 } else { 0 } }
+        if what == 12 { return if s.now.demo { 1 } else { 0 } }
         if what == 13 { return s.same }
         if what == 14 { return s.saves }
         if s.game == 1 { told(s.mote,what) } else { told(s.crossing,what) }
@@ -129,7 +134,7 @@ pub fn again(id: u64) -> bool {
     std.hot.with_box_mut<Session, bool>(id) { s =>
         let first = !(if s.game == 1 { s.mote.trial() } else { s.crossing.trial() })
         let fine = if s.game == 1 { s.mote.again() } else { s.crossing.again() }
-        if fine { if first { s.before = s.demo; s.rest = s.clock }; s.clock = framewake.Clock {}; s.demo = false; s.same = -1; s.tapped = 0 }
+        if fine { if first { s.before = s.now }; s.now = Hands { demo: false }; s.same = -1 }
         fine
     }
 }
@@ -138,7 +143,7 @@ pub fn again(id: u64) -> bool {
 pub fn back(id: u64) -> bool {
     std.hot.with_box_mut<Session, bool>(id) { s =>
         let fine = if s.game == 1 { s.mote.back() } else { s.crossing.back() }
-        if fine { s.demo = s.before; s.clock = s.rest; s.same = -1; s.tapped = 0 }
+        if fine { s.now = s.before; s.same = -1 }
         fine
     }
 }

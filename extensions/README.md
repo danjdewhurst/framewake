@@ -23,9 +23,9 @@ Open `target/stretch.html`. Choose a place under **Look back**, and then **Go on
 **Back to the first run** throws that trial away, and the first run goes on as it did
 before. **Play the same keys without it** compares the game with one that has no package.
 It compares places and events at each boundary. It compares the whole state of the game in
-each save, which is every 16 boundaries. A recording that does not know its rows or events at
-some boundary gets no answer. **Save the recording** gives
-the file that the program for the command line reads and writes:
+each save, which is every 16 boundaries. It stops at the first boundary that differs. If it
+comes to a boundary whose rows or events the recording does not know, there is no answer.
+**Save the recording** gives the file that the program for the command line reads and writes:
 
 ```sh
 out=$(mktemp -d)

@@ -66,6 +66,16 @@ test "a trial and a look back leave the part of a tick as it was" {
         assert pass(id,7_000,0,0) == 0 && pass(other,7_000,0,0) == 0 && pass(id,1_000,0,0) == 1 && pass(other,1_000,0,0) == 1
     }
 }
+test "a press that waits for its tick is still there after a trial" {
+    let (id, other) = (new(2), new(2))
+    for k in [id, other] { assert restart(k,2,false) && pass(k,483_334,2,0) == 29 && pass(k,7_000,2,4) == 0 }
+    // The trial does not get the press, and the first run does.
+    assert look(id,20) && again(id) && pass(id,300_000,2,0) == 18 && state(id,3) == 0 && back(id)
+    for k in [id, other] { assert pass(k,10_000,2,0) == 1 && pass(k,800_000,2,0) == 48 && state(k,3) == 1 }
+    let (a, b) = (Vec.filled(1_000_000,0u8), Vec.filled(1_000_000,0u8))
+    let n = save(id,mut a)
+    assert n > 0 && n == save(other,mut b) && a == b
+}
 test "to hold the jump is to jump once" {
     let id = new(2)
     assert restart(id,2,false) && pass(id,483_334,2,0) == 29 && pass(id,16_667,6,4) == 1
