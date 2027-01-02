@@ -62,7 +62,7 @@ priv fn Value.save(v: Value, mut out: Vec<u8>, packed: bool) {
         .Real(n) => { out.push('D'); le(mut out,n.to_bits(),8) }
         .Text(s) => { out.push('S'); le(mut out,s.len(),4); out.append_cloned(std.bytes.of_str(s)) }
         .Raw(n) => { out.push('R'); le(mut out,n,4); for _ in 0u64..n { out.push(0) } }
-        .Ints(list) => { let wide = list.any { n => n > 2_147_483_647 }; let body: Vec<u8> = []; for n in list { signed(mut body,n,if wide { 8 } else { 4 }) }; out.push(if wide { 'l' } else { 'i' }); listed(mut out,list.len(),body,packed) }
+        .Ints(list) => { let wide = list.any { n => n > 2_147_483_647 || n < -2_147_483_648 }; let body: Vec<u8> = []; for n in list { signed(mut body,n,if wide { 8 } else { 4 }) }; out.push(if wide { 'l' } else { 'i' }); listed(mut out,list.len(),body,packed) }
         .Reals(list) => { let body: Vec<u8> = []; for n in list { le(mut body,n.to_bits(),8) }; out.push('d'); listed(mut out,list.len(),body,packed) }
     }
 }
@@ -208,8 +208,8 @@ test "a clip starts at its own time, and joints carry the skin" {
     assert r.joints == ["Hip"] && clip.name == "walk" && clip.start == 1.0 && clip.ticks == 60 && clip.joints.len() == 183
     for (tick, x) in [(0u64, 0.0f64), (15, 1.5), (60, 6.0)] { assert near([clip.joints[3*tick], clip.joints[3*tick+1], clip.joints[3*tick+2]],[x, 0.0, 0.0]) }
     // The second corner of the sail goes with the joint.
-    assert clip.poses.len() == 3 && near([clip.poses[1].points[3], clip.poses[1].points[4], clip.poses[1].points[5]],[3.0, 2.0, 0.0])
-    assert r.meshes[0].joints == 1 && r.meshes[0].most_joints == 1 && r.left_out.len() == 1 && r.left_out[0].contains("face shapes")
+    assert clip.poses.len() == 7 && near([clip.poses[3].points[3], clip.poses[3].points[4], clip.poses[3].points[5]],[3.0, 2.0, 0.0])
+    assert r.meshes[0].holds.len() == 1 && r.meshes[0].holds[0].joint == "Hip" && r.meshes[0].point == [0, 1, 2] && r.meshes[0].most_joints == 1 && r.left_out.len() == 1 && r.left_out[0].contains("face shapes")
     // Keys out of order, and a time after all days.
     for bad in [[2*SECOND, SECOND].to_vec(), [SECOND, 1_000_000*SECOND].to_vec()] { t.nodes[times].values = [.Ints(bad.clone())]; assert said(t.save()).contains("not in order") }
 }
@@ -251,4 +251,75 @@ test "a damaged file never gets through as another one, and never stops the prog
         // Each byte with other bits. Some of these are still a file, with another value.
         for i in 0u64..good.len() { for bit in [1u8, 128, 255] { let bad = good.clone(); bad[i] = bad[i] ^ bit; let _ = said(bad) } }
     }
+}
+test "numbers at the end of their range are refused" {
+    // A size in the head of a node that goes round the end of the numbers.
+    let t = empty()
+    t.version = 7700
+    let _ = t.triangle()
+    let good = t.save()
+    for at in [27u64, 35, 43] { for top in [255u8, 127] { let bad = good.clone(); for b in 0u64..8 { bad[at+b] = 255 }; bad[at+7] = top; assert said(bad) != "" } }
+    for index in [-9_223_372_036_854_775_807i64-1, -9_223_372_036_854_775_807, 9_223_372_036_854_775_807] {
+        let t = empty()
+        let _ = t.triangle()
+        let g = t.find(0,"Objects") ?? 0
+        let ends = t.find(t.find(g,"Geometry") ?? 0,"PolygonVertexIndex") ?? 0
+        t.nodes[ends].values = [.Ints([0, 1, index])]
+        assert said(t.save()).contains("a corner that is not there")
+    }
+    for (name, values, list) in [("LayerElementNormal", "Normals", "NormalsIndex"), ("LayerElementUV", "UV", "UVIndex")] { for index in [9_223_372_036_854_775_807i64, 6_148_914_691_236_517_205, 9, -1] {
+        let t = empty()
+        let _ = t.triangle()
+        let at = t.layer(name,"ByPolygonVertex","IndexToDirect",values,.Reals([0.0, 1.0, 0.0]))
+        let _ = t.put(at,list,[.Ints([0, 0, index])])
+        assert said(t.save()).contains("there are too few")
+    } }
+}
+test "a small file that describes too much is refused before the work" {
+    let t = empty()
+    let _ = t.triangle()
+    let g = t.find(0,"Objects") ?? 0
+    let ends = t.find(t.find(g,"Geometry") ?? 0,"PolygonVertexIndex") ?? 0
+    let list: Vec<i64> = []
+    for _ in 0u64..3000 { list.push(0); list.push(1); list.push(-3) }
+    t.nodes[ends].values = [.Ints(move list)]
+    for i in 0i64..300 { let _ = t.object("Model",100+i,"Sail $i","Mesh"); t.link(100+i,0); t.link(2,100+i) }
+    assert said(t.save(true)).contains("too large for this reader")
+    // To look at it needs less room, so that is fine.
+    let r = read(t.save(true),60,false)?
+    assert r.meshes.len() == 301 && r.meshes[300].triangles == 3000 && r.meshes[300].corners.is_empty() && r.meshes[300].paint.is_empty()
+    let t = empty()
+    for i in 0i64..150 { let _ = t.object("Model",100+i,"Joint $i","LimbNode"); t.link(100+i,0) }
+    let s = t.object("AnimationStack",20,"wait","")
+    let end: Vec<Value> = [.Text("LocalStop"), .Text("KTime"), .Text("Time"), .Text(""), .Int(600*SECOND)]
+    let _ = t.put(t.settings(s),"P",end)
+    assert said(t.save()).contains("too large for this reader")
+    let t = empty()
+    for i in 0i64..4001 { let _ = t.object("Model",100+i,"Joint $i","Null"); t.link(100+i,0) }
+    assert said(t.save()).contains("more than 4000 things")
+}
+test "a polygon keeps its material, and motion of other things is named" {
+    let t = empty()
+    let _ = t.triangle()
+    let g = t.find(0,"Objects") ?? 0
+    let ends = t.find(t.find(g,"Geometry") ?? 0,"PolygonVertexIndex") ?? 0
+    t.nodes[ends].values = [.Ints([0, 1, -3, 2, 1, -1, 0, 2, -2])]
+    for (id, name) in [(30i64, "Tar"), (31, "Rope")] { let _ = t.object("Material",id,name,""); t.link(id,1) }
+    let _ = t.layer("LayerElementMaterial","ByPolygon","IndexToDirect","Materials",.Ints([1, 0, 1]))
+    let _ = t.object("AnimationStack",20,"swing","")
+    let _ = t.object("AnimationLayer",21,"","")
+    t.link(21,20)
+    let _ = t.object("AnimationCurveNode",22,"T","")
+    t.link(22,21)
+    t.link(22,1,"Lcl Translation")
+    let k = t.object("AnimationCurve",23,"","")
+    let _ = t.put(k,"KeyTime",[.Ints([0, SECOND])])
+    let values = t.put(k,"KeyValueFloat",[.Reals([0.0, 600.0])])
+    t.link(23,22,"d|X")
+    let r = read(t.save(),60)?
+    assert r.meshes[0].materials == ["Rope", "Tar"] && r.meshes[0].paint == [0, 0, 0, 1, 1, 1, 0, 0, 0] && r.meshes[0].point == [0, 1, 2, 2, 1, 0, 0, 2, 1]
+    assert r.left_out == ["motion of things that are not joints"]
+    // Exporters write a track for a thing that stands still too.
+    t.nodes[values].values = [.Reals([6.0, 6.0])]
+    assert read(t.save(),60)?.left_out.is_empty()
 }

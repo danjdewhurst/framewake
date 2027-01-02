@@ -8,6 +8,11 @@ pub const SECOND: i64 = 46_186_158_000
 const MAX_TICKS: u64 = 36_000
 // A day. No clip begins later, and sums of times stay far from the end of the numbers.
 const LATEST: i64 = 86_400*SECOND
+// Many things can share one mesh, and a clip can be long with few keys. So a small file can ask
+// for a lot. These are the numbers that the result can hold, and the steps to work it out.
+const MAX_NUMBERS: u64 = 16_000_000
+const MAX_STEPS: u64 = 1_000_000_000
+const MAX_THINGS: u64 = 4_000
 
 @derive(std.Json)
 pub struct Thing { pub id: u32, pub name: str, pub kind: str, pub parent: i32, pub world: Vec<f64> }
@@ -15,13 +20,22 @@ pub struct Thing { pub id: u32, pub name: str, pub kind: str, pub parent: i32, p
 pub struct Texture { pub use_for: str, pub file: str, pub embedded: u64 }
 @derive(std.Json)
 pub struct Material { pub id: u32, pub name: str, pub colour: Vec<f64>, pub glow: Vec<f64>, pub metal: f64, pub rough: f64, pub textures: Vec<Texture> }
-/// One corner of a polygon has a place in `points`, a normal and a texture place. The world
-/// place is in `at`, and a skinned mesh has the one of its bind pose.
+/// How much one joint moves some of the points.
 @derive(std.Json)
-pub struct Mesh { pub thing: u32, pub geometry: i64, pub points: u64, pub triangles: u64, pub corners: Vec<f64>, pub materials: Vec<str>, pub shapes: Vec<str>, pub joints: u64, pub most_joints: u64 }
+pub struct Hold { pub joint: str, pub points: Vec<i64>, pub weights: Vec<f64> }
+/// Each corner of a polygon has eight numbers in `corners`: its place in the world, its side and
+/// its texture place. A skinned mesh is in its bind pose. `point` and `paint` have one number for
+/// each corner: the point of the mesh, and the material in `materials`.
 @derive(std.Json)
-pub struct Pose { pub tick: u64, pub points: Vec<f64> }
-/// `joints` has the place of each joint for each tick, in the order of `Report.joints`.
+pub struct Mesh {
+    pub thing: u32, pub geometry: i64, pub points: u64, pub triangles: u64, pub corners: Vec<f64>, pub point: Vec<u32>, pub paint: Vec<u32>
+    pub materials: Vec<str>, pub shapes: Vec<str>, pub holds: Vec<Hold>, pub most_joints: u64
+}
+/// The points of one skinned mesh at one tick.
+@derive(std.Json)
+pub struct Pose { pub tick: u64, pub thing: u32, pub points: Vec<f64> }
+/// `joints` has the place of each joint for each tick, in the order of `Report.joints`. There is a
+/// pose for each tenth tick, and for the last one.
 @derive(std.Json)
 pub struct Clip { pub name: str, pub start: f64, pub ticks: u64, pub joints: Vec<f64>, pub poses: Vec<Pose> }
 @derive(std.Json)
@@ -37,13 +51,19 @@ struct Link { child: i64, prop: u32 }
 @derive(Copy)
 struct Key { time: i64, value: f64 }
 // The curves of one value of one object, for X, Y and Z.
-struct Track { object: i64, what: u32, otherwise: [f64; 3], axes: Vec<Vec<Key>> }
+struct Track { what: u32, otherwise: [f64; 3], axes: Vec<Vec<Key>> }
 struct Bind { joint: i64, points: Vec<i64>, weights: Vec<f64>, from: Matrix }
-struct Body { object: i64, points: Vec<f64>, binds: Vec<Bind> }
+struct Body { thing: u32, points: Vec<f64>, binds: Vec<Bind> }
 
 struct Reading {
-    t: Tree, at: Map<i64,u64>, under: Map<i64,Vec<Link>>, props: Vec<str>, base: Matrix, rate: f64, left: Vec<str>
-    models: Vec<i64>, parents: Map<i64,i64>
+    t: Tree, at: Map<i64,u64>, under: Map<i64,u64>, links: Vec<Vec<Link>>, props: Vec<str>, base: Matrix, rate: f64, left: Vec<str>
+    models: Vec<i64>, parents: Map<i64,i64>, numbers: u64 = MAX_NUMBERS, steps: u64 = MAX_STEPS
+}
+// Ask before the work and before the memory.
+fn Reading.need(mut r: Reading, numbers: u64, steps: u64) fails { Refused } {
+    if numbers > r.numbers || steps > r.steps { fail no("This file is small, but what it describes is too large for this reader.") }
+    r.numbers -= numbers
+    r.steps -= steps
 }
 fn named(text: str) -> str { let parts = text.split("\x00"); parts[0].clone() }
 fn Reading.name(r: Reading, id: i64) -> str { if r.at.lookup(id) is .Some(k) { named(r.t.nodes[k].text(1) ?? "") } else { "" } }
@@ -52,7 +72,7 @@ fn Reading.sub(r: Reading, id: i64) -> str { if r.at.lookup(id) is .Some(k) { r.
 // The objects that point at this one, with the value that they stand for.
 fn Reading.below(r: Reading, id: i64, kind: str) -> Vec<(i64, str)> {
     let .Some(list) = r.under.lookup(id) else { return [] }
-    [(l.child, r.props[l.prop.to_u64()].clone()) for l in list if r.kind(l.child) == kind]
+    [(l.child, r.props[l.prop.to_u64()].clone()) for l in r.links[list] if r.kind(l.child) == kind]
 }
 fn Reading.ids(r: Reading, id: i64, kind: str) -> Vec<i64> { [child for (child, _) in r.below(id,kind)] }
 fn Reading.skip(mut r: Reading, what: str) { if !r.left.contains(what) { r.left.push(what.clone()) } }
@@ -69,28 +89,28 @@ fn Reading.local(r: Reading, id: i64, place: Option<[f64; 3]>, angle: Option<[f6
         .times(post).times(back_by(pivot)).times(move_by(r.t.triple(k,"ScalingOffset",0.0))).times(move_by(centre))
         .times(grow_by(size ?? r.t.triple(k,"Lcl Scaling",1.0))).times(back_by(centre))
 }
-fn value(t: [Track], id: i64, what: u32, time: i64) -> Option<[f64; 3]> {
-    for one in t {
-        if one.object != id || one.what != what { continue }
+fn value(t: Map<i64,Vec<Track>>, id: i64, what: u32, time: i64) -> Option<[f64; 3]> {
+    let .Some(list) = t.lookup(id) else { return .None }
+    for one in list {
+        if one.what != what { continue }
         let out = one.otherwise
         for axis in 0u64..3 {
             let keys = one.axes[axis]
             if keys.is_empty() { continue }
             let n = keys.len()
             out[axis] = if time <= keys[0].time { keys[0].value } else { keys[n-1].value }
-            for i in 1u64..n {
-                if time > keys[i].time || time <= keys[i-1].time { continue }
-                let part = (time-keys[i-1].time).to_f64()/(keys[i].time-keys[i-1].time).to_f64()
-                out[axis] = keys[i-1].value+(keys[i].value-keys[i-1].value)*part
-                break
-            }
+            if time <= keys[0].time || time >= keys[n-1].time { continue }
+            let (low, high) = (0u64, n-1)
+            while high-low > 1 { let mid = (low+high)/2; if keys[mid].time < time { low = mid } else { high = mid } }
+            let part = (time-keys[low].time).to_f64()/(keys[high].time-keys[low].time).to_f64()
+            out[axis] = keys[low].value+(keys[high].value-keys[low].value)*part
         }
         return .Some(out)
     }
     .None
 }
 // Where all objects are at one time. Without tracks it is the pose of the file.
-fn Reading.worlds(r: Reading, tracks: [Track], time: i64) -> Map<i64,Matrix> {
+fn Reading.worlds(r: Reading, tracks: Map<i64,Vec<Track>>, time: i64) -> Map<i64,Matrix> {
     let out = Map.new<i64,Matrix>()
     for id in r.models {
         let parent = r.parents.lookup(id) ?? 0
@@ -125,7 +145,7 @@ fn start(move t: Tree) -> Reading fails { Refused } {
     // The names of the rates that a file can have. 14 has its own number.
     let mode = whole(t.number(set,"TimeMode",0.0))
     let rate: f64 = match mode { 1 => 120.0, 2 => 100.0, 3 => 60.0, 4 => 50.0, 5 => 48.0, 6 => 30.0, 10 => 25.0, 11 => 24.0, 14 => t.number(set,"CustomFrameRate",0.0), _ => 0.0 }
-    let r = Reading { t: move t, at: Map.new<i64,u64>(), under: Map.new<i64,Vec<Link>>(), props: [""], base, rate, left: [], models: [], parents: Map.new<i64,i64>() }
+    let r = Reading { t: move t, at: Map.new<i64,u64>(), under: Map.new<i64,u64>(), links: [], props: [""], base, rate, left: [], models: [], parents: Map.new<i64,i64>() }
     let objects = r.t.find(0,"Objects") ?? fail no("There are no objects.")
     for k in r.t.nodes[objects].inner {
         let .Some(id) = r.t.nodes[k.to_u64()].int(0) else { continue }
@@ -133,16 +153,17 @@ fn start(move t: Tree) -> Reading fails { Refused } {
         r.at.insert(id,k.to_u64())
     }
     let links = r.t.find(0,"Connections") ?? fail no("There are no connections.")
+    let words = Map.new<str,u32>()
+    words.insert("",0)
     for k in r.t.all(links,"C") {
         let n = r.t.nodes[k]
         let (.Some(child), .Some(parent)) = (n.int(1), n.int(2)) else { continue }
         let word = n.text(3) ?? ""
-        let prop = r.props.len()
-        for i in 0u64..r.props.len() { if r.props[i] == word { prop = i } }
-        if prop == r.props.len() { r.props.push(word.clone()) }
-        let list = if r.under.lookup(parent) is .Some(old) { old.clone() } else { [] }
-        list.push(Link { child, prop: prop.to_u32() })
-        r.under.insert(parent,move list)
+        let prop = words.lookup(word) ?? r.props.len().to_u32()
+        if prop.to_u64() == r.props.len() { r.props.push(word.clone()); words.insert(move word,prop) }
+        let list = r.under.lookup(parent) ?? r.links.len()
+        if list == r.links.len() { r.links.push([]); r.under.insert(parent,list) }
+        r.links[list].push(Link { child, prop })
     }
     // Parents first. An object that is in itself is never reached.
     let todo: Vec<i64> = [0]
@@ -155,6 +176,7 @@ fn start(move t: Tree) -> Reading fails { Refused } {
             r.parents.insert(id,parent)
             r.models.push(id)
             todo.push(id)
+            if r.models.len() > MAX_THINGS { fail no("This file has more than $MAX_THINGS things.") }
         }
     }
     r
@@ -178,17 +200,22 @@ fn Reading.material(mut r: Reading, id: i64) -> Material {
     out
 }
 
-// Where a value of a corner is in its list.
-fn spot(t: Tree, layer: u64, corner: u64, point: u64, polygon: u64, list: str) -> Option<u64> {
-    let at = match t.word(layer,"MappingInformationType") { "ByPolygonVertex" => corner, "ByVertice" | "ByVertex" => point, "ByPolygon" => polygon, "AllSame" => 0, _ => return .None }
-    match t.word(layer,"ReferenceInformationType") {
-        "Direct" => .Some(at)
-        "IndexToDirect" | "Index" => {
-            if list == "" { return .Some(at) }
-            let ids = t.ints(layer,list)
-            if at >= ids.len() || ids[at] < 0 { return .None }
-            .Some(ids[at].to_u64())
-        }
-        _ => .None
+// A list with a value for each corner, point or polygon, or with one for all.
+struct Layer { by: str, values: Vec<f64>, places: Option<Vec<i64>> }
+fn layer(t: Tree, at: u64, values: str, order: str) -> Option<Layer> {
+    let places: Option<Vec<i64>> = match t.word(at,"ReferenceInformationType") { "Direct" => .None, "IndexToDirect" | "Index" => .Some(t.ints(at,order)), _ => return .None }
+    .Some(Layer { by: t.word(at,"MappingInformationType"), values: t.reals(at,values), places })
+}
+fn Layer.at(l: Layer, corner: u64, point: u64, polygon: u64) -> Option<u64> {
+    let at = match l.by { "ByPolygonVertex" => corner, "ByVertice" | "ByVertex" => point, "ByPolygon" => polygon, "AllSame" => 0, _ => return .None }
+    if l.places is .Some(places) {
+        if at >= places.len() || places[at] < 0 { return .None }
+        at = places[at].to_u64()
     }
+    .Some(at)
+}
+// Where the value of a corner begins. Each has `width` numbers, and all of them are there.
+fn Layer.spot(l: Layer, corner: u64, point: u64, polygon: u64, width: u64) -> Option<u64> {
+    let at = l.at(corner,point,polygon)?
+    if at < l.values.len()/width { .Some(width*at) } else { .None }
 }

@@ -68,8 +68,9 @@ priv fn Input.node(mut i: Input, mut t: Tree, parent: u64, depth: u32) -> bool f
     if depth > MAX_DEPTH || t.nodes.len() >= MAX_NODES { fail no("This file has too many nodes.") }
     let word = i.r.take(length.to_u64()) ?? fail no("The file ends in the middle of a name.")
     let node = Node { name: std.text.from_utf8_slice(word) ?? fail no("A name is not UTF-8."), values: [], inner: [] }
+    if size > i.r.remaining() { fail no("The file ends in the middle of a node.") }
     let stop = i.r.pos()+size
-    if stop < size || end < stop { fail no("A node ends before its values.") }
+    if end < stop { fail no("A node ends before its values.") }
     for _ in 0u64..count { node.values.push(i.value()?) }
     if i.r.pos() != stop { fail no("The values of ${node.name} have another size than it says.") }
     let me = t.nodes.len()
@@ -104,6 +105,7 @@ fn Node.real(n: Node, i: u64) -> Option<f64> {
 }
 fn Tree.reals(t: Tree, at: u64, name: str) -> Vec<f64> { if t.find(at,name) is .Some(k) && t.nodes[k].values.len() > 0 && t.nodes[k].values[0] is .Reals(v) { v.clone() } else { [] } }
 fn Tree.ints(t: Tree, at: u64, name: str) -> Vec<i64> { if t.find(at,name) is .Some(k) && t.nodes[k].values.len() > 0 && t.nodes[k].values[0] is .Ints(v) { v.clone() } else { [] } }
+fn Tree.length(t: Tree, at: u64, name: str) -> u64 { if t.find(at,name) is .Some(k) && t.nodes[k].values.len() > 0 { match t.nodes[k].values[0] { .Reals(v) => v.len(), .Ints(v) => v.len(), _ => 0 } } else { 0 } }
 fn Tree.word(t: Tree, at: u64, name: str) -> str { if t.find(at,name) is .Some(k) { t.nodes[k].text(0) ?? "" } else { "" } }
 
 // Settings of an object are in a list of rows: name, type, label, flags and then the values.

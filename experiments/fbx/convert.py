@@ -11,10 +11,12 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 
 import bpy
 
 TICKS = 60
+MOST = 2**31 - 1
 
 
 def stop(reason):
@@ -25,11 +27,12 @@ if not bpy.app.background or "--factory-startup" not in sys.argv or "--" not in 
     stop("Use blender --background --factory-startup --python-exit-code 1 --python convert.py -- SOURCE.fbx FACTS.json OUT.glb")
 source, told, out = (Path(a).resolve() for a in sys.argv[-3:])
 book = told.with_suffix(".ids.json")
-if source.suffix.lower() != ".fbx" or out.suffix != ".glb" or not out.parent.is_dir():
+if source.suffix.lower() != ".fbx" or out.suffix != ".glb" or not out.parent.is_dir() or out.is_dir() or book.is_dir():
     stop("The source has to be an .fbx file, and the output a .glb file in a folder that is there.")
 try:
     facts = json.loads(told.read_text(encoding="utf-8"))
-    ids = json.loads(book.read_text(encoding="utf-8")) if book.exists() else {"objects": {}, "meshes": {}, "materials": {}}
+    was = book.read_text(encoding="utf-8") if book.exists() else None
+    ids = json.loads(was) if was else {"numbers": {}, "given": {}}
 except (OSError, ValueError) as error:
     stop(error)
 odd = facts.keys() - {"project", "id", "source", "licence", "credit", "scale", "clips", "materials"}
@@ -54,23 +57,45 @@ for thing in [o for o in bpy.data.objects if o.type in {"CAMERA", "LIGHT"}]:
 
 
 def number(kind, things, other=None):
-    """Give each thing its number: its own `fw_id`, the one of its name in the book, or a new one."""
-    known, seen = ids[kind], {}
+    """Give each thing its number: its own `fw_id`, the one of its name in the book, or a new one.
+
+    The book keeps all of them, and says which ones the source gave. So no number goes to another
+    thing later, and a thing that loses its `fw_id` in an export keeps its number by its name.
+    """
+    known, given = ids["numbers"].setdefault(kind, {}), ids["given"].setdefault(kind, [])
     names = {t.name for t in things}
-    top = max([0, *known.values(), *(t.get("fw_id", 0) for t in things)])
+    for thing in sorted((t for t in things if "fw_id" in t), key=lambda t: t.name):
+        mine, name = thing["fw_id"], thing.name
+        if type(mine) is not int or not 1 <= mine <= MOST:
+            stop(f"{name} has the fw_id {mine}. It has to be a whole number from 1 to {MOST}.")
+        if known.get(name, mine) != mine:
+            stop(f"{name} of the {kind} has the fw_id {mine}, and {book.name} has {known[name]} for it. Change one of them.")
+        for old in [n for n, value in known.items() if value == mine and n != name]:
+            # A thing with its own number can get another name. A number of the book has only the name.
+            if mine not in given or old in names:
+                stop(f"{name} of the {kind} has the fw_id {mine}, and {book.name} has that for {old}. Give it another one.")
+            del known[old]
+        known[name] = mine
+        if mine not in given:
+            given.append(mine)
+    given.sort()
+    top = max([0, *known.values()])
     # Blender adds an end to the second thing with one name, and which one is second can change.
     twice = {t.name[:-4] for t in things if re.search(r"\.\d{3}$", t.name) and t.name[:-4] in names and "fw_id" not in t}
-    for thing in sorted(things, key=lambda t: t.name):
-        if "fw_id" not in thing:
-            name = thing.name
-            if re.sub(r"\.\d{3}$", "", name) in twice:
-                if not other:
-                    stop(f"Two {kind} have the name {re.sub(r'[.][0-9]{3}$', '', name)}. Give each its own name in the source.")
-                name = other(thing)
-            if name not in known:
-                top += 1
-                known[name] = top
-            thing["fw_id"] = known[name]
+    for thing in sorted((t for t in things if "fw_id" not in t), key=lambda t: t.name):
+        name = thing.name
+        if re.sub(r"\.\d{3}$", "", name) in twice:
+            if not other:
+                stop(f"Two {kind} have the name {re.sub(r'[.][0-9]{3}$', '', name)}. Give each its own name in the source.")
+            name = other(thing)
+        if name not in known:
+            top += 1
+            if top > MOST:
+                stop(f"There is no number after {MOST} for {name}. Give it an fw_id in the source.")
+            known[name] = top
+        thing["fw_id"] = known[name]
+    seen = {}
+    for thing in things:
         if seen.setdefault(thing["fw_id"], thing.name) != thing.name:
             stop(f"{seen[thing['fw_id']]} and {thing.name} of the {kind} have the same fw_id.")
 
@@ -80,6 +105,21 @@ if not skeletons:
     number("objects", list(bpy.data.objects))
     # Some programs give all meshes one name. Then the first object with a mesh stands for it.
     number("meshes", [m for m in bpy.data.meshes if m.users], lambda mesh: "of " + min(o.name for o in bpy.data.objects if o.data == mesh))
+
+pictures = {}
+
+
+def png(image):
+    """The same picture as a PNG with 8 bits, in this process only."""
+    if image.name not in pictures:
+        plain = bpy.data.images.new(image.name, *image.size, alpha=image.channels == 4)
+        plain.colorspace_settings.name = image.colorspace_settings.name
+        plain.pixels[:] = image.pixels[:]
+        plain.file_format = "PNG"
+        plain.pack()
+        pictures[image.name] = plain
+    return pictures[image.name]
+
 
 wanted = facts.get("materials", {})
 for name, told_of in wanted.items():
@@ -123,6 +163,12 @@ for paint in bpy.data.materials:
         tree.links.new(picture.outputs["Color"], split.inputs["Color"])
         for channel, label in (("Green", "Roughness"), ("Blue", "Metallic")):
             tree.links.new(split.outputs[channel], shader.inputs[label])
+    for node in [n for n in tree.nodes if n.type == "TEX_IMAGE" and any(o.is_linked for o in n.outputs)]:
+        if skeletons:
+            stop(f"{paint.name} has the picture {node.image.name}, and the rig importer takes plain colours only. Take it out of the source.")
+        # The scenery importer reads PNG with 8 bits and nothing else. An FBX file often has JPEG.
+        if node.image.file_format != "PNG" or node.image.is_float or node.image.depth > 32:
+            node.image = png(node.image)
 
 actions = list(bpy.data.actions)
 if actions and not skeletons:
@@ -156,6 +202,12 @@ for action, name in zip(actions, short):
     marks = [n for pair in clips[name].get("marks", []) for n in pair]
     if marks:
         action["fw_marks"] = marks
+for thing in [o for o in bpy.data.objects if o.type == "MESH" and o.data.shape_keys]:
+    names = thing.data.shape_keys.key_blocks.keys()
+    for name in names:
+        # Assimp cuts a face at each material, and then it moves the wrong corners.
+        if re.search(r"\.\d{3}$", name) and name[:-4] in names:
+            stop(f"{thing.name} has two face shapes with the name {name[:-4]}. Give each its own name in the source.")
 # The importer wants the skeleton at zero, without a turn. So the turn goes into the joints.
 for thing in skeletons:
     size = thing.matrix_world.to_scale()
@@ -197,21 +249,34 @@ for thing in [*skeletons, *faces] if actions else []:
 
 for key in ("project", "id", "source", "licence", "credit"):
     scene[f"fw_{key}"] = facts[key]
-part = out.with_suffix(".part.glb")
-bpy.ops.export_scene.gltf(
-    filepath=str(part), export_format="GLB", export_yup=True, export_extras=True, export_normals=True,
-    export_texcoords=not skeletons, export_tangents=not skeletons, export_cameras=False, export_lights=False,
-    export_influence_nb=4, export_morph_normal=True, export_try_sparse_sk=False, export_animations=bool(actions),
-    export_animation_mode="ACTIONS", export_force_sampling=True, export_anim_single_armature=True, export_reset_pose_bones=True)
-# The book goes first. A number that nothing uses does no harm, and one that changes does.
-words = json.dumps(ids, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-if not book.exists() or book.read_text(encoding="utf-8") != words:
-    page = book.with_suffix(".part")
-    page.write_text(words, encoding="utf-8")
-    os.replace(page, book)
-os.replace(part, out)
 corners = [o.matrix_world @ v.co for o in bpy.data.objects if o.type == "MESH" for v in o.data.vertices]
-print("convert:", json.dumps({
+if not corners:
+    stop(f"The meshes of {source.name} have no corners.")
+report = {
     "metres": [round(max(c[k] for c in corners) - min(c[k] for c in corners), 3) for k in (0, 2, 1)],
     "objects": len(bpy.data.objects), "meshes": len([m for m in bpy.data.meshes if m.users]),
-    "materials": len(bpy.data.materials), "clips": {a.name: round(a.frame_range[1]) for a in actions}, "left_out": dropped}))
+    "materials": len(bpy.data.materials), "clips": {a.name: round(a.frame_range[1]) for a in actions}, "left_out": dropped}
+# Write both files beside their places, under names that nobody has. Then the two changes are short.
+with tempfile.TemporaryDirectory(prefix=".convert-", dir=out.parent) as new, tempfile.TemporaryDirectory(prefix=".convert-", dir=book.parent) as page:
+    made, words = Path(new) / out.name, json.dumps(ids, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    bpy.ops.export_scene.gltf(
+        filepath=str(made), export_format="GLB", export_yup=True, export_extras=True, export_normals=True,
+        export_texcoords=not skeletons, export_tangents=not skeletons, export_cameras=False, export_lights=False,
+        export_influence_nb=4, export_morph_normal=True, export_try_sparse_sk=False, export_animations=bool(actions),
+        export_animation_mode="ACTIONS", export_force_sampling=True, export_anim_single_armature=True, export_reset_pose_bones=True)
+    if not made.is_file():
+        stop("Blender wrote no GLB.")
+    (Path(page) / "new").write_text(words, encoding="utf-8")
+    # The book goes first. If this stops between the two, it has numbers that nothing uses yet.
+    if was != words:
+        os.replace(Path(page) / "new", book)
+    try:
+        os.replace(made, out)
+    except OSError as error:
+        if was is None:
+            book.unlink()
+        elif was != words:
+            (Path(page) / "old").write_text(was, encoding="utf-8")
+            os.replace(Path(page) / "old", book)
+        stop(f"{out.name} cannot be written, so the numbers are as they were. {error}")
+print("convert:", json.dumps(report))

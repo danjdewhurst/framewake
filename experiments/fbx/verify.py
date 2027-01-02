@@ -6,6 +6,7 @@ Needs Blood 0.0.25 and Blender 5.0. With Assimp on the PATH it also tries the fi
 writer. Give a directory to keep the files.
 """
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -21,9 +22,20 @@ import compare
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 MODELS = {"glasshouse": ROOT / "scenery3d/glasshouse.glb", "lamplighter": ROOT / "rig3d/lamplighter.glb"}
-KINDS = ("y-up-objects", "y-up-points", "z-up-metres", "z-up-points", "names", "late")
-# Millimetres for places, joints and skin. A share of one for sides and texture places.
-LIMITS = {"place": .01, "side": .001, "texture": .00001, "joint": .01, "skin": .01}
+KINDS = ("y-up-objects", "y-up-metres", "z-up-metres", "z-up-side", "y-up-points", "names", "late")
+# See differences() in compare.py for what these are.
+LIMITS = {"place": .01, "side": .001, "texture": .00001, "hold": .0001, "shape": .01, "joint": .01, "skin": .01, "face": .00001}
+# The materials that an FBX file changes. Blender writes no number for what a picture decides, and
+# FBX has no place for a picture of roughness and metal. The facts bring that back.
+LOST = {"glasshouse": {("Enamel", what) for what in ("colour", "metal", "rough", "metallicRoughnessTexture")}, "lamplighter": set()}
+
+
+# Assimp writes no roughness, no metal, and no glow without a picture.
+DULL = {(name, "rough") for name in ("Structure", "Glow", "Terracotta", "Brass", "Rosette")} | {("Structure", "metal"), ("Brass", "metal")}
+PLAIN = {(name, "rough") for name in ("Coat", "Skin", "Trousers", "Boots", "Ink", "Lamp", "Scarf")} | {("Lamp", "glow")}
+ASSIMP = (
+    {"glasshouse": DULL, "lamplighter": PLAIN},
+    {"glasshouse": DULL | {("Glow", "glow")} | {("Enamel", what) for what in ("metal", "rough", "metallicRoughnessTexture")}, "lamplighter": PLAIN})
 
 
 def run(*words, cwd=ROOT, refused=None):
@@ -36,13 +48,29 @@ def run(*words, cwd=ROOT, refused=None):
     return got.stdout
 
 
-def blender(script, *words, refused=None):
-    return run("blender", "--background", "--factory-startup", "--python-exit-code", "1", "--python", HERE / script, "--", *words, refused=refused)
+def blender(script, *words, refused=None, first="pass"):
+    return run("blender", "--background", "--factory-startup", "--python-exit-code", "1", "--python-expr", first, "--python", HERE / script, "--", *words, refused=refused)
 
 
 def document(path):
     data = path.read_bytes()
     return json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+
+
+def faceless(path, out):
+    """The same model without face shapes."""
+    data, doc = path.read_bytes(), document(path)
+    rest = data[20 + struct.unpack_from("<I", data, 12)[0]:]
+    for mesh in doc["meshes"]:
+        mesh.pop("weights", None)
+        mesh.get("extras", {}).pop("targetNames", None)
+        for part in mesh["primitives"]:
+            part.pop("targets", None)
+    for clip in doc["animations"]:
+        clip["channels"] = [c for c in clip["channels"] if c["target"]["path"] != "weights"]
+    words = json.dumps(doc).encode()
+    words += b" " * (-len(words) % 4)
+    out.write_bytes(struct.pack("<4sIIII", b"glTF", 2, 20 + len(words) + len(rest), len(words), 0x4E4F534A) + words + rest)
 
 
 def numbers(path):
@@ -57,13 +85,52 @@ def near(name, want, got, ticks=1):
     assert all(v <= LIMITS[k] for k, v in found.items()), (name, found)
 
 
-def same_paint(want, got, without=()):
-    """Colour, metal, roughness and the use of each picture. FBX has no place for a roughness picture."""
-    assert want.keys() == got.keys()
-    for name in want.keys() - set(without):
-        a, b = want[name], got[name]
-        assert all(abs(x - y) < .001 for x, y in zip([*a["colour"], a["metal"], a["rough"]], [*b["colour"], b["metal"], b["rough"]])), (name, a, b)
-        assert len(a["maps"]) == len(b["maps"]), (name, a, b)
+def notices(model):
+    """The comparison has to find each of these mistakes, or a good result means nothing."""
+    thing = next(iter(model.corners))
+
+    def wrong(name, change, kind=None):
+        bad = copy.deepcopy(model)
+        change(bad)
+        try:
+            found = compare.differences(model, bad)
+            assert kind and found[kind] > LIMITS[kind] or kind is None and compare.paint_changes(model, bad), f"{name} was not found: {found}"
+        except AssertionError as error:
+            assert "was not found" not in str(error), error
+
+    def swap(table, a, b):
+        table[a], table[b] = table[b], table[a]
+
+    def repaint(m):
+        for corners in m.corners.values():
+            for c in corners:
+                c.paint = {first: second, second: first}.get(c.paint, c.paint)
+
+    def turned(m):
+        for c in m.corners[thing]:
+            c.place = (c.place[0], c.place[2], -c.place[1])
+    first, second = sorted({c.paint for corners in model.corners.values() for c in corners})[:2]
+    wrong("two materials that changed places", repaint)
+    wrong("two materials with the numbers of each other", lambda m: swap(m.materials, first, second))
+    wrong("another axis", turned)
+    if not model.clips:
+        maps = lambda m: m.materials["Enamel"]["maps"]
+        wrong("two pictures that changed places", lambda m: swap(maps(m), "baseColorTexture", "normalTexture"))
+        wrong("glow that is gone", lambda m: m.materials["Glow"].update(glow=[0, 0, 0]))
+        return
+    walk, joint = model.clips["walk"], sorted(model.parents)[3]
+    middle = sorted(walk.poses)[1]
+
+    def heavier(m):
+        c = next(c for c in m.corners[thing] if len(c.holds) == 2)
+        one, two = c.holds
+        c.holds = {one: c.holds[one] + .01, two: c.holds[two] - .01}
+    wrong("a weight of a joint", heavier, "hold")
+    wrong("another parent of a joint", lambda m: m.parents.update({joint: None}))
+    wrong("one joint in one tick", lambda m: m.clips["walk"].joints[7][joint].__setitem__(1, 9), "joint")
+    wrong("the skin in the middle of a clip", lambda m: m.clips["walk"].poses[middle].__setitem__(thing, [[x + .001 for x in p] for p in walk.poses[middle][thing]]), "skin")
+    wrong("a face that does not move", lambda m: [m.clips["greet"].faces.__setitem__(k, [0] * len(v)) for k, v in m.clips["greet"].faces.items()], "face")
+    wrong("a face shape that is flat", lambda m: [c.shapes.update(blink=(0, 0, 0)) for c in m.corners[thing]], "shape")
 
 
 def main(out):
@@ -88,18 +155,22 @@ def main(out):
             (folder / "glaze.png").write_bytes(data[start:start + view["byteLength"]])
         return folder / f"{name}.json"
 
-    def both(name, source, glb, told, scale=1, ticks=1, paint=True):
+    def both(name, source, glb, told, scale=1, ticks=1, lost=({}, LOST)):
         blender("convert.py", source, told, glb)
         converted, direct = compare.glb(glb), compare.dump(run(tools / "fbx", "dump", source), scale)
         near(f"{source.stem}, converted", original[name], converted, ticks)
         near(f"{source.stem}, read directly", original[name], direct, ticks)
-        if paint:
-            same_paint(original[name].materials, converted.materials)
-            same_paint(original[name].materials, direct.materials, without=("Enamel",))
+        # These materials are others than in the original, and no more.
+        for got, known in ((converted, lost[0].get(name, set())), (direct, lost[1][name])):
+            assert compare.paint_changes(original[name], got) == known, (source.name, compare.paint_changes(original[name], got), known)
         # The importers of the games take the result as it is.
         run(importer[name], "check", glb)
 
-    print("Farthest apart, in millimetres for places, joints and skin:")
+    for name in MODELS:
+        notices(original[name])
+    print("The comparison finds each of the mistakes that were put in.")
+
+    print("Farthest apart, in millimetres for places, face shapes, joints and skin:")
     for name in MODELS:
         for kind in KINDS:
             source = files / f"{name}-{kind}.fbx"
@@ -108,6 +179,12 @@ def main(out):
                 both(name, source, made / f"{source.stem}.glb", facts(out / f"facts-{kind}", name), ticks=2 if kind == "late" else 1)
         was, now = numbers(MODELS[name]), numbers(made / f"{name}-y-up-objects.glb")
         assert was == now or name == "lamplighter" and was["materials"] == now["materials"], (was, now)
+
+    # Two of these files say centimetres. In one the objects are larger, and in the other the points are.
+    for kind, size in (("y-up-objects", .22), ("y-up-points", .0022)):
+        told = json.loads(run(tools / "fbx", "dump", files / f"glasshouse-{kind}.fbx"))
+        piece = next(t for t in told["things"] if t["name"] == "Piece 1002")
+        assert told["metres"] == .01 and abs(sum(x * x for x in piece["world"][:12:4]) ** .5 - size) < .00001, (kind, piece)
 
     # The same source again is the same file. A later version keeps the number of each thing.
     told = facts(out / "facts-again", "glasshouse")
@@ -124,7 +201,7 @@ def main(out):
     assert new["nodes"]["Annex"] == max(old["nodes"].values()) + 1 and "Piece 1" not in new["nodes"] and old["meshes"] == new["meshes"]
     run(tools / "scenery", "build", later, pack)
     # The number of a thing that is gone is not given to another one.
-    assert json.loads(told.with_suffix(".ids.json").read_text())["objects"]["Piece 1"] == old["nodes"]["Piece 1"]
+    assert json.loads(told.with_suffix(".ids.json").read_text())["numbers"]["objects"]["Piece 1"] == old["nodes"]["Piece 1"]
     print("A later version kept the number of each thing that is still there.")
 
     # A source that is no good changes nothing.
@@ -141,6 +218,41 @@ def main(out):
     assert keep() == before
     print("A damaged source, another model and facts without a licence changed no file.")
 
+    # A number belongs to one thing for good, if it is from the source or from the numbers file.
+    plain = out / "facts-ids.json"
+    plain.write_text(json.dumps(dict(project=720, id=9300, source="Boxes", licence="MIT", credit="Framewake contributors")))
+    book, glb = plain.with_suffix(".ids.json"), made / "ids.glb"
+
+    def step(name, refused=None, out=glb, **more):
+        before = [p.read_bytes() if p.exists() else None for p in (book, glb)], sorted(made.iterdir()), sorted(plain.parent.iterdir())
+        blender("convert.py", files / f"ids-{name}.fbx", plain, out, refused=refused, **more)
+        # What fails leaves all files as they were, and no others beside them.
+        assert not refused or before == ([p.read_bytes() if p.exists() else None for p in (book, glb)], sorted(made.iterdir()), sorted(plain.parent.iterdir())), name
+    # The disk can also fail at the last moment, when the numbers are written and the GLB is not.
+    full = "import os; real = os.replace\ndef replace(a, b):\n    if str(b).endswith('.glb'): raise OSError('No space')\n    real(a, b)\nos.replace = replace"
+    late = "ids.glb cannot be written, so the numbers are as they were. No space"
+    step("given", late, first=full)
+    (made / "folder.glb").mkdir()
+    step("given", "the output a .glb file in a folder that is there", out=made / "folder.glb")
+    (made / "folder.glb").rmdir()
+    step("given")
+    assert numbers(made / "ids.glb")["nodes"] == {"One": 1, "Other": 2}
+    step("taken", "Late of the objects has the fw_id 2, and facts-ids.ids.json has that for Other")
+    step("changed", "Other of the objects has the fw_id 9, and facts-ids.ids.json has 2 for it")
+    step("gone", late, first=full)
+    step("gone")
+    assert numbers(made / "ids.glb")["nodes"] == {"Other": 2, "Two": 3}
+    step("renamed")
+    step("silent")
+    assert numbers(made / "ids.glb")["nodes"] == {"Uno": 1, "Other": 2}
+    print("No number went to another thing, and a disk that is full changed no file.")
+
+    # An FBX file often has JPEG in it, and the scenery importer takes PNG.
+    blender("convert.py", files / "jpeg.fbx", plain, made / "jpeg.glb")
+    assert [i["mimeType"] for i in document(made / "jpeg.glb")["images"]] == ["image/png"]
+    run(tools / "scenery", "check", made / "jpeg.glb")
+    blender("convert.py", files / "lamplighter-picture.fbx", facts(out / "facts-picture", "lamplighter"), made / "picture.glb", refused="the rig importer takes plain colours only")
+
     # What the importers do not take is refused, or named if it is left out.
     plain = out / "facts-plain.json"
     plain.write_text(json.dumps(dict(project=720, id=9300, source="Pane", licence="MIT", credit="Framewake contributors")))
@@ -153,16 +265,23 @@ def main(out):
     run(tools / "scenery", "check", made / "pane.glb")
     left = json.loads(run(tools / "fbx", "check", files / "pane.fbx"))["left_out"]
     assert sorted(left) == ["Camera objects", "Light objects"], left
+    assert "motion of things that are not joints" in json.loads(run(tools / "fbx", "check", files / "swing.fbx"))["left_out"]
     print("Glass, motion without a skeleton, a camera and a lamp were refused or named.")
 
     if shutil.which("assimp"):
         # This writer says centimetres and writes metres, so each way needs the scale.
-        for name in MODELS:
+        face = files / "lamplighter-face.fbx"
+        run("assimp", "export", MODELS["lamplighter"], face)
+        blender("convert.py", face, facts(out / "facts-face", "lamplighter", scale=100), made / "face.glb", refused="two face shapes with the name blink")
+        plain = files / "faceless.glb"
+        faceless(MODELS["lamplighter"], plain)
+        original["lamplighter"] = compare.glb(plain)
+        for name, model in (("glasshouse", MODELS["glasshouse"]), ("lamplighter", plain)):
             source = files / f"{name}-assimp.fbx"
-            run("assimp", "export", MODELS[name], source)
-            both(name, source, made / f"{source.stem}.glb", facts(out / "facts-assimp", name, scale=100), scale=100, paint=False)
+            run("assimp", "export", model, source)
+            both(name, source, made / f"{source.stem}.glb", facts(out / "facts-assimp", name, scale=100), scale=100, lost=ASSIMP)
         text = files / "lamplighter-text.fbx"
-        run("assimp", "export", MODELS["lamplighter"], text, "-ffbxa")
+        run("assimp", "export", plain, text, "-ffbxa")
         blender("convert.py", text, facts(out / "facts-text", "lamplighter", scale=100), made / "text.glb")
         near("lamplighter-text, converted", original["lamplighter"], compare.glb(made / "text.glb"))
         run(tools / "fbx", "check", text, refused="no binary FBX file")

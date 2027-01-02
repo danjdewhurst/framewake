@@ -4,6 +4,7 @@ Used by verify.py. It reads the GLB by itself, without an importer of Framewake 
 """
 
 from bisect import bisect_right
+from hashlib import sha256
 import json
 from math import sqrt
 import struct
@@ -12,11 +13,36 @@ KINDS = {5121: "B", 5123: "H", 5125: "I", 5126: "f"}
 WIDTHS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 
 
+# What FBX calls the pictures of a material.
+ROLES = {"DiffuseColor": "baseColorTexture", "NormalMap": "normalTexture", "EmissiveColor": "emissiveTexture"}
+
+
+class Corner:
+    """A corner of a triangle, in the bind pose: where it is, its material, and what moves it."""
+    __slots__ = ("place", "side", "texture", "paint", "holds", "shapes")
+
+    def __init__(self, place, side, texture, paint, holds=None, shapes=None):
+        self.place, self.side, self.texture, self.paint, self.holds, self.shapes = place, side, texture, paint, holds or {}, shapes or {}
+
+    def key(self):
+        near = lambda v: tuple(round(x, 6) for x in v)
+        return (near(self.place), near(self.side), near(self.texture), self.paint, tuple(sorted((j, round(w, 6)) for j, w in self.holds.items())),
+                tuple((n, near(v)) for n, v in sorted(self.shapes.items())))
+
+
+class Clip:
+    """`joints` has the place of each joint for each tick. `poses` has the corners of each object for
+    each tenth tick and the last one, without the face. `faces` has how much of each face shape there is."""
+
+    def __init__(self, joints, poses, faces):
+        self.joints, self.poses, self.faces = joints, poses, faces
+
+
 class Model:
-    """World places in metres, with Y up. `corners` has lists of place, side and texture place for each object."""
+    """World places in metres, with Y up. `shapes` has the names of the face shapes of each object."""
 
     def __init__(self):
-        self.corners, self.triangles, self.materials, self.clips, self.joints = {}, {}, {}, {}, []
+        self.corners, self.materials, self.clips, self.parents, self.shapes, self.faces = {}, {}, {}, {}, {}, False
 
 
 def times(a, b):
@@ -66,50 +92,65 @@ def glb(path):
             return done[i]
         return [world(i) for i in range(len(nodes))]
 
+    def picture(t):
+        view = doc["bufferViews"][doc["images"][doc["textures"][t["index"]]["source"]]["bufferView"]]
+        at = start + view.get("byteOffset", 0)
+        return view["byteLength"], sha256(data[at:at + view["byteLength"]]).hexdigest()
+
     model, still = Model(), worlds({})
+    model.faces = True
     for m in doc["materials"]:
         p = m.get("pbrMetallicRoughness", {})
-        model.materials[m["name"]] = {"colour": p.get("baseColorFactor", [1, 1, 1])[:3], "metal": p.get("metallicFactor", 1), "rough": p.get("roughnessFactor", 1),
-                                      "maps": sorted([k for k in ("normalTexture", "occlusionTexture", "emissiveTexture") if k in m] + [k for k in ("baseColorTexture", "metallicRoughnessTexture") if k in p])}
-    skinned = []
+        strong = m.get("extensions", {}).get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1)
+        model.materials[m["name"]] = {
+            "colour": p.get("baseColorFactor", [1, 1, 1])[:3], "metal": p.get("metallicFactor", 1), "rough": p.get("roughnessFactor", 1),
+            "glow": [strong * x for x in m.get("emissiveFactor", [0, 0, 0])],
+            "maps": {k: picture(v) for k, v in [*m.items(), *p.items()] if k.endswith("Texture")}}
+    joints = doc["skins"][0]["joints"] if doc.get("skins") else []
+    names = {j: nodes[j]["name"] for j in joints}
+    skinned = {}
     for i, n in enumerate(nodes):
         if "mesh" not in n:
             continue
-        skin = doc["skins"][n["skin"]] if "skin" in n else None
-        world = still[i]
-        sides = list(map(list, zip(*[iter([0] * 9)] * 3)))
+        skin, mesh, world = "skin" in n, doc["meshes"][n["mesh"]], still[i]
+        model.shapes[n["name"]] = shapes = mesh.get("extras", {}).get("targetNames", [])
         # A side turns with the inverse of the matrix. Here the cofactors do the same.
-        m = world
+        sides, m = [[0] * 3 for _ in range(3)], world
         for r in range(3):
             for c in range(3):
                 a, b, p, q = (r + 1) % 3, (r + 2) % 3, (c + 1) % 3, (c + 2) % 3
                 sides[r][c] = m[4 * a + p] * m[4 * b + q] - m[4 * a + q] * m[4 * b + p]
-        out, count = [], 0
-        for part in doc["meshes"][n["mesh"]]["primitives"]:
+        out, blends = [], []
+        for part in mesh["primitives"]:
             at = part["attributes"]
             places, normals = rows(at["POSITION"]), rows(at["NORMAL"])
             maps = rows(at["TEXCOORD_0"]) if "TEXCOORD_0" in at else [(0, 1)] * len(places)
-            order = [r[0] for r in rows(part["indices"])]
-            count += len(order) // 3
-            for k in order:
-                side = unit([sum(sides[r][c] * normals[k][c] for c in range(3)) for r in range(3)])
-                out.append((places[k] if skin else point(world, places[k]), normals[k] if skin else side, (maps[k][0], 1 - maps[k][1]), doc["materials"][part["material"]]["name"]))
-            if skin:
-                skinned.append((n["skin"], places, rows(at["JOINTS_0"]), rows(at["WEIGHTS_0"])))
-        model.corners[n["name"]], model.triangles[n["name"]] = out, count
-    if not doc.get("skins"):
+            moves = [rows(t["POSITION"]) for t in part.get("targets", [])]
+            holds = [{names[joints[j]]: w for j, w in zip(js, ws) if w} for js, ws in zip(rows(at["JOINTS_0"]), rows(at["WEIGHTS_0"]))] if skin else [{}] * len(places)
+            for k in [r[0] for r in rows(part["indices"])]:
+                side = normals[k] if skin else unit([sum(sides[r][c] * normals[k][c] for c in range(3)) for r in range(3)])
+                out.append(Corner(places[k] if skin else point(world, places[k]), side, (maps[k][0], 1 - maps[k][1]),
+                                  doc["materials"][part["material"]]["name"], holds[k], {name: move[k] for name, move in zip(shapes, moves)}))
+        model.corners[n["name"]] = out
+        if skin:
+            skinned[n["name"]] = (i, out)
+    if not joints:
         return model
-    skin = doc["skins"][0]
-    model.joints = [nodes[j]["name"] for j in skin["joints"]]
-    binds = [[m[4 * c + r] for r in range(4) for c in range(4)] for m in rows(skin["inverseBindMatrices"])]
+    for j in joints:
+        up = above.get(j)
+        model.parents[names[j]] = names.get(up)
+    binds = {names[j]: [m[4 * c + r] for r in range(4) for c in range(4)] for j, m in zip(joints, rows(doc["skins"][0]["inverseBindMatrices"]))}
     for clip in doc["animations"]:
         tracks = []
         for c in clip["channels"]:
-            if c["target"]["path"] != "weights":
-                s = clip["samplers"][c["sampler"]]
-                tracks.append((c["target"]["node"], c["target"]["path"], [r[0] for r in rows(s["input"])], rows(s["output"]), s.get("interpolation")))
+            s = clip["samplers"][c["sampler"]]
+            at, values, width = [r[0] for r in rows(s["input"])], rows(s["output"]), len(rows(s["output"])) // doc["accessors"][s["input"]]["count"]
+            if c["target"]["path"] == "weights":
+                values = [[v[0] for v in values[k:k + width]] for k in range(0, len(values), width)]
+            assert len(values) == len(at), (clip["name"], c["target"])
+            tracks.append((c["target"]["node"], c["target"]["path"], at, values, s.get("interpolation")))
         last = round(60 * max(t[2][-1] for t in tracks))
-        places, poses = [], {}
+        places, poses, faces = [], {}, {}
         for tick in range(last + 1):
             moved = {}
             for node, what, at, values, kind in tracks:
@@ -123,30 +164,57 @@ def glb(path):
                     value = [a + (b - a) * share for a, b in zip(value, other)]
                 moved.setdefault(node, {})[what] = value
             world = worlds(moved)
-            places.append({nodes[j]["name"]: [world[j][3], world[j][7], world[j][11]] for j in skin["joints"]})
-            if tick in (0, last // 2, last):
-                mixed = [times(world[j], b) for j, b in zip(skin["joints"], binds)]
-                poses[tick] = [[sum(w * v[k] for w, v in blend) for k in range(3)] for _, where, joints, weights in skinned for blend in
-                               [[(w, point(mixed[j], p)) for j, w in zip(js, ws) if w] for p, js, ws in zip(where, joints, weights)]]
-        model.clips[clip["name"]] = (places, poses)
+            places.append({names[j]: [world[j][3], world[j][7], world[j][11]] for j in joints})
+            for name, (node, _) in skinned.items():
+                for shape, much in zip(model.shapes[name], moved.get(node, {}).get("weights", [0] * len(model.shapes[name]))):
+                    faces.setdefault((name, shape), []).append(much)
+            if tick % 10 == 0 or tick == last:
+                mixed = {names[j]: times(world[j], binds[names[j]]) for j in joints}
+                poses[tick] = {name: posed(out, mixed) for name, (_, out) in skinned.items()}
+        model.clips[clip["name"]] = Clip(places, poses, faces)
     return model
+
+
+def posed(corners, mixed):
+    done, out = {}, []
+    for c in corners:
+        key = (c.place, tuple(c.holds.items()))
+        if key not in done:
+            parts = [(w, point(mixed[j], c.place)) for j, w in c.holds.items()]
+            done[key] = [sum(w * v[k] for w, v in parts) for k in range(3)]
+        out.append(done[key])
+    return out
 
 
 def dump(text, scale=1):
     doc, model = json.loads(text), Model()
     for m in doc["materials"]:
-        model.materials[m["name"]] = {"colour": m["colour"], "metal": m["metal"], "rough": m["rough"], "maps": sorted(t["use_for"] for t in m["textures"])}
+        if m["name"]:
+            model.materials[m["name"]] = {"colour": m["colour"], "metal": m["metal"], "rough": m["rough"], "glow": m["glow"],
+                                          "maps": {ROLES[t["use_for"]]: (t["embedded"], None) for t in m["textures"]}}
+    things, points = doc["things"], {}
     for m in doc["meshes"]:
-        flat, name = m["corners"], doc["things"][m["thing"]]["name"]
-        rows = [flat[k:k + 8] for k in range(0, len(flat), 8)]
-        model.corners[name] = [([scale * x for x in r[:3]], r[3:6], r[6:8], None) for r in rows]
-        model.triangles[name] = m["triangles"]
-    model.joints, wide = doc["joints"], 3 * len(doc["joints"])
+        flat, name, holds = m["corners"], things[m["thing"]]["name"], [{} for _ in range(m["points"])]
+        assert name not in model.corners, f"two objects have the name {name}"
+        for h in m["holds"]:
+            for p, w in zip(h["points"], h["weights"]):
+                if w:
+                    holds[p][h["joint"]] = holds[p].get(h["joint"], 0) + w
+        model.corners[name] = [Corner(tuple(scale * x for x in flat[k:k + 3]), flat[k + 3:k + 6], flat[k + 6:k + 8], m["materials"][paint], holds[p])
+                               for k, p, paint in zip(range(0, len(flat), 8), m["point"], m["paint"])]
+        model.shapes[name], points[m["thing"]] = m["shapes"], (name, m["point"])
+    wide = 3 * len(doc["joints"])
+    for t in things:
+        if t["kind"] == "LimbNode":
+            up = things[t["parent"]] if t["parent"] >= 0 else {"kind": ""}
+            model.parents[t["name"]] = up["name"] if up["kind"] == "LimbNode" else None
     for c in doc["clips"]:
-        flat = [scale * x for x in c["joints"]]
+        flat, poses = [scale * x for x in c["joints"]], {}
+        for p in c["poses"]:
+            (name, order), at = points[p["thing"]], [scale * x for x in p["points"]]
+            poses.setdefault(p["tick"], {})[name] = [at[3 * k:3 * k + 3] for k in order]
         places = [{name: flat[t * wide + 3 * k:t * wide + 3 * k + 3] for k, name in enumerate(doc["joints"])} for t in range(c["ticks"] + 1)]
-        poses = {p["tick"]: [[scale * x for x in p["points"][k:k + 3]] for k in range(0, len(p["points"]), 3)] for p in c["poses"]}
-        model.clips[c["name"].split("|")[-1]] = (places, poses)
+        model.clips[c["name"].split("|")[-1]] = Clip(places, poses, {})
     return model
 
 
@@ -167,41 +235,94 @@ class Near:
         return [i for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1) for i in self.grid.get((x + dx, y + dy, z + dz), [])]
 
 
-def gap(a, b):
-    """The largest distance from a place in one list to the nearest one in the other, both ways."""
-    worst = 0
-    for these, those in ((a, b), (b, a)):
-        near = Near(those)
-        for p in {tuple(round(x, 7) for x in p) for p in these}:
-            worst = max(worst, min((far(p, those[i]) for i in near(p)), default=1e9))
-    return worst
+def same(what, a, b):
+    assert a == b, f"{what}: {a} and {b}"
+
+
+def apart(a, b):
+    """The largest difference of two sets of numbers with names. What one does not have is zero."""
+    return max((abs(a.get(k, 0) - b.get(k, 0)) for k in a.keys() | b.keys()), default=0)
 
 
 def differences(a, b, ticks=1):
-    """Millimetres for places, a share of one for sides and texture places. `ticks` is the step of the clips."""
-    assert a.corners.keys() == b.corners.keys(), a.corners.keys() ^ b.corners.keys()
-    assert a.triangles == b.triangles, "another number of triangles"
-    found = {"place": 0, "side": 0, "texture": 0}
+    """Millimetres for places, joints, skin and face shapes. A share of one for sides, texture
+    places, holds and the strength of a shape. `ticks` is the step of the clips.
+
+    Each corner has to have a partner with the same material, and then that partner has to go
+    the same way in each pose. What only one side can say, such as the corners of a face shape, is
+    not in the result.
+    """
+    same("objects", sorted(a.corners), sorted(b.corners))
+    found, pairs = {"place": 0, "side": 0, "texture": 0}, {}
+
+    def more(what, much):
+        found[what] = max(found.get(what, 0), much)
+    faces = a.faces and b.faces
     for name in a.corners:
-        for these, those in ((a.corners[name], b.corners[name]), (b.corners[name], a.corners[name])):
-            near, seen = Near([c[0] for c in those]), {}
-            for c in these:
-                key = tuple(round(x, 6) for x in (*c[0], *c[1], *c[2]))
+        mine, yours = a.corners[name], b.corners[name]
+        same(f"corners of {name}", len(mine), len(yours))
+        same(f"face shapes of {name}", sorted(a.shapes[name]), sorted(b.shapes[name]))
+        pairs[name] = []
+        for these, those in ((mine, yours), (yours, mine)):
+            near, seen = Near([c.place for c in those]), set()
+            for i, c in enumerate(these):
+                key = c.key()
                 if key in seen:
                     continue
-                # Many corners share a place. Take the one with the most alike side and texture place.
-                seen[key] = min(((far(c[1], those[i][1]) + far(c[2], those[i][2]) + 1000 * far(c[0], those[i][0]), i) for i in near(c[0])), default=(0, None))[1]
-                assert seen[key] is not None, f"a corner of {name} has no partner"
-                other = those[seen[key]]
-                for k, what in enumerate(found):
-                    found[what] = max(found[what], far(c[k], other[k]))
-    found["place"] *= 1000
-    assert sorted(a.joints) == sorted(b.joints) and a.clips.keys() == b.clips.keys(), (a.joints, b.joints, a.clips.keys(), b.clips.keys())
-    if a.clips:
-        found["joint"] = found["skin"] = 0
-        for name in a.clips:
-            (p, x), (q, y) = a.clips[name], b.clips[name]
-            assert len(p) == len(q) and x.keys() == y.keys(), (name, len(p), len(q), x.keys(), y.keys())
-            found["joint"] = max([found["joint"], *(1000 * far(p[t][j], q[t][j]) for t in range(0, len(p), ticks) for j in p[t])])
-            found["skin"] = max([found["skin"], *(1000 * gap(x[t], y[t]) for t in x if t % ticks == 0)])
+                seen.add(key)
+                best = None
+                for k in near(c.place):
+                    o = those[k]
+                    if o.paint != c.paint:
+                        continue
+                    gaps = {"place": 1000 * far(c.place, o.place), "side": far(c.side, o.side), "texture": far(c.texture, o.texture)}
+                    if c.holds or o.holds:
+                        gaps["hold"] = apart(c.holds, o.holds)
+                    if faces and a.shapes[name]:
+                        gaps["shape"] = max(1000 * far(c.shapes[n], o.shapes[n]) for n in a.shapes[name])
+                    score = sum(gaps.values())
+                    if best is None or score < best[0]:
+                        best = score, k, gaps
+                assert best, f"a corner of {name} at {c.place} with {c.paint} has no partner"
+                for what, much in best[2].items():
+                    more(what, much)
+                if these is mine:
+                    pairs[name].append((i, best[1]))
+    same("joints", a.parents, b.parents)
+    same("clips", sorted(a.clips), sorted(b.clips))
+    for name, one in a.clips.items():
+        two = b.clips[name]
+        same(f"ticks of {name}", len(one.joints), len(two.joints))
+        same(f"poses of {name}", sorted(one.poses), sorted(two.poses))
+        for t in range(0, len(one.joints), ticks):
+            for j in a.parents:
+                more("joint", 1000 * far(one.joints[t][j], two.joints[t][j]))
+        for t in one.poses:
+            if t % ticks == 0:
+                same(f"skins of {name}", sorted(one.poses[t]), sorted(two.poses[t]))
+                for thing, mine in one.poses[t].items():
+                    for i, k in pairs[thing]:
+                        more("skin", 1000 * far(mine[i], two.poses[t][thing][k]))
+        if faces:
+            same(f"moving faces of {name}", sorted(one.faces), sorted(two.faces))
+            for key, much in one.faces.items():
+                for t in range(0, len(much), ticks):
+                    more("face", abs(much[t] - two.faces[key][t]))
     return found
+
+
+def paint_changes(want, got):
+    """What is another one in the materials: a set of (material, what)."""
+    same("materials", sorted(want.materials), sorted(got.materials))
+    out = set()
+    for name, a in want.materials.items():
+        b = got.materials[name]
+        for what in ("colour", "metal", "rough", "glow"):
+            x, y = a[what], b[what]
+            if max(abs(p - q) for p, q in zip(x, y)) > .001 if isinstance(x, list) else abs(x - y) > .001:
+                out.add((name, what))
+        for role in a["maps"].keys() | b["maps"].keys():
+            (size, digest), (other, second) = a["maps"].get(role, (0, None)), b["maps"].get(role, (0, None))
+            if size != other or digest and second and digest != second:
+                out.add((name, role))
+    return out

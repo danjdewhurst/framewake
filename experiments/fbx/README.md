@@ -36,9 +36,17 @@ You need Blender 5.0. A game that you ship needs nothing of this.
    [rig importer](../../rig3d/README.md), which check it as any other GLB.
 
 Commit `hero.fbx`, `hero.json` and `hero.ids.json`. The last one has the number of each thing by
-its name. A later version of the source keeps these numbers, a new thing gets a new one, and the
-number of a thing that is gone is not used again. If a name changes, change it in that file too.
-A file that does not convert leaves the old `.glb` and the old numbers as they were.
+its name, and says which numbers came from an `fw_id` in the source. A later version of the source
+keeps these numbers, a new thing gets a new one, and the number of a thing that is gone is not used
+again. If a name changes, change it in that file too. A thing with its own `fw_id` needs no such
+change. Two things that want one number stop the conversion. A file that does not convert leaves
+the old `.glb` and the old numbers as they were.
+
+What the importers ask of a GLB, they ask of your FBX file too:
+
+- **Scenery** has triangles with a texture place, and solid materials. JPEG and other pictures
+  become PNG on the way.
+- **A rig** has plain colours. A picture on its materials stops the conversion.
 
 | In the facts | What it does |
 | --- | --- |
@@ -52,30 +60,35 @@ A file that does not convert leaves the old `.glb` and the old numbers as they w
 | | Through Blender | Read directly |
 | --- | --- | --- |
 | How | `convert.py`, and then our importers | `fbx dump`, a small reader in Blood in this folder |
-| Axes and units: Y up and Z up, centimetres and metres, the unit on the object, in the file or in the points | The same model each time | The same model each time |
-| Farthest place of a corner | 0.0013 mm | 0.0035 mm |
+| Axes and units: Y up and Z up, centimetres and metres, the unit in the size of each object, in the settings or in the points | The same model each time | The same model each time |
+| Farthest place of a corner | 0.0025 mm | 0.0035 mm |
 | Farthest joint, in each tick of five clips | 0.0012 mm | 0.0056 mm |
-| Farthest point of the skin | 0.0009 mm | 0.0006 mm |
+| Farthest place of a corner of the skin, in each tenth tick and the last one | 0.0008 mm | 0.0082 mm |
 | Sides, of 1 | 0.0008 | 0.0007 |
-| Texture places | The same | The same |
-| Colours, metal and roughness as numbers | The same | The same |
+| Texture places, the material of each triangle, the parent of each joint, and how much each joint holds a corner | The same | The same |
+| Colours, glow, metal and roughness as numbers | The same | The same, without a colour that a picture replaces |
+| Pictures for colour, sides and glow | The same bytes | The same size, in the same place |
 | Picture for roughness and metal | From the facts | Not in the file |
-| Clips at 30 frames in a second that start at frame 1 | 60 ticks in a second from tick 0 | The same |
-| Face shapes and their motion | Both | Names only |
+| Clips at 30 frames in a second that start at frame 1. They have each second tick, and that is what was compared. | 60 ticks in a second from tick 0 | The same |
+| Face shapes | The same corners, and the same strength in each tick | Names only |
 | Names and numbers after a later version | Kept | The numbers in an FBX file change with each export |
-| Code to keep | 220 lines of Python for a tool | 550 lines of Blood for a part of the format, and more for each program that writes it |
+| Code to keep | 280 lines of Python for a tool | 610 lines of Blood for a part of the format, and more for each program that writes it |
 
 The original GLB files are the measure. [`compare.py`](compare.py) reads them and the results by
-itself and uses no importer. Run all of it with Blood 0.0.25 and Blender 5.0. It takes about a
-minute and a half:
+itself and uses no importer. It looks for a partner for each corner, with the same material, and
+follows both through the clips. [`verify.py`](verify.py) first puts mistakes into a good model, such
+as one wrong weight or two materials that changed places, and each has to be found. Run all of it
+with Blood 0.0.25 and Blender 5.0. It takes about two minutes:
 
 ```sh
 bash .agents/with-scratch.sh python3 -IB experiments/fbx/verify.py
 ```
 
 If `assimp` is there, it also tries the files of that program. They say centimetres and have
-metres in them, have no names for meshes, and split a skin at each material. Roughness and metal
-get lost. With `"scale": 100` both ways read them too.
+metres in them, have no names for meshes, and split a skin at each material. Roughness, metal and a
+glow without a picture get lost. Face shapes end up on the wrong corners, and without their motion.
+The converter stops at such a face, so this check takes the character without one. With
+`"scale": 100` both ways read the rest.
 
 ## What FBX does to a model
 
@@ -94,7 +107,7 @@ get lost. With `"scale": 100` both ways read them too.
 
 ## What does not work
 
-Both ways refuse these with a reason, or say that they left them out:
+A refusal has a reason, and the result names what was left out:
 
 | | Through Blender | Read directly |
 | --- | --- | --- |
@@ -102,10 +115,12 @@ Both ways refuse these with a reason, or say that they left them out:
 | A file from before version 7.1 | Not tried | Refused |
 | A material that lets light through | Refused, unless the facts say `opaque` | Read as solid |
 | Cameras and lights | Left out and named | Left out and named |
-| Motion of things without a skeleton | Refused, because neither importer takes it | Read |
+| Motion of things without a skeleton | Refused, because neither importer takes it | Left out and named |
 | More than one layer of a clip | Blender decides | The first one, and it says so |
 | NURBS and other surfaces, layered textures | Blender decides | Left out and named |
 | Left-handed axes | Blender decides | Refused |
+| A picture on a character | Refused, because the rig importer takes none | Read |
+| A small file that describes a very large model, such as one mesh in many places | Blender decides | Refused before the work |
 | Constraints, control rigs, physics, hair, cloth | Not in an FBX file as something that a game could use. Bake them into joints. | The same |
 | More than four joints for one point | The export keeps the four that weigh most | Read |
 
