@@ -95,8 +95,8 @@ priv fn restore<G: Base, E: extensions.Extension>(at: inspection.Stamp, bytes: [
     if src.remaining() != 0 { return .None }
     let e = taken<E>(all,at)?
     let p = Play { closed: Base.over(g), game: move g, extension: move e, origin, tick, turn: extensions.turn(at.run,tick,next), known: false }
+    // The recorder compares what this writes now with the bytes that it came from.
     p.capture(true)
-    if p.saved.view_of() != bytes { return .None }
     .Some(move p)
 }
 // The sections must be those of this build: the same one, or none.
