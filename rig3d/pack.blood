@@ -40,6 +40,8 @@ priv fn In.text(mut r: In, d: [u8]) -> str {
 }
 
 fn Character.encode(c: Character) -> Vec<u8> fails { Invalid } {
+    // The file has 32 bits for each. A cut number would be another character.
+    if c.key.project > 0xffffffff || c.key.id > 0xffffffff { fail invalid("A project and an ID of a character are at most 4294967295.") }
     let o = Out { d: std.bytes.Bytes.new() }
     o.num(MAGIC)
     o.num(1)

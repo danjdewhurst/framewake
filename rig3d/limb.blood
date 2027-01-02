@@ -1,0 +1,145 @@
+namespace rig3d
+
+// Correct a pose after its clips: bring a foot to the ground or a hand to a
+// handle. This is for the picture only. It reads the figure and the place that
+// the game gives, and no rule of a game may read it back.
+
+/// Two long parts with a joint between them, such as a leg or an arm.
+@derive(Copy)
+pub struct Limb { priv key: inspection.Asset, priv upper: u32, priv lower: u32, priv end: u32, priv pole: camera3d.Vec3 }
+
+/// What the foot or the hand itself does.
+@derive(Copy)
+pub enum Tip {
+    /// It stays as it is on the lower part, like a hand. `palm` is the point
+    /// that goes to the place. It is relative to the end joint, in its own axes.
+    Follow { palm: camera3d.Vec3 }
+    /// It keeps the turn of the clip and then leans from upright to `up`, like
+    /// a foot on a slope. `up` has length one and goes up.
+    Stand { up: camera3d.Vec3 }
+}
+
+fn Character.under(c: Character, joint: u64, top: u64) -> bool {
+    let at = joint
+    while at > top { let up = c.joints[at].parent.to_u64(); if up == 0 { return false }; at = up-1 }
+    at == top
+}
+
+fn Character.row(c: Character, name: str) -> u64 fails { Invalid } { (c.joint(name) ?? fail invalid("There is no joint $name.")).to_u64() }
+
+/// Name the joints where a limb begins, bends and ends. `pole` is the side to
+/// which the middle goes when the limb is straight, such as +Z for a knee.
+pub fn Limb.new(c: Character, upper: str, lower: str, end: str, pole: camera3d.Vec3) -> Limb fails { Invalid } {
+    let (a, b, e) = (c.row(upper)?, c.row(lower)?, c.row(end)?)
+    if a == b || b == e || !c.under(b,a) || !c.under(e,b) { fail invalid("$upper, $lower and $end do not hang on each other in this order.") }
+    let size = pole.dot(pole)
+    if !pole.finite() || !(size > 1e-6 && size < 1e6) { fail invalid("The side of $lower is no direction.") }
+    let f = Figure.new(c)
+    for (from, to) in [(a, b), (b, e)] {
+        let way = f.spot(to).sub(f.spot(from))
+        if way.dot(way) < 1e-8 { fail invalid("${c.joints[from].name} has no length.") }
+    }
+    Limb { key: c.key, upper: a.to_u32(), lower: b.to_u32(), end: e.to_u32(), pole: pole.unit() }
+}
+
+fn Figure.spot(f: Figure, j: u64) -> camera3d.Vec3 { camera3d.vec(f.world[12*j+9],f.world[12*j+10],f.world[12*j+11]) }
+
+/// A point that hangs on a joint, such as the middle of a hand.
+fn Figure.point(f: Figure, j: u64, p: camera3d.Vec3) -> camera3d.Vec3 {
+    let m = f.world[12*j..12*j+12]
+    camera3d.vec(m[0]*p.x+m[3]*p.y+m[6]*p.z+m[9],m[1]*p.x+m[4]*p.y+m[7]*p.z+m[10],m[2]*p.x+m[5]*p.y+m[8]*p.z+m[11])
+}
+
+// Turn a joint and all below it around `from`, and bring that point to `to`.
+fn Figure.swing(mut f: Figure, c: Character, top: u64, q: Turn, from: camera3d.Vec3, to: camera3d.Vec3) {
+    for j in top..c.joints.len() {
+        if !c.under(j,top) { continue }
+        for col in 0u64..4 {
+            let at = 12*j+3*col
+            let v = camera3d.vec(f.world[at],f.world[at+1],f.world[at+2])
+            let moved = if col == 3 { q.move_to(v.sub(from)).add(to) } else { q.move_to(v) }
+            f.world[at] = moved.x; f.world[at+1] = moved.y; f.world[at+2] = moved.z
+        }
+    }
+}
+
+/// Move a joint and everything below it, for example the hips down so that
+/// both feet reach a slope. False changes nothing.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Figure.shift(mut f: Figure, c: Character, joint: u32, by: camera3d.Vec3) -> bool {
+    if f.key != c.key || joint.to_u64() >= c.joints.len() || !by.finite() || by.dot(by) > REACH*REACH { return false }
+    let zero = camera3d.vec(0.0,0.0,0.0)
+    f.swing(c,joint.to_u64(),AT_REST,zero,by)
+    f.dress(c,joint.to_u64())
+    true
+}
+
+/// Bring the end of a limb to a place, relative to the character. Do it after
+/// `show`, `clip` or `rest`. `weight` is the share of the way, from 0 to 1. Zero
+/// leaves the pose as it is. From there to one the pose has no jump, unless the
+/// way goes through the joint where the limb begins. No part gets
+/// longer. The result is the distance that is left to the end of that share. It
+/// is above zero when this is too far or too near, and the limb then points at
+/// it. None is a place that is no place, and the pose stays.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Figure.reach(mut f: Figure, c: Character, l: Limb, to: camera3d.Vec3, weight: f64, tip: Tip) -> Option<f64> {
+    if f.key != c.key || l.key != c.key || !to.finite() || to.dot(to) > FAR*FAR || !(weight >= 0.0 && weight <= 1.0) { return .None }
+    if tip is .Stand { up } && (!up.finite() || (up.dot(up)-1.0).abs() > 1e-3 || up.y <= 0.0) { return .None }
+    if tip is .Follow { palm } && (!palm.finite() || palm.dot(palm) > REACH*REACH) { return .None }
+    if weight == 0.0 { return .Some(0.0) }
+    let (upper, lower, end) = (l.upper.to_u64(), l.lower.to_u64(), l.end.to_u64())
+    let (top, middle, old) = (f.spot(upper), f.spot(lower), match tip { .Follow { palm } => f.point(end,palm), .Stand { up: _ } => f.spot(end) })
+    let goal = old.add(to.sub(old).mul(weight))
+    let b = bend(top,middle,old,goal,l.pole)
+    f.swing(c,upper,b.upper,top,top)
+    let knee = f.spot(lower)
+    f.swing(c,lower,b.lower.after(b.upper.back()),knee,knee)
+    if tip is .Stand { up } {
+        // Take the turn of the leg out again, and lean by that share.
+        let flat = camera3d.vec(0.0,1.0,0.0)
+        let lean = between(flat,flat.add(up.sub(flat).mul(weight)).unit())
+        let foot = f.spot(end)
+        f.swing(c,end,lean.after(b.lower.back()),foot,foot)
+    }
+    f.dress(c,upper)
+    .Some(b.left)
+}
+
+/// Keeps a foot where it came down. A blend of two clips slides a foot a
+/// little, and a fast stop slides it a lot. Make one for each foot at the first
+/// tick, and the next one from it at each tick. Keep them beside the states that
+/// you can seek to. They are for the picture, so a rule must not read them.
+@derive(Copy, Eq)
+pub struct Plant {
+    /// How far to move the foot from where its clip has it, across the ground.
+    pub x: f64 = 0.0
+    pub z: f64 = 0.0
+    /// Where the clip had it.
+    priv at_x: f64 = 0.0
+    priv at_z: f64 = 0.0
+    pub down: bool = false
+}
+/// A foot that has not come down yet.
+pub fn Plant.new() -> Plant { Plant {} }
+/// A foot this near to the ground is down, in metres.
+const DOWN: f64 = 0.002
+/// What is left of the way after each tick in the air.
+const EASE_OFF: f64 = 0.82
+
+/// `place` is where the clip has the foot now, in the world, and `lift` how high
+/// it is over flat ground. A foot goes at most `most` metres from its clip. Then
+/// it slides. A place that is no place gives a foot that has not come down yet.
+pub fn Plant.next(p: Plant, place: camera3d.Vec3, lift: f64, most: f64) -> Plant {
+    if !place.finite() || !(most >= 0.0) { return Plant {} }
+    let out = Plant { at_x: place.x, at_z: place.z, down: lift < DOWN }
+    if p.down && out.down {
+        out.x = p.x+(p.at_x-place.x)
+        out.z = p.z+(p.at_z-place.z)
+    } else {
+        out.x = p.x*EASE_OFF
+        out.z = p.z*EASE_OFF
+    }
+    let far = (out.x*out.x+out.z*out.z).sqrt()
+    if far > most { out.x *= most/far; out.z *= most/far }
+    out
+}

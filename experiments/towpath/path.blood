@@ -1,0 +1,136 @@
+namespace towpath
+
+// The rules of the path. They use whole numbers and know no joint. Nothing here
+// knows that a picture corrects its feet and hands, so it cannot depend on it.
+
+pub const UNITS: i32 = 36_000
+pub const AHEAD: u32 = 1
+pub const RUN: u32 = 2
+/// Hold this to take the next handle that comes by, and to keep it.
+pub const HOLD: u32 = 4
+/// Send this one for one tick.
+pub const GREET: u32 = 8
+pub const INPUTS: u32 = 15
+
+const START: i32 = -396_000
+const END: i32 = 432_000
+/// Each line goes round. Its handles are this far from each other.
+const SPACING: i32 = 144_000
+const ROUND: i32 = 1_440_000
+pub const HANDLES: u32 = 10
+/// From here on a line goes up to its wheel, by half of the way.
+const RISE: i32 = 288_000
+/// A hand that takes or leaves a handle needs a fifth of a second.
+pub const GRASP: u32 = 12
+
+/// What differs between the two walkers, in units.
+@derive(Copy)
+pub struct Lane {
+    /// The height of a handle above the path, how far it goes up and down, and
+    /// where a hand must let go.
+    pub height: i32
+    pub swing: i32
+    pub limit: i32
+    /// Where the hand likes the handle: ahead of the body and beside it.
+    pub before: i32
+    pub beside: i32
+    /// The middle of the path, across it.
+    pub across: f64
+}
+pub const LANES: [Lane; 2] = [
+    Lane { height: 30_600, swing: 2_160, limit: 52_200, before: 5_400, beside: 9_000, across: 0.62 }
+    Lane { height: 42_480, swing: 3_240, limit: 77_400, before: 9_720, beside: 12_240, across: -0.72 }
+]
+
+/// `handle` is the last one plus one, and zero for none. `grasp` goes up while
+/// the hand has it and down after that.
+@derive(Copy, Eq)
+pub struct Walker { pub x: i32 = START, pub speed: i32 = 0, pub handle: u32 = 0, pub holds: bool = false, pub grasp: u32 = 0, pub motion: rig3d.Motion = rig3d.Motion {} }
+
+/// A character with the clips that this path needs, and how fast it goes.
+pub struct Kit {
+    character: rig3d.Character
+    moves: rig3d.Moves
+    greet: u32
+    walk: i32
+    run: i32
+    hips: u32
+    feet: [rig3d.Limb; 2]
+    soles: [u32; 2]
+    /// How high an ankle is when the sole is on flat ground.
+    ankle: f64
+    arm: rig3d.Limb
+    hand: u32
+    palm: camera3d.Vec3
+}
+
+/// The joints that the picture corrects.
+struct Names { hips: str, feet: [[str; 3]; 2], arm: [str; 3], palm: f64 }
+
+fn names(lane: u64) -> Names {
+    if lane == 0 { Names { hips: "hips", feet: [["thigh.L","shin.L","foot.L"],["thigh.R","shin.R","foot.R"]], arm: ["arm.L","forearm.L","hand.L"], palm: 0.035 } }
+    else { Names { hips: "pelvis", feet: [["thigh_l","calf_l","sole_l"],["thigh_r","calf_r","sole_r"]], arm: ["upper_arm_l","lower_arm_l","palm_l"], palm: 0.045 } }
+}
+
+fn refuse(reason: str) -> rig3d.Invalid { rig3d.Invalid { reason: reason.clone() } }
+priv fn joint(c: rig3d.Character, name: str) -> u32 fails { rig3d.Invalid } { c.joint(name) ?? fail refuse("This path needs a joint $name.") }
+priv fn limb(c: rig3d.Character, n: [str], pole: camera3d.Vec3) -> rig3d.Limb fails { rig3d.Invalid } { rig3d.Limb.new(c,n[0],n[1],n[2],pole)? }
+priv fn speed(c: rig3d.Character, name: str) -> i32 { let k = c.clips()[(c.clip(name) ?? 0).to_u64()]; k.stride()/k.timing.ticks.to_i32() }
+
+/// Everything that can be wrong is wrong here, before a game changes.
+pub fn kit(move c: rig3d.Character, lane: u64) -> Kit fails { rig3d.Invalid } {
+    if c.vertex_count() > 8_192 || c.indices().len() > FIGURE { fail refuse("This path shows at most ${FIGURE/3} triangles of each character.") }
+    if c.joints().len() > JOINTS { fail refuse("This path shows at most $JOINTS joints of each character.") }
+    let n = names(lane)
+    let moves = rig3d.Moves.new(c,"idle","walk","run")?
+    let greet = moves.action(c,"greet",.Some(if lane == 0 { "chest" } else { "ribs" }))?
+    let (walk, run) = (speed(c,"walk"), speed(c,"run"))
+    if walk < 80 || run > UNITS/6 { fail refuse("walk or run has a speed that this path cannot use.") }
+    let knee = camera3d.vec(0.0,0.0,1.0)
+    let feet = [limb(c,n.feet[0],knee)?, limb(c,n.feet[1],knee)?]
+    let arm = limb(c,n.arm,camera3d.vec(0.0,-1.0,-0.4))?
+    let soles = [joint(c,n.feet[0][2])?, joint(c,n.feet[1][2])?]
+    let (hips, hand) = (joint(c,n.hips)?, joint(c,n.arm[2])?)
+    let .Some(stands) = rig3d.Figure.new(c).joint(soles[0]) else { fail refuse("This character has no feet.") }
+    let ankle = stands.at.y
+    if !(ankle > 0.0 && ankle < 0.5) { fail refuse("The ankles of this character are not above its ground.") }
+    Kit { character: move c, moves: move moves, greet, walk, run, hips, feet, soles, ankle, arm, hand, palm: camera3d.vec(0.0,n.palm,0.0) }
+}
+
+priv fn within(v: i32, low: i32, high: i32) -> i32 { std.num.max(low,std.num.min(v,high)) }
+
+/// Where a handle is along the path. `speed` is that of its line.
+pub fn handle(speed: i32, tick: u64, n: u32) -> i32 {
+    ((n.to_i64()*SPACING.to_i64()+tick.to_i64()*speed.to_i64())%ROUND.to_i64()).to_i32()-ROUND/2
+}
+/// How high it hangs above the path. It swings up and down in 96 ticks.
+pub fn lift(l: Lane, x: i32, tick: u64, n: u32) -> i32 {
+    let t = ((tick+n.to_u64()*31)%96).to_i32()
+    l.height+l.swing*((t-48).abs()-24)/24+std.num.max(x-RISE,0)/2
+}
+
+/// One tick of a walker. `tick` is the one that it leads to.
+pub fn Kit.step(k: Kit, l: Lane, w: Walker, input: u32, tick: u64) -> Option<Walker> {
+    let next = w
+    let hold = input&HOLD != 0
+    if w.holds {
+        let at = handle(k.walk,tick,w.handle-1)
+        if !hold || lift(l,at,tick,w.handle-1) > l.limit || (at-l.before-w.x).abs() > UNITS { next.holds = false }
+    } else if hold && w.grasp == 0 {
+        for n in 0u32..HANDLES {
+            let at = handle(k.walk,tick,n)
+            if (at-l.before-w.x).abs() <= k.walk*4 && lift(l,at,tick,n) < l.limit-UNITS/4 { next.holds = true; next.handle = n+1 }
+        }
+    }
+    next.grasp = if next.holds { std.num.min(w.grasp+1,GRASP) } else { std.num.max(w.grasp,1)-1 }
+    if next.grasp == 0 && !next.holds { next.handle = 0 }
+    // A handle pulls the walker along. Else the legs go as they are told.
+    let goal = if next.holds { k.walk+within((handle(k.walk,tick,next.handle-1)-l.before-w.x)/24,-120,120) }
+        else if input&AHEAD == 0 { 0 } else if input&RUN != 0 { k.run } else { k.walk }
+    next.speed = w.speed+within(goal-w.speed,-60,60)
+    next.x = within(w.x+next.speed,START,END)
+    if next.x-w.x != next.speed { next.speed = 0 }
+    let s = k.moves.step(w.motion,next.x-w.x,if input&GREET != 0 { k.greet } else { 0 })?
+    next.motion = s.motion
+    .Some(next)
+}

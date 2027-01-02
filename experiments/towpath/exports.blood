@@ -1,0 +1,169 @@
+namespace towpath
+
+// One interface for the Linux window and the web page.
+
+pub const WORDS: u64 = 80
+
+/// Zero for files that this path cannot use. Ask `tow_why` for the reason.
+@export("tow_open")
+pub fn open(source: [u8], target: [u8], map: [u8]) -> u64 { if (try session(source,target,map)) is .Ok(s) { std.hot.box_new(move s) } else { 0 } }
+
+@export("tow_drop")
+pub fn close(id: u64) { std.hot.box_drop<Session>(id) }
+
+priv fn text(value: str, mut out: [u8]) -> i32 {
+    let bytes = std.bytes.of_str(value)
+    if bytes.len() > out.len() { return -1 }
+    for i in 0u64..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_i32()
+}
+
+@export("tow_why")
+pub fn why(source: [u8], target: [u8], map: [u8], mut out: [u8]) -> i32 {
+    text(try { session(source,target,map)?; "" } catch { rig3d.Invalid { reason } => reason },mut out)
+}
+
+// Zero if the new session took over. Else the old one stays and `out` has the
+// reason, of this length. Less than zero is no session.
+priv fn change(id: u64, target: Option<[u8]>, map: Option<[u8]>, mut out: [u8]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    let why = try { s = s.with(target,map)?; "" } catch { rig3d.Invalid { reason } => reason }
+    text(why,mut out)
+}
+
+/// Another map, or another character that takes the clips. Both play the same
+/// inputs again.
+@export("tow_fit")
+pub fn fit(id: u64, map: [u8], mut out: [u8]) -> i32 { change(id,.None,.Some(map),mut out) }
+@export("tow_swap")
+pub fn swap(id: u64, target: [u8], mut out: [u8]) -> i32 { change(id,.Some(target),.None,mut out) }
+
+@derive(std.Json)
+struct Shown { map: rig3d.Map, source: rig3d.Summary, target: rig3d.Summary, fitted: rig3d.Fitted }
+/// What the page needs to show the map. The result is its length, and less than
+/// zero for no session. If `out` has no room for it, nothing is written.
+@export("tow_map")
+pub fn shown(id: u64, mut out: [u8]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    let value = std.json.encode(Shown { map: s.map.clone(), source: s.source.summary(), target: s.target.summary(), fitted: s.fitted.clone() })
+    let _ = text(value,mut out)
+    value.len().to_i32()
+}
+
+@export("tow_end")
+pub fn end(id: u64, take: i32) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    if take < 0 || take > 1 { -1 } else { s.inputs[take.to_u64()].len().to_i32() }
+}
+
+@export("tow_seek")
+pub fn seek(id: u64, take: i32, tick: i32) -> bool {
+    let s = std.hot.try_box_take<Session>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    take >= 0 && tick >= 0 && s.seek(take.to_u64(),tick.to_u64())
+}
+
+@export("tow_drive")
+pub fn drive(id: u64, input: u32) -> bool {
+    let s = std.hot.try_box_take<Session>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    s.drive(input)
+}
+
+/// Turn the correction of feet and hands on or off.
+@export("tow_correct")
+pub fn correct(id: u64, on: bool) -> bool {
+    let s = std.hot.try_box_take<Session>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    s.correct = on
+    true
+}
+
+/// Show both characters side by side: 0 is the path, 1 the rest of each one,
+/// and then the clips of the map in their order.
+@export("tow_alone")
+pub fn alone(id: u64, what: u32, age: i32) -> bool {
+    let s = std.hot.try_box_take<Session>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    if age < 0 || what.to_u64() > s.map.clips.len()+1 { return false }
+    s.alone = what
+    s.age = age.to_u64()
+    true
+}
+
+@export("tow_frame")
+pub fn frame(id: u64, aspect: f64, yaw: f64, near: f64, flags: u32, mut out: [f32]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    if flags > 11 { return -1 }
+    s.frame(Look { aspect, yaw, near, who: flags&3, joints: flags&8 != 0 },mut out)
+}
+
+priv fn micro(m: f64) -> i32 { (m*1e6+0.5).floor().clamp(-2e9,2e9).to_i32() }
+
+/// What the page writes beside the picture.
+///  0 take, 1 tick, 2 end, 3 where your run began, 4 input, 5 ticks of a clip
+///  that is shown alone. Then 32 words for each walker from 16 on:
+///  0 x, 1 speed, 2 pace, 3 holds, 4 grasp, 5 handle, 6 walking speed,
+///  7 and 8 micrometres from each sole to its ground, 9 from the hand to its
+///  handle, 10 that the arm is too short, 11 weights, then three words for
+///  each: clip, tick, thousandths.
+@export("tow_read")
+pub fn read(id: u64, mut out: [i32]) -> bool {
+    let s = std.hot.try_box_take<Session>(id) ?? return false
+    defer std.hot.box_put(id,move s)
+    if out.len() != WORDS { return false }
+    let put = s.pose() ?? return false
+    for i in 0u64..WORDS { out[i] = 0 }
+    let input = if s.tick == 0 { 0 } else { s.inputs[s.take][s.tick-1].to_i32() }
+    let length = if s.alone < 2 { 0 } else { match s.source.clip(s.map.clips[s.alone.to_u64()-2]) { .Some(row) => s.source.clips()[row.to_u64()].timing.ticks.to_i32(), .None => 0 } }
+    let head = [s.take.to_i32(), s.tick.to_i32(), s.end().to_i32(), s.fork.to_i32(), input, length]
+    for i in 0u64..6 { out[i] = head[i] }
+    for lane in 0u64..2 {
+        let (w, p, at) = (s.now().of(lane), put[lane], 16+32*lane)
+        let row = [w.x, w.speed, w.motion.pace.to_i32(), if w.holds { 1 } else { 0 }, w.grasp.to_i32(), w.handle.to_i32(), s.kits[lane].walk, micro(p.soles[0]), micro(p.soles[1]), micro(p.hand), micro(p.short)]
+        for i in 0u64..11 { out[at+i] = row[i] }
+        let list = s.kits[lane].moves.weights(w.motion)
+        out[at+11] = list.count.to_i32()
+        for i in 0u64..list.count {
+            let v = list.list[i]
+            out[at+12+3*i] = v.clip.to_i32()
+            out[at+13+3*i] = v.tick.to_i32()
+            out[at+14+3*i] = v.weight.to_i32()
+        }
+    }
+    true
+}
+
+/// Every joint of both poses, for a test that compares two hosts bit by bit.
+/// For each walker: twelve numbers for each joint, then where its soles are
+/// along the path, and a checksum of every point and normal in two halves.
+@export("tow_pose")
+pub fn joints(id: u64, mut out: [f64]) -> i32 {
+    let s = std.hot.try_box_take<Session>(id) ?? return -1
+    defer std.hot.box_put(id,move s)
+    let put = s.pose() ?? return -1
+    let at = 0u64
+    for lane in 0u64..2 {
+        let n = s.figures[lane].joint_count()
+        if out.len() < at+12*n+4 { return -1 }
+        for j in 0u64..n {
+            let m = s.figures[lane].joint(j.to_u32()) ?? return -1
+            let row = [m.x.x, m.x.y, m.x.z, m.y.x, m.y.y, m.y.z, m.z.x, m.z.y, m.z.z, m.at.x, m.at.y, m.at.z]
+            for i in 0u64..12 { out[at+12*j+i] = row[i] }
+        }
+        at += 12*n
+        if s.figures[lane].skin(s.kits[lane].character,mut s.skins[lane]) is .None { return -1 }
+        let sum = 0xcbf29ce484222325u64
+        for v in s.skins[lane] { for x in [v.position.x, v.position.y, v.position.z, v.normal.x, v.normal.y, v.normal.z] { sum = (sum^x.to_bits()).wrapping_mul(0x100000001b3) } }
+        out[at] = put[lane].along[0]
+        out[at+1] = put[lane].along[1]
+        out[at+2] = (sum >> 32).to_f64()
+        out[at+3] = (sum&0xffffffff).to_f64()
+        at += 4
+    }
+    at.to_i32()
+}

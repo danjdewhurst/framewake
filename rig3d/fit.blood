@@ -1,0 +1,344 @@
+namespace rig3d
+
+// Give the clips of one character to another with its own proportions. This is
+// a step of the import. The result is a pack like any other, so a game plays,
+// blends and replays it in the same way.
+//
+// Each pair of joints is named. Nothing here guesses by name or by place.
+
+/// A joint of the source and the one of the target that turns like it.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Pair {
+    pub from: str
+    pub to: str
+    /// It takes the movement of the joint too, times the scale. Hips do.
+    pub moves: bool = false
+    /// The two rest poses differ here. Turn the target first, so that it points
+    /// at its next pair as the source does. All below goes with it.
+    pub aim: bool = false
+}
+
+/// A limb of the target whose end goes where the end of the source goes, times
+/// the scale. So a foot stays flat and still on the ground.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Chain {
+    pub upper: str
+    pub lower: str
+    pub end: str
+    /// When it is straight it bends ahead like a knee, or back like an elbow.
+    pub back: bool = false
+}
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Map {
+    /// The identity of the result. It is a new character.
+    pub project: u64
+    pub id: u64
+    /// Distances of the target over those of the source. Take the ratio of
+    /// the legs.
+    pub scale: f64
+    pub joints: Vec<Pair>
+    /// Joints of the source that go nowhere. Each joint is here or in a pair.
+    pub leave: Vec<str> = []
+    pub limbs: Vec<Chain> = []
+    pub clips: Vec<str>
+}
+
+/// How a limb fits: its length over that of the source, and the most that it
+/// was too short for its place, in metres.
+@derive(std.Json)
+pub struct Fitting { pub end: str, pub ratio: f64, pub short: f64 }
+/// `still` has the joints of the target that no pair turns.
+@derive(std.Json)
+pub struct Fitted { pub limbs: Vec<Fitting>, pub still: Vec<str> }
+
+pub const MAX_MAP: u64 = 65_536
+
+pub fn read_map(text: [u8]) -> Map fails { Invalid } {
+    if text.len() > MAX_MAP { fail invalid("A map has at most $MAX_MAP bytes.") }
+    let s = std.text.from_utf8_slice(text) ?? fail invalid("The map is not UTF-8.")
+    let .Ok(m) = try std.json.decode<Map>(s) else { fail invalid("The map is not JSON with project, id, scale, joints, leave, limbs and clips, and nothing else.") }
+    move m
+}
+
+// A pair with its rows, and what turns the rest of the target into that of the
+// source.
+@derive(Copy)
+priv struct Link { from: u64, to: u64, moves: bool, match_rest: Turn }
+
+// Every joint of a pose as a turn from the root, and where it is.
+priv fn turns(c: Character, f: Figure, mut out: [Turn]) {
+    for j in 0u64..c.joints.len() {
+        let own = turn_at(f.pose.places,j*PLACE+3)
+        let up = c.joints[j].parent.to_u64()
+        out[j] = (if up == 0 { own } else { out[up-1].after(own) }).unit()
+    }
+}
+
+priv fn even(s: [f32], t: [f32]) -> bool {
+    for x in s { if (x.to_f64()/t[0].to_f64()-1.0).abs() > 1e-3 { return false } }
+    true
+}
+// A turn of a parent can only go over to other bones if no size bends it.
+priv fn Character.rigid(c: Character) fails { Invalid } {
+    for j in 0u64..c.joints.len() {
+        let rest = c.joints[j].rest[7..10]
+        if !even(rest,rest) { fail invalid("Joint ${c.joints[j].name} has a size that is not even, so its turns fit no other rig.") }
+        for k in c.clips {
+            let t = k.tracks[3*j+2]
+            for r in 0u64..if t.moves { k.timing.ticks.to_u64() } else { 1 } {
+                let at = t.at.to_u64()+3*r
+                if !even(c.samples[at..at+3],rest) { fail invalid("Joint ${c.joints[j].name} changes its size in ${k.name}. A size does not go over to another rig.") }
+            }
+        }
+    }
+}
+
+priv fn listed(list: [str], name: str) -> bool { for x in list { if x == name { return true } }; false }
+
+// The pair of the nearest joint above, if there is one.
+priv fn above(target: Character, links: [Link], i: u64) -> Option<u64> {
+    let at = links[i].to
+    while target.joints[at].parent != 0 {
+        at = target.joints[at].parent.to_u64()-1
+        for n in 0u64..links.len() { if links[n].to == at { return .Some(n) } }
+    }
+    .None
+}
+// The same in the source.
+priv fn above_from(source: Character, links: [Link], i: u64) -> Option<u64> {
+    let at = links[i].from
+    while source.joints[at].parent != 0 {
+        at = source.joints[at].parent.to_u64()-1
+        for n in 0u64..links.len() { if links[n].from == at { return .Some(n) } }
+    }
+    .None
+}
+priv fn pair_name(m: Map, at: Option<u64>) -> str { if at is .Some(n) { "the pair ${m.joints[n].from} and ${m.joints[n].to}" } else { "no pair" } }
+
+priv fn joined_up(source: Character, target: Character, m: Map) -> Vec<Link> fails { Invalid } {
+    if m.joints.is_empty() || m.joints.len() > MAX_JOINTS { fail invalid("A map has 1 to $MAX_JOINTS pairs.") }
+    let links: Vec<Link> = []
+    for p in m.joints {
+        let from = source.joint(p.from) ?? fail invalid("The source has no joint ${p.from}.")
+        let to = target.joint(p.to) ?? fail invalid("The target has no joint ${p.to}.")
+        for l in links { if l.from == from.to_u64() || l.to == to.to_u64() { fail invalid("${p.from} or ${p.to} is in two pairs.") } }
+        links.push(Link { from: from.to_u64(), to: to.to_u64(), moves: p.moves, match_rest: AT_REST })
+    }
+    for name in m.leave {
+        let row = source.row(name)?
+        for l in links { if l.from == row { fail invalid("$name is in a pair and in leave.") } }
+    }
+    for i in 0u64..m.leave.len() { if listed(m.leave[..i],m.leave[i]) { fail invalid("${m.leave[i]} is in leave twice.") } }
+    for j in 0u64..source.joints.len() {
+        let name = source.joints[j].name
+        let found = listed(m.leave,name)
+        for l in links { if l.from == j { found = true } }
+        if !found { fail invalid("Joint $name of the source has no pair. Give it one, or name it in leave.") }
+    }
+    for i in 0u64..links.len() {
+        // Else a part would turn with one that it has nothing to do with.
+        let (one, two) = (above_from(source,links,i), above(target,links,i))
+        if one != two { fail invalid("${m.joints[i].from} hangs on ${pair_name(m,one)}, but ${m.joints[i].to} hangs on ${pair_name(m,two)}.") }
+    }
+    move links
+}
+
+// From a pair to the one pair that hangs on it, in both rest poses.
+priv fn aims(a: Figure, b: Figure, target: Character, links: [Link], i: u64, name: str) -> Turn fails { Invalid } {
+    let next: Option<u64> = .None
+    for n in 0u64..links.len() {
+        if above(target,links,n) is .Some(up) && up == i {
+            if next is .Some(_) { fail invalid("$name cannot aim, because more than one pair hangs on it.") }
+            next = .Some(n)
+        }
+    }
+    let n = next ?? fail invalid("$name cannot aim, because no pair hangs on it.")
+    let (x, y) = (b.spot(links[n].to).sub(b.spot(links[i].to)), a.spot(links[n].from).sub(a.spot(links[i].from)))
+    if x.dot(x) < 1e-8 || y.dot(y) < 1e-8 { fail invalid("$name cannot aim, because its next pair is in the same place.") }
+    between(x.unit(),y.unit())
+}
+
+priv fn matched(a: Figure, b: Figure, target: Character, m: Map, mut links: Vec<Link>) fails { Invalid } {
+    // Parents of the target come first, whatever the order of the map.
+    for j in 0u64..target.joints.len() {
+        for i in 0u64..links.len() {
+            if links[i].to != j { continue }
+            links[i].match_rest = if m.joints[i].aim { aims(a,b,target,links,i,m.joints[i].to)? } else if above(target,links,i) is .Some(up) { links[up].match_rest } else { AT_REST }
+        }
+    }
+}
+
+// Rows of numbers of one part, one after the other.
+fn Character.track(mut c: Character, mut k: Clip, rows: [f64], width: u64) {
+    let still = true
+    for i in width..rows.len() { if rows[i].to_f32() != rows[i-width].to_f32() { still = false } }
+    k.tracks.push(Track { at: c.samples.len().to_u32(), moves: !still })
+    for i in 0u64..if still { width } else { rows.len() } { c.samples.push(rows[i].to_f32()) }
+}
+
+/// Make a new character: the target with its own clips and then those that the
+/// map names. Nothing of the two changes. A map that does not fit is refused as
+/// a whole, and the reason names the joint or the clip.
+pub fn fit(source: Character, target: Character, m: Map) -> (Vec<u8>, Fitted) fails { Invalid } {
+    if !(m.scale >= 0.05 && m.scale <= 20.0) { fail invalid("The scale of a map is 0.05 to 20.") }
+    if m.project == 0 || m.id == 0 { fail invalid("A map needs a project and an ID for its character.") }
+    for c in [source.key, target.key] { if m.project == c.project && m.id == c.id { fail invalid("The character of a map is a new one. It needs an ID of its own.") } }
+    source.rigid()?
+    target.rigid()?
+    let links = joined_up(source,target,m)?
+    let (from, to) = (Figure.new(source), Figure.new(target))
+    matched(from,to,target,m,mut links)?
+    let out = target.again()?
+    out.key = inspection.Asset { project: m.project, id: m.id, revision: 1 }
+    out.source = "${target.source} · clips: ${source.source}"
+    if target.licence != source.licence { out.licence = "${target.licence} · clips: ${source.licence}" }
+    if target.credit != source.credit { out.credit = "${target.credit} · clips: ${source.credit}" }
+    if out.source.len() > 512 || out.licence.len() > 512 || out.credit.len() > 512 { fail invalid("The names of both authors together are too long.") }
+    let job = Job { scale: m.scale, links: move links, limbs: [], rest_from: [], rest_to: [], stands_from: [], stands_to: [], short: [] }
+    let report = Fitted { limbs: [], still: [] }
+    for l in m.limbs {
+        let limb = Limb.new(target,l.upper,l.lower,l.end,camera3d.vec(0.0,0.0,if l.back { -1.0 } else { 1.0 }))?
+        // Each bend starts where the clip has the limb, so none may move another.
+        for p in job.limbs {
+            if target.under(limb.upper.to_u64(),p.limb.upper.to_u64()) || target.under(p.limb.upper.to_u64(),limb.upper.to_u64()) { fail invalid("The limb to ${l.end} shares joints with another limb, or hangs on it.") }
+        }
+        let partner = [0u64; 3]
+        let rows = [limb.upper, limb.lower, limb.end]
+        for i in 0u64..3 {
+            let found: Option<u64> = .None
+            for k in job.links { if k.to == rows[i].to_u64() { found = .Some(k.from) } }
+            partner[i] = found ?? fail invalid("The limb to ${l.end} needs a pair for each of its three joints.")
+        }
+        let (mine, its) = (length_of(to,rows[0].to_u64(),rows[1].to_u64(),rows[2].to_u64()), length_of(from,partner[0],partner[1],partner[2]))
+        if its < 1e-4 { fail invalid("The limb to ${l.end} has no length in the source.") }
+        job.limbs.push(Pulled { limb, from: partner[2] })
+        job.short.push(0.0)
+        report.limbs.push(Fitting { end: l.end.clone(), ratio: mine/its, short: 0.0 })
+    }
+    job.rest_from = Vec.filled(source.joints.len(),AT_REST)
+    job.rest_to = Vec.filled(target.joints.len(),AT_REST)
+    turns(source,from,mut job.rest_from)
+    turns(target,to,mut job.rest_to)
+    for j in 0u64..source.joints.len() { job.stands_from.push(from.spot(j)) }
+    for j in 0u64..target.joints.len() { job.stands_to.push(to.spot(j)) }
+    if m.clips.is_empty() { fail invalid("A map names the clips that go over.") }
+    for name in m.clips {
+        let clip = source.clip(name) ?? fail invalid("The source has no clip $name.")
+        job.clip(source,target,clip,mut from,mut out)?
+    }
+    for j in 0u64..target.joints.len() {
+        let found = false
+        for l in job.links { if l.to == j { found = true } }
+        if !found { report.still.push(target.joints[j].name.clone()) }
+    }
+    for i in 0u64..job.short.len() { report.limbs[i].short = job.short[i] }
+    out.check()?
+    (out.encode()?, move report)
+}
+
+/// The same character again, for a second owner.
+pub fn Character.again(c: Character) -> Character fails { Invalid } { load(c.encode()?)? }
+
+priv fn length_of(f: Figure, a: u64, b: u64, c: u64) -> f64 {
+    let (x, y) = (f.spot(b).sub(f.spot(a)), f.spot(c).sub(f.spot(b)))
+    x.dot(x).sqrt()+y.dot(y).sqrt()
+}
+
+priv struct Pulled { limb: Limb, from: u64 }
+priv struct Job {
+    scale: f64
+    links: Vec<Link>
+    limbs: Vec<Pulled>
+    rest_from: Vec<Turn>
+    rest_to: Vec<Turn>
+    stands_from: Vec<camera3d.Vec3>
+    stands_to: Vec<camera3d.Vec3>
+    short: Vec<f64>
+}
+
+// Where a joint of the target goes when this one of the source moves.
+priv fn Job.goes(job: Job, f: Figure, from: u64, to: u64) -> camera3d.Vec3 {
+    job.stands_to[to].add(f.spot(from).sub(job.stands_from[from]).mul(job.scale))
+}
+
+priv fn Job.clip(mut job: Job, source: Character, target: Character, row: u32, mut from: Figure, mut out: Character) fails { Invalid } {
+    let k = source.clips[row.to_u64()]
+    let (ticks, n) = (k.timing.ticks.to_u64(), target.joints.len())
+    if out.samples.len()+ticks*(7*n+target.shapes.len()) > MAX_SAMPLES { fail invalid("With ${k.name} the clips are too long for $MAX_SAMPLES numbers.") }
+    let places: Vec<Vec<f64>> = []
+    let facing: Vec<Vec<f64>> = []
+    for _ in 0u64..n { places.push([]); facing.push([]) }
+    let (now, turned) = (Vec.filled(source.joints.len(),AT_REST), Vec.filled(n,AT_REST))
+    let (spot, size) = (Vec.filled(n,camera3d.vec(0.0,0.0,0.0)), Vec.filled(n,1.0f64))
+    for t in 0u64..ticks {
+        if !from.clip(source,row,t) { fail invalid("${k.name} does not play.") }
+        turns(source,from,mut now)
+        for j in 0u64..n {
+            let (up, rest) = (target.joints[j].parent.to_u64(), target.joints[j].rest)
+            let (above, at, grown) = if up == 0 { (AT_REST, camera3d.vec(0.0,0.0,0.0), 1.0f64) } else { (turned[up-1], spot[up-1], size[up-1]) }
+            let own = Turn { x: rest[3].to_f64(), y: rest[4].to_f64(), z: rest[5].to_f64(), w: rest[6].to_f64() }
+            turned[j] = above.after(own).unit()
+            size[j] = grown*rest[7].to_f64()
+            let place = camera3d.vec(rest[0].to_f64(),rest[1].to_f64(),rest[2].to_f64())
+            for l in job.links {
+                if l.to != j { continue }
+                let changed = now[l.from].after(job.rest_from[l.from].back())
+                turned[j] = changed.after(l.match_rest).after(job.rest_to[j]).unit()
+                if l.moves { place = above.back().move_to(job.goes(from,l.from,j).sub(at)).mul(1.0/grown) }
+                else if moved(source,k,l.from,t) { fail invalid("Joint ${source.joints[l.from].name} changes its place in ${k.name}. Set moves for it, or the movement is lost.") }
+            }
+            spot[j] = at.add(above.move_to(place.mul(grown)))
+            for v in [place.x, place.y, place.z] { places[j].push(v) }
+        }
+        for i in 0u64..job.limbs.len() {
+            let p = job.limbs[i]
+            let (a, b, e) = (p.limb.upper.to_u64(), p.limb.lower.to_u64(), p.limb.end.to_u64())
+            let r = bend(spot[a],spot[b],spot[e],job.goes(from,p.from,e),p.limb.pole)
+            job.short[i] = std.num.max(job.short[i],r.left)
+            // What lies between the three turns with them. The end keeps its
+            // own turn, and its parent has changed.
+            for j in a+1..n {
+                if target.under(j,e) || !target.under(j,a) { continue }
+                turned[j] = (if target.under(j,b) { r.lower } else { r.upper }).after(turned[j]).unit()
+            }
+            turned[a] = r.upper.after(turned[a]).unit()
+        }
+        for j in 0u64..n {
+            let up = target.joints[j].parent.to_u64()
+            let q = (if up == 0 { turned[j] } else { turned[up-1].back().after(turned[j]) }).unit()
+            for v in [q.x, q.y, q.z, q.w] { facing[j].push(v) }
+        }
+    }
+    let next = Clip { name: k.name.clone(), timing: k.timing, marks: k.marks.clone(), travel: [], tracks: [] }
+    for way in k.travel { next.travel.push((way.to_f64()*job.scale+0.5).floor().to_i32()) }
+    for j in 0u64..n {
+        out.track(mut next,places[j],3)
+        out.track(mut next,facing[j],4)
+        let rest = target.joints[j].rest
+        out.track(mut next,[rest[7].to_f64(), rest[8].to_f64(), rest[9].to_f64()],3)
+    }
+    // A shape goes over if the target has one of that name.
+    for s in target.shapes {
+        let rows: Vec<f64> = []
+        for i in 0u64..source.shapes.len() {
+            if source.shapes[i].name != s.name { continue }
+            let track = k.tracks[3*source.joints.len()+i]
+            for t in 0u64..if track.moves { ticks } else { 1 } { rows.push(source.samples[track.at.to_u64()+t].to_f64()) }
+        }
+        if rows.is_empty() { rows.push(0.0) }
+        out.track(mut next,rows,1)
+    }
+    out.clips.push(move next)
+}
+
+// More than a millimetre from its rest.
+priv fn moved(c: Character, k: Clip, j: u64, tick: u64) -> bool {
+    let t = k.tracks[3*j]
+    let at = t.at.to_u64()+if t.moves { 3*tick } else { 0 }
+    for n in 0u64..3 { if (c.samples[at+n].to_f64()-c.joints[j].rest[n].to_f64()).abs() > 1e-3 { return true } }
+    false
+}

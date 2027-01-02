@@ -44,7 +44,7 @@ failed jump offline and lists the checks for new development tools.
 | [3D geometry](../geometry3d/README.md) | Write boxes, beams, quads and imported vertices into a fixed buffer. Discard an incomplete draw. |
 | [3D renderer](../renderer3d/README.md) | Place and pick mesh instances. Replay two games [in Lookout](../experiments/lookout/README.md) on Linux and offline web. |
 | [3D scene import](../scenery3d/README.md) | Build a static Blender scene with shared meshes, mipmaps and stable IDs. Compare the [Glasshouse route](../experiments/glasshouse/README.md) offline. |
-| [3D characters](../rig3d/README.md) | Import a rigged Blender character. Blend idle, walk and run with an upper-body action, and step back through its marks [in Lamplighter](../experiments/lamplighter/README.md). |
+| [3D characters](../rig3d/README.md) | Import a rigged Blender character. Blend idle, walk and run with an upper-body action, and step back through its marks [in Lamplighter](../experiments/lamplighter/README.md). Give its clips to another rig, and keep feet on a hill and a hand on a moving handle [in Towpath](../experiments/towpath/README.md). |
 | [3D effects](../effects3d/README.md) | Bind a game shader and sample a second camera’s colour and depth [in Signal](../experiments/signal/README.md). |
 | [3D particles](../particles3d/README.md) | Give two games the same smoke, sparks and trail. Seek, branch and change the pool limits [in Cinders](../experiments/cinders/README.md). |
 | [3D levels in regions](../regions3d/README.md) | Load a large level in squares under a budget, and draw it with few calls. Slow the disk and fly the camera away [in Longshore](../experiments/longshore/README.md). |

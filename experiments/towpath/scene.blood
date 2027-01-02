@@ -1,0 +1,151 @@
+namespace towpath
+
+// Draw a tick. Nothing here changes the session, apart from the poses.
+
+/// Corners of one figure, of its joints and of the path. A frame has room for
+/// the most of each, so what fits at the start fits at every tick.
+const FIGURE: u64 = 12_288
+const JOINTS: u64 = 32
+const PATH: u64 = 9_216
+pub const CORNERS: u64 = 2*(FIGURE+72*JOINTS)+PATH
+// How the shader treats a surface.
+const PLAIN: i32 = 0
+const WATER: i32 = 2
+const BONE: i32 = 3
+const GRASS: i32 = 4
+const GRAVEL: i32 = 5
+
+// Colours are the square roots of linear ones. The shader squares them.
+priv fn root(c: [f32; 3]) -> camera3d.Vec3 { camera3d.vec(c[0].to_f64().sqrt(),c[1].to_f64().sqrt(),c[2].to_f64().sqrt()) }
+priv fn box(mut p: geometry3d.Writer, mut out: [f32], at: camera3d.Vec3, size: (f64, f64, f64), tint: u32, surface: i32) {
+    p.mat = surface
+    p.solid(mut out,at,camera3d.vec(size.0,0.0,0.0),camera3d.vec(0.0,size.1,0.0),camera3d.vec(0.0,0.0,size.2),tint)
+}
+
+priv const WEST: f64 = -15.0
+priv const EAST: f64 = 17.0
+priv const STRIP: f64 = 0.4
+/// From back to front: where a strip begins and ends across the path, how far
+/// its edges are below the path, and its surface.
+priv const BANDS: [(f64, f64, f64, f64, i32, u32); 4] = [
+    (-9.0, -1.75, 0.25, 0.0, GRASS, 0x8fa35a), (-1.75, 1.4, 0.0, 0.0, GRAVEL, 0xb9a98c), (1.4, 1.75, 0.0, 0.02, GRASS, 0x8fa35a), (1.75, 3.9, 0.02, 1.6, GRASS, 0x7c9350)
+]
+
+priv fn land(mut p: geometry3d.Writer, mut out: [f32]) {
+    let eye = p.eye()
+    for i in 0u64..((EAST-WEST)/STRIP+0.5).to_u64() {
+        let (a, b) = (WEST+STRIP*i.to_f64(), WEST+STRIP*(i+1).to_f64())
+        let ((ya, sa), (yb, sb)) = (ground(a), ground(b))
+        for (from, to, high, low, surface, tint) in BANDS {
+            p.mat = surface
+            let fall = (low-high)/(to-from)
+            let n = camera3d.vec(-(sa+sb)*0.5,1.0,fall).unit()
+            p.quad(mut out,camera3d.vec(a,ya-high,from).sub(eye),camera3d.vec(a,ya-low,to).sub(eye),camera3d.vec(b,yb-low,to).sub(eye),camera3d.vec(b,yb-high,from).sub(eye),n,geometry3d.rgb(tint))
+        }
+    }
+    box(mut p,mut out,camera3d.vec(1.0,-1.1,9.4),(46.0, 0.2, 14.0),0x5b7f86,WATER)
+}
+
+/// How far a line is above the top of its handles.
+priv const STRAP: f64 = 0.42
+priv fn rope(lane: u64, x: f64) -> camera3d.Vec3 {
+    let l = LANES[lane]
+    camera3d.vec(x,ground(x).0+metres(l.height)+STRAP+std.num.max(x-metres(RISE),0.0)*0.5,l.across-metres(l.beside)-0.06)
+}
+
+priv fn Session.lines(s: Session, mut p: geometry3d.Writer, mut out: [f32]) {
+    for lane in 0u64..2 {
+        for i in 0u64..27 {
+            let x = -13.5+i.to_f64()
+            p.mat = PLAIN
+            p.beam(mut out,rope(lane,x),rope(lane,x+1.0),0.022,0x54463a)
+            if i%4 != 2 && i != 26 { continue }
+            let top = rope(lane,x).add(camera3d.vec(0.0,0.05,-0.12))
+            let foot = ground(x).0-0.1
+            box(mut p,mut out,camera3d.vec(top.x,(top.y+foot)*0.5,top.z),(0.09, top.y-foot, 0.09),0x6b5440,PLAIN)
+            box(mut p,mut out,top.add(camera3d.vec(0.0,-0.02,0.06)),(0.06, 0.06, 0.2),0x3b3f46,PLAIN)
+        }
+        for n in 0u32..HANDLES {
+            let at = s.hangs(lane,n,s.tick)
+            if at.x < -13.2 || at.x > 13.2 { continue }
+            p.mat = PLAIN
+            let top = rope(lane,at.x)
+            p.beam(mut out,top,at,0.014,0xe7dcc3)
+            box(mut p,mut out,at,(0.034, 0.034, 0.2),if s.now().of(lane).handle == n+1 && s.now().of(lane).holds { 0xff9d3c } else { 0xd8432f },PLAIN)
+        }
+    }
+}
+
+priv fn Session.bones(s: Session, w: Walker, lane: u64, mut p: geometry3d.Writer, mut out: [f32]) {
+    p.coverage = .AllFaces
+    p.mat = BONE
+    let joints = s.kits[lane].character.joints()
+    let origin = stand(w,lane,camera3d.vec(0.0,0.0,0.0))
+    for j in 0u64..joints.len() {
+        let .Some(own) = s.figures[lane].joint(j.to_u32()) else { return }
+        let at = stand(w,lane,own.at)
+        let (x, y, z) = (stand(w,lane,own.x).sub(origin).unit().mul(0.04), stand(w,lane,own.y).sub(origin).unit().mul(0.04), stand(w,lane,own.z).sub(origin).unit().mul(0.04))
+        p.solid(mut out,at,x,y,z,0xfff2a8)
+        if joints[j].parent > 1 { if s.figures[lane].joint(joints[j].parent-1) is .Some(up) { p.beam(mut out,stand(w,lane,up.at),at,0.02,if lane == 0 { 0x52c8ff } else { 0xff8fd0 }) } }
+    }
+    p.coverage = .Camera
+}
+
+priv fn Session.body(mut s: Session, w: Walker, lane: u64, eye: camera3d.Vec3, mut out: [f32], at: u64) -> bool {
+    if s.figures[lane].skin(s.kits[lane].character,mut s.skins[lane]) is .None { return false }
+    let c = s.kits[lane].character
+    let origin = stand(w,lane,camera3d.vec(0.0,0.0,0.0))
+    let word = at
+    for i in c.indices() {
+        let v = s.skins[lane][i.to_u64()]
+        let m = c.materials()[v.custom_f32.to_u64()]
+        let glow = m.glow[0]+m.glow[1]+m.glow[2] > 0.0
+        if !geometry3d.write_vertex(mut out,word,stand(w,lane,v.position).sub(eye),stand(w,lane,v.normal).sub(origin),root(if glow { m.glow } else { m.colour }),PLAIN) { return false }
+        word += geometry3d.STRIDE
+    }
+    true
+}
+
+/// How the page looks at the path. `who` is 0 for both walkers, and 1 or 2 for
+/// one of them. `near` goes from 0 to 1.
+@derive(Copy)
+pub struct Look { pub aspect: f64, pub yaw: f64, pub near: f64, pub who: u32, pub joints: bool }
+
+/// Write one frame and return its corners. Less than zero is a failure, and
+/// nothing to draw.
+pub fn Session.frame(mut s: Session, l: Look, mut out: [f32]) -> i32 {
+    if !l.yaw.is_finite() || !(l.near >= 0.0 && l.near <= 1.0) || !(l.aspect > 0.0) || l.who > 2 || s.pose() is .None { return -1 }
+    let alone = s.alone != 0
+    let now = if alone { State { a: Walker { x: 0 }, b: Walker { x: 0 } } } else { s.now() }
+    let (a, b) = (metres(now.a.x), metres(now.b.x))
+    let x = match l.who { 0 => (a+b)*0.5, 1 => a, _ => b }
+    let spread = if l.who == 0 { std.num.min((a-b).abs(),9.0) } else { 0.0 }
+    // A tall window needs more room to see the same path.
+    let room = (if l.aspect < 1.0 { 1.0/l.aspect.max(0.45) } else { 1.0 })*(6.3-3.2*l.near+spread*0.95)
+    let lens = camera3d.Perspective { aspect: l.aspect, scale: 2.35, near: 0.1, far: 60.0 }
+    let pose = camera3d.Orbit { yaw: std.f64.PI*0.5+l.yaw, pitch: 0.2, distance: room }
+    let target = camera3d.vec(x,(ground(a).0+ground(b).0)*0.5+0.92,0.0)
+    let camera = camera3d.orbit(target,pose,lens) ?? return -1
+    if !geometry3d.write_view(mut out,camera,geometry3d.Uniforms { time: s.tick.to_f64()/60.0 }) { return -1 }
+    for lane in 0u64..2 {
+        let w = now.of(lane)
+        for i in 0u64..2 {
+            let .Some(foot) = s.figures[lane].joint(s.kits[lane].soles[i]) else { return -1 }
+            let p = stand(w,lane,foot.at)
+            let at = 20+4*lane+2*i
+            out[at] = p.x.to_f32()
+            out[at+1] = p.z.to_f32()
+        }
+    }
+    let p = geometry3d.Writer.for_camera(out,geometry3d.HEADER,camera) ?? return -1
+    p.reset(camera3d.vec(0.0,0.0,0.0))
+    land(mut p,mut out)
+    if !alone { s.lines(mut p,mut out) }
+    if l.joints { for lane in 0u64..2 { s.bones(now.of(lane),lane,mut p,mut out) } }
+    let n = p.count() ?? return -1
+    for lane in 0u64..2 {
+        if !s.body(now.of(lane),lane,camera.eye(),mut out,geometry3d.HEADER+n*geometry3d.STRIDE) { return -1 }
+        n += s.kits[lane].character.indices().len()
+    }
+    n.to_i32()
+}

@@ -13,6 +13,17 @@ priv fn shader_header(prefix: str, vert: str, frag: str) -> str {
     move header
 }
 
+// A file of any length, as it is.
+priv fn append_file(mut header: str, name: str, raw: [u8]) fails { Problem } {
+    if raw.is_empty() { fail Problem { message: "Empty $name pack." } }
+    header.push("static const uint8_t ${name}_bytes[] = {")
+    for i in 0u64..raw.len() {
+        if i != 0 { header.push(",") }
+        std.text.push_i64(mut header, raw[i].to_i64())
+    }
+    header.push("};\n")
+}
+
 priv fn append_pack(mut header: str, name: str, raw: [u8]) fails { Problem } {
     if raw.is_empty() || raw.len() % 4 != 0 {
         fail Problem { message: "Expected complete int32 words in $name pack." }
