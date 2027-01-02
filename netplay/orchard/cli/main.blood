@@ -156,7 +156,7 @@ priv fn play_on(a: Asked) -> Option<str> needs { std.sys.Net, std.sys.Clock, std
     .Some("{\"line\":\"${line}\",\"seat\":${c.seat},\"tick\":${c.tick},\"snapshots\":${t.snapshots},\"full\":${t.full},\"useless\":${t.useless},\"late keys\":${t.late},\"apart\":${t.apart},\"first apart\":${t.first_apart},\"guessed\":${ahead.tally.asked},\"guessed right\":${ahead.tally.right},\"guess us\":${spread(mut costs)},\"bytes in\":${received},\"bytes out\":${up.bytes},\"unsent\":${unsent}}")
 }
 // The most that one snapshot asks for: four people on a line so slow that the guess is
-// nearly the whole window. It gives how many ticks that was, and the time of each.
+// nearly the whole window. It gives how many ticks were done again, and the time of each.
 const FAR: u32 = 29
 priv fn worst(seed: u64) -> (u32, Vec<u64>) needs { std.sys.Clock } {
     let plans: Vec<orchard.Plan> = []
@@ -171,10 +171,10 @@ priv fn worst(seed: u64) -> (u32, Vec<u64>) needs { std.sys.Clock } {
         let (a, was) = (l.players[0].ahead.clone(), l.players[0].client.tick)
         l.step()
         if l.players[0].client.tick == was { continue }
-        let began = std.sys.Clock.now()
+        let (again, began) = (a.tally.again, std.sys.Clock.now())
         let _ = a.follow(l.players[0].client,keys)
         costs.push(std.sys.Clock.now()-began)
-        deepest = std.num.max(deepest,a.tick()-a.from())
+        deepest = std.num.max(deepest,a.tally.again-again)
     }
     (deepest, move costs)
 }

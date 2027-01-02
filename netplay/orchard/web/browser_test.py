@@ -211,6 +211,10 @@ def listen(browser):
         # A slow page, so that more than one sound falls into a frame now and then.
         page.evaluate("framesTo(250, 60000)")
         assert page.evaluate("played") == orchard.number("Sounds") > 20
+        # A correction of a guess that was hidden does not say that somebody saw it.
+        page.locator("#list button").first.click()
+        expect(page.locator("#what")).to_contain_text("came when you saw tick" if guess else "but you saw only snapshots")
+        expect(page.locator("#what")).to_contain_text("moved you by" if guess else "you did not see that. In the picture, red")
         if not guess:
             assert orchard.fact("Sounds").endswith(", 0 of them wrong")
         orchard.close()

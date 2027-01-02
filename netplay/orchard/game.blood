@@ -60,7 +60,7 @@ pub struct Game {
     uses: Vec<u32>, slots: Vec<netplay.Row>
     most: u32 = GUESSED
 }
-/// From this use on, a name is the guess of a client, and no server has it.
+/// A name above this many uses is the guess of a client, and no server gives it.
 pub const GUESSED: u32 = 30_000
 /// Become the game as a client knows it, to go on from a snapshot. It has no seed, and
 /// each new name in it is a guess. It stays as it is if no game has such rows: they come

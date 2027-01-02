@@ -106,7 +106,9 @@ test "a correction says what was shown, what is right and how old the keys were"
         l.players[0].hand = .Some(hand(t))
         l.step()
         let to = l.players[0].client.ahead()
-        for i in until+1..to+1 { went[i.to_u64()] = t }
+        // A longer lead leaves ticks out. Those have the keys from before, and their age.
+        for i in until+1..to { went[i.to_u64()] = went[until.to_u64()] }
+        if to > until { went[to.to_u64()] = t }
         until = std.num.max(until,to)
         let a = l.players[0].ahead
         if a.base == base { continue }
@@ -116,13 +118,56 @@ test "a correction says what was shown, what is right and how old the keys were"
             found += 1
             assert n.real == row_at(a.rows,netplay.slot_of(a.id)) && n.guess.words[n.word] != n.real.words[n.word]
             for k in 0u64..n.word { assert n.guess.words[k] == n.real.words[k] }
-            assert n.keys.to_i16() == n.guess.words[KEYS] && n.shown <= a.tick() && n.jump >= 0
+            assert n.keys.to_i16() == n.guess.words[KEYS] && n.last <= a.tick() && n.seen && n.jump >= 0
             // The client sent a key for each tick, and noted here when that was.
             assert n.age == .Some(t-went[n.tick.to_u64()])
         }
     }
     let a = l.players[0].ahead
     assert found > 0 && a.tally.right < a.tally.asked && a.tally.again > 0
+}
+
+test "a tick that a longer lead leaves out has the old keys and their age" {
+    let (l, found) = (lab(5,[Plan { token: 11 }],netplay.Weather {}), 0u32)
+    l.run(200)
+    // The line gets slower, so the client takes a longer lead. The person turns all the time.
+    let (clock, until, skipped): (u32, u32, Vec<(u32, u8, u32)>) = (0, l.players[0].client.ahead(), [])
+    let before = (0u8, 0u32)
+    for i in 0u32..1_200 {
+        if i%60 == 0 { l.players[0].up.weather.delay += 1 }
+        let (a, was, keys) = (l.players[0].ahead.clone(), l.players[0].client.tick, if clock%2 == 0 { 1u8 } else { 2 })
+        l.players[0].hand = .Some(keys)
+        l.step()
+        clock += 1
+        let c = l.players[0].client.clone()
+        for t in until+1..c.ahead() { if clock > 1 { skipped.push((t,before.0,before.1)) } }
+        until = std.num.max(until,c.ahead())
+        before = (keys,clock)
+        if c.tick == was { continue }
+        for s in skipped {
+            if s.0 != c.tick { continue }
+            // The server has the person somewhere else, so this tick gets a correction.
+            assert c.spoil(X,16)
+            let _ = a.follow(c,keys)
+            let n = a.notes[a.notes.len()-1]
+            assert n.tick == s.0 && n.keys == s.1 && n.age == .Some(clock-s.2)
+            found += 1
+        }
+    }
+    assert found > 2
+}
+
+test "without guesses on the screen, a correction does not say that somebody saw them" {
+    let (l, found) = (lab(3,[Plan { token: 11 }, Plan { token: 12 }, Plan { token: 13 }, Plan { token: 14 }],LINES[2]), 0u32)
+    l.players[0].ahead.guess = false
+    for t in 0u32..2_400 {
+        l.players[0].hand = .Some(hand(t))
+        l.step()
+        let a = l.players[0].ahead
+        for n in a.notes { assert !n.seen && n.last > n.tick; if n.tick == a.tick() { found += 1 } }
+        assert a.tick() == l.players[0].client.tick || a.tick() == 0
+    }
+    assert found > 0
 }
 
 test "two people want one apple, and the server says who has it" {
