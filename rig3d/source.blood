@@ -1,0 +1,463 @@
+namespace rig3d
+
+// Reads the character out of a GLB file. It knows what Blender's exporter
+// writes for one armature with one mesh, and refuses everything else.
+
+pub const SOURCE_LIMIT: u64 = 33_554_432
+const MAX_JSON: u64 = 4_194_304
+const MAX_ACCESSORS: u64 = 16_384
+/// Units of a position in the simulation in one metre.
+pub const UNITS: f64 = 36_000.0
+// Clips that stand still take no room in a pack, but reading them takes time.
+const WORK: u64 = 4*MAX_SAMPLES
+const MOVES: str = "This is no bounded glTF 2.0 character. Export one armature with one mesh as GLB, without textures, sparse data or extensions."
+
+// One accessor for each buffer view, packed without gaps.
+@derive(Copy)
+priv struct List { at: u64, count: u64, kind: u32 }
+
+// `timed` are lists that are known to be times. Many channels can share one.
+// `work` counts the numbers that all clips were asked for.
+priv struct Source { lists: Vec<List>, widths: Vec<u32>, used: Vec<bool>, timed: Vec<bool>, work: u64 }
+
+priv fn wide(kind: str) -> Option<u32> {
+    .Some(match kind { "SCALAR" => 1, "VEC3" => 3, "VEC4" => 4, "MAT4" => 16, _ => return .None })
+}
+
+priv fn open(d: [u8]) -> Option<(std.json.Value, Source)> {
+    if d.len() > SOURCE_LIMIT { return .None }
+    let c = gltf3d.chunks(d,MAX_JSON)?
+    let .Ok(doc) = try std.json.Value.parse_bytes(d[c.json..c.json+c.json_len]) else { return .None }
+    if !gltf3d.unique(doc) || !gltf3d.version2(doc) || !gltf3d.only(doc,["asset","scene","scenes","nodes","meshes","materials","skins","animations","accessors","bufferViews","buffers"]) { return .None }
+    let buffers = doc.get_view("buffers")?
+    if !gltf3d.array(buffers,1) || !gltf3d.only(buffers.at_view(0)?,["byteLength","name"]) { return .None }
+    let size = gltf3d.index(buffers.at_view(0)?.get_view("byteLength")?,c.data_len+1)?
+    if c.data_len-size > 3 { return .None }
+    let views = doc.get_view("bufferViews")?
+    let accessors = doc.get_view("accessors")?
+    if !gltf3d.array(views,MAX_ACCESSORS) || !gltf3d.array(accessors,MAX_ACCESSORS) || views.len() != accessors.len() { return .None }
+    let (lists, widths): (Vec<List>, Vec<u32>) = ([], [])
+    let taken = Vec.filled(views.len(),false)
+    // Together the lists are no longer than the buffer, even if some overlap. So
+    // reading every list once is never more work than the file is long.
+    let total = 0u64
+    for i in 0u64..accessors.len() {
+        let a = accessors.at_view(i)?
+        if !gltf3d.only(a,["name","bufferView","byteOffset","type","componentType","count","min","max","normalized"]) { return .None }
+        if a.get_view("byteOffset") is .Some(o) && o.as_i64()? != 0 { return .None }
+        if a.get_view("normalized") is .Some(n) && n.as_bool()? { return .None }
+        let row = gltf3d.index(a.get_view("bufferView")?,views.len())?
+        if taken[row] { return .None }
+        taken[row] = true
+        let v = views.at_view(row)?
+        if !gltf3d.only(v,["buffer","byteOffset","byteLength","name","target"]) || gltf3d.index(v.get_view("buffer")?,1)? != 0 { return .None }
+        let offset = if v.get_view("byteOffset") is .Some(x) { gltf3d.index(x,size)? } else { 0u64 }
+        let length = gltf3d.index(v.get_view("byteLength")?,size-offset+1)?
+        let kind = gltf3d.index(a.get_view("componentType")?,5127)?.to_u32()
+        let bytes = match kind { 5121 => 1u64, 5123 => 2, 5125 | 5126 => 4, _ => return .None }
+        let width = wide(a.get_view("type")?.as_str_view()?)?
+        let count = gltf3d.index(a.get_view("count")?,SOURCE_LIMIT)?
+        if count == 0 || offset%4 != 0 || count*width.to_u64()*bytes != length { return .None }
+        total += length
+        if total > size { return .None }
+        lists.push(List { at: c.data+offset, count, kind })
+        widths.push(width)
+    }
+    let (used, timed) = (Vec.filled(lists.len(),false), Vec.filled(lists.len(),false))
+    .Some((move doc, Source { lists: move lists, widths: move widths, used: move used, timed: move timed, work: 0 }))
+}
+
+// The list that a field names, if it has this kind of number and width.
+priv fn Source.list(mut s: Source, key: Option<u64>, kind: u32, width: u32) -> Option<List> {
+    let i = key?
+    if i >= s.lists.len() || s.lists[i].kind != kind || s.widths[i] != width { return .None }
+    s.used[i] = true
+    .Some(s.lists[i])
+}
+const FLOAT: u32 = 5126
+priv fn real(d: [u8], l: List, i: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(d,l.at+4*i)) }
+priv fn whole(d: [u8], l: List, i: u64) -> u32 {
+    if l.kind == 5121 { d[l.at+i].to_u32() } else if l.kind == 5123 { std.bytes.load_u16_le(d,l.at+2*i).to_u32() } else { std.bytes.load_u32_le(d,l.at+4*i) }
+}
+priv fn link(v: std.json.Value, field: str) -> Option<u64> { gltf3d.index(v.get_view(field)?,MAX_ACCESSORS) }
+priv fn text(v: std.json.Value) -> str { let s = v.as_str_view() ?? return ""; s.to_owned() }
+priv fn label(v: std.json.Value) -> str { text(v.get_view("name") ?? return "") }
+// A field of a field, and so on.
+priv fn inner(v: std.json.Value, a: str, i: u64, b: str) -> Option<std.json.Value> { .Some(v.get_view(a)?.at_view(i)?.get_view(b)?.to_owned()) }
+
+priv fn place(node: std.json.Value) -> Option<[f32; 10]> {
+    let (t, q, s) = ([0.0f64; 3], [0.0f64, 0.0, 0.0, 1.0], [1.0f64; 3])
+    if node.get_view("translation") is .Some(v) && !gltf3d.vector(v,-REACH,REACH,mut t) { return .None }
+    if node.get_view("rotation") is .Some(v) && !gltf3d.vector(v,-1.001,1.001,mut q) { return .None }
+    if node.get_view("scale") is .Some(v) && !gltf3d.vector(v,-REACH,REACH,mut s) { return .None }
+    let out = [0.0f32; 10]
+    for i in 0u64..3 { out[i] = t[i].to_f32(); out[7+i] = s[i].to_f32() }
+    for i in 0u64..4 { out[3+i] = q[i].to_f32() }
+    .Some(out)
+}
+
+// --- Skeleton ---------------------------------------------------------------
+
+// The row of each node in the skeleton, or nothing for another node.
+priv struct Frame { rows: Vec<Option<u32>>, order: Vec<u32> }
+
+priv fn Source.skeleton(mut s: Source, json: std.json.Value, d: [u8], mut c: Character) -> Frame fails { Invalid } {
+    let odd = "Expected one skin whose joints make one tree below an armature that is not moved, turned or scaled."
+    let nodes = json.get_view("nodes") ?? fail invalid(odd)
+    let skins = json.get_view("skins") ?? fail invalid(odd)
+    if !gltf3d.array(nodes,MAX_JOINTS+2) || !gltf3d.array(skins,1) { fail invalid(odd) }
+    let skin = skins.at_view(0) ?? fail invalid(odd)
+    let listed = skin.get_view("joints") ?? fail invalid("The skin has no joints.")
+    if !gltf3d.only(skin,["inverseBindMatrices","joints","name","skeleton"]) || !gltf3d.array(listed,MAX_JOINTS) { fail invalid("Expected a skin with 1 to $MAX_JOINTS joints.") }
+    let binds = s.list(link(skin,"inverseBindMatrices"),FLOAT,16) ?? fail invalid("The skin has no bind matrices.")
+    if binds.count != listed.len() { fail invalid("The skin has ${listed.len()} joints and ${binds.count} bind matrices.") }
+    let n = nodes.len()
+    // Where each node is in the skin, and its parent.
+    let (slot, parent) = (Vec.filled(n,Option<u64>.None), Vec.filled(n,Option<u64>.None))
+    for i in 0u64..listed.len() {
+        let k = gltf3d.index(listed.at_view(i) ?? fail invalid(odd),n) ?? fail invalid("The skin names a joint that is not there.")
+        if slot[k] is .Some(_) { fail invalid("The skin names a joint twice.") }
+        slot[k] = .Some(i)
+    }
+    for i in 0u64..n {
+        let node = nodes.at_view(i) ?? fail invalid(odd)
+        if !gltf3d.only(node,["name","extras","children","translation","rotation","scale","mesh","skin"]) { fail invalid("Node ${label(node)} has something that is not supported.") }
+        let .Some(children) = node.get_view("children") else { continue }
+        if !gltf3d.array(children,n) { fail invalid(odd) }
+        for j in 0u64..children.len() {
+            let k = gltf3d.index(children.at_view(j) ?? fail invalid(odd),n) ?? fail invalid("Node ${label(node)} has a child that is not there.")
+            if parent[k] is .Some(_) || k == i { fail invalid("Node ${label(nodes.at_view(k) ?? fail invalid(odd))} has two parents.") }
+            parent[k] = .Some(i)
+        }
+    }
+    // One scene node holds the mesh and the root joint.
+    let roots = inner(json,"scenes",0,"nodes") ?? fail invalid(odd)
+    if !gltf3d.array(roots,1) { fail invalid(odd) }
+    let top = gltf3d.index(roots.at_view(0) ?? fail invalid(odd),n) ?? fail invalid(odd)
+    let holder = nodes.at_view(top) ?? fail invalid(odd)
+    if parent[top] is .Some(_) || slot[top] is .Some(_) || place(holder) != .Some(STILL) || holder.get_view("mesh") is .Some(_) { fail invalid(odd) }
+    let f = Frame { rows: Vec.filled(n,Option<u32>.None), order: [] }
+    let root = 0u64
+    let found = 0u64
+    for i in 0u64..n {
+        if i == top { continue }
+        let node = nodes.at_view(i) ?? fail invalid(odd)
+        if slot[i] is .None {
+            // The mesh. Its own place does not count once a skeleton moves it.
+            if parent[i] != .Some(top) || node.get_view("mesh") is .None || node.get_view("skin") is .None || node.get_view("children") is .Some(_) { fail invalid("Node ${label(node)} is no joint of the skin and no skinned mesh.") }
+            if gltf3d.index(node.get_view("mesh") ?? fail invalid(odd),1) is .None || gltf3d.index(node.get_view("skin") ?? fail invalid(odd),1) is .None { fail invalid(odd) }
+            found += 1
+            continue
+        }
+        if node.get_view("mesh") is .Some(_) || node.get_view("skin") is .Some(_) { fail invalid("Joint ${label(node)} holds a mesh.") }
+        if parent[i] == .Some(top) { if root != 0 { fail invalid("Joints ${label(nodes.at_view(root-1) ?? fail invalid(odd))} and ${label(node)} are both roots. A skeleton has one.") }; root = i+1 }
+    }
+    if found != 1 || root == 0 { fail invalid(odd) }
+    // The file may name the node that holds the joints. It can only be one.
+    if skin.get_view("skeleton") is .Some(v) {
+        let k = gltf3d.index(v,n) ?? fail invalid("The skin names a skeleton that is not there.")
+        if k != top && k != root-1 { fail invalid("The skin names ${label(nodes.at_view(k) ?? fail invalid(odd))} as its skeleton, and that is neither the armature nor the root joint.") }
+    }
+    // Parents first. Each node has one parent at most, so a walk from the root
+    // ends. A circle of joints is one that the walk does not reach.
+    let open: Vec<u64> = [root-1]
+    while !open.is_empty() {
+        let i = open.pop() ?? break
+        let node = nodes.at_view(i) ?? fail invalid(odd)
+        let rest = place(node) ?? fail invalid("Joint ${label(node)} has a place that is not finite, is mirrored, or is too large or small.")
+        let j = Joint { name: label(node), parent: 0, rest, unbind: [0.0f32; 12] }
+        if parent[i] is .Some(p) && f.rows[p] is .Some(row) { j.parent = row+1 }
+        let at = (slot[i] ?? fail invalid("Node ${label(node)} is below a joint but is none."))*16
+        for col in 0u64..4 {
+            for row in 0u64..3 { j.unbind[3*col+row] = real(d,binds,at+4*col+row) }
+            let last = if col == 3 { 1.0f32 } else { 0.0 }
+            if real(d,binds,at+4*col+3) != last { fail invalid("Joint ${j.name} has a bind matrix that is not affine.") }
+        }
+        f.rows[i] = .Some(c.joints.len().to_u32())
+        c.joints.push(move j)
+        if node.get_view("children") is .Some(children) {
+            for k in 0u64..children.len() { open.push(gltf3d.index(children.at_view(children.len()-1-k) ?? break,n) ?? break) }
+        }
+    }
+    if c.joints.len() != listed.len() { fail invalid("${listed.len()-c.joints.len()} joints are not connected to the root. They could be in a circle.") }
+    for i in 0u64..listed.len() { f.order.push(f.rows[gltf3d.index(listed.at_view(i) ?? fail invalid(odd),n) ?? fail invalid(odd)] ?? fail invalid(odd)) }
+    f
+}
+priv const STILL: [f32; 10] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+
+// --- Mesh -------------------------------------------------------------------
+
+priv fn surfaces(root: std.json.Value) -> Option<Vec<Material>> {
+    let out: Vec<Material> = []
+    let list = root.get_view("materials")?
+    if !gltf3d.array(list,MAX_MATERIALS) { return .None }
+    for i in 0u64..list.len() {
+        let m = list.at_view(i)?
+        if !gltf3d.only(m,["name","extras","doubleSided","pbrMetallicRoughness","emissiveFactor"]) { return .None }
+        let (base, glow) = ([1.0f64; 4], [0.0f64; 3])
+        if m.get_view("pbrMetallicRoughness") is .Some(p) {
+            if !gltf3d.only(p,["baseColorFactor","metallicFactor","roughnessFactor"]) { return .None }
+            if p.get_view("baseColorFactor") is .Some(b) && !gltf3d.vector(b,0.0,1.0,mut base) { return .None }
+        }
+        if m.get_view("emissiveFactor") is .Some(e) && !gltf3d.vector(e,0.0,1.0,mut glow) { return .None }
+        // A see-through surface would need an order of drawing.
+        if base[3] != 1.0 { return .None }
+        let both = if m.get_view("doubleSided") is .Some(b) { b.as_bool()? } else { false }
+        out.push(Material { id: gltf3d.id(m)?, colour: [base[0].to_f32(),base[1].to_f32(),base[2].to_f32()], glow: [glow[0].to_f32(),glow[1].to_f32(),glow[2].to_f32()], double_sided: both })
+    }
+    .Some(move out)
+}
+
+priv fn Source.mesh(mut s: Source, json: std.json.Value, d: [u8], order: [u32], mut c: Character) fails { Invalid } {
+    let odd = "Expected one mesh of triangles with positions, normals, materials and up to four joints for each point, and no texture coordinates."
+    let list = json.get_view("meshes") ?? fail invalid(odd)
+    if !gltf3d.array(list,1) { fail invalid("Join the meshes of the character. Expected one, found ${list.len()}.") }
+    let mesh = list.at_view(0) ?? fail invalid(odd)
+    if !gltf3d.only(mesh,["name","extras","primitives","weights"]) { fail invalid(odd) }
+    if mesh.get_view("extras") is .Some(extras) {
+        let names = extras.get_view("targetNames") ?? fail invalid(odd)
+        if !gltf3d.only(extras,["targetNames"]) || !gltf3d.array(names,MAX_SHAPES) { fail invalid("Expected up to $MAX_SHAPES named shapes.") }
+        for i in 0u64..names.len() { c.shapes.push(Shape { name: text(names.at_view(i) ?? fail invalid(odd)), at: [], by: [] }) }
+    }
+    if mesh.get_view("weights") is .Some(w) {
+        if !gltf3d.array(w,MAX_SHAPES) || w.len() != c.shapes.len() { fail invalid("The mesh has ${c.shapes.len()} shapes and ${w.len()} weights for them.") }
+        for i in 0u64..w.len() { if (w.at_view(i) ?? fail invalid(odd)).as_f64() != .Some(0.0) { fail invalid("Shape ${c.shapes[i].name} is not at zero in the file. Put it there, or key it in the clips that need it.") } }
+    }
+    let parts = mesh.get_view("primitives") ?? fail invalid(odd)
+    if !gltf3d.array(parts,MAX_MATERIALS) { fail invalid(odd) }
+    for i in 0u64..parts.len() { if s.part(parts.at_view(i) ?? fail invalid(odd),d,order,mut c) is .None { fail invalid("Part ${i+1} of the mesh is not supported. $odd") } }
+}
+
+priv fn Source.part(mut s: Source, p: std.json.Value, d: [u8], order: [u32], mut c: Character) -> Option<bool> {
+    if !gltf3d.only(p,["attributes","indices","material","mode","targets"]) || (p.get_view("mode") is .Some(m) && m.as_i64()? != 4) { return .None }
+    let a = p.get_view("attributes")?
+    if !gltf3d.only(a,["POSITION","NORMAL","JOINTS_0","WEIGHTS_0"]) { return .None }
+    let at = s.list(link(a,"POSITION"),FLOAT,3)?
+    let normal = s.list(link(a,"NORMAL"),FLOAT,3)?
+    let weights = s.list(link(a,"WEIGHTS_0"),FLOAT,4)?
+    let named = link(a,"JOINTS_0")
+    let joints = s.list(named,5121,4) ?? s.list(named,5123,4)?
+    let corners = link(p,"indices")
+    let indices = s.list(corners,5123,1) ?? s.list(corners,5125,1) ?? s.list(corners,5121,1)?
+    let material = gltf3d.index(p.get_view("material")?,c.materials.len())?.to_u32()
+    let first = c.points.len()
+    if normal.count != at.count || weights.count != at.count || joints.count != at.count || at.count > MAX_VERTICES-first || indices.count > MAX_INDICES-c.indices.len() { return .None }
+    for i in 0u64..at.count {
+        let q = Point { at: [0.0f32; 3], normal: [0.0f32; 3], joints: [0u8; 4], weights: [0.0f32; 4], material }
+        for k in 0u64..3 { q.at[k] = real(d,at,3*i+k); q.normal[k] = real(d,normal,3*i+k) }
+        let sum = 0.0f64
+        for k in 0u64..4 {
+            let j = whole(d,joints,4*i+k).to_u64()
+            if j >= order.len() { return .None }
+            q.joints[k] = order[j].to_u8()
+            q.weights[k] = real(d,weights,4*i+k)
+            sum += q.weights[k].to_f64()
+        }
+        // The exporter rounds. A larger difference is a mistake in the file.
+        if !((sum-1.0).abs() <= 0.005) { return .None }
+        for k in 0u64..4 { q.weights[k] = (q.weights[k].to_f64()/sum).to_f32() }
+        c.points.push(q)
+    }
+    for i in 0u64..indices.count {
+        let k = whole(d,indices,i).to_u64()
+        if k >= at.count { return .None }
+        c.indices.push((first+k).to_u32())
+    }
+    let targets = if p.get_view("targets") is .Some(t) { if !gltf3d.array(t,MAX_SHAPES) { return .None }; t.len() } else { 0u64 }
+    if targets != c.shapes.len() { return .None }
+    for t in 0u64..targets {
+        let shape = p.get_view("targets")?.at_view(t)?
+        if !gltf3d.only(shape,["POSITION","NORMAL"]) { return .None }
+        let by = s.list(link(shape,"POSITION"),FLOAT,3)?
+        let turn = s.list(link(shape,"NORMAL"),FLOAT,3)?
+        if by.count != at.count || turn.count != at.count { return .None }
+        for i in 0u64..at.count {
+            let row = [0.0f32; 6]
+            let any = false
+            for k in 0u64..3 { row[k] = real(d,by,3*i+k); row[3+k] = real(d,turn,3*i+k); if row[k] != 0.0 || row[3+k] != 0.0 { any = true } }
+            if any { c.shapes[t].at.push((first+i).to_u32()); c.shapes[t].by.push(row) }
+        }
+    }
+    .Some(true)
+}
+
+// --- Clips ------------------------------------------------------------------
+
+// Keys of one channel. `step` holds each key until the next.
+@derive(Copy)
+priv struct Keys { time: List, value: List, width: u64, step: bool }
+
+priv fn turned_to(a: [f64; 4], b: [f64; 4], u: f64) -> [f64; 4] {
+    let dot = a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3]
+    let sign = if dot < 0.0 { -1.0f64 } else { 1.0 }
+    let (p, q) = (1.0-u, u)
+    // glTF asks for an even turn. Almost equal turns need no angle.
+    if dot*sign < 0.9999999 {
+        let angle = std.num.min(dot*sign,1.0).acos()
+        p = ((1.0-u)*angle).sin()/angle.sin()
+        q = (u*angle).sin()/angle.sin()
+    }
+    let out = [0.0f64; 4]
+    for k in 0u64..4 { out[k] = a[k]*p+b[k]*q*sign }
+    out
+}
+
+// The value of a channel at one tick.
+priv fn Keys.at(k: Keys, d: [u8], tick: u64, part: u64, mut out: [f64]) {
+    let t = tick.to_f64()
+    // The last key that is not after this tick.
+    let (i, end) = (0u64, k.time.count)
+    while end-i > 1 { let mid = i+(end-i)/2; if real(d,k.time,mid).to_f64()*60.0 <= t+1e-3 { i = mid } else { end = mid } }
+    let from = real(d,k.time,i).to_f64()*60.0
+    let between = i+1 < k.time.count && !k.step && t-from > 1e-3
+    for n in 0u64..k.width { out[n] = k.number(d,i,part,n) }
+    if !between { return }
+    let u = (t-from)/(real(d,k.time,i+1).to_f64()*60.0-from)
+    if k.width == 4 {
+        let (a, b) = ([0.0f64; 4], [0.0f64; 4])
+        for n in 0u64..4 { a[n] = out[n]; b[n] = k.number(d,i+1,part,n) }
+        let q = turned_to(a,b,u)
+        for n in 0u64..4 { out[n] = q[n] }
+    } else { for n in 0u64..k.width { out[n] = out[n]*(1.0-u)+k.number(d,i+1,part,n)*u } }
+}
+// The weights of all shapes are one row of a channel.
+priv fn Keys.number(k: Keys, d: [u8], row: u64, part: u64, n: u64) -> f64 { real(d,k.value,(row*(k.value.count/k.time.count)+part)*k.width+n).to_f64() }
+
+priv fn Source.clip(mut s: Source, a: std.json.Value, d: [u8], f: Frame, mut c: Character) fails { Invalid } {
+    let name = label(a)
+    let bad = invalid("Clip $name is not supported. Expected linear or held keys for joints and shapes of this character.")
+    let (samplers, channels) = (a.get_view("samplers") ?? fail bad, a.get_view("channels") ?? fail bad)
+    if !gltf3d.only(a,["name","extras","samplers","channels"]) || !gltf3d.array(samplers,3*MAX_JOINTS+1) || !gltf3d.array(channels,3*MAX_JOINTS+1) { fail bad }
+    let count = 3*c.joints.len()+c.shapes.len()
+    let moved: Vec<Option<Keys>> = Vec.filled(count,.None)
+    let end = 0.0f64
+    for i in 0u64..channels.len() {
+        let keys = s.channel(d,channels,samplers,i) ?? fail bad
+        let to = (channels.at_view(i) ?? fail bad).get_view("target") ?? fail bad
+        let node = gltf3d.index(to.get_view("node") ?? fail bad,f.rows.len()) ?? fail bad
+        let path = (to.get_view("path") ?? fail bad).as_str_view() ?? fail bad
+        end = std.num.max(end,real(d,keys.time,keys.time.count-1).to_f64()*60.0)
+        if path == "weights" {
+            if f.rows[node] is .Some(_) || keys.width != 1 || c.shapes.is_empty() || keys.value.count != keys.time.count*c.shapes.len() { fail bad }
+            for k in 0u64..c.shapes.len() { if moved[3*c.joints.len()+k] is .Some(_) { fail bad }; moved[3*c.joints.len()+k] = .Some(keys) }
+            continue
+        }
+        let row = f.rows[node] ?? fail bad
+        let part = match path { "translation" => 0u64, "rotation" => 1, "scale" => 2, _ => fail bad }
+        let slot = 3*row.to_u64()+part
+        if keys.width != WIDTH[part] || keys.value.count != keys.time.count || moved[slot] is .Some(_) { fail bad }
+        moved[slot] = .Some(keys)
+    }
+    let last = (end+0.5).floor()
+    if (end-last).abs() > 0.01 { fail invalid("Clip $name ends between two ticks. Use 60 frames for each second.") }
+    if last < 1.0 || last > (MAX_TICKS-1).to_f64() { fail invalid("Clip $name is not 2 to $MAX_TICKS ticks long.") }
+    for m in moved { if m is .Some(keys) { s.work += (last.to_u64()+1)*keys.width } }
+    if s.work > WORK { fail invalid("The clips are too long for $MAX_SAMPLES numbers.") }
+    c.bake(d,name,a,last.to_u64(),moved)?
+}
+
+priv fn Source.channel(mut s: Source, d: [u8], channels: std.json.Value, samplers: std.json.Value, i: u64) -> Option<Keys> {
+    let v = channels.at_view(i)?
+    if !gltf3d.only(v,["sampler","target"]) || !gltf3d.only(v.get_view("target")?,["node","path"]) { return .None }
+    let m = samplers.at_view(gltf3d.index(v.get_view("sampler")?,samplers.len())?)?
+    if !gltf3d.only(m,["input","output","interpolation"]) { return .None }
+    let way = if m.get_view("interpolation") is .Some(w) { text(w) } else { "LINEAR" }
+    if way != "LINEAR" && way != "STEP" { return .None }
+    let input = link(m,"input")?
+    let time = s.list(.Some(input),FLOAT,1)?
+    let output = link(m,"output")?
+    let width = if output < s.widths.len() { s.widths[output] } else { return .None }
+    let value = s.list(.Some(output),FLOAT,width)?
+    if value.count%time.count != 0 { return .None }
+    if !s.timed[input] { for k in 0u64..time.count {
+        let t = real(d,time,k)
+        if !(t >= 0.0 && t <= 3600.0) || (k > 0 && t <= real(d,time,k-1)) { return .None }
+    } }
+    s.timed[input] = true
+    .Some(Keys { time, value, width: width.to_u64(), step: way == "STEP" })
+}
+
+priv fn flag(clip: std.json.Value, field: str) -> Option<bool> {
+    let .Some(extras) = clip.get_view("extras") else { return .Some(false) }
+    let .Some(b) = extras.get_view(field) else { return .Some(false) }
+    b.as_bool()
+}
+
+// Turn the keys of a clip into one row for each tick. What never changes is
+// one row. The distance that the root goes leaves the poses and becomes whole
+// units, because the simulation owns where the character is.
+priv fn Character.bake(mut c: Character, d: [u8], name: str, clip: std.json.Value, last: u64, moved: [Option<Keys>]) fails { Invalid } {
+    let odd = invalid("Clip $name has extras that are not fw_loop, fw_travel and fw_marks with pairs of a tick and an event.")
+    if clip.get_view("extras") is .Some(e) && !gltf3d.only(e,["fw_loop","fw_travel","fw_marks"]) { fail odd }
+    let (looping, travels) = (flag(clip,"fw_loop") ?? fail odd, flag(clip,"fw_travel") ?? fail odd)
+    let ticks = if looping { last } else { last+1 }
+    let k = Clip { name: name.clone(), timing: clips.Timing { ticks: ticks.to_u32(), looping }, marks: [], travel: Vec.filled(last+1,0i32), tracks: [] }
+    if clip.get_view("extras") is .Some(e) && e.get_view("fw_marks") is .Some(list) {
+        if !gltf3d.array(list,2*MAX_MARKS) || list.len()%2 != 0 { fail odd }
+        for i in 0u64..list.len()/2 {
+            let tick = gltf3d.index(list.at_view(2*i) ?? fail odd,MAX_TICKS) ?? fail odd
+            let event = gltf3d.index(list.at_view(2*i+1) ?? fail odd,2147483648) ?? fail odd
+            k.marks.push(clips.Marker { tick: tick.to_u32(), event: event.to_u32() })
+        }
+    }
+    for i in 0u64..moved.len() {
+        let bone = i < 3*c.joints.len()
+        let width = if bone { WIDTH[i%3] } else { 1 }
+        let at = c.samples.len()
+        if at+(last+1)*width > MAX_SAMPLES+(MAX_TICKS*4) { fail invalid("The clips are too long for $MAX_SAMPLES numbers.") }
+        let before = [0.0f64; 4]
+        let start = [0.0f64; 4]
+        for tick in 0u64..if moved[i] is .None { 1 } else { last+1 } {
+            let v = [0.0f64; 4]
+            if moved[i] is .Some(keys) { keys.at(d,tick,if bone { 0 } else { i-3*c.joints.len() },mut v) }
+            else if bone { for n in 0u64..width { v[n] = c.joints[i/3].rest[FIRST[i%3]+n].to_f64() } }
+            if width == 4 {
+                // The same turn has two signs. Neighbours share one here.
+                let (dot, length) = (v[0]*before[0]+v[1]*before[1]+v[2]*before[2]+v[3]*before[3], (v[0]*v[0]+v[1]*v[1]+v[2]*v[2]+v[3]*v[3]).sqrt())
+                if !((length-1.0).abs() < 0.01) { fail invalid("Clip $name turns joint ${c.joints[i/3].name} by no real turn at tick $tick.") }
+                for n in 0u64..4 { v[n] = v[n]/(if dot < 0.0 { -length } else { length }) }
+            }
+            if tick == 0 { start = v }
+            if i == 0 && travels {
+                if !((v[0]-start[0]).abs() < 0.001) { fail invalid("Clip $name moves the root to the side. Only the way ahead can become the distance.") }
+                let units = (v[2]-start[2])*UNITS
+                if !(units.abs() <= 36_000_000.0) { fail invalid("Clip $name goes further than 1000 metres.") }
+                k.travel[tick] = units.round().to_i32()
+                v[0] = start[0]
+                v[2] = start[2]
+            }
+            for n in 0u64..width { if !v[n].is_finite() { fail invalid("Clip $name has a number that is not finite at tick $tick.") } }
+            before = v
+            // A loop has no pose of its own for its end. It must be the start.
+            if looping && tick == last {
+                let sign = if width == 4 && v[0]*start[0]+v[1]*start[1]+v[2]*start[2]+v[3]*start[3] < 0.0 { -1.0f64 } else { 1.0 }
+                for n in 0u64..width { if (v[n]*sign-start[n]).abs() > 0.002 { fail invalid("Clip $name is a loop, but its last frame is not its first.${if bone { " See joint ${c.joints[i/3].name}." } else { "" }}") } }
+                break
+            }
+            for n in 0u64..width { c.samples.push(v[n].to_f32()) }
+        }
+        let still = for n in at+width..c.samples.len() { if c.samples[n] != c.samples[at+(n-at)%width] { break false } } else { true }
+        if still { c.samples.truncate(at+width) }
+        k.tracks.push(Track { at: at.to_u32(), moves: !still })
+    }
+    c.clips.push(move k)
+}
+
+/// Turn a GLB file into a pack. Nothing of an earlier pack changes.
+pub fn convert(d: [u8]) -> Vec<u8> fails { Invalid } {
+    let (json, s) = open(d) ?? fail invalid(MOVES)
+    let o = gltf3d.origin(json) ?? fail invalid("The scene needs fw_project, fw_id, fw_source, fw_licence and fw_credit, and no other extras.")
+    let c = Character {
+        key: inspection.Asset { project: o.project, id: o.id, revision: 1 }, source: o.source.clone(), licence: o.licence.clone(), credit: o.credit.clone()
+        joints: [], materials: [], shapes: [], points: [], indices: [], clips: [], samples: []
+    }
+    c.materials = surfaces(json) ?? fail invalid("Each material needs its own fw_id, a plain opaque colour and no texture.")
+    let f = s.skeleton(json,d,mut c)?
+    s.mesh(json,d,f.order,mut c)?
+    let list = json.get_view("animations") ?? fail invalid("The file has no clips.")
+    if !gltf3d.array(list,MAX_CLIPS) { fail invalid("Expected 1 to $MAX_CLIPS clips.") }
+    for i in 0u64..list.len() { s.clip(list.at_view(i) ?? fail invalid(MOVES),d,f,mut c)? }
+    for i in 0u64..s.used.len() { if !s.used[i] { fail invalid("The file has data that no part of the character uses.") } }
+    c.check()?
+    c.encode()?
+}

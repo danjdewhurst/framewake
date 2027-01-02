@@ -92,6 +92,8 @@ priv fn viewer(app: str) -> Viewer fails { Problem } {
             scripts: ["viewer.mjs"] },
         "lookout" => Viewer { prefix: "look", define: "LOOKOUT", start: "startLookout",
             scripts: ["viewer.mjs"] },
+        "lamplighter" => Viewer { prefix: "lamp", define: "LAMPLIGHTER", start: "startLamplighter",
+            scripts: ["viewer.mjs"] },
         "bloodrush" => Viewer { prefix: "rush", define: "RUSH_SCENE", start: "startRush",
             scripts: ["../material3d/shadow.mjs", "bridge.mjs", "controls.mjs", "play.mjs"] },
         _ => fail Problem { message: "unknown viewer: $app" }
@@ -100,7 +102,7 @@ priv fn viewer(app: str) -> Viewer fails { Problem } {
 
 priv fn shaders(here: str, app: str, define: str) -> (str, str) needs { std.sys.Fs } fails { Problem } {
     let base = match app {
-        "skyview" | "bloodrush" | "lookout" => here.clone(),
+        "skyview" | "bloodrush" | "lookout" | "lamplighter" => here.clone(),
         "clearance" => "$here/../lookout",
         _ => "$here/../gantryart"
     }
@@ -144,7 +146,7 @@ priv fn script(here: str, work: str, spec: Viewer, vert: str, frag: str, mut hea
         for name in ["original", "visual", "trial"] {
             sample(mut code, mut header, work, name, name)?
         }
-    }
+    } else if spec.prefix == "lamp" { sample(mut code, mut header, work, "walker", "walker")? }
     let prefix = spec.prefix
     let wasm = encoded("$work/$prefix.wasm", b"\x00asm\x01\x00\x00\x00")?
     finish(mut code, vert, frag, wasm)?

@@ -31,16 +31,16 @@ priv fn images(root: std.json.Value) -> Option<Images> {
         return .Some(move result)
     }
     let list = root.get_view("images")?
-    if !array(textures,MAX_IMAGES) || !array(list,MAX_IMAGES) { return .None }
+    if !gltf3d.array(textures,MAX_IMAGES) || !gltf3d.array(list,MAX_IMAGES) { return .None }
     // All supported images share a repeating, linear sampler. The host
     // uses LINEAR when asked for a base-only pack.
     let count = 0u64
     if root.get_view("samplers") is .Some(samplers) {
-        if !array(samplers,MAX_IMAGES) { return .None }
+        if !gltf3d.array(samplers,MAX_IMAGES) { return .None }
         count = samplers.len()
         for i in 0u64..count {
             let s = samplers.at_view(i)?
-            if !only(s,["magFilter","minFilter","wrapS","wrapT","name"]) { return .None }
+            if !gltf3d.only(s,["magFilter","minFilter","wrapS","wrapT","name"]) { return .None }
             for field in ["wrapS","wrapT","magFilter","minFilter"] {
                 if s.get_view(field) is .Some(x) {
                     let expected = if field == "magFilter" { 9729i64 }
@@ -53,9 +53,9 @@ priv fn images(root: std.json.Value) -> Option<Images> {
     for _ in 0u64..list.len() { result.channels.push(.None) }
     for i in 0u64..textures.len() {
         let t = textures.at_view(i)?
-        if !only(t,["name","source","sampler"]) { return .None }
-        if t.get_view("sampler") is .Some(ref) && index(ref,count) is .None { return .None }
-        result.sources.push(index(t.get_view("source")?,list.len())?)
+        if !gltf3d.only(t,["name","source","sampler"]) { return .None }
+        if t.get_view("sampler") is .Some(ref) && gltf3d.index(ref,count) is .None { return .None }
+        result.sources.push(gltf3d.index(t.get_view("source")?,list.len())?)
         result.used.push(false)
     }
     .Some(move result)
@@ -68,12 +68,12 @@ priv fn fraction(v: std.json.Value) -> Option<f64> {
 }
 
 priv fn bind(mut table: Images, v: std.json.Value, channel: Channel, extra: str) -> Option<u64> {
-    if !only(v,["index","texCoord","scale","strength"]) { return .None }
+    if !gltf3d.only(v,["index","texCoord","scale","strength"]) { return .None }
     for k in ["scale","strength"] {
         if k != extra && v.get_view(k) is .Some(_) { return .None }
     }
     if v.get_view("texCoord") is .Some(t) && t.as_i64()? != 0 { return .None }
-    let i = index(v.get_view("index")?,table.sources.len())?
+    let i = gltf3d.index(v.get_view("index")?,table.sources.len())?
     let image = table.sources[i]
     if table.channels[image] is .Some(existing) && existing != channel { return .None }
     table.channels[image] = .Some(channel)
@@ -82,12 +82,12 @@ priv fn bind(mut table: Images, v: std.json.Value, channel: Channel, extra: str)
 }
 
 priv fn material(v: std.json.Value, mut table: Images) -> Option<Material> {
-    if !only(v,["name","extras","doubleSided","alphaMode","pbrMetallicRoughness","emissiveFactor",
+    if !gltf3d.only(v,["name","extras","doubleSided","alphaMode","pbrMetallicRoughness","emissiveFactor",
         "normalTexture","emissiveTexture","occlusionTexture"]) { return .None }
-    let m = Material { id: id(v)? }
+    let m = Material { id: gltf3d.id(v)? }
     if v.get_view("doubleSided") is .Some(t) { m.double_sided = t.as_bool()? }
     if v.get_view("alphaMode") is .Some(t) && t.as_str_view()? != "OPAQUE" { return .None }
-    if v.get_view("emissiveFactor") is .Some(t) && !vector(t,0.0,1.0,mut m.emissive) { return .None }
+    if v.get_view("emissiveFactor") is .Some(t) && !gltf3d.vector(t,0.0,1.0,mut m.emissive) { return .None }
     if v.get_view("emissiveTexture") is .Some(t) { m.light_map = .Some(bind(mut table,t,.Colour,"")?) }
     if v.get_view("normalTexture") is .Some(t) {
         m.normal_map = .Some(bind(mut table,t,.Normal,"scale")?)
@@ -101,9 +101,9 @@ priv fn material(v: std.json.Value, mut table: Images) -> Option<Material> {
         if t.get_view("strength") is .Some(s) { m.strength = fraction(s)? }
     }
     if v.get_view("pbrMetallicRoughness") is .Some(p) {
-        if !only(p,["baseColorFactor","metallicFactor","roughnessFactor",
+        if !gltf3d.only(p,["baseColorFactor","metallicFactor","roughnessFactor",
                     "baseColorTexture","metallicRoughnessTexture"]) { return .None }
-        if p.get_view("baseColorFactor") is .Some(b) && !vector(b,0.0,1.0,mut m.base) { return .None }
+        if p.get_view("baseColorFactor") is .Some(b) && !gltf3d.vector(b,0.0,1.0,mut m.base) { return .None }
         if p.get_view("metallicFactor") is .Some(s) { m.metal = fraction(s)? }
         if p.get_view("roughnessFactor") is .Some(s) { m.rough = fraction(s)? }
         if p.get_view("baseColorTexture") is .Some(t) { m.colour_map = .Some(bind(mut table,t,.Colour,"")?) }
@@ -116,7 +116,7 @@ priv fn material(v: std.json.Value, mut table: Images) -> Option<Material> {
 
 fn surfaces(h: Header, data: [u8], mut spans: [Block]) -> Option<(Vec<Material>,Vec<Texture>)> {
     let list = h.json.get_view("materials")?
-    if !array(list,256) { return .None }
+    if !gltf3d.array(list,256) { return .None }
     let ids = Set.new<u32>()
     let table = images(h.json)?
     let materials: Vec<Material> = Vec.with_capacity(list.len())
@@ -130,9 +130,9 @@ fn surfaces(h: Header, data: [u8], mut spans: [Block]) -> Option<(Vec<Material>,
     let textures: Vec<Texture> = Vec.with_capacity(table.channels.len())
     for i in 0u64..table.channels.len() {
         let v = h.json.get_view("images")?.at_view(i)?
-        if !only(v,["name","mimeType","bufferView"]) ||
+        if !gltf3d.only(v,["name","mimeType","bufferView"]) ||
            v.get_view("mimeType")?.as_str_view()? != "image/png" { return .None }
-        let slot = index(v.get_view("bufferView")?,spans.len())?
+        let slot = gltf3d.index(v.get_view("bufferView")?,spans.len())?
         let b = spans[slot]
         if b.used != 0 || b.target != 0 { return .None }
         textures.push(texture(data[b.start..b.end], h.baked, h.options, table.channels[i]?, mut budget)?)

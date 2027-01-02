@@ -13,7 +13,8 @@ priv fn separate(path: str) -> bool {
         if path == root || path.starts_with("$root/") { return true }
     }
     for name in ["camera3d", "controller3d", "effects3d", "geometry3d", "renderer3d", "scene3d", "stage3d",
-                 "scenery3d", "scenery3d/tool", "scenery3d/probe", "lighting3d"] {
+                 "scenery3d", "scenery3d/tool", "scenery3d/probe", "lighting3d",
+                 "gltf3d", "gltf3d/publish", "rig3d", "rig3d/tool", "rig3d/probe"] {
         if path == name { return true }
     }
     false
