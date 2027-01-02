@@ -140,6 +140,29 @@ test "a group with a higher number than what is in it comes back with all of it"
     let (x, y) = (edited(base,[.Delete { id: 4 }]), edited(base,[.Rename { id: 4, name: "Grove" }, .Add { kind: .Crystal, x: 40, y: 40, parent: 2 }]))
     assert pair(base,x,y,take("object/4=theirs")).encoded() == y.encode() && pair(base,x,y,take("object/4=ours")).scenes_of() == x.scenes
 }
+test "who keeps a group by every choice has all of their own version" {
+    let seed = 5u64
+    for _ in 0u64..400 {
+        let .Some(s) = Editor.new("Nest",1) else { assert false; return }
+        for _ in 0u64..5 { assert add(mut s,.Group,0,0) }
+        // Put each group into another one, or leave it, and then a tree into each.
+        for id in 2u32..7 { let _ = edit(mut s,.Inspect { id, name: sure(s.project(),id).name, parent: if dice(mut seed,3) == 0 { 0 } else { 2+dice(mut seed,5) }, rect: .None }) }
+        for id in 2u32..7 { assert add(mut s,.Tree,40,40,id) }
+        let base = s.project().to_owned()
+        let top = 2+dice(mut seed,5)
+        let things = [e.id for e in base.scenes[0].entities if inside(base,e.id,top)]
+        let groups = [id for id in things if sure(base,id).kind == .Group]
+        let y: Vec<Edit> = [.Rename { id: top, name: "Kept" }]
+        for i in 0u32..dice(mut seed,3) { y.push(.Rename { id: things[dice(mut seed,things.len().to_u32()).to_u64()], name: "Mine $i" }) }
+        for _ in 0u32..1+dice(mut seed,2) { y.push(.Add { kind: .Crystal, x: 40, y: 40, parent: groups[dice(mut seed,groups.len().to_u32()).to_u64()] }) }
+        let (gone, mine) = (edited(base,[.Delete { id: top }]), edited(base,y))
+        let choices: Vec<threeway.Choice> = []
+        for _ in 0u32..8 { for c in merge(base,gone,mine,choices).report.conflicts { if c.chosen is .None { choices.push(threeway.Choice { at: c.at.clone(), side: .Theirs }) } } }
+        assert pair(base,gone,mine,choices).encoded() == mine.encode()
+    }
+}
+priv fn dice(mut seed: u64, sides: u32) -> u32 { seed = seed*48_271 % 2_147_483_647; (seed/16 % sides.to_u64()).to_u32() }
+priv fn inside(p: Project, id: u32, top: u32) -> bool { let at = id; while at != 0 && at != top { at = sure(p,at).parent }; at == top }
 test "both gave out the same number, and one new thing gets another" {
     let .Some(base) = yard() else { assert false; return }
     let x = edited(base,[.Add { kind: .Group, x: 0, y: 0, parent: 0 }, .Add { kind: .Tree, x: 40, y: 40, parent: 7 }])
@@ -298,6 +321,25 @@ test "two new copies and two new scenes with the same numbers all stay, and no o
     assert q.scenes.len() == base.scenes.len()+2 && q.index(n) is .None
 }
 
+priv fn MergeReport.number_now(r: MergeReport, id: u32, side: threeway.Side) -> u32 { for n in r.renumbered { if n.side == side && n.from == id { return n.to } }; id }
+// True if a new or changed thing of one version is gone, and nobody chose against a group or a scene around it.
+priv fn loses(r: MergeReport, p: Project, base: Project, from: Project, side: threeway.Side) -> bool {
+    let v = version(from.clone())
+    for id in objects(v) {
+        // A copy can look different because its source changed.
+        let same = thing(base,id) is .Some(_) && (thing(base,id) == thing(from,id) || from.library.binding(id) is .Some(_))
+        if same || thing(p,r.number_now(id,side)) is .Some(_) { continue }
+        let home = if v.at.lookup(id) is .Some(a) { from.scenes[a.file].id } else { 0u32 }
+        let (at, chosen) = (id, r.conflicts.any { c => c.at == "scene/$home" && c.chosen is .Some(s) && s != side })
+        while at != 0 {
+            chosen = chosen || (r.conflicts.any { c => c.at == "object/$at" && c.chosen is .Some(s) && s != side })
+            at = sure(from,at).parent
+        }
+        if !chosen { return true }
+    }
+    false
+}
+
 // Many small edits by a fixed random source, on both sides at once.
 priv fn random_edit(mut s: Editor, mut seed: u64) {
     seed = seed*48_271 % 2_147_483_647
@@ -357,6 +399,7 @@ test "any two projects merge the same way round, and the result is a whole proje
             }
             let any = pair(base,sides[0],sides[1],mixed)
             assert any.project is .Some(_) || any.report.refused is .Some(_)
+            if any.project is .Some(p) { assert !loses(any.report,p,base,sides[0],.Ours) && !loses(any.report,p,base,sides[1],.Theirs) }
             // Each side as the answer to all questions. New questions can come up, so go on until there are none.
             for side in [threeway.Side.Ours, .Theirs] {
                 let choices: Vec<threeway.Choice> = []
@@ -369,7 +412,11 @@ test "any two projects merge the same way round, and the result is a whole proje
                 }
                 let r = pair(base,sides[0],sides[1],choices)
                 assert r.project is .Some(_) || r.report.refused is .Some(_)
-                let new = [id for id in objects(version(sides[if side == .Ours { 0u64 } else { 1 }].clone())) if thing(base,id) is .None && m.report.renumbered.is_empty()]
+                let new: Vec<u32> = []
+                for id in objects(version(sides[if side == .Ours { 0u64 } else { 1 }].clone())) {
+                    if thing(base,id) is .Some(_) { continue }
+                    new.push(m.report.number_now(id,side))
+                }
                 // Nobody loses a new thing who wins each question.
                 if r.project is .Some(p) { for list in [both.clone(), new] { for id in list { assert thing(p,id) is .Some(_) } } }
             }

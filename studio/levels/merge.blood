@@ -285,16 +285,18 @@ priv fn combine(b: Version, o: Version, t: Version, next: u32, mut m: threeway.M
     let again = true
     while again {
         again = false
-        // A group can have a higher number than what is in it, so look until all of it is back.
+        // All that is in a kept group stays. Something in it can be there already, for the sake
+        // of another thing. A group can have a higher number than what is in it, so look until
+        // nothing new comes.
         let grown = true
         while grown {
             grown = false
             for id in everything {
                 let parent = if o.find(id) is .Some(e) { e.parent } else if t.find(id) is .Some(e) { e.parent } else { 0u32 }
-                if !keep.left.contains(id) || keep.objects.contains(id) || !keep.chosen.contains(parent) || !keep.objects.contains(parent) { continue }
+                if !keep.left.contains(id) || !keep.chosen.contains(parent) || !keep.objects.contains(parent) || keep.chosen.contains(id) && keep.objects.contains(id) { continue }
                 grown = true
-                let _ = keep.objects.insert(id)
                 let _ = keep.chosen.insert(id)
+                if !keep.objects.insert(id) { continue }
                 places.insert(id,(if o.find(id) is .Some(_) { o.home(id) } else { t.home(id) }, parent))
                 all.push(id)
             }
@@ -340,8 +342,7 @@ priv fn combine(b: Version, o: Version, t: Version, next: u32, mut m: threeway.M
         }
         for id in more { all.push(id) }
     }
-    all = [id for id in all if keep.objects.contains(id)]
-    all.sort()
+    all = [id for id in everything if keep.objects.contains(id)]
     // Two groups can each have moved into the other one.
     for round in 0u32..2 {
         let rings = [id for id in all if circles(places,id)]
