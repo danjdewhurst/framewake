@@ -25,7 +25,13 @@ pub fn between(mut r: framewake.Random, lo: i32, hi: i32) -> i32 {
 @derive(Copy, Eq)
 pub struct Rhythm { pub first: u64, pub last: u64, pub every: u32, pub life: u32 }
 
-/// The most births that can be alive together.
+/// How many births there are from `first` to `last`.
+pub fn Rhythm.total(r: Rhythm) -> u64 {
+    if r.every == 0 || r.first >= r.last { 0 } else { (r.last-1-r.first)/r.every.to_u64()+1 }
+}
+
+/// The most births that can be alive together if they never stop. A short
+/// schedule has fewer. Take the smaller of this and `total` for its exact peak.
 pub fn Rhythm.peak(r: Rhythm) -> u64 {
     if r.every == 0 { 0 } else { (r.life.to_u64()+r.every.to_u64()-1)/r.every.to_u64() }
 }

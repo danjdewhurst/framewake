@@ -96,7 +96,7 @@ test "sparks of a landing go with the jumper only in local space" {
 test "a game plays the same with and without particles" {
     for game in [0u32,1] {
         let (v, alone) = (opened(game), Takes.open(game) ?? { assert false })
-        // All 16,384 in every third tick, and the effect as made in the others.
+        // The effect as made in every tick, and the settings of the limit in every third.
         for limit in [false,true] {
             assert v.tune(if limit { LIMIT } else { OWN })
             for take in [0u64,1] { for t in 0u64..v.places[take].len() {

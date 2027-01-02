@@ -19,7 +19,7 @@ test "the living births are the ones that a slow count finds" {
                     most = std.num.max(most,count)
                 }
                 assert most <= r.peak()
-                if last == 1000 { assert most == r.peak() }
+                assert most == std.num.min(r.peak(),r.total())
             }
         }
     }

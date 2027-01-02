@@ -80,9 +80,9 @@ as if you had played up to there. This has limits:
   at the front if you need that birth exactly.
 - Particles know nothing of walls. They fly through a floor until they fade.
 - A changed setting applies to the whole recording, the past too. Call
-  `Bursts.admit` after you change the count, life, capacity or overflow of a part
-  with bursts. It decides again which ones have room. Until then `fill` and `push`
-  refuse that part.
+  `Bursts.admit` after you change the count, longest life, capacity or overflow of
+  a part with bursts. It decides again which ones have room. Until then `fill`
+  and `push` refuse that part.
 - Each birth keeps its room for the longest life of its part, even when its own
   particles end sooner. So a pool can look less than full.
 - `Filled.crowded` counts the particles of births without room. It includes

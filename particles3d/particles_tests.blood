@@ -275,3 +275,13 @@ test "drag slows a particle and never turns it round" {
         }
     } }
 }
+
+test "the peak of a steady part counts the births that really come" {
+    for (first, last, want) in [(0u64,5u64,1500u64), (7,8,300), (3,3,0), (0,0,0), (0,60,18_000), (0,59,17_700), (100,FOREVER,18_000)] {
+        let e = Emitter { seed: 1, count: 300, every: 1, first, last, life: Span { lo: 20, hi: 60 }, capacity: 300 }
+        assert e.valid() && e.peak() == want
+    }
+    let e = Emitter { seed: 1, count: 2, every: 10, last: 21, life: Span { lo: 60, hi: 60 }, capacity: 6 }
+    let (.Some(p), .Some(b), .Some(w)) = (Pool.new(6), Bursts.new(1), Way.still(scene3d.Point {})) else { assert false; return }
+    assert e.peak() == 6 && p.fill([e],[w],b,40) is .Some(f) && f.live == 6 && f.crowded == 0
+}

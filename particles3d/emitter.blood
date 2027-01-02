@@ -70,8 +70,9 @@ fn Emitter.rhythm(e: Emitter) -> births.Rhythm { births.Rhythm { first: e.first,
 /// How many births have room at the same time. Each keeps its room for the
 /// longest life, so a short one never lets a late birth appear halfway.
 fn Emitter.room(e: Emitter) -> u64 { (e.capacity/e.count).to_u64() }
-/// The particles that steady births ask for. Overflow begins above `capacity`.
-pub fn Emitter.peak(e: Emitter) -> u64 { e.rhythm().peak()*e.count.to_u64() }
+/// The most particles that steady births ask for at the same time, with the
+/// longest life. Overflow begins above `capacity`.
+pub fn Emitter.peak(e: Emitter) -> u64 { std.num.min(e.rhythm().peak(),e.rhythm().total())*e.count.to_u64() }
 
 /// Where a source was in each tick. The game adds a place when it finishes a
 /// tick. A trail is born along this way, so it can only be shown as far back as
@@ -116,7 +117,8 @@ priv fn Emitter.terms(e: Emitter, emitter: u32) -> Terms { Terms { emitter, coun
 
 /// The bursts of a run in order. A burst keeps its number for the whole run, and
 /// the number picks its random stream. Which bursts have room follows from the
-/// settings of their emitters. Call `admit` after you change one of those.
+/// count, longest life, capacity and overflow of their emitters. Call `admit`
+/// after you change one of those.
 pub struct Bursts { priv list: Vec<Burst>, priv room: Vec<bool>, priv terms: Vec<Terms>, priv limit: u64 }
 
 /// Bursts in the longest life. This bounds the work for each frame.
