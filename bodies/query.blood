@@ -102,16 +102,23 @@ priv fn Slot.cast(s: Slot, d: Point, way: Point) -> Option<i64> {
 // Clip the ray to each side of a polygon. Each side counts as a little
 // further out than it is, so that rounding loses no ray that only touches a
 // corner or runs along a side. The way in comes from the true sides.
+//
+// A ray nearly along a side meets it far from where a small error says. So
+// nothing is rounded to a position here. The sides themselves are whole units
+// long, and stand in for the normals. Offsets have 38 places.
 priv fn Slot.sides(s: Slot, d: Point, way: Point) -> Option<i64> {
-    let start = unrotate(s.facing, d)
-    let along = unrotate(s.facing, way)
+    let start = unrotate_fine(s.facing, d)
+    let along = unrotate_fine(s.facing, way)
     let (enter, soon, late) = (0i64, 0i64, ONE)
     for i in 0u64..s.outline.count {
-        let n = s.outline.normals[i]
-        let above = dot(n, start.minus(s.outline.corners[i]))
-        let fall = dot(n, along)
-        if fall == 0 { if above > EDGE/2 { return .None }; continue }
-        let part = ratio(EDGE/2-above, fall)
+        let c = s.outline.corners[i]
+        let side = s.outline.corners[(i+1)%s.outline.count].minus(c)
+        let n = Point { x: side.y >> 20, y: -(side.x >> 20) }
+        let above = n.x*(start.x-(c.x << 18))+n.y*(start.y-(c.y << 18))
+        let fall = n.x*along.x+n.y*along.y
+        let slack = (EDGE/2*length(side)) >> 2
+        if fall == 0 { if above > slack { return .None }; continue }
+        let part = ratio(slack-above, fall)
         if fall < 0 { enter = std.num.max(enter, ratio(-above, fall)); soon = std.num.max(soon, part) } else { late = std.num.min(late, part) }
     }
     if soon > late { return .None }
@@ -119,6 +126,9 @@ priv fn Slot.sides(s: Slot, d: Point, way: Point) -> Option<i64> {
     enter = std.num.min(enter, ONE)
     .Some(if s.holds(d.plus(part_of(way, enter)), EDGE) { enter } else { soon+(late-soon)/2 })
 }
+
+// Offsets stay under 2^32, so the sum fits.
+priv fn unrotate_fine(q: Point, p: Point) -> Point { Point { x: (q.x*p.x+q.y*p.y) >> 12, y: (q.x*p.y-q.y*p.x) >> 12 } }
 
 // The way into a circle, exact to one part. Every step before the closest
 // point comes nearer, so halve the way to it.
@@ -193,7 +203,7 @@ priv fn Slot.out(s: Slot, p: Point, way: Point) -> Point {
 priv fn ratio(a: i64, b: i64) -> i64 {
     if b == 0 { return 0 }
     let (x, y) = if b < 0 { (-a, -b) } else { (a, b) }
-    if x >= y*2 { return 2*ONE }
     if x < 0 { return -1 }
-    (x << 30)/y
+    if x/2 >= y { return 2*ONE }
+    if x >= y { ONE+share_of(x-y, y) } else { share_of(x, y) }
 }

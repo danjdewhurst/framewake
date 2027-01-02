@@ -84,7 +84,7 @@ pub fn World.step(mut w: World) -> bool {
 
 // How many steps keep every body to one unit of movement in each, up to the
 // most that a tick takes.
-priv fn World.steps(w: World) -> i64 {
+fn World.steps(w: World) -> i64 {
     let fastest = 0i64
     for s in w.state.slots {
         if !s.live || s.motion == .Fixed { continue }
@@ -315,11 +315,33 @@ priv fn World.misses(w: World, a: u64, b: u64, d: Point, m: Meeting, steps: i64)
     if m.count > 1 { closing = std.num.min(closing, dot(m.normal, speed(t, m.two.at.minus(d)).minus(speed(s, m.two.at)))+m.two.gap*steps) }
     if closing >= 0 { return false }
     let way = t.pace(steps).minus(s.pace(steps))
-    !sweep(s.outline, w.scratch.turned[a], t.outline, w.scratch.turned[b], d, Point { x: way.x/steps, y: way.y/steps }, std.num.min((s.reeling()+t.reeling())/steps, NEAR))
+    let step = Point { x: way.x/steps, y: way.y/steps }
+    // No corner can reach further than this, however the two turn.
+    if length(closest(d, step)) > s.outline.reach+t.outline.reach+UNIT/1024 { return true }
+    let (ta, tb) = (s.turning(steps)/steps, t.turning(steps)/steps)
+    if ta == 0 && tb == 0 { return !sweep(s.outline, w.scratch.turned[a], t.outline, w.scratch.turned[b], d, step, 0) }
+    !crosses(s, t, (ta, tb), d, step, (0i64, ONE))
 }
 
-// How far a turn moves the furthest corner in a tick. A circle stays the same.
-priv fn Slot.reeling(s: Slot) -> i64 { if s.outline.round != 0 { 0 } else { (s.spin.abs()*(s.outline.reach >> 4)) >> 26 } }
+// Whether two bodies touch in a part of a step while they also turn. Hold both
+// as they are in the middle of that time, with room for what they turn until its
+// ends. Halve the time until that room is too small to matter.
+priv fn crosses(s: Slot, t: Slot, turns: (i64, i64), d: Point, way: Point, when: (i64, i64)) -> bool {
+    let (half, middle) = ((when.1-when.0)/2, (when.0+when.1)/2)
+    let (ta, tb) = (Turned { corners: [Point {}; 8], normals: [Point {}; 8] }, Turned { corners: [Point {}; 8], normals: [Point {}; 8] })
+    turn(s.outline, turned(s.facing, scale(turns.0, middle, 30)), mut ta)
+    turn(t.outline, turned(t.facing, scale(turns.1, middle, 30)), mut tb)
+    let room = scale(s.reeling(turns.0)+t.reeling(turns.1), half, 30)+4
+    let from = d.plus(Point { x: scale(way.x, when.0, 30), y: scale(way.y, when.0, 30) })
+    let part = Point { x: scale(way.x, when.1-when.0, 30), y: scale(way.y, when.1-when.0, 30) }
+    if !sweep(s.outline, ta, t.outline, tb, from, part, room) { return false }
+    room <= UNIT/1024 || crosses(s, t, turns, d, way, (when.0, middle)) || crosses(s, t, turns, d, way, (middle, when.1))
+}
+
+// How far a turn moves the furthest corner. A circle stays the same.
+priv fn Slot.reeling(s: Slot, angle: i64) -> i64 { if s.outline.round != 0 { 0 } else { (angle.abs()*(s.outline.reach >> 4)) >> 26 } }
+// How far a body turns in this tick.
+priv fn Slot.turning(s: Slot, steps: i64) -> i64 { limit(s.spin, std.num.min(((steps*UNIT) << 20)/(s.outline.reach >> 10), steps*ONE/4)) }
 
 // Find where each pair touches now.
 priv fn World.contact(mut w: World, steps: i64) {
@@ -565,8 +587,7 @@ priv fn World.shift(mut w: World, step: i64, steps: i64) -> bool {
         let at = w.state.slots[i].at.plus(Point { x: share(v.x, step, steps), y: share(v.y, step, steps) })
         if !inside(at) { return false }
         w.state.slots[i].at = at
-        let most = std.num.min(((steps*UNIT) << 20)/(w.state.slots[i].outline.reach >> 10), steps*ONE/4)
-        let angle = share(limit(w.state.slots[i].spin, most), step, steps)
+        let angle = share(w.state.slots[i].turning(steps), step, steps)
         if angle != 0 {
             w.state.slots[i].facing = turned(w.state.slots[i].facing, angle)
             turn(w.state.slots[i].outline, w.state.slots[i].facing, mut w.scratch.turned[i])

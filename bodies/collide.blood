@@ -154,7 +154,7 @@ priv fn until(when: (i64, i64), gap: i64, rate: i64) -> (i64, i64) {
 }
 
 // The point closest to zero on the way from `d` to `d+way`.
-priv fn closest(d: Point, way: Point) -> Point {
+fn closest(d: Point, way: Point) -> Point {
     let (x, y) = (way.x >> 4, way.y >> 4)
     let whole = x*x+y*y
     if whole == 0 { return d }

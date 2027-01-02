@@ -650,6 +650,42 @@ test "shapes that share a ray's first point go to the lowest slot" {
     assert tried == 4000
 }
 
+test "sloped sides that share a ray's first point go to the lowest slot" {
+    let w = empty(64, 512, v(0, 0))?
+    let first = add(mut w, Spec { shape: .Box { width: 2, height: 2 }, at: v(-1, 1), motion: .Fixed })
+    let _ = add(mut w, Spec { shape: .Polygon { corners: [v(203, -146), v(-197, 154), v(-203, 146), v(197, -154)] }, at: v(-3, -4), motion: .Fixed })
+    assert w.ray(point(79, -59), point(-158, 118)) is .Some(h) && h.body == first
+    // A side through the origin with any slope, and a ray that meets it there.
+    let r = framewake.Random.new(81)
+    let (tried, shallow) = (0u32, 0u32)
+    while tried < 4000 {
+        let w = empty(64, 512, v(0, 0))?
+        let (wx, wy) = ((r.next()%601).to_i64()-300, (r.next()%601).to_i64()-300)
+        for _ in 0u32..3 {
+            // The body lies to the left of the way from -(x, y) to (x, y).
+            // One in four runs nearly along the ray.
+            let (x, y) = if r.next()%4 == 0 { (wx.to_i32()*3/4+(r.next()%5).to_i32()-2, wy.to_i32()*3/4+(r.next()%5).to_i32()-2) } else { ((r.next()%501).to_i32()-250, (r.next()%501).to_i32()-250) }
+            let lean = wy*x.to_i64()-wx*y.to_i64()
+            // The ray must come from the right of it.
+            if lean <= 0 { continue }
+            let (bx, by) = (-y/16-x/32, x/16-y/32)
+            let shape = Shape.Polygon { corners: [v(-x, -y), v(x, y), v(x+bx, y+by), v(-x+bx, -y+by)] }
+            let centre = Spec { shape: shape.clone(), at: v(0, 0), motion: .Fixed }
+            let .Some(outline) = shape.outline() else { continue }
+            // Put the middle of its first side on the origin.
+            let .Some(b) = w.add(centre) else { continue }
+            let middle = Point { x: -(outline.corners[0].x+outline.corners[1].x)/2, y: -(outline.corners[0].y+outline.corners[1].y)/2 }
+            w.state.slots[b.slot.to_u64()].at = middle
+            if lean*lean*250000 < (wx*wx+wy*wy)*(x.to_i64()*x.to_i64()+y.to_i64()*y.to_i64()) { shallow += 1 }
+        }
+        if w.state.slots.len() < 2 { continue }
+        tried += 1
+        let .Some(h) = w.ray(Point { x: -wx*UNIT, y: -wy*UNIT }, Point { x: wx*UNIT, y: wy*UNIT }) else { assert false; return }
+        assert h.body.slot == 0 && h.at.x.abs() <= 16 && h.at.y.abs() <= 16
+    }
+    assert shallow > 100
+}
+
 // The least distance between two shapes while one moves past the other.
 priv fn clearance(a: Plain, b: Plain, x: i64, y: i64, vx: i64, vy: i64) -> i64 {
     let least = std.i64.MAX
@@ -688,6 +724,69 @@ test "a fast body bounces off what it meets and nothing else" {
     assert hits >= 1500 && misses >= 1500
 }
 
+// Where the corners of a box or the middle of a circle are, in units.
+@derive(Copy)
+priv struct Spun { x: f64, y: f64, angle: f64 }
+// Each step turns a body by the angle whose tangent is its share.
+priv fn whole_turn(w: World, b: Body, steps: f64) -> f64 { ((w.spin(b) ?? 0).to_f64()/ONE.to_f64()/steps).atan() }
+// How far apart the sides of one box keep the other, below zero if they meet.
+priv fn beside(a: Plain, p: Spun, b: Plain, q: Spun) -> f64 {
+    let (c, s) = (p.angle.cos(), p.angle.sin())
+    let (dx, dy) = (q.x-p.x, q.y-p.y)
+    let (x, y) = ((c*dx+s*dy).abs(), (c*dy-s*dx).abs())
+    if b.round != 0 {
+        let (ox, oy) = (x-a.wide.to_f64(), y-a.high.to_f64())
+        let out = (std.num.max(ox,0.0)*std.num.max(ox,0.0)+std.num.max(oy,0.0)*std.num.max(oy,0.0)).sqrt()
+        return out+std.num.min(std.num.max(ox,oy),0.0)-b.round.to_f64()
+    }
+    let (u, v) = ((q.angle-p.angle).cos().abs(), (q.angle-p.angle).sin().abs())
+    std.num.max(x-a.wide.to_f64()-b.wide.to_f64()*u-b.high.to_f64()*v, y-a.high.to_f64()-b.wide.to_f64()*v-b.high.to_f64()*u)
+}
+
+@timeout(ms: 120000)
+test "a turning body meets what its corners reach and nothing else" {
+    // The end of this plank passes the ball by a fifth of a unit.
+    let w = empty(64, 512, v(0, 0))?
+    let plank = add(mut w, Spec { shape: .Box { width: 20, height: 2 }, at: v(0, 0), motion: .Moving, material: Material { friction: 0, bounce: 1000 } })
+    let ball = add(mut w, Spec { shape: .Circle { radius: 1 }, at: v(11, 2), material: Material { friction: 0, bounce: 1000 } })
+    assert w.set_motion(plank, Point {}, ONE)
+    for _ in 0u32..20 { run(mut w, 1); assert w.touches().is_empty() && going(w, ball) == Point {} && place(w, ball) == point(11, 2) }
+    let r = framewake.Random.new(12)
+    let (hits, misses, close) = (0u32, 0u32, 0u32)
+    while hits < 400 || misses < 400 || close < 60 {
+        let (a, b) = (plain(r.next(), false), plain(r.next(), r.next()%2 == 0))
+        a.wide *= 1+(r.next()%3).to_i64()
+        b.x = (r.next()%61).to_i64()-30
+        b.y = (r.next()%61).to_i64()-30
+        let w = empty(64, 512, v(0, 0))?
+        let first = add(mut w, a.spec(if r.next()%2 == 0 { .Moving } else { .Free }))
+        let shot = add(mut w, b.spec(.Free, 1000))
+        let speed = point((r.next()%33).to_i32()-16, (r.next()%33).to_i32()-16)
+        assert w.set_motion(first, Point {}, (r.next()%2049).to_i64()*(ONE/1024)-ONE)
+        assert w.set_motion(shot, speed, if b.round != 0 { 0 } else { (r.next()%2049).to_i64()*(ONE/1024)-ONE })
+        let steps = w.steps()
+        let (ta, tb) = (whole_turn(w, first, steps.to_f64()), whole_turn(w, shot, steps.to_f64()))
+        let (least, before, start) = (1e9f64, 1e9f64, 0.0f64)
+        for k in 0i64..=steps*128 {
+            let at = k.to_f64()/128.0
+            let p = Spun { x: 0.0, y: 0.0, angle: ta*at }
+            let q = Spun { x: b.x.to_f64()+speed.x.to_f64()/UNIT.to_f64()*at/steps.to_f64(), y: b.y.to_f64()+speed.y.to_f64()/UNIT.to_f64()*at/steps.to_f64(), angle: tb*at }
+            let far = if b.round != 0 { beside(a, p, b, q) } else { std.num.max(beside(a, p, b, q), beside(b, q, a, p)) }
+            if k == 0 { start = far }
+            least = std.num.min(least, far)
+            if k == (steps-1)*128 { before = least }
+        }
+        // Two corners that first meet in the last step count from the next tick on.
+        let late = before > -0.0625
+        // Leave out what begins together and what rounding decides.
+        if start < 0.125 || (least > -0.0625 && least < 0.015625) { continue }
+        let spin = w.spin(shot)
+        run(mut w, 1)
+        if least > 0.0 { misses += 1; if least < 0.25 { close += 1 }; assert w.touches().is_empty() && going(w, shot) == speed && w.spin(shot) == spin }
+        else { hits += 1; if late { run(mut w, 1) }; assert w.touches().len == 1 }
+    }
+}
+
 test "flat landings of any size leave every wall straight" {
     let r = framewake.Random.new(5)
     for _ in 0u32..600 {
@@ -724,13 +823,15 @@ test "crashes keep their momentum and make no energy" {
             assert w.set_motion(b, point(-side*(5+r.next()%12).to_i32(), (r.next()%11).to_i32()-5), (r.next()%64).to_i64()*ONE/256-ONE/8)
         }
         let (px, py, energy) = total(w)
-        let capped = false
+        let (capped, met) = (false, false)
         for _ in 0u32..8 {
             run(mut w, 1)
+            met = met || !w.touches().is_empty()
             for s in w.state.slots { capped = capped || s.velocity.x.abs() == SPEED || s.velocity.y.abs() == SPEED || s.spin.abs() == s.outline.whirl() }
         }
-        // A body at the fastest speed has lost what was above it.
-        if capped { continue }
+        // A body at the fastest speed has lost what was above it. Two that never
+        // met show nothing.
+        if capped || !met { continue }
         kept += 1
         let (qx, qy, after) = total(w)
         let size = px.abs()+py.abs()+energy*16+1000
