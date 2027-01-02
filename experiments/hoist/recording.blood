@@ -1,0 +1,12 @@
+namespace hoist
+
+/// The keys of the recording, tick by tick.
+pub const LENGTH_RECORDED: u32 = 1_500
+pub fn recording(tick: u32) -> u32 {
+    let keys = 0u32
+    for (from, to, k) in [
+        (20u32,200u32,CRANE_RIGHT), (230,330,CRANE_LEFT), (330,560,CRANE_RIGHT)
+        (40,80,RIGHT), (150,151,SHOVE)
+    ] { if tick >= from && tick < to { keys |= k } }
+    keys
+}

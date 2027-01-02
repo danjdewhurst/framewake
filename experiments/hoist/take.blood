@@ -1,0 +1,85 @@
+namespace hoist
+
+// A run: the keys of each tick, the game at each boundary and what a solver said.
+// The keys and the boxes of what rests make the game again without any solver.
+
+pub const LENGTH: u32 = 2_400
+/// A copy of the solver's own state comes this often.
+pub const EVERY: u32 = 60
+
+@derive(Eq)
+pub struct Saved { pub tick: u32, pub bytes: Vec<u8> }
+
+pub struct Take {
+    pub keys: Vec<u32> = []
+    /// One more than there are keys.
+    pub games: Vec<Game>
+    /// The result of each tick. It is empty for a tick without a solver.
+    pub results: Vec<Vec<u32>> = [[]]
+    pub log: Vec<Note> = []
+    pub copies: Vec<Saved> = []
+}
+pub fn take() -> Take { Take { games: [game()] } }
+pub fn Take.end(t: Take) -> u32 { t.keys.len().to_u32() }
+
+/// Drop all that comes after a tick.
+pub fn Take.cut(mut t: Take, tick: u32) {
+    let n = tick.to_u64()
+    t.keys.truncate(n)
+    t.games.truncate(n+1)
+    t.results.truncate(n+1)
+    t.log = keep(t.log,tick)
+    while !t.copies.is_empty() && t.copies[t.copies.len()-1].tick > tick { t.copies.truncate(t.copies.len()-1) }
+}
+priv fn keep(log: [Note], tick: u32) -> Vec<Note> { let out: Vec<Note> = []; for n in log { if n.tick <= tick { out.push(n) } }; out }
+
+/// What a solver has to do for the tick after this boundary.
+pub fn Take.ask(t: Take, tick: u32, keys: u32, mut out: Vec<u32>) {
+    let g = t.games[tick.to_u64()].clone()
+    let log: Vec<Note> = []
+    commands(g,g.led(keys,mut log),keys,false,mut out)
+}
+/// What came and went from the start up to this boundary. It gives an empty solver
+/// the same bodies and joints in the same order.
+pub fn Take.parts_at(t: Take, tick: u32, mut out: Vec<u32>) {
+    build(mut out)
+    for k in 0u64..tick.to_u64() { commands(t.games[k],t.games[k+1],t.keys[k],true,mut out) }
+}
+/// Go on by one tick with the result of a solver. Nothing changes if it is damaged.
+pub fn Take.push(mut t: Take, keys: u32, words: [u32]) -> bool {
+    let .Some(r) = result(words) else { return false }
+    let g = t.games[t.games.len()-1].clone()
+    let next = g.led(keys,mut t.log)
+    next.took(g,keys,r,mut t.log)
+    t.keys.push(keys)
+    t.games.push(move next)
+    t.results.push(words.to_vec())
+    true
+}
+/// Go on by one tick without a solver. All that rests stays where it is, or it is
+/// what `rests` says. Everything else stops.
+pub fn Take.alone(mut t: Take, keys: u32, rests: Option<Vec<Rest>>) {
+    let g = t.games[t.games.len()-1].clone()
+    let next = g.led(keys,mut t.log)
+    if rests is .Some(r) { next.rest(g,r.clone(),mut t.log) }
+    next.sees = 0
+    t.keys.push(keys)
+    t.games.push(move next)
+    t.results.push([])
+}
+/// The ticks from the start on that a solver made.
+pub fn Take.known(t: Take) -> u32 { let n = 1u64; while n < t.results.len() && !t.results[n].is_empty() { n += 1 }; (n-1).to_u32() }
+/// Did a solver make all ticks up to this one? Only then it can go on from there.
+pub fn Take.sound(t: Take, tick: u32) -> bool { t.known() >= tick }
+/// The last result of a solver up to a tick, for the picture.
+pub fn Take.last(t: Take, tick: u32) -> Option<u32> {
+    let k = tick.to_u64()
+    while t.results[k].is_empty() { if k == 0 { return .None }; k -= 1 }
+    .Some(k.to_u32())
+}
+/// A checksum of a result.
+pub fn digest(words: [u32]) -> u32 {
+    let h = 0xcbf29ce484222325u64
+    for w in words { h = (h^w.to_u64()).wrapping_mul(0x100000001b3) }
+    ((h>>32)^(h&0xffffffff)).to_u32()
+}

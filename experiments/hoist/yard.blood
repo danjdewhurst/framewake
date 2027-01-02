@@ -1,0 +1,180 @@
+namespace hoist
+
+// The yard: what stands in it, who meets whom, and the words that a solver gets.
+// Lengths of the game are whole units, 36,000 in a metre. A solver gets metres.
+
+pub const UNIT: i32 = 36_000
+pub const PERSON: u32 = 1
+pub const TROLLEY: u32 = 2
+pub const LOAD: u32 = 3
+pub const DOOR: u32 = 4
+const LINK: u32 = 10
+const LINKS: u32 = 4
+const FIXED: u32 = 20
+pub const CRATE: u32 = 40
+pub const CRATES: u32 = 12
+pub const BARREL: u32 = 60
+pub const BARRELS: u32 = 4
+pub const BALL: u32 = 70
+pub const WEDGE: u32 = 72
+/// Bolts have a new ID each, and the same one never comes twice.
+pub const BOLT: u32 = 200
+pub const BOLTS: u32 = 400
+
+// Who meets whom. Each side needs a bit of the other one, as in controller3d.
+pub const YARD: u32 = 1
+pub const BODY: u32 = 2
+pub const LOOSE: u32 = 4
+pub const ROPE: u32 = 8
+pub const SHOT: u32 = 16
+
+@derive(Copy, Eq)
+pub enum Shape { Box, Ball, Can, Pill, Wedge }
+@derive(Copy, Eq)
+pub enum Motion { Still, Led, Free }
+
+/// A part of the yard. `half` is half its size. A can or pill has half its height
+/// and its radius first, and a ball its radius.
+@derive(Copy)
+pub struct Part {
+    pub id: u32
+    pub shape: Shape
+    pub motion: Motion
+    pub at: [f32; 3]
+    pub half: [f32; 3]
+    pub layer: u32
+    pub mask: u32
+    pub density: f32 = 500.0
+    pub friction: f32 = 0.6
+    pub turn: [f32; 4] = [0.0f32,0.0,0.0,1.0]
+    /// Search the whole way of a tick for a hit.
+    pub fast: bool = false
+}
+
+pub const HALF: i32 = 9_000
+pub const TALL: i32 = 64_800
+/// The person in the solver is a little smaller than in the game. So they do not
+/// wake what they only stand on or beside.
+pub const SLACK: i32 = 900
+pub const RAIL: i32 = 7*UNIT
+pub const TROLLEY_FROM: i32 = -4*UNIT
+pub const TROLLEY_TO: i32 = 6*UNIT
+const LINK_HALF: f32 = 0.5
+pub const DECK: f32 = 6.8
+
+fn metres(v: i32) -> f32 { (v.to_f64()/36_000.0).to_f32() }
+
+priv fn wall(id: u32, at: [f32; 3], half: [f32; 3]) -> Part { Part { id, shape: .Box, motion: .Still, at, half, layer: YARD, mask: std.u32.MAX } }
+/// What never moves. The game and the solver have the same boxes.
+pub fn walls() -> Vec<Part> {
+    [
+        wall(FIXED,[0.0f32,-0.5,0.0],[12.0f32,0.5,7.0])
+        wall(FIXED+1,[-6.0f32,3.6,-1.2],[0.25f32,3.6,0.25])
+        wall(FIXED+2,[0.9f32,7.15,0.0],[7.2f32,0.15,0.12])
+        // The far fence is as thin as a plate. Only a solver that looks at the whole
+        // way of a bolt sees it.
+        wall(FIXED+3,[9.0f32,1.1,0.0],[0.02f32,1.1,6.0])
+        wall(FIXED+4,[-9.0f32,0.6,0.0],[0.1f32,0.6,6.0])
+        wall(FIXED+5,[0.0f32,0.6,-6.0],[9.0f32,0.6,0.1])
+        wall(FIXED+6,[0.0f32,0.6,6.0],[9.0f32,0.6,0.1])
+        wall(FIXED+7,[-2.6f32,1.1,3.2],[0.12f32,1.1,0.12])
+        wall(FIXED+8,[-0.76f32,1.1,3.2],[0.12f32,1.1,0.12])
+        wall(FIXED+9,[-5.8f32,1.1,3.2],[3.08f32,1.1,0.1])
+        wall(FIXED+10,[0.94f32,1.1,3.2],[1.58f32,1.1,0.1])
+        wall(FIXED+11,[2.42f32,1.1,4.55],[0.1f32,1.1,1.35])
+    ]
+}
+/// Everything at the start, in the order in which a solver gets it.
+pub fn parts() -> Vec<Part> {
+    let out = walls()
+    let all = std.u32.MAX
+    out.push(Part { id: PERSON, shape: .Box, motion: .Led, at: person_at(START), half: [metres(HALF-SLACK),metres(TALL/2-SLACK),metres(HALF-SLACK)], layer: BODY, mask: LOOSE })
+    out.push(Part { id: TROLLEY, shape: .Box, motion: .Led, at: trolley_at(TROLLEY_FROM), half: [0.35f32,0.12,0.3], layer: YARD, mask: 0 })
+    for i in 0u32..LINKS { out.push(Part { id: LINK+i, shape: .Pill, motion: .Free, at: [metres(TROLLEY_FROM),DECK-0.12-LINK_HALF*(2*i+1).to_f32(),0.0], half: [LINK_HALF-0.08,0.05,0.05], layer: ROPE, mask: 0, density: 4_000.0 }) }
+    out.push(Part { id: LOAD, shape: .Box, motion: .Free, at: [metres(TROLLEY_FROM),DECK-0.12-LINK_HALF*(2*LINKS).to_f32()-0.55,0.0], half: [0.6f32,0.45,0.6], layer: LOOSE, mask: all, density: 900.0 })
+    out.push(Part { id: DOOR, shape: .Box, motion: .Free, at: [-1.68f32,1.05,3.2], half: [0.76f32,1.0,0.04], layer: LOOSE, mask: BODY|LOOSE|SHOT, density: 250.0 })
+    for i in 0u32..CRATES { out.push(Part { id: CRATE+i, shape: .Box, motion: .Free, at: [4.2+0.82*(i%3).to_f32(),0.4+0.8*(i/3).to_f32(),0.0], half: [0.4f32,0.4,0.4], layer: LOOSE, mask: all, density: 220.0 }) }
+    for i in 0u32..BARRELS { out.push(Part { id: BARREL+i, shape: .Can, motion: .Free, at: [-3.2+0.78*(i%2).to_f32(),0.5,-3.4+0.78*(i/2).to_f32()], half: [0.5f32,0.36,0.36], layer: LOOSE, mask: all, density: 180.0 }) }
+    out.push(Part { id: BALL, shape: .Ball, motion: .Free, at: [1.6f32,0.35,-2.4], half: [0.35f32,0.35,0.35], layer: LOOSE, mask: all, density: 150.0 })
+    out.push(Part { id: WEDGE, shape: .Wedge, motion: .Free, at: [5.0f32,0.3,-3.4], half: [0.6f32,0.3,0.45], layer: LOOSE, mask: all, density: 700.0 })
+    out
+}
+/// A bolt as it leaves the person.
+pub fn bolt(n: u32, feet: controller3d.V3, x: i32, z: i32) -> Part {
+    Part { id: BOLT+n, shape: .Ball, motion: .Free, at: [metres(feet.x)+0.45*x.to_f32(),metres(feet.y)+1.2,metres(feet.z)+0.45*z.to_f32()], half: [0.06f32,0.06,0.06], layer: SHOT, mask: YARD|LOOSE, density: 7_800.0, fast: true }
+}
+pub const BOLT_SPEED: f32 = 240.0
+
+pub const START: controller3d.V3 = controller3d.V3 { x: -72_000, y: 0, z: 72_000 }
+fn person_at(feet: controller3d.V3) -> [f32; 3] { [metres(feet.x),metres(feet.y+TALL/2),metres(feet.z)] }
+fn trolley_at(x: i32) -> [f32; 3] { [metres(x),DECK,0.0] }
+
+// --- Commands ---------------------------------------------------------------------
+
+const ADD: u32 = 1
+const REMOVE: u32 = 2
+const JOIN: u32 = 3
+const CUT: u32 = 4
+const MOVE: u32 = 5
+const PUSH: u32 = 6
+const SPEED: u32 = 7
+const RAY: u32 = 8
+const SWEEP: u32 = 9
+const OVERLAP: u32 = 10
+/// The joint that holds the load, and the one that keeps the rope from stretching.
+const HOOK: u32 = 20
+const REACH: u32 = 21
+const HINGE: u32 = 22
+
+fn put(mut out: Vec<u32>, v: [f32]) { for x in v { out.push(x.to_bits()) } }
+fn add(mut out: Vec<u32>, p: Part) {
+    for w in [ADD, p.id, match p.shape { .Box => 1u32, .Ball => 2, .Can => 3, .Pill => 4, .Wedge => 5 }, match p.motion { .Still => 0u32, .Led => 1, .Free => 2 }, if p.fast { 1 } else { 0 }, p.layer, p.mask] { out.push(w) }
+    put(mut out,[p.friction,p.density])
+    put(mut out,p.at)
+    put(mut out,p.turn)
+    put(mut out,p.half)
+}
+fn join(mut out: Vec<u32>, id: u32, kind: u32, a: u32, b: u32, v: [f32; 8]) { for w in [JOIN,id,kind,a,b] { out.push(w) }; put(mut out,v) }
+fn cut(mut out: Vec<u32>, id: u32) { out.push(CUT); out.push(id) }
+fn remove(mut out: Vec<u32>, id: u32) { out.push(REMOVE); out.push(id) }
+fn lead(mut out: Vec<u32>, id: u32, at: [f32; 3]) { out.push(MOVE); out.push(id); put(mut out,at); put(mut out,[0.0f32,0.0,0.0,1.0]) }
+fn push(mut out: Vec<u32>, id: u32, v: [f32; 3]) { out.push(PUSH); out.push(id); put(mut out,v) }
+fn speed(mut out: Vec<u32>, id: u32, v: [f32; 3]) { out.push(SPEED); out.push(id); put(mut out,v) }
+/// Ask what a box meets on its way. `number` comes back with each hit.
+pub fn sweep(mut out: Vec<u32>, number: u32, probe: controller3d.Probe, at: [f32; 3], way: [f32; 3], half: [f32; 3]) {
+    for w in [SWEEP,number,probe.filter.layer,probe.filter.mask,probe.exclude] { out.push(w) }
+    put(mut out,at)
+    put(mut out,way)
+    put(mut out,half)
+}
+pub fn ray(mut out: Vec<u32>, number: u32, probe: controller3d.Probe, at: [f32; 3], way: [f32; 3]) {
+    for w in [RAY,number,probe.filter.layer,probe.filter.mask,probe.exclude] { out.push(w) }
+    put(mut out,at)
+    put(mut out,way)
+}
+pub fn overlap(mut out: Vec<u32>, number: u32, probe: controller3d.Probe, at: [f32; 3], half: [f32; 3]) {
+    for w in [OVERLAP,number,probe.filter.layer,probe.filter.mask,probe.exclude] { out.push(w) }
+    put(mut out,at)
+    put(mut out,half)
+}
+
+/// All parts and joints of the start.
+pub fn build(mut out: Vec<u32>) {
+    for p in parts() { add(mut out,p) }
+    let x = metres(TROLLEY_FROM)
+    let top = DECK-0.12
+    join(mut out,1,1,TROLLEY,LINK,[x,top,0.0,0.0,0.0,0.0,0.0,0.0])
+    for i in 1u32..LINKS { join(mut out,1+i,1,LINK+i-1,LINK+i,[x,top-2.0*LINK_HALF*i.to_f32(),0.0,0.0,0.0,0.0,0.0,0.0]) }
+    let end = top-2.0*LINK_HALF*LINKS.to_f32()
+    join(mut out,HOOK,1,LINK+LINKS-1,LOAD,[x,end,0.0,0.0,0.0,0.0,0.0,0.0])
+    join(mut out,REACH,3,TROLLEY,LOAD,[x,top,0.0,x,end,0.0,0.0,2.0*LINK_HALF*LINKS.to_f32()])
+    join(mut out,HINGE,2,FIXED+7,DOOR,[-2.44f32,1.05,3.2,0.0,1.0,0.0,-1.9,1.9])
+}
+
+test "each part has its own ID and stands free of the others" {
+    let all = parts()
+    for i in 0u64..all.len() { for j in 0u64..i { assert all[i].id != all[j].id } }
+    let words: Vec<u32> = []
+    build(mut words)
+    assert words.len() == all.len()*19+7*13
+}
